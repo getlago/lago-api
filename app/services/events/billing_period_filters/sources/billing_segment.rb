@@ -26,16 +26,18 @@ module Events
           [priced ? 0 : 1, *super(filter)]
         end
 
-        # The [from, to) parts of the segment the filter ranks the same in, each with that rank, when
-        # its rank changes inside the segment.
+        # The [from, to) parts of the segment where the filter and the selected one each keep their
+        # rank, with both ranks, when either changes inside the segment.
         def precedence_windows(filter)
           return unless event_wise?
 
-          windows = billing_segment.priced_product_filters[filter.id]
-          return if windows.nil? || windows == [[billing_segment.started_at, nil]]
+          changes = [filter, selected_filter].compact.uniq(&:id).flat_map { rank_changes(it) }
+          return if changes.empty?
 
-          instants = [billing_segment.started_at, *windows.flatten.compact].sort.slice_when { |a, b| a != b }.map(&:first)
-          instants.zip(instants.drop(1)).map { |from, to| [from, to, filter_precedence(filter, at: from)] }
+          instants = [billing_segment.started_at, *changes].sort.slice_when { |a, b| a != b }.map(&:first)
+          instants.zip(instants.drop(1)).map do |from, to|
+            [from, to, filter_precedence(filter, at: from), filter_precedence(selected_filter, at: from)]
+          end
         end
 
         def with_filter(filter)
@@ -43,6 +45,14 @@ module Events
         end
 
         private
+
+        # The instants the filter's rank changes at, none when it keeps one rank over the segment.
+        def rank_changes(filter)
+          windows = billing_segment.priced_product_filters[filter.id]
+          return [] if windows.nil? || windows == [[billing_segment.started_at, nil]]
+
+          windows.flatten.compact
+        end
 
         # Aggregations pricing each event on its own, so their events can be split at an instant.
         def event_wise?

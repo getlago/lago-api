@@ -31,6 +31,7 @@ RSpec.describe ContractRateCards::CreateService do
     expect(card.billing_anchor_date).to eq(contract.effective_billing_anchor_date)
     expect(card.next_billing_at).to be_nil
     expect(card.billing_scope).to eq("cycle")
+    expect(card.added_to_active_contract_at).to be_nil
     expect(card.rate_phases.sole.code).to eq("default")
   end
 
@@ -246,7 +247,8 @@ RSpec.describe ContractRateCards::CreateService do
       expect(result).to be_success
       expect(result.contract_rate_card).to have_attributes(
         effective_date: Date.new(2026, 11, 11),
-        billing_anchor_date: contract.effective_billing_anchor_date
+        billing_anchor_date: contract.effective_billing_anchor_date,
+        added_to_active_contract_at: now
       )
       expect(result.contract_rate_card.terms.sole).to have_attributes(units: 10, effective_date: Date.new(2026, 11, 11))
       expect(result.contract_rate_card.rate_phases.sole.code).to eq("default")
@@ -489,6 +491,24 @@ RSpec.describe ContractRateCards::CreateService do
             expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
             expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 9, 14, 15)) # Sep 15 00:00 in Tokyo: the card's start opens its first cycle
             expect(other_credit_allocation.reload.next_grant_at).to be_nil
+          end
+
+          context "with several allocations on the card's slice" do
+            let(:more_credit_allocations) do
+              create_list(:catalog_wallet_credit_allocation, 2, organization:, catalog_wallet:, product: rate_card.product)
+            end
+
+            before do
+              more_credit_allocations
+              allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
+            end
+
+            it "builds the card's schedule once for all of them" do
+              expect(result).to be_success
+              expect([credit_allocation, *more_credit_allocations].map { it.reload.next_grant_at }).to eq([Time.utc(2026, 9, 14, 15)] * 3)
+              # Once for the billing clock, once for the grants.
+              expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).twice
+            end
           end
         end
       end

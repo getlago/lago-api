@@ -68,7 +68,8 @@ module ContractRateCards
           contract:,
           rate_card:,
           **params.slice(:billing_scope).compact,
-          **lifecycle
+          **lifecycle,
+          added_to_active_contract_at: (Time.current if adding_to_active_contract)
         )
         contract_rate_card.save!
         contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
@@ -127,12 +128,19 @@ module ContractRateCards
     # Activation set the grant date of each allocation, which stays unset on a slice with no card:
     # the card now pricing it gives its cycles, elapsed ones included.
     def grant_credit_allocations(contract_rate_card)
-      credit_allocations = contract.billing_cycle_credit_allocations.naming_slice_of(contract_rate_card.rate_card)
-      credit_allocations.order(:id).each do |credit_allocation|
-        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:)
+      credit_allocations = contract.billing_cycle_credit_allocations.naming_slice_of(contract_rate_card.rate_card).order(:id).to_a
+      return if credit_allocations.empty?
+
+      # The slice has no other card, so every allocation on it follows this one.
+      schedule = if contract_rate_card.rate_card.rates.to_a.any? && contract_rate_card.starts_before_contract_end?
+        Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
+      end
+      credit_allocations.each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, source_card: contract_rate_card, schedule:)
       end
 
-      credit_allocations.due_for_grant(Time.current).distinct.pluck(:catalog_wallet_id).each do |catalog_wallet_id|
+      now = Time.current
+      credit_allocations.select { it.next_grant_at && it.next_grant_at <= now }.map(&:catalog_wallet_id).uniq.each do |catalog_wallet_id|
         CatalogWallets::SettleDueGrantsJob.perform_after_commit(catalog_wallet_id)
       end
     end

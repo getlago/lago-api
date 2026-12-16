@@ -3726,7 +3726,8 @@ CREATE TABLE public.contract_rate_cards (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
-    billing_timezone character varying
+    billing_timezone character varying,
+    added_to_active_contract_at timestamp(6) without time zone
 );
 
 
@@ -19651,6 +19652,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261216171733'),
 ('20261215101551'),
 ('20261211092822'),
 ('20261210171804'),

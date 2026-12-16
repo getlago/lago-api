@@ -27,7 +27,7 @@ class ContractRateCard < ApplicationRecord
 
   enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
 
-  attr_readonly :billing_timezone
+  attr_readonly :billing_timezone, :added_to_active_contract_at
 
   belongs_to :organization
   belongs_to :contract
@@ -175,18 +175,19 @@ end
 # Table name: contract_rate_cards
 # Database name: primary
 #
-#  id                  :uuid             not null, primary key
-#  billing_anchor_date :date             not null
-#  billing_scope       :enum             default("cycle"), not null
-#  billing_timezone    :string
-#  deleted_at          :datetime
-#  effective_date      :date             not null
-#  next_billing_at     :datetime
-#  created_at          :datetime         not null
-#  updated_at          :datetime         not null
-#  contract_id         :uuid             not null
-#  organization_id     :uuid             not null
-#  rate_card_id        :uuid             not null
+#  id                          :uuid             not null, primary key
+#  added_to_active_contract_at :datetime
+#  billing_anchor_date         :date             not null
+#  billing_scope               :enum             default("cycle"), not null
+#  billing_timezone            :string
+#  deleted_at                  :datetime
+#  effective_date              :date             not null
+#  next_billing_at             :datetime
+#  created_at                  :datetime         not null
+#  updated_at                  :datetime         not null
+#  contract_id                 :uuid             not null
+#  organization_id             :uuid             not null
+#  rate_card_id                :uuid             not null
 #
 # Indexes
 #
