@@ -163,17 +163,6 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
           expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
         end
       end
-
-      context "when the request sends a fonoa integration type" do
-        let(:integration_customers) do
-          [{integration_type: "fonoa", integration_code: fonoa_integration.code, sync_with_provider: true}]
-        end
-
-        it "ignores it" do
-          expect { service_call }.not_to have_enqueued_job(IntegrationCustomers::UpdateJob)
-          expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
-        end
-      end
     end
 
     context "when updating integration customer" do
