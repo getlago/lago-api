@@ -1,0 +1,13 @@
+# `format: uuid` rejects a string that is not a UUID.
+kind: flow
+description: fails on a string that is not a uuid
+canary:
+  guards: '`format: uuid` checks the format'
+  fails_with: 'Actual:   "not-a-uuid"'
+
+given:
+  id: { type: value, value: not-a-uuid }
+
+steps:
+  - expect:
+      $id: { format: uuid }

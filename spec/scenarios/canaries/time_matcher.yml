@@ -1,0 +1,13 @@
+# `time` compares instants: one second off does not match.
+kind: flow
+description: fails on a time one second off
+canary:
+  guards: '`time` compares the instant'
+  fails_with: 'Actual:   "2026-01-01T00:00:00Z"'
+
+given:
+  at: { type: value, value: "2026-01-01T00:00:00Z" }
+
+steps:
+  - expect:
+      $at: { time: "2026-01-01T00:00:01.000000Z" }

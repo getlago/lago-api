@@ -1,0 +1,17 @@
+# After the clock moves to 2030-01-01, a feature created through the API gets
+# that date as `created_at`, in whole seconds (V1::Entitlement::FeatureSerializer).
+# The expected value is one day later. Without the travel, the date would be
+# today and the canary would fail for another reason.
+kind: flow
+description: fails on a time-dependent value after a travel
+canary:
+  guards: '`travel` moves the clock the app reads'
+  fails_with: 'Actual:   {"created_at" => "2030-01-01T00:00:00Z"}'
+
+steps:
+  - travel: "2030-01-01T00:00:00Z"
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+    as: storage
+  - expect:
+      $storage: { created_at: "2030-01-02T00:00:00Z" }

@@ -1,0 +1,13 @@
+# `unordered` accepts any order, but not another item: `c` is not in the list.
+kind: flow
+description: fails on an unordered list with a wrong item
+canary:
+  guards: an unordered list has exactly the expected items
+  fails_with: 'Expected: {"unordered" => [{"code" => "b"}, {"code" => "c"}]}'
+
+given:
+  privileges: { type: value, value: [{ code: a }, { code: b }] }
+
+steps:
+  - expect:
+      $privileges: { unordered: [{ code: b }, { code: c }] }

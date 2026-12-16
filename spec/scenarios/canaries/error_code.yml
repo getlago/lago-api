@@ -1,0 +1,11 @@
+# GET /api/v1/features/missing answers 404 with the code `feature_not_found`
+# (ApiResponses#not_found_error). The step expects another code.
+kind: flow
+description: fails on an API error with another code
+canary:
+  guards: '`error:` checks the error code'
+  fails_with: '"code" => "feature_not_found"'
+
+steps:
+  - get: features/missing
+    error: { status: 404, code: not_found }

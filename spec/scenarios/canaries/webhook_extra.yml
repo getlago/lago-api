@@ -1,0 +1,17 @@
+# Two features are created, so two feature.created webhooks are sent
+# (Entitlement::FeatureCreateService#call). The expected list has the first
+# one only.
+kind: flow
+description: fails on a webhook the expected list does not have
+canary:
+  guards: the `webhooks` step binds every webhook sent since the previous one
+  fails_with: 'Actual:   [{"feature" => {"code" => "seats"}}, {"feature" => {"code" => "storage"}}]'
+
+steps:
+  - post: features
+    body: { feature: { code: seats, name: seats } }
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+  - webhooks: { types: [feature.created] }
+  - expect:
+      $webhooks: [{ feature: { code: seats } }]

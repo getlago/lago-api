@@ -1,0 +1,13 @@
+# A list is compared in order: the same items in another order do not match.
+kind: flow
+description: fails on a list in another order
+canary:
+  guards: a list is compared in order
+  fails_with: 'Actual:   [{"code" => "a"}, {"code" => "b"}]'
+
+given:
+  privileges: { type: value, value: [{ code: a }, { code: b }] }
+
+steps:
+  - expect:
+      $privileges: [{ code: b }, { code: a }]

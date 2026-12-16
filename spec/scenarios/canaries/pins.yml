@@ -1,0 +1,15 @@
+# A pinned scenario runs as pending: RSpec fails the run once it passes, so the
+# pin is removed with the fix. This scenario is pinned and passes.
+kind: flow
+description: fails when a pinned scenario passes
+pins: [BUG-1]
+canary:
+  guards: '`pins` fails the run when the pinned scenario passes'
+  fails_with: 'No error was raised'
+
+given:
+  status: { type: value, value: active }
+
+steps:
+  - expect:
+      $status: active
