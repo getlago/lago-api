@@ -64,6 +64,8 @@ jobs:
       KNAPSACK_PRO_CI_NODE_TOTAL: ${{ matrix.ci_node_total }}
       KNAPSACK_PRO_CI_NODE_INDEX: ${{ matrix.ci_node_index }}
       KNAPSACK_PRO_FIXED_QUEUE_SPLIT: true
+      # YAML scenarios run as spec files, next to the Ruby specs.
+      KNAPSACK_PRO_TEST_FILE_PATTERN: "{spec/**{,/*/**}/*_spec.rb,spec/scenarios/**{,/*/**}/*.yml}"
       KNAPSACK_PRO_TEST_FILE_EXCLUDE_PATTERN: "spec/integration/**/*_integration_spec.rb"
       KNAPSACK_PRO_LOG_LEVEL: info
       MISTRAL_API_KEY: ""
@@ -114,7 +116,7 @@ jobs:
           if [[ -z "$KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC" ]]; then
             echo "::warning::This is a community PR. We'll default to running the test using 'parallel_tests'."
             bundle exec parallel_rspec --only-group "$((KNAPSACK_PRO_CI_NODE_INDEX + 1))" -n "$KNAPSACK_PRO_CI_NODE_TOTAL" \
-              --exclude-pattern "spec/integration/.*_integration_spec.rb" --highest-exit-status --test-options "$options" || status=$?
+              --suffix '(_spec\.rb|^spec/scenarios/.+\.yml)$' --exclude-pattern "spec/integration/.*_integration_spec.rb" --highest-exit-status --test-options "$options" || status=$?
           else
             bundle exec rake "knapsack_pro:queue:rspec[$options]" || status=$?
           fi
