@@ -31,7 +31,10 @@ RSpec.describe Mutations::Integrations::Netsuite::Create, :premium do
     GQL
   end
 
-  before { membership.organization.update!(premium_integrations: ["netsuite"]) }
+  before do
+    stub_nango_connections
+    membership.organization.update!(premium_integrations: ["netsuite"])
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
