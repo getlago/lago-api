@@ -471,7 +471,10 @@ describe "Contract wallet ongoing balance" do
 
   context "with a free ongoing-balance credit allocation", :premium do
     let(:transaction_keys) do
-      %i[reason allocation_type status credit_amount_cents purchase_amount_cents credit_allocation_code lago_invoice_id]
+      %i[
+        reason allocation_type status credit_amount_cents purchase_amount_cents invoice_requires_successful_payment
+        credit_allocation_code lago_invoice_id
+      ]
     end
 
     before do
@@ -493,11 +496,13 @@ describe "Contract wallet ongoing balance" do
       )
       expect(fetch_contract_wallet_transactions.map { it.slice(*transaction_keys) }).to match_array([
         {reason: "credit_allocation", allocation_type: "ongoing_balance", status: "settled", credit_amount_cents: 3_000,
-         purchase_amount_cents: 0, credit_allocation_code: "cw-refill", lago_invoice_id: nil},
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: "cw-refill",
+         lago_invoice_id: nil},
         {reason: "credit_allocation", allocation_type: "ongoing_balance", status: "settled", credit_amount_cents: 3_000,
-         purchase_amount_cents: 0, credit_allocation_code: "cw-refill", lago_invoice_id: nil},
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: "cw-refill",
+         lago_invoice_id: nil},
         {reason: "top_up", allocation_type: nil, status: "settled", credit_amount_cents: 10_000,
-         purchase_amount_cents: 0, credit_allocation_code: nil, lago_invoice_id: nil}
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: nil, lago_invoice_id: nil}
       ])
     end
   end
@@ -515,7 +520,7 @@ describe "Contract wallet ongoing balance" do
       ongoing_balance_entry = fetch_contract_wallet_transactions.select { it[:allocation_type] == "ongoing_balance" }.sole
       expect(ongoing_balance_entry).to include(
         reason: "credit_allocation", status: "pending", credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
-        credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
+        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
       )
       expect(customer.invoices.credit_purchase.sole).to have_attributes(
         id: ongoing_balance_entry[:lago_invoice_id], total_amount_cents: 4_500, currency: "USD", status: "open"
