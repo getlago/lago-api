@@ -1,0 +1,178 @@
+# Setting one value of a feature granted to a catalog plan (PUT or PATCH
+# .../values/:privilege_code) changes or adds that value only, sends one
+# plan_entitlement.updated webhook and activity log per change, and nothing
+# when the value is unchanged. A null value, a missing value key, a value of
+# the wrong type and a select value outside its options are refused on
+# `value`; an unknown privilege or a feature the plan does not grant answers
+# 404. A refused write changes nothing and sends nothing.
+# Entitlement::PlanEntitlementValueUpdateService#call checks the feature and
+# the privilege, Entitlement::PlanEntitlementsUpdateService#update_entitlement_values
+# validates the value, and #track_entitlement_changes sends the events.
+kind: flow
+description: sets one value of a catalog plan entitlement, with an event per change and none when unchanged
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats:
+    type: feature
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [basic, gold] } }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  catalog_plan: { code: pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+    as: granted
+  - webhooks
+  - activity_logs
+
+  # Change an existing value.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+    as: changed
+  - expect:
+      $changed:
+        exact:
+          lago_id: $granted.lago_id
+          plan_code: pro
+          feature_code: seats
+          values: [{ privilege_code: max, value: 20 }]
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 20 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+      $activity_logs:
+        - activity_type: plan_entitlement.updated
+          activity_source: api
+          resource_type: Entitlement::Entitlement
+          resource_id: $granted.lago_id
+          activity_object:
+            exact:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 20 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+          activity_object_changes:
+            values:
+              - [{ privilege_code: max, value: 10 }]
+              - [{ privilege_code: max, value: 20 }]
+
+  # The same value again, as a string: unchanged, nothing sent.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: "20" }
+    as: unchanged
+  - webhooks
+  - activity_logs
+  - expect:
+      $unchanged: { exact: $changed }
+      $webhooks: []
+      $activity_logs: []
+
+  # Add a value of another privilege of the same feature with PATCH.
+  - patch: plans/pro/entitlements/seats/values/tier
+    body: { value: gold }
+    as: added
+  - expect:
+      $added:
+        lago_id: $granted.lago_id
+        values:
+          unordered:
+            - { privilege_code: max, value: 20 }
+            - { privilege_code: tier, value: gold }
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - activity_logs: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values:
+                unordered:
+                  - { privilege_code: max, value: 20 }
+                  - { privilege_code: tier, value: gold }
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+      $activity_logs:
+        - activity_type: plan_entitlement.updated
+          activity_object_changes:
+            values:
+              - [{ privilege_code: max, value: 20 }]
+              - unordered:
+                  - { privilege_code: max, value: 20 }
+                  - { privilege_code: tier, value: gold }
+
+  # Refused values: nothing changes.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: null }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_mandatory, field: value, meta: {} }]
+  - put: plans/pro/entitlements/seats/values/max
+    body: {}
+    error:
+      status: 400
+      code: missing_parameter
+      details: [{ code: missing, field: value, meta: {} }]
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: many }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_is_invalid, field: value, meta: {} }]
+  - patch: plans/pro/entitlements/seats/values/tier
+    body: { value: platinum }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_not_in_select_options, field: value, meta: { allowed_values: [basic, gold] } }]
+  - put: plans/pro/entitlements/seats/values/unknown
+    body: { value: 1 }
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: privilege } }]
+  # A value never grants a feature.
+  - put: plans/pro/entitlements/sso/values/enabled
+    body: { value: true }
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+
+  - get: plans/pro/entitlements
+    as: listed
+  - webhooks
+  - activity_logs
+  - expect:
+      $listed: [{ exact: $added }]
+      $webhooks: []
+      $activity_logs: []

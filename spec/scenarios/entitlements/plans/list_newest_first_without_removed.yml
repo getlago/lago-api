@@ -1,0 +1,84 @@
+# The entitlement list of a catalog plan pages newest first, leaves out a
+# feature removed from the plan and the entitlements of another plan, and
+# keeps the values of each entitlement.
+# Entitlement::PlanEntitlementsQuery#call reads the list,
+# Api::V2::Plans::EntitlementsController#index pages it (cursor_paginated_index),
+# and Entitlement::PlanEntitlementDestroyService#call discards the removed one.
+kind: flow
+description: lists the entitlements of a catalog plan newest first, without a removed feature
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: enabled, value_type: boolean }] }
+  storage: { type: feature, privileges: [{ code: gb, value_type: integer }] }
+  catalog_plan: { code: pro }
+  other: { type: catalog_plan, code: other }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+    as: seats_grant
+  - travel: "@now+1h"
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: enabled, value: true }] } }
+    as: sso_grant
+  - travel: "@now+1h"
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: gb, value: 100 }] } }
+  - post: plans/other/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 99 }] } }
+  - delete: plans/pro/entitlements/storage
+
+  # Page 1: the newest kept entitlement only.
+  - get: plans/pro/entitlements
+    params: { limit: 1 }
+    raw: true
+    as: page1
+  - expect:
+      $page1:
+        exact:
+          plan_entitlements:
+            - lago_id: $sso_grant.lago_id
+              plan_code: pro
+              feature_code: sso
+              values: [{ privilege_code: enabled, value: true }]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+          meta: { next_cursor: { not: null }, prev_cursor: null }
+
+  # Page 2: the oldest one, and no page after it.
+  - get: plans/pro/entitlements
+    params: { limit: 1, after: $page1.meta.next_cursor }
+    raw: true
+    as: page2
+  - expect:
+      $page2:
+        exact:
+          plan_entitlements:
+            - lago_id: $seats_grant.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp_usec }
+              updated_at: { format: timestamp_usec }
+              deleted_at: null
+          meta: { next_cursor: null, prev_cursor: { not: null } }
+
+  # The whole list, without a limit: the same two, newest first.
+  - get: plans/pro/entitlements
+    as: all
+  - expect:
+      $all:
+        - { feature_code: sso, plan_code: pro }
+        - { feature_code: seats, plan_code: pro }
+
+  # The other plan keeps its own entitlement of the same feature.
+  - get: plans/other/entitlements
+    as: other_list
+  - expect:
+      $other_list:
+        - { feature_code: seats, plan_code: other, values: [{ privilege_code: max, value: 99 }] }

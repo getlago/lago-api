@@ -1,0 +1,92 @@
+# Deleting a catalog plan (destroyCatalogPlan) discards its entitlements and
+# values with it and sends plan.deleted only, no plan_entitlement.deleted. The
+# same feature granted to another plan is kept. A plan attached to a contract
+# is refused with plan_locked and keeps its entitlements.
+# CatalogPlans::DestroyService#call refuses a plan attached to contracts and
+# discards the entitlements in #discard_entitlements, without entitlement events.
+kind: flow
+description: deletes a catalog plan with its entitlements, with plan.deleted and no entitlement event
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro, name: Pro }
+  other: { type: catalog_plan, code: other, name: Other }
+  locked: { type: catalog_plan, code: locked, name: Locked }
+  contract: { external_id: ctr, code: ctr, plan_code: locked }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/other/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+    as: other_granted
+  - post: plans/locked/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 30 }] } }
+    as: locked_granted
+  - webhooks
+  - activity_logs
+
+  - graphql: |
+      mutation($input: DestroyCatalogPlanInput!) {
+        destroyCatalogPlan(input: $input) { id }
+      }
+    variables:
+      input: { id: $catalog_plan.lago_id }
+    permissions: [plans:delete]
+    as: destroyed
+  - expect:
+      $destroyed: { id: $catalog_plan.lago_id }
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - activity_logs: { types: [plan_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan.deleted
+            object_type: plan
+            organization_id: $organization.id
+            plan:
+              lago_id: $catalog_plan.lago_id
+              name: Pro
+              invoice_display_name: null
+              code: pro
+              description: null
+              currency: USD
+              applied_rate_cards_count: 0
+              created_at: { format: timestamp }
+              deleted_at: { format: timestamp }
+              taxes: []
+              metadata: null
+      $activity_logs: []
+
+  # The plan and its entitlements are gone; the other plan keeps its own.
+  - get: plans/pro/entitlements
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: plan } }]
+  - get: plans/other/entitlements
+    as: other_list
+  - expect:
+      $other_list: [{ exact: $other_granted }]
+
+  # A plan attached to a contract cannot be deleted.
+  - graphql: |
+      mutation($input: DestroyCatalogPlanInput!) {
+        destroyCatalogPlan(input: $input) { id }
+      }
+    variables:
+      input: { id: $locked.lago_id }
+    permissions: [plans:delete]
+    error:
+      code: unprocessable_entity
+      details: { plan: [plan_locked] }
+  - get: plans/locked/entitlements
+    as: locked_list
+  - webhooks
+  - expect:
+      $locked_list: [{ exact: $locked_granted }]
+      $webhooks: []
