@@ -252,6 +252,30 @@ RSpec.describe ContractRateCards::CreateService do
       expect(result.contract_rate_card.rate_phases.sole.code).to eq("default")
     end
 
+    context "when the customer's timezone changed after the contract's cards were created" do
+      let(:sibling) do
+        create(:contract_rate_card, organization:, contract:, billing_timezone: "America/New_York",
+          effective_date: Date.new(2026, 8, 31), rate_card: create(:rate_card, organization:, currency: "EUR"))
+      end
+
+      it "starts the new card in the customer's current timezone and leaves the others in theirs" do
+        expect { result }.not_to change { sibling.reload.attributes }
+
+        # 20:00 UTC on Nov 10 is Nov 11 in Tokyo, and still Nov 10 in New York.
+        expect(result.contract_rate_card).to have_attributes(billing_timezone: "Asia/Tokyo", effective_date: Date.new(2026, 11, 11))
+        expect(sibling.reload).to have_attributes(billing_timezone: "America/New_York", effective_date: Date.new(2026, 8, 31))
+      end
+
+      context "with a start_date before the contract's start in the current timezone" do
+        let(:params) { super().merge(start_date: "2026-08-31") }
+
+        it "starts the card on the contract's start in that timezone" do
+          # The contract starts at 00:00 UTC on Sep 1: 09:00 on Sep 1 in Tokyo, Aug 31 in New York.
+          expect(result.contract_rate_card).to have_attributes(billing_timezone: "Asia/Tokyo", effective_date: Date.new(2026, 9, 1))
+        end
+      end
+    end
+
     context "when start_date is explicitly nil" do
       let(:params) { super().merge(start_date: nil) }
 
