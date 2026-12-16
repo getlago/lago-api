@@ -33,7 +33,7 @@ module CreditNotes
       compute_amounts_and_taxes
       return result unless result.success?
 
-      adjust_amounts_with_rounding
+      adjust_amounts_with_rounding unless credit_note.before_tax_wallet?
 
       result.credit_note = credit_note
       result
@@ -113,6 +113,8 @@ module CreditNotes
     end
 
     def compute_creditable_amount
+      return credit_note.sub_total_including_taxes_amount_cents if credit_note.before_tax_wallet?
+
       (
         credit_note.items.sum(&:amount_cents) -
         credit_note.precise_adjustment_amount_cents +

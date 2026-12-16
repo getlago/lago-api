@@ -17,8 +17,9 @@ module EInvoices
 
       def taxes(&block)
         grouped_items = credit_note.items.group_by { |item| item.fee.taxes_rate }.sort_by(&:first).to_h
+        adjustments = allowances_per_tax_rate
         basis_amounts = grouped_items.map do |tax_rate, items|
-          items.sum(&:precise_amount_cents) - (allowances_per_tax_rate[tax_rate] || 0)
+          items.sum(&:precise_amount_cents) - adjustments.fetch(tax_rate, 0)
         end
         booked_amounts = if credit_note.invoice.provider_taxes?
           Integrations::Aggregator::Taxes::Allocation.by_group(
@@ -39,20 +40,25 @@ module EInvoices
       end
 
       def allowances
-        credit_note.precise_adjustment_amount_cents
+        return credit_note.precise_adjustment_amount_cents unless credit_note.before_tax_wallet?
+
+        credit_note.items.sum(&:precise_amount_cents).round - credit_note.sub_total_excluding_taxes_amount_cents
       end
 
       def allowances_per_tax_rate
-        credit_note.items.each_with_object(Hash.new(0)) do |item, rates|
-          rates[item.fee.taxes_rate] += item_allowance(item)
+        rates = credit_note.items.each_with_object(Hash.new(0)) do |item, sums|
+          sums[item.fee.taxes_rate] += item_allowance(item)
         end.sort.to_h
+        return rates unless credit_note.before_tax_wallet?
+
+        rates.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, rates.values)).to_h
       end
 
       private
 
       def item_allowance(item)
         # Match the credit note's split on wallet invoices, preserving the original coupon-only calculation.
-        if credit_note.invoice.prepaid_credit_before_tax_amount_cents.positive?
+        if credit_note.before_tax_wallet?
           return item.credited_portion(item.fee.precise_coupons_amount_cents) + item.precise_wallet_adjustment_amount_cents
         end
         return 0.to_d if item.fee.amount_cents.zero?

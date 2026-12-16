@@ -136,19 +136,34 @@ class CreditNote < ApplicationRecord
     )
   end
 
+  def before_tax_wallet?
+    invoice.prepaid_credit_before_tax_amount_cents.positive?
+  end
+
+  # Estimates and previews have no sequence yet. Issued notes keep their original position.
+  def preceding_credit_notes
+    return invoice.credit_notes unless sequential_id
+
+    invoice.credit_notes.where(sequential_id: ...sequential_id)
+  end
+
   def sub_total_including_taxes_amount_cents
+    return sub_total_excluding_taxes_amount_cents + taxes_amount_cents if before_tax_wallet?
+
     sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def precise_wallet_adjustment_amount_cents
-    return 0.to_d unless invoice.prepaid_credit_before_tax_amount_cents.positive?
+    return 0.to_d unless before_tax_wallet?
 
     ActiveRecord::Associations::Preloader.new(records: items.to_a, associations: :fee).call
     items.sum(&:precise_wallet_adjustment_amount_cents)
   end
 
   def wallet_adjustment_amount_cents
-    precise_wallet_adjustment_amount_cents.round
+    return 0 unless precise_wallet_adjustment_amount_cents.positive?
+
+    items.sum(&:precise_amount_cents).round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
   end
 
   def precise_adjustment_amount_cents
@@ -156,7 +171,11 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    (items.sum(&:precise_amount_cents) - precise_adjustment_amount_cents).round
+    subtotal = items.sum(&:precise_amount_cents) - precise_adjustment_amount_cents
+    return subtotal.round unless before_tax_wallet?
+
+    @previously_credited_subtotal ||= previously_credited_subtotal
+    (@previously_credited_subtotal + subtotal).round - @previously_credited_subtotal.round
   end
 
   def precise_total
@@ -176,6 +195,21 @@ class CreditNote < ApplicationRecord
   end
 
   private
+
+  # Group gross credits by fee before prorating so a split payment only rounds once.
+  def previously_credited_subtotal
+    return 0.to_d if sequential_id == 1
+
+    amounts = CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
+      .group(:fee_id).sum(:precise_amount_cents)
+    return 0.to_d if amounts.empty?
+
+    invoice.fees.sum do |fee|
+      next 0.to_d if fee.amount_cents.zero?
+
+      fee.sub_total_excluding_taxes_amount_cents * amounts.fetch(fee.id, 0) / fee.amount_cents
+    end
+  end
 
   def document_url_anchor_date
     issuing_date

@@ -34,7 +34,8 @@ module EInvoices
 
           xml.comment "Tax Total Information"
           xml["cac"].TaxTotal do
-            xml["cbc"].TaxAmount format_number(-Money.new(credit_note.precise_taxes_amount_cents)), currencyID: credit_note.currency
+            tax = credit_note.before_tax_wallet? ? credit_note.taxes_amount_cents : credit_note.precise_taxes_amount_cents
+            xml["cbc"].TaxAmount format_number(-Money.new(tax)), currencyID: credit_note.currency
 
             taxes do |tax_category, tax_rate, basis_amount, tax_amount|
               Ubl::TaxSubtotal.serialize(xml:, resource:, tax_category:, tax_rate:, basis_amount: -basis_amount, tax_amount: -tax_amount)
@@ -70,7 +71,7 @@ module EInvoices
           tax_inclusive_amount: -Money.new(credit_note.sub_total_including_taxes_amount_cents),
           charge_total_amount: Money.new(allowances),
           prepaid_amount: 0,
-          payable_amount: -Money.new(credit_note.precise_total)
+          payable_amount: -Money.new(credit_note.before_tax_wallet? ? credit_note.total_amount_cents : credit_note.precise_total)
         )
       end
 

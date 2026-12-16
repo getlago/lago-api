@@ -10,6 +10,20 @@ RSpec.describe EInvoices::CreditNotes::Common do
       "//ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount",
       "//ram:ApplicableHeaderTradeSettlement/ram:ApplicableTradeTax/ram:BasisAmount"]
   }.each do |format, (serializer, subtotal_path, total_path, basis_path)|
+    it "uses the remaining rounded wallet share in the second #{format} credit note" do
+      invoice = create(:invoice, prepaid_credit_before_tax_amount_cents: 50)
+      fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 50)
+      first = create(:credit_note, invoice:, customer: invoice.customer, total_amount_cents: 26, taxes_amount_cents: 0)
+      create(:credit_note_item, credit_note: first, fee:, amount_cents: 51, precise_amount_cents: 51)
+      note = create(:credit_note, invoice:, customer: invoice.customer, total_amount_cents: 24, credit_amount_cents: 24, taxes_amount_cents: 0)
+      create(:credit_note_item, credit_note: note, fee:, amount_cents: 49, precise_amount_cents: 49)
+
+      expect(note.reload.sub_total_excluding_taxes_amount_cents).to eq(50 - 26)
+      document = xml_document(format) { |xml| serializer.serialize(xml:, credit_note: note) }
+
+      expect(document.at_xpath(basis_path).text).to eq("-0.24") # 50 - the first rounded 26
+    end
+
     context "with #{format} serialization and multiple native tax rates" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, credit_note:) } }
 
