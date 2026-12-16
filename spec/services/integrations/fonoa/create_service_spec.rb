@@ -107,6 +107,16 @@ RSpec.describe Integrations::Fonoa::CreateService do
           expect(service_call.integration).to be_a(Integrations::FonoaIntegration)
         end
 
+        context "when the URL has a query string" do
+          let(:env_url) { "https://codes.example.com/pub?gid=0&output=csv" }
+          let(:url) { env_url }
+
+          it "sends the query to the file host" do
+            expect(service_call).to be_success
+            expect(a_request(:get, "https://codes.example.com/pub?gid=0&output=csv")).to have_been_made.once
+          end
+        end
+
         it_behaves_like "produces a security log", "integration.created" do
           before { service_call }
         end
@@ -303,8 +313,24 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
           it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
 
-          it "refuses the environment" do
+          it "refuses the environment without downloading the file" do
             expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+            expect(a_request(:get, url)).not_to have_been_made
+          end
+
+          context "when the organization becomes a sandbox during the download" do
+            let(:create_args) { super().merge(organization_id: organization.id) }
+
+            before do
+              # The early check reads a production organization, the check under the lock a sandbox.
+              allow_any_instance_of(Organization).to receive(:sandbox?).and_return(false, true) # rubocop:disable RSpec/AnyInstance
+            end
+
+            it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+            it "refuses the environment under the lock" do
+              expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+            end
           end
         end
       end

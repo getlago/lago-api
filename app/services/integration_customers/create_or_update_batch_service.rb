@@ -3,8 +3,8 @@
 module IntegrationCustomers
   class CreateOrUpdateBatchService < ::BaseService
     SYNC_INTEGRATIONS = ["Integrations::SalesforceIntegration"].freeze
-    # Fonoa links are set up from the console until the customer APIs accept them:
-    # a request neither creates nor removes one.
+    # Fonoa links are set up from the console until the customer APIs accept them
+    # (their validation refuses the type): a request never removes one.
     UNMANAGED_TYPES = {"fonoa" => "IntegrationCustomers::FonoaCustomer"}.freeze
 
     def initialize(integration_customers:, customer:, new_customer:)
@@ -24,7 +24,6 @@ module IntegrationCustomers
       integration_customers.each do |int_customer_params|
         @integration_customer_params = int_customer_params
 
-        next if UNMANAGED_TYPES.key?(int_customer_params[:integration_type])
         next unless integration
         next if skip_creating_integration_customer?
 
