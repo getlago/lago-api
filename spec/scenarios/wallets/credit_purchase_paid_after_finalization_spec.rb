@@ -12,14 +12,8 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   let(:purchased_at) { Time.zone.parse("2026-12-02 10:00:00") }
   let(:paid_at) { Time.zone.parse("2026-12-05 10:00:00") }
 
-  # No API route builds this purchase yet: the builder stands in for its top-up caller.
-  let(:invoice) { Invoices::CreateCreditPurchaseService.call!(wallet_transaction:).invoice }
-  let(:wallet_transaction) do
-    create(
-      :catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet,
-      invoice_requires_successful_payment: false, purchase_amount_cents: 8_000, credit_amount_cents: 10_000
-    )
-  end
+  let(:wallet_transaction) { wallet.transactions.sole }
+  let(:invoice) { wallet_transaction.invoice }
 
   around do |example|
     travel_to(purchased_at)
@@ -40,8 +34,11 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   end
 
   def purchase_credits
-    invoice
-    perform_all_enqueued_jobs
+    api_call do
+      post_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions", {wallet_transaction: {
+        credit_amount: "100.00", purchase_amount_cents: 8_000, invoice_requires_successful_payment: false, external_id: "top-up-1"
+      }})
+    end
   end
 
   def stub_stripe_charge(status)

@@ -131,7 +131,9 @@ describe "Contract wallet ongoing balance" do
     travel_to(at) do
       api_call do
         post_with_token(organization, "/api/v2/contracts/cw-contract/wallets/cw-credits/transactions",
-          {wallet_transaction: {credit_amount:, purchase_amount_cents:, external_id: "cw-purchase-0123456789"}})
+          {wallet_transaction: {
+            credit_amount:, purchase_amount_cents:, invoice_requires_successful_payment: true, external_id: "cw-purchase-0123456789"
+          }})
       end
     end
   end

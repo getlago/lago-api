@@ -2,7 +2,6 @@
 
 require "rails_helper"
 
-# No API route builds a purchase yet: the builder stands in for its top-up caller.
 describe "Credit purchase finalized before its payment", :premium do
   include_context "with webhook tracking"
 
@@ -11,17 +10,7 @@ describe "Credit purchase finalized before its payment", :premium do
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
   let(:wallet) { contract.wallets.find_by!(code: "credits") }
   let(:tax_application) { "tax_on_purchase" }
-  let(:wallet_transaction) do
-    create(
-      :catalog_wallet_transaction,
-      :pending,
-      organization:,
-      catalog_wallet: wallet,
-      invoice_requires_successful_payment: false,
-      purchase_amount_cents: 8_000,
-      credit_amount_cents: 10_000
-    )
-  end
+  let(:wallet_transaction) { wallet.transactions.sole }
   let(:payment_intents_url) { "https://api.stripe.com/v1/payment_intents" }
   let(:charged_amount_cents) { 9_600 }
   let(:purchased_at) { Time.zone.parse("2026-12-02 10:00:00") }
@@ -55,9 +44,15 @@ describe "Credit purchase finalized before its payment", :premium do
   include_context "with Stripe configured for customer"
 
   def purchase
-    invoice = Invoices::CreateCreditPurchaseService.call!(wallet_transaction:).invoice
+    entry = api_call(perform_jobs: false) do
+      post_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions", {wallet_transaction: {
+        credit_amount: "100.00", purchase_amount_cents: 8_000, invoice_requires_successful_payment: false, external_id: "top-up-1"
+      }})
+    end[:wallet_transaction]
+    expect(entry).to include(status: "pending", invoice_requires_successful_payment: false)
+
     perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
-    invoice
+    wallet_transaction.invoice
   end
 
   def charge_purchase
