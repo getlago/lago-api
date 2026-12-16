@@ -164,6 +164,63 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
     end
   end
 
+  context "when a delete is applied between the reads of a poll" do
+    before do
+      applied = false
+      # The delete of events_raw is still running when the mutations are read, and applied right after: the count read
+      # next is then stale.
+      allow(connection).to receive(:select_all).and_wrap_original do |original, sql, *args, **kwargs|
+        if !applied && sql.include?("system.mutations")
+          ActiveRecord::Result.new(%w[table mutation_id latest_fail_reason], [["events_raw", "mutation_1.txt", ""]])
+        else
+          original.call(sql, *args, **kwargs)
+        end
+      end
+      allow(connection).to receive(:select_value).and_wrap_original do |original, sql, *args, **kwargs|
+        if !applied && sql.start_with?("SELECT count() FROM events_raw")
+          applied = true
+          2
+        else
+          original.call(sql, *args, **kwargs)
+        end
+      end
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array(["ALTER TABLE events_raw DELETE WHERE organization_id IN (?) SETTINGS mutations_sync = 2", organization_ids]))
+    end
+
+    it "does not issue it again" do
+      expect(result.finished).to be(true)
+      expect(mutations("events_raw")).to eq(1)
+      expect(result.deleted_counts).not_to have_key("clickhouse.events_raw")
+    end
+  end
+
+  context "when the connection breaks during a delete" do
+    before { allow(connection).to receive(:execute).and_raise(Errno::EPIPE) }
+
+    it "raises a temporary error naming the error class" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse unreachable: Errno::EPIPE")
+    end
+  end
+
+  context "when ClickHouse answers a temporary error code" do
+    before do
+      allow(connection).to receive(:execute)
+        .and_raise(ActiveRecord::ActiveRecordError, "Response code: 500:\nCode: 242. DB::Exception: Table is in readonly mode.")
+    end
+
+    it "raises a temporary error naming the code" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse error 242")
+    end
+  end
+
+  context "when a proxy answers a 5xx without a ClickHouse code" do
+    before { allow(connection).to receive(:execute).and_raise(ActiveRecord::ActiveRecordError, "Response code: 503:\nService Unavailable") }
+
+    it "raises a temporary error naming the status" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse answered 503")
+    end
+  end
+
   context "when ClickHouse refuses a statement" do
     # An unknown column: ClickHouse quotes the statement, with the ids, in its message.
     before { stub_const("Organizations::Purge::CLICKHOUSE_TABLES", {"events_raw" => "unknown_column"}) }

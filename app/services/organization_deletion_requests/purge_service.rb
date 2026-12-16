@@ -9,8 +9,9 @@ module OrganizationDeletionRequests
   # disconnects what Lago keeps outside its database before any row is deleted, then deletes both organizations from
   # ClickHouse and waits for it, then purges the sandbox, then the production, for at most `time_budget` per call;
   # `resume` tells the job to run again. The transaction that deletes the production row also marks the request purged.
-  # A run that finds another one purging the organization leaves the request to it. CLICKHOUSE_SWEEP_DELAY after an
-  # organization row is deleted, ClickHouse is purged again: a job that ran during the purge can still land rows there.
+  # A run that finds another one purging the organization leaves the request to it. After each of CLICKHOUSE_SWEEP_DELAYS
+  # from the deletion of an organization row, ClickHouse is purged again: a job that ran during the purge can still land
+  # rows there.
   #
   # A temporary error leaves the request as it was, with the error and the count of temporary failures in a row in
   # `last_error`, for the hourly clock to try again; the MAX_TEMPORARY_FAILURES-th fails it. Any other error fails the
@@ -21,7 +22,11 @@ module OrganizationDeletionRequests
     TIME_BUDGET = 5.minutes
     HOLD_LIMIT = 7.days
     MAX_TEMPORARY_FAILURES = 5
-    CLICKHOUSE_SWEEP_DELAY = 1.hour
+    # An hour for a job still running, a day for a Kafka consumer stopped for hours.
+    CLICKHOUSE_SWEEP_DELAYS = [1.hour, 1.day].freeze
+    # The PostgreSQL slice runs at least this long, whatever the disconnects and ClickHouse spent: a run that deletes no
+    # row would disconnect again on the next one.
+    MIN_POSTGRES_SLICE = 1.minute
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
     TEMPORARY_ERRORS = [
@@ -136,7 +141,7 @@ module OrganizationDeletionRequests
     # still running: that run saves its progress and asks for the next one, so this one leaves the request as it is.
     def purge_organization(organization, **)
       versions_cursor = deletion_request.versions_cursors[organization.id].to_i
-      Organizations::PurgeService.call!(organization:, time_budget: time_left, versions_cursor:, **)
+      Organizations::PurgeService.call!(organization:, time_budget: [time_left, MIN_POSTGRES_SLICE.to_f].max, versions_cursor:, **)
     rescue BaseService::ConflictFailure => e
       raise unless e.code == "purge_in_progress"
 
@@ -153,7 +158,9 @@ module OrganizationDeletionRequests
     # In the transaction that deletes the organization row. A job that ran during the purge, such as a retry, can land
     # rows of the organization in ClickHouse after its deletes, through Kafka.
     def sweep_clickhouse_later(organization_id)
-      after_commit { Organizations::PurgeClickhouseJob.set(wait: CLICKHOUSE_SWEEP_DELAY).perform_later([organization_id]) }
+      after_commit do
+        CLICKHOUSE_SWEEP_DELAYS.each { Organizations::PurgeClickhouseJob.set(wait: it).perform_later([organization_id]) }
+      end
     end
 
     # Touches the request even when nothing was deleted: the clock restarts a purging request left untouched. A finished

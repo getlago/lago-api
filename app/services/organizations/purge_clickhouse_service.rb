@@ -9,9 +9,17 @@ module Organizations
     Result = BaseResult[:finished, :deleted_counts]
 
     POLL_INTERVAL = 5.seconds
-    CONNECTION_ERRORS = [*LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES, Net::WriteTimeout].freeze
-    # TIMEOUT_EXCEEDED, TOO_SLOW, TOO_MANY_SIMULTANEOUS_QUERIES, SOCKET_TIMEOUT and NETWORK_ERROR.
-    TEMPORARY_ERROR_CODES = [159, 160, 202, 209, 210].freeze
+    CONNECTION_ERRORS = [
+      *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+      Net::WriteTimeout,
+      Errno::EPIPE,
+      Errno::ECONNABORTED,
+      Errno::ENETUNREACH,
+      IOError
+    ].freeze
+    # TIMEOUT_EXCEEDED, TOO_SLOW, TOO_MANY_SIMULTANEOUS_QUERIES, SOCKET_TIMEOUT, NETWORK_ERROR, MEMORY_LIMIT_EXCEEDED,
+    # TABLE_IS_READ_ONLY, TOO_MANY_PARTS, QUERY_WAS_CANCELLED and KEEPER_EXCEPTION.
+    TEMPORARY_ERROR_CODES = [159, 160, 202, 209, 210, 241, 242, 252, 394, 999].freeze
 
     # The message names an error class, a ClickHouse error code or a mutation, never what ClickHouse answered: it can
     # quote the statement or the values of a row.
@@ -35,10 +43,11 @@ module Organizations
       # Uncached: the executor turns the query cache on for a job, and each poll would read the first count again.
       ::Clickhouse::BaseRecord.uncached do
         loop do
+          # Mutations first: one that ends between the two reads leaves a stale count, which must not issue it again.
+          running = running_mutations
           rows = remaining_rows
           return finish if rows.empty?
 
-          running = running_mutations
           rows.except(*running.keys).each { |table, count| delete_rows(table, count) }
 
           time_left = deadline - monotonic_now
@@ -111,12 +120,19 @@ module Organizations
 
     def clickhouse_error(error)
       connection_error = [error, error.cause].compact.find { |e| CONNECTION_ERRORS.any? { e.is_a?(it) } }
-      return TemporaryError.new("ClickHouse unreachable: #{connection_error.class}") if connection_error
-
       code = error.message[/\bCode: (\d+)\./, 1]&.to_i
-      return TemporaryError.new("ClickHouse error #{code}") if TEMPORARY_ERROR_CODES.include?(code)
+      # A proxy, or a service restarting, answers a 5xx with no ClickHouse code.
+      http_status = error.message[/\AResponse code: (5\d\d)\b/, 1] unless code
 
-      Error.new(code ? "ClickHouse error #{code}" : "ClickHouse error #{error.class}")
+      if connection_error
+        TemporaryError.new("ClickHouse unreachable: #{connection_error.class}")
+      elsif TEMPORARY_ERROR_CODES.include?(code)
+        TemporaryError.new("ClickHouse error #{code}")
+      elsif http_status
+        TemporaryError.new("ClickHouse answered #{http_status}")
+      else
+        Error.new(code ? "ClickHouse error #{code}" : "ClickHouse error #{error.class}")
+      end
     end
 
     def monotonic_now
