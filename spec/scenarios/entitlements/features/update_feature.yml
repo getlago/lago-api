@@ -34,13 +34,16 @@ steps:
     body: { value: 50 }
   - webhooks
 
+  # The given feature is the v1 render, which has no id: the v2 read gives it.
+  - get: features/seats
+    as: seats_v2
   - patch: features/seats
     body: { feature: { description: Seat limits } }
     as: updated
   - expect:
       $updated:
         exact:
-          lago_id: $seats.lago_id
+          lago_id: $seats_v2.lago_id
           code: seats
           name: Seats
           description: Seat limits
@@ -91,9 +94,6 @@ steps:
         - { webhook_type: feature.updated, feature: { name: Seat count, description: Seat limits } }
 
   # GraphQL replaces the whole feature: every privilege is sent, so none is discarded.
-  # The given feature is the v1 render, which has no id: the v2 read gives it.
-  - get: features/seats
-    as: seats_v2
   - graphql: |
       mutation($input: UpdateFeatureInput!) {
         updateFeature(input: $input) { name description privileges { code } }
