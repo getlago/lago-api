@@ -90,7 +90,7 @@ module Integrations
           end
 
           def taxes_amount_cents(credit_note_item)
-            (credit_note_item.amount_cents * credit_note_item.credit_note.taxes_rate).round.fdiv(100)
+            (credit_note_item.amount_cents * credit_note_item.credit_note.taxes_rate / 100).round
           end
 
           def coupons

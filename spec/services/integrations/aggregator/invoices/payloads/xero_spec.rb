@@ -340,7 +340,12 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
         create(:fee, invoice:, amount_cents: 2000, amount_currency: currency, taxes_amount_cents: 200)
       end
 
-      {"EUR" => [100, 200], "JPY" => [10_000, 20_000], "KWD" => [10, 20]}.each do |currency, expected|
+      # Fee taxes are 100 and 200 in the smallest unit, then * 100 / subunit_to_unit.
+      {
+        "EUR" => [100, 200],
+        "JPY" => [100 * 100, 200 * 100],
+        "KWD" => [100 * 100 / 1000, 200 * 100 / 1000]
+      }.each do |currency, expected|
         context "when the currency is #{currency}" do
           let(:currency) { currency }
 
