@@ -54,7 +54,7 @@ steps:
 
   - graphql: |
       mutation($input: UpdateContractEntitlementInput!) {
-        updateContractEntitlement(input: $input) { featureCode }
+        updateContractEntitlement(input: $input) { code privileges { code value source } }
       }
     variables:
       input:
@@ -65,7 +65,7 @@ steps:
   - webhooks
   - activity_logs
   - expect:
-      $updated: { featureCode: seats }
+      $updated: { code: seats, privileges: [{ code: max, value: "50", source: contract }] }
       $webhooks: []
       $activity_logs: []
 

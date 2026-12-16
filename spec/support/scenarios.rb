@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require "cgi"
+require "json"
+require "yaml"
+
 # Declarative scenarios: a YAML file under spec/scenarios describes the
 # organization, the resources, the steps and the expected values of one
 # example; this runner turns it into an RSpec example. RSpec loads a scenario
@@ -22,8 +26,8 @@
 #   api_version:  1 or 2: the prefix of relative REST paths (default 1)
 #   given:        named resources, built in order: { name: { type: action, attributes... } }
 #   steps:        ordered steps: { action: args, as: name, error: expected error, ...options }
-#   pins:         [BUG-1]: the scenario expects the correct behaviour of a known
-#                 bug and runs as pending until it is fixed
+#   pins:         [BUG-PLANS-1]: the scenario expects the correct behaviour of a
+#                 known bug and runs as pending until it is fixed
 #   canary:       { guards:, fails_with: }: the scenario is built to fail, to
 #                 prove that one assertion mechanism still asserts (spec/scenarios/canaries)
 #
@@ -37,8 +41,15 @@
 #     premium: true                              # License.premium? (default false)
 #     premium_integrations: [api_permissions]    # Organization::PREMIUM_INTEGRATIONS
 #     webhook_endpoint: false                    # default true: one endpoint, see `webhooks`
+#     self_serve: true                           # self-serve enabled, as the shared context
+#                                                # "with self-serve enabled" does
+#     sandbox:                                   # a sandbox of the organization
+#       feature_flags: [product_catalog]
+#       premium_integrations: []
 #
-# The organization is bound as `$organization` (`$organization.id`).
+# The organization is bound as `$organization` (`$organization.id`), and its
+# sandbox as `$sandbox`. `webhooks` and `activity_logs` read the organization,
+# never the sandbox.
 #
 # References and times
 #
@@ -75,7 +86,10 @@
 #   api_key:       an API key of the organization (factory: no endpoint creates one), with
 #                  `permissions: { plan: [read] }` (ApiKey::RESOURCES); used by REST steps with `api_key:`
 #   membership:    a member of the organization (factory), with `role: admin | manager | finance`
-#                  (default admin); used by GraphQL steps with `user:`
+#                  (default admin), also a member of the sandbox with the same role
+#                  when there is one; used by GraphQL steps with `user:`
+# A `given` resource takes `organization: $sandbox` to be created in the sandbox
+# (`feature`, `plan`, `catalog_plan`... through the sandbox API key).
 #   value:         `value: ...` binds a value, its references and times resolved;
 #                  `text: "/api/v2/plans/$plan.code"` binds a string with its references replaced
 #
@@ -95,6 +109,7 @@
 #            gives the list)
 #   api_key: $limited: the request uses this `api_key` resource (default: the
 #            first API key of the organization)
+#   organization: $sandbox: the request uses the first API key of the sandbox
 #
 #   - post: plans/pro/entitlements
 #     body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
@@ -115,6 +130,8 @@
 #   variables:   the variables, camelCase as in the schema
 #   user:        $finance: the `membership` resource that runs it (default: an
 #                admin member, created on first use)
+#   organization: $sandbox: the current organization of the request; the user
+#                runs it through its sandbox membership
 #   permissions: [contracts:update]: the permissions of the request
 #                (config/permissions.yml; default: every permission of the role)
 #   raw:         true binds the whole response (`data` and `errors`); by
@@ -123,7 +140,7 @@
 #
 #   - graphql: |
 #       mutation($input: UpdateContractEntitlementInput!) {
-#         updateContractEntitlement(input: $input) { featureCode values { privilegeCode value } }
+#         updateContractEntitlement(input: $input) { code privileges { code value } }
 #       }
 #     variables:
 #       input:
@@ -193,11 +210,97 @@
 # `$fetched: { exact: $created }` compares every key of both.
 #
 # Pins: a scenario that finds a bug expects the correct behaviour and carries
-# `pins: [BUG-1]` (ids match /\A[A-Z]+-\d+\z/). It runs as pending: RSpec
-# reports it while it fails, and fails the run once it passes, so the pin is
-# removed with the fix.
+# `pins: [BUG-PLANS-1]`, ids numbered per area (`BUG-<AREA>-<n>`, uppercase
+# words joined by `-`, then a number); the first comment line names the bug.
+# It runs as pending: RSpec reports it while it fails, and fails the run once
+# it passes, so the pin is removed with the fix.
 #
 # A load error (unknown key, action or option, invalid reference, unknown flag,
 # permission, webhook type or format) names the file and the line of the step.
 module Scenarios
+  KINDS = %w[flow].freeze
+  TOP_LEVEL_KEYS = %w[kind description tags organization api_version given steps pins canary].freeze
+  ORGANIZATION_KEYS = %w[feature_flags premium premium_integrations webhook_endpoint self_serve sandbox].freeze
+  SANDBOX_KEYS = %w[feature_flags premium_integrations].freeze
+  # The organizations a request can run in.
+  ORGANIZATION_REFERENCES = %w[$organization $sandbox].freeze
+  # ENV of the shared context "with self-serve enabled".
+  SELF_SERVE_ENV = {"LAGO_SELF_SERVE_ENABLED" => "true", "LAGO_SELF_SERVE_REQUIRE_PAYMENT_METHOD" => "false"}.freeze
+  API_VERSIONS = [1, 2].freeze
+  HTTP_VERBS = %w[get post put patch delete].freeze
+
+  # The `given` builders that call the API: the endpoint, the root key of the
+  # body and of the response, and the defaults merged under the attributes.
+  API_BUILDERS = {
+    "customer" => {path: "/api/v1/customers", root: "customer",
+                   defaults: ->(name) { {"external_id" => name, "name" => name, "currency" => "USD"} }},
+    "feature" => {path: "/api/v1/features", root: "feature",
+                  defaults: ->(name) { {"code" => name, "name" => name, "privileges" => []} }},
+    "plan" => {path: "/api/v1/plans", root: "plan",
+               defaults: lambda { |name|
+                 {"code" => name, "name" => name, "interval" => "monthly", "amount_cents" => 0,
+                  "amount_currency" => "USD", "pay_in_advance" => false}
+               }},
+    "catalog_plan" => {path: "/api/v2/plans", root: "plan",
+                       defaults: ->(name) { {"code" => name, "name" => name, "currency" => "USD"} }},
+    "subscription" => {path: "/api/v1/subscriptions", root: "subscription",
+                       defaults: lambda { |name|
+                         {"external_id" => name, "external_customer_id" => "$customer.external_id",
+                          "plan_code" => "$plan.code"}
+                       }},
+    "contract" => {path: "/api/v2/contracts", root: "contract",
+                   defaults: lambda { |name|
+                     {"external_id" => name, "code" => name, "external_customer_id" => "$customer.external_id",
+                      "plan_code" => "$catalog_plan.code", "started_at" => "@now"}
+                   }}
+  }.freeze
+  # The builders that create records with a factory, as no endpoint creates them.
+  FACTORY_BUILDERS = %w[api_key membership].freeze
+  ROLES = %w[admin manager finance].freeze
+  ACTIONS = (API_BUILDERS.keys + FACTORY_BUILDERS + %w[value] + HTTP_VERBS +
+             %w[graphql travel webhooks activity_logs expect]).freeze
+
+  # The options each action takes next to its argument.
+  OPTIONS = {
+    "http" => %w[as error body params raw api_key organization],
+    "graphql" => %w[as error variables user permissions raw organization],
+    "builder" => %w[as error organization],
+    "default" => %w[as]
+  }.freeze
+  ALL_OPTIONS = OPTIONS.values.flatten.uniq.freeze
+  ERROR_KEYS = %w[status code details].freeze
+  EVENT_KEYS = %w[types].freeze
+
+  # Shown in a failure for an expected key the actual value does not have.
+  MISSING = "<missing>"
+  # The one-key hashes that are matchers, not expected hashes.
+  MATCHERS = [%w[unordered], %w[exact], %w[not], %w[format], %w[time], %w[decimal], %w[json]].freeze
+  REFERENCE = /\A\$(?<name>[a-z_][a-z0-9_]*)(?:\.(?<path>[\w.]+))?\z/
+  # A reference inside a request path or a `text`, e.g. `contracts/$contract.external_id/entitlements`.
+  PATH_REFERENCE = /\$[a-z_][a-z0-9_]*(?:\.\w+)*/
+  TIME = /\A@now(?:(?<sign>[+-])(?<count>\d+)(?<unit>[smhd]))?\z/
+  TIME_UNITS = {"s" => 1, "m" => 60, "h" => 3600, "d" => 86_400}.freeze
+  FORMATS = {
+    "uuid" => /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/,
+    "timestamp" => /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/,
+    "timestamp_usec" => /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/,
+    "date" => /\A\d{4}-\d{2}-\d{2}\z/
+  }.freeze
+  # The endpoint of the organization: the runner records what the app posts to it.
+  WEBHOOK_URL = "https://webhooks.scenarios.test/lago"
+  ACTIVITY_LOGS_TOPIC = "scenarios_activity_logs"
+
+  # `steps` holds the `given` resources first, then the steps, each as
+  # `{"action", "args", "options", "line", "label"}`.
+  Scenario = Struct.new(:file, :description, :tags, :organization, :api_version, :steps, :given_size, :pins,
+    :canary, :activity_logs, keyword_init: true)
+
+  # Raised when a scenario file is invalid, before any request.
+  class InvalidScenario < StandardError; end
 end
+
+require_relative "scenarios/lines"
+require_relative "scenarios/rules"
+require_relative "scenarios/loader"
+require_relative "scenarios/runner"
+require_relative "scenarios/rspec_loader"
