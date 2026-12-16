@@ -40,9 +40,9 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
           date: "2026-12-15T00:00:00+01:00",
           description: "lago_invoice:#{invoice.id}",
           items: [
-            {id: "1", unit_price: 100.0, quantity: 1, tax_category_code: tax_code, description: "Fee 1"},
-            {id: "2", unit_price: 50.0, quantity: 1, tax_category_code: tax_code, description: "Fee 2"},
-            {id: "3", unit_price: 30.0, quantity: 1, tax_category_code: tax_code, description: "Fee 3"}
+            {id: "1", unit_price: JSON::Fragment.new("100.0"), quantity: 1, tax_category_code: tax_code, description: "Fee 1"},
+            {id: "2", unit_price: JSON::Fragment.new("50.0"), quantity: 1, tax_category_code: tax_code, description: "Fee 2"},
+            {id: "3", unit_price: JSON::Fragment.new("30.0"), quantity: 1, tax_category_code: tax_code, description: "Fee 3"}
           ]
         }
       }
@@ -85,7 +85,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
 
       it "uses the fee id without dashes, in the given order" do
         expect(body[:transaction][:items].pluck(:id)).to eq(fees.map { |fee| fee.id.delete("-") })
-        expect(body[:transaction][:items].pluck(:unit_price)).to eq([100.0, 50.0, 30.0])
+        expect(body[:transaction][:items].pluck(:unit_price).map(&:json)).to eq(%w[100.0 50.0 30.0])
       end
     end
 
@@ -224,6 +224,30 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
             expect(error.message).to eq("Fonoa accepts at most 100 lines per calculation")
           }
           expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the currency has 3 decimals" do
+        let(:invoice) do
+          create(:invoice, organization:, billing_entity:, customer:, issuing_date:, number: "LAGO-001", currency: "KWD")
+        end
+
+        it "raises currency_not_supported and sends nothing" do
+          expect { calculate_with_client }.to raise_error(Integrations::Fonoa::Taxes::Error) { |error|
+            expect(error.code).to eq("currency_not_supported")
+            expect(error.message).to eq("Fonoa supports currencies with at most 2 decimals")
+          }
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the currency has no decimals" do
+        let(:invoice) do
+          create(:invoice, organization:, billing_entity:, customer:, issuing_date:, number: "LAGO-001", currency: "JPY")
+        end
+
+        it "builds the body" do
+          expect(payload.body[:transaction][:items].size).to eq(3)
         end
       end
 
