@@ -641,8 +641,8 @@ RSpec.describe Fees::ChargeService do
       expect(RecurringAggregationSnapshot.count).to eq(0)
     end
 
-    context "without the recurring_aggregation_snapshots feature flag" do
-      let(:organization) { create(:organization) }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
       it "bills the units without persisting snapshots" do
         expect(result.fees.sole.units).to eq(10)
@@ -687,7 +687,7 @@ RSpec.describe Fees::ChargeService do
       context "with another priced filter of the product" do
         before do
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, currency: "USD"))
         end
 
         it "stores every priced filter of the product" do
@@ -840,8 +840,8 @@ RSpec.describe Fees::ChargeService do
         end
       end
 
-      context "without the persisted_recurring_values feature flag" do
-        let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+      context "with the skip_recurring_aggregation_snapshots feature flag" do
+        let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
         it "reads the full history" do
           expect(result.fees.sole.units).to eq(4 + 6)
@@ -891,7 +891,7 @@ RSpec.describe Fees::ChargeService do
               created_at: previous_watermark - 1.day, updated_at: previous_watermark - 1.day)
           end
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1), created_at: previous_watermark - 1.day,
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, currency: "USD"))
         end
 
         it "reads the snapshot of the filter's bucket" do

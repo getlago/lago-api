@@ -18,7 +18,7 @@ module AdjustedFees
 
       return result.validation_failure!(errors: {charge: ["invalid_charge_model"]}) if disabled_charge_model?(fee.charge)
 
-      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount])
+      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount], currency: invoice.currency, units: params[:units])
         return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
       end
 
@@ -30,6 +30,11 @@ module AdjustedFees
         init_from_fixed_charge_fee(adjusted_fee)
       else
         init_from_charge_fee(adjusted_fee)
+      end
+
+      # A units-only adjustment gets its amount from the charge model, so the bound is checked on the result.
+      if estimated_fee.amount_cents.abs > AdjustedFee::MAX_AMOUNT_CENTS
+        return result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
       end
 
       reset_presentation_breakdowns(estimated_fee)

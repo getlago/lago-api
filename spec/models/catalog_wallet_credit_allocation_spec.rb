@@ -9,6 +9,24 @@ describe CatalogWalletCreditAllocation do
 
   it_behaves_like "a catalog code", :catalog_wallet_credit_allocation
 
+  context "when the grant clock moves", versioning: true do
+    let(:credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: Time.utc(2026, 11, 1)) }
+
+    it "records no version for the clock alone" do
+      expect { credit_allocation.update!(next_grant_at: Time.utc(2026, 12, 1)) }
+        .not_to change { credit_allocation.versions.count }
+    end
+
+    it "records an edit made with it, and its snapshot keeps the clock" do
+      expect { credit_allocation.update!(next_grant_at: Time.utc(2026, 12, 1), credit_amount_cents: 7_000) }
+        .to change { credit_allocation.versions.count }.by(1)
+
+      version = credit_allocation.versions.last
+      expect(version.changeset.keys).to include("credit_amount_cents")
+      expect(version.reify.next_grant_at).to eq(Time.utc(2026, 11, 1))
+    end
+  end
+
   describe "enums" do
     it do
       expect(allocation).to define_enum_for(:trigger)
@@ -28,9 +46,101 @@ describe CatalogWalletCreditAllocation do
     end
   end
 
+  describe "Scopes" do
+    describe ".due_for_grant" do
+      let(:timestamp) { Time.utc(2027, 3, 15, 0, 12) }
+
+      let(:due_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp) }
+      let(:overdue_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp - 1.month) }
+      let(:later_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: timestamp + 1.minute) }
+      let(:unscheduled_credit_allocation) { create(:catalog_wallet_credit_allocation, next_grant_at: nil) }
+      let(:ongoing_balance_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, :ongoing_balance, next_grant_at: timestamp - 1.day)
+      end
+      let(:discarded_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, next_grant_at: timestamp - 1.day, deleted_at: 1.day.ago)
+      end
+
+      before do
+        [
+          due_credit_allocation,
+          overdue_credit_allocation,
+          later_credit_allocation,
+          unscheduled_credit_allocation,
+          ongoing_balance_credit_allocation,
+          discarded_credit_allocation
+        ]
+      end
+
+      it "returns the kept billing cycle credit allocations due at or before the timestamp" do
+        expect(described_class.due_for_grant(timestamp)).to match_array([due_credit_allocation, overdue_credit_allocation])
+      end
+    end
+
+    describe ".naming_slice_of" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:organization) { catalog_wallet.organization }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:) }
+      let(:filter_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: nil, product_filter:) }
+      let(:other_product_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: create(:product, organization:)) }
+      let(:ongoing_balance_allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:) }
+      let(:allocations) { described_class.where(catalog_wallet:).naming_slice_of(rate_card) }
+
+      before do
+        product_allocation
+        filter_allocation
+        other_product_allocation
+        ongoing_balance_allocation
+      end
+
+      context "with a product rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:) }
+
+        it "returns the credit allocation naming the product only" do
+          expect(allocations).to eq([product_allocation])
+        end
+      end
+
+      context "with a filter rate card" do
+        let(:rate_card) { create(:rate_card, organization:, product:, product_filter:) }
+
+        it "returns the credit allocation naming the filter only" do
+          expect(allocations).to eq([filter_allocation])
+        end
+      end
+    end
+
+    describe ".with_granted_billing_cycles" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:never_granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+      let(:allocations) { described_class.with_granted_billing_cycles.where(catalog_wallet:) }
+
+      before do
+        attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: granted}
+        create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, **attributes, source_cycle_started_at: cycle_start + 1.month)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, **attributes, source_cycle_started_at: cycle_start + 2.months)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, catalog_wallet:, organization: catalog_wallet.organization,
+          credit_allocation: never_granted)
+      end
+
+      it "counts the grants of each credit allocation that did not fail, in the credit allocations' own query" do
+        statements = capture_sql { allocations.to_a }
+
+        expect(allocations.to_h { [it.id, it.granted_billing_cycles] }).to eq(granted.id => 2, never_granted.id => 0)
+        expect(statements.size).to eq(1)
+      end
+    end
+  end
+
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)
+      expect(allocation).to validate_length_of(:code).is_at_most(255)
       expect(allocation).to validate_numericality_of(:credit_amount_cents).only_integer.is_greater_than(0)
       expect(allocation).to validate_inclusion_of(:priority).in_range(1..50)
       expect(allocation).to validate_numericality_of(:billing_cycles).only_integer.is_greater_than(0).allow_nil
@@ -147,6 +257,52 @@ describe CatalogWalletCreditAllocation do
       second = build(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet: existing.catalog_wallet)
 
       expect { second.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+  end
+
+  describe "#product_code" do
+    subject(:allocation) { build(:catalog_wallet_credit_allocation, product:) }
+
+    let(:product) { build(:product, code: "gpu") }
+
+    it "returns the code of the credit allocation's product" do
+      expect(allocation.product_code).to eq("gpu")
+    end
+
+    context "with a product filter credit allocation" do
+      subject(:allocation) do
+        build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, product:))
+      end
+
+      it "returns the code of the filter's product" do
+        expect(allocation.product_code).to eq("gpu")
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation, :ongoing_balance) }
+
+      it "returns nil" do
+        expect(allocation.product_code).to be_nil
+      end
+    end
+  end
+
+  describe "#product_filter_code" do
+    subject(:allocation) do
+      build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, code: "eu_west"))
+    end
+
+    it "returns the code of the credit allocation's product filter" do
+      expect(allocation.product_filter_code).to eq("eu_west")
+    end
+
+    context "with a product credit allocation" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation) }
+
+      it "returns nil" do
+        expect(allocation.product_filter_code).to be_nil
+      end
     end
   end
 end

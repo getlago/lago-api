@@ -340,7 +340,8 @@ RSpec.describe Events::Stores::Provider do
 
         context "when the organization does not read the snapshots" do
           let(:organization) do
-            create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_recurring_sum])
+            create(:organization, clickhouse_events_store: true,
+              feature_flags: %w[realtime_usage realtime_usage_recurring_sum skip_recurring_aggregation_snapshots])
           end
 
           it "reads events, as the buckets have no snapshot to add the window to" do
@@ -1003,6 +1004,17 @@ RSpec.describe Events::Stores::Provider do
 
       it "reads events" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+
+      context "with a captured billing timezone different from the customer's" do
+        let(:contract) { create(:contract, organization:, customer: create(:customer, organization:, timezone: "UTC")) }
+        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "America/New_York") }
+
+        it "uses the card's calendar for the event store" do
+          expect(store).to be_a(Events::Stores::ClickhouseStore)
+          expect(store.billing_context.timezone).to eq("America/New_York")
+          expect(provider.billing_context.timezone).to eq("UTC")
+        end
       end
     end
 

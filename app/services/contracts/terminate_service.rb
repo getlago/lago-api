@@ -68,6 +68,13 @@ module Contracts
       end
       # Nothing left to bill reads the snapshots; otherwise the last close deletes them
       RecurringAggregationSnapshots::DeleteTerminatedContractService.call!(contract:)
+      recompute_credit_allocations if contract.organization.catalog_wallets_enabled?
+    end
+
+    def recompute_credit_allocations
+      contract.billing_cycle_credit_allocations.where.not(next_grant_at: nil).find_each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:)
+      end
     end
 
     # A contract wallet's alerts end with the contract

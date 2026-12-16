@@ -190,6 +190,58 @@ RSpec.describe AdjustedFees::EstimateService do
       end
     end
 
+    context "when adjusting the unit amount to 16 integer digits" do
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          subscription_id: fee_subscription.subscription_id,
+          units: 1,
+          unit_precise_amount: "1#{"0" * 15}"
+        }
+      end
+
+      it "returns a validation failure" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+      end
+    end
+
+    context "when units times the unit amount exceed what the fee amount_cents holds" do
+      # 100 units * 999_999_999_999_999 * 100 (EUR subunit) = 9.99e18 > 2**63 - 1
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          subscription_id: fee_subscription.subscription_id,
+          units: 100,
+          unit_precise_amount: "9" * 15
+        }
+      end
+
+      it "returns a validation failure" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({unit_precise_amount: ["value_is_out_of_range"]})
+      end
+    end
+
+    context "when adjusting only the units to a fee amount above what amount_cents holds" do
+      # 1e17 units * 2000 cents (fee unit amount of 20.00 EUR) = 2e20 > 2**63 - 1
+      let(:fee_subscription) do
+        create(:fee, invoice:, subscription:, fee_type: :subscription, unit_amount_cents: 2000, precise_unit_amount: 20.00, units: 10)
+      end
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          subscription_id: fee_subscription.subscription_id,
+          units: 1e17
+        }
+      end
+
+      it "returns a validation failure on the units" do
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+      end
+    end
+
     %w[NaN Infinity].each do |unit_precise_amount|
       context "when adjusting the unit amount to #{unit_precise_amount}" do
         let(:params) do

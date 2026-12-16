@@ -139,6 +139,38 @@ RSpec.describe Customers::RefreshWalletJob do
           end
         end
 
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer when giving up" do
+            assert_performed_jobs(10, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.not_to raise_error
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+
+        it "logs the give-up as one JSON object" do
+          allow(Rails.logger).to receive(:warn).and_call_original
+
+          assert_performed_jobs(10, only: [described_class]) { described_class.perform_later(customer) }
+
+          expect(Rails.logger).to have_received(:warn).with(
+            {
+              message: "RefreshWalletJob reached max throttling retry attempts",
+              job: "Customers::RefreshWalletJob",
+              organization_id: customer.organization_id,
+              customer_id: customer.id,
+              provider: "anrok",
+              executions: 10
+            }.to_json
+          )
+        end
+
         context "with the uniqueness lock enforced" do
           around do |example|
             ActiveJob::Uniqueness.reset_manager!
@@ -153,6 +185,131 @@ RSpec.describe Customers::RefreshWalletJob do
             end
 
             expect { described_class.perform_later(customer) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+          end
+        end
+      end
+
+      context "when refresh customer's wallets times out on a wallet lock" do
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:)
+            .and_raise(ActiveRecord::LockWaitTimeout, "PG::LockNotAvailable: canceling statement due to lock timeout")
+        end
+
+        it "retries the job, then raises the error" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.to raise_error(ActiveRecord::LockWaitTimeout)
+          end
+        end
+
+        context "when the lock is released before the retry" do
+          before do
+            allow(Customers::RefreshWalletsService).to receive(:call).with(customer:)
+              .and_invoke(->(**) { raise ActiveRecord::LockWaitTimeout }, ->(**) { result })
+          end
+
+          it "retries the job once and does not raise" do
+            assert_performed_jobs(2, only: [described_class]) do
+              expect { described_class.perform_later(customer) }.not_to raise_error
+            end
+          end
+        end
+
+        context "with the uniqueness lock enforced" do
+          around do |example|
+            ActiveJob::Uniqueness.reset_manager!
+            example.run
+            described_class.unlock!(customer)
+            ActiveJob::Uniqueness.test_mode!
+          end
+
+          # The last attempt runs outside an enqueue: an inline perform raising inside `perform_later` is
+          # unlocked by the enqueue callback of the gem, which would hide whether the job released the lock.
+          let(:last_attempt) { described_class.new(customer) }
+
+          before do
+            last_attempt.lock_strategy.lock(resource: last_attempt.lock_key, ttl: 60_000)
+            # 5 of the 6 attempts of the shared retry are already used.
+            last_attempt.exception_executions = {described_class::RETRIED_ERRORS.to_s => 5}
+          end
+
+          it "releases the uniqueness lock when the retries are used up" do
+            expect { last_attempt.perform_now }.to raise_error(ActiveRecord::LockWaitTimeout)
+
+            expect { described_class.perform_later(customer) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+          end
+
+          context "when flagging the customer times out as well" do
+            before do
+              create(:wallet, customer:)
+              allow(customer).to receive(:flag_wallets_for_refresh).and_raise(ActiveRecord::LockWaitTimeout)
+            end
+
+            it "releases the uniqueness lock even when flagging the customer times out" do
+              expect { last_attempt.perform_now }.to raise_error(ActiveRecord::LockWaitTimeout)
+
+              expect { described_class.perform_later(customer) }.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
+            end
+          end
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::LockWaitTimeout)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+
+          context "when the customer has no active wallet" do
+            let(:wallet) { create(:wallet, :terminated, customer:) }
+
+            it "raises the error without flagging the customer" do
+              assert_performed_jobs(6, only: [described_class]) do
+                expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::LockWaitTimeout)
+              end
+
+              expect(customer.reload.awaiting_wallet_refresh).to be(false)
+            end
+          end
+        end
+      end
+
+      context "when refresh customer's wallets fails on a stale wallet" do
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:).and_raise(ActiveRecord::StaleObjectError)
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+          let(:wallet) { create(:wallet, customer:) }
+
+          before { wallet }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(ActiveRecord::StaleObjectError)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+
+      context "when refresh customer's wallets fails with different transient errors" do
+        before do
+          errors = [ActiveRecord::LockWaitTimeout, ActiveRecord::StaleObjectError].cycle
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:) { raise errors.next }
+        end
+
+        it "shares one retry budget across the errors" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.to raise_error(ActiveRecord::StaleObjectError) # 6th attempt of the lock, stale, lock... cycle
           end
         end
       end

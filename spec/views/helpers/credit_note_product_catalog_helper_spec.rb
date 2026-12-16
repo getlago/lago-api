@@ -11,10 +11,11 @@ RSpec.describe CreditNoteProductCatalogHelper do
   let(:category) { create(:product_category, organization:, name: "Infrastructure", invoice_display_name: nil) }
   let(:product) { create(:product, organization:, product_category: category, name: "Compute") }
   let(:filter) { create(:product_filter, organization:, product:, invoice_display_name: "Compute EU") }
+  let(:billing_timezone) { nil }
 
   def product_fee(product:, amount_cents:, product_filter: nil, true_up_parent_fee: nil, fee_contract: contract)
     rate_card = create(:rate_card, organization:, product:, product_filter:)
-    contract_rate_card = create(:contract_rate_card, organization:, contract: fee_contract, rate_card:)
+    contract_rate_card = create(:contract_rate_card, organization:, contract: fee_contract, rate_card:, billing_timezone:)
 
     create(
       :fee,
@@ -91,6 +92,36 @@ RSpec.describe CreditNoteProductCatalogHelper do
       segment = described_class.detail_rows(block.sections.sole, "EUR").find { it.kind == :segment }
 
       expect(segment.label).to eq(parent_fee.invoice_name)
+    end
+
+    context "when the customer moved to another timezone after the card captured its own" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:billing_timezone) { "UTC" }
+
+      it "labels the credited segment with the days of the card's billing timezone" do
+        segment = described_class.detail_rows(block.sections.sole, "EUR").find { it.kind == :segment }
+
+        expect(segment.label).to eq("From 1 Oct to 31 Oct 2026")
+      end
+    end
+
+    context "when the cards fall back to the customer's billing entity timezone" do
+      let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/New_York") }
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+      let(:second_fee) { product_fee(product:, amount_cents: 400) }
+      let(:credits) { [[parent_fee, 300], [second_fee, 125]] }
+
+      it "labels the credited periods without querying after the section is loaded" do
+        section = block.sections.sole
+
+        queries = capture_sql do
+          labels = described_class.detail_rows(section, "EUR").select { it.kind == :segment }.map(&:label)
+
+          expect(labels).to eq(["From 30 Sep to 31 Oct 2026"] * 2)
+        end
+
+        expect(queries).to be_empty
+      end
     end
 
     context "when only the true-up is credited" do

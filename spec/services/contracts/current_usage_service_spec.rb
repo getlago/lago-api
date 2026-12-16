@@ -282,7 +282,6 @@ RSpec.describe Contracts::CurrentUsageService do
 
         [
           [:sum_billable_metric, [3, 4], [3, 4]],
-          [:max_billable_metric, [7, 9], [7, 9]],
           [:unique_count_billable_metric, %w[Alice Alice], [1, 1]]
         ].each do |metric_factory, values, segment_units|
           context "with a nonrecurring #{metric_factory.to_s.delete_suffix("_billable_metric")} metric" do
@@ -305,6 +304,24 @@ RSpec.describe Contracts::CurrentUsageService do
                 amount_cents: old_amount + new_amount, taxes_amount_cents: 0, total_amount_cents: old_amount + new_amount
               )
             end
+          end
+        end
+
+        context "with a nonrecurring max metric" do
+          let(:billable_metric) { create(:max_billable_metric, organization:, recurring: false) }
+          let(:early_event_properties) { {item_id: 7} }
+          let(:late_event_properties) { {item_id: 9} }
+
+          it "reports the closing fee's maximum and event count on the closing segment" do
+            usage = result.rate_card_usages.sole
+            closing_amount = 9 * 500
+
+            expect(usage.segments.map { [it.rate_properties, it.units, it.events_count, it.amount_cents] }).to eq(
+              [[rate.properties, 0, 0, 0], [new_rate.properties, 9, 2, closing_amount]]
+            )
+            expect(usage.segments.map { it.fees.size }).to eq([0, 1])
+            expect(usage).to have_attributes(units: 9, events_count: 2, amount_cents: closing_amount)
+            expect(result).to have_attributes(amount_cents: closing_amount, taxes_amount_cents: 0, total_amount_cents: closing_amount)
           end
         end
 
@@ -365,6 +382,24 @@ RSpec.describe Contracts::CurrentUsageService do
           expect(result.amount_cents).to eq(0)
         end
       end
+    end
+  end
+
+  context "with a non-recurring weighted sum and the product catalog flag disabled" do
+    let(:timestamp) { Time.zone.parse("2027-01-17") }
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+    let(:early_event_properties) { {value: 31} }
+
+    before do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-16"),
+        rate_properties: {"amount" => "5"})
+      organization.disable_feature_flag!(:product_catalog)
+    end
+
+    it "carries the opening quantity into the eventless segment" do
+      # 31 × 6/31 from Jan 10 to Jan 16 at €2, then 31 × 1/31 through Jan 17 at €5.
+      expect(result.rate_card_usages.sole.fees.map { |fee| [fee.units, fee.amount_cents] }).to eq([[6, 1200], [1, 500]])
+      expect(result.amount_cents).to eq(1200 + 500)
     end
   end
 
@@ -501,6 +536,57 @@ RSpec.describe Contracts::CurrentUsageService do
       it "returns no window" do
         expect(result.rate_card_usages).to eq([])
       end
+    end
+
+    context "when targeting only the superseded applied card" do
+      subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, contract_rate_card_ids: [contract_rate_card.id].to_set) }
+
+      it "does not price it in place of its replacement" do
+        expect(result.rate_card_usages).to be_empty
+      end
+    end
+
+    context "when the replacement's captured timezone is behind the customer's current timezone" do
+      let(:timestamp) { Time.utc(2027, 2, 1, 4, 59, 59) }
+      let(:new_contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card: new_rate_card, billing_timezone: "America/New_York",
+          effective_date: Date.new(2027, 2, 1), billing_anchor_date: Date.new(2027, 2, 1))
+      end
+
+      it "prices the older version until the replacement's own midnight" do
+        expect(result.rate_card_usages.sole.contract_rate_card).to eq(contract_rate_card)
+      end
+    end
+  end
+
+  context "when pricing one card with a competing product filter" do
+    subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, contract_rate_card_ids: [contract_rate_card.id].to_set) }
+
+    let(:effective_date) { Date.new(2027, 2, 1) }
+    let(:early_event_properties) { {"region" => "eu", "kind" => "paid"} }
+    let(:region_filter) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
+    let(:kind_filter) { create(:billable_metric_filter, billable_metric:, key: "kind", values: %w[paid free]) }
+    let(:broad_filter) { create(:product_filter, organization:, product:) }
+    let(:precise_filter) { create(:product_filter, organization:, product:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, product_filter: broad_filter, currency: "EUR") }
+    let(:precise_rate_card) { create(:rate_card, organization:, product:, product_filter: precise_filter, currency: "EUR") }
+
+    before do
+      [broad_filter, precise_filter].each do |product_filter|
+        create(:product_filter_value, organization:, product_filter:, billable_metric_filter: region_filter, value: "eu")
+      end
+      create(:product_filter_value, organization:, product_filter: precise_filter, billable_metric_filter: kind_filter, value: "paid")
+      create(:contract_rate_card, organization:, contract:, rate_card: precise_rate_card, effective_date:,
+        billing_anchor_date: Date.new(2027, 1, 1))
+      create(:rate_card_rate, organization:, rate_card: precise_rate_card, effective_from: Time.utc(2027, 2, 1), rate_properties: {"amount" => "5"})
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: billable_metric.code,
+        timestamp: Time.utc(2027, 2, 6), properties: {"region" => "eu", "kind" => "free"})
+    end
+
+    it "does not count the event won by the unselected sibling" do
+      usage = result.rate_card_usages.sole
+      expect(usage.contract_rate_card).to eq(contract_rate_card)
+      expect(usage.fees.sole).to have_attributes(units: 1, amount_cents: 200) # Only the free EU event at 2 EUR.
     end
   end
 
@@ -781,6 +867,56 @@ RSpec.describe Contracts::CurrentUsageService do
     it "takes the taxes from the provider instead of the local ones" do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(taxes_amount_cents: 17)
       expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217, taxes_unavailable: false)
+    end
+
+    context "when the response repeats a fee's item key" do
+      let(:first_response_key) { ->(key) { key } }
+      let(:provider_fee_rows) do
+        lambda do |fees|
+          first = fees.sole
+          later = first.deep_dup
+          later["tax_amount_cents"] = 99
+          later["tax_breakdown"].first["tax_amount"] = 99
+          [first.merge("item_key" => first_response_key.call(first.fetch("item_key"))), later]
+        end
+      end
+
+      shared_examples "the first tax match" do
+        it "uses the first matching taxes" do
+          expect(result.rate_card_usages.sole.fees.sole.taxes_amount_cents).to eq(17)
+          expect(result).to have_attributes(taxes_amount_cents: 17, total_amount_cents: 217)
+        end
+      end
+
+      include_examples "the first tax match"
+
+      context "when the first numeric key is an integral float" do
+        let(:first_response_key) { ->(key) { Float(key) } }
+
+        include_examples "the first tax match"
+      end
+    end
+
+    shared_examples "an incomplete tax response" do
+      it "fails rather than treating an unreported taxable fee as untaxed" do
+        expect { result }.to raise_error(BaseService::ServiceFailure, /fee_missing_from_tax_response/)
+      end
+    end
+
+    context "when the response omits a taxable fee" do
+      let(:provider_fee_rows) { ->(_fees) { [] } }
+
+      include_examples "an incomplete tax response"
+    end
+
+    {"fractional float" => ->(key) { key + 0.5 }, "string" => ->(key) { key.to_s }}.each do |type, convert_key|
+      context "when the response replaces the integer key with a #{type}" do
+        let(:provider_fee_rows) do
+          ->(fees) { fees.map { |fee| fee.merge("item_key" => convert_key.call(fee.fetch("item_key"))) } }
+        end
+
+        include_examples "an incomplete tax response"
+      end
     end
 
     context "with multiple pricing slices" do
@@ -1359,13 +1495,13 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
-    context "with two cards on two products" do
+    context "with two cards on two products and different billing timezones" do
       let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
       let(:other_rate_card) { create(:rate_card, organization:, product: other_product, billing_timing:, currency: "EUR") }
 
       before do
         create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
-          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1), billing_timezone: "America/New_York")
         create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
           rate_properties: {"amount" => "3"})
         create(:clickhouse_product_usage_bucket, contract:, product: other_product, aggregation_type: "count",
@@ -1417,6 +1553,41 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages.sole.fees.sole).to have_attributes(units: 0, amount_cents: 0)
         expect(result.usage_path).to eq("events")
         expect(result.bucket_served_segment_keys).to be_empty
+      end
+    end
+
+    context "with cycle-scoped Max across a rate change" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :max_agg, field_name: "value") }
+      let(:timestamp) { Time.zone.parse("2027-02-15 12:00:00") }
+
+      def create_bucket(bucket:, units:)
+        create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "max",
+          bucket:, last_event_at: bucket, units:, events_count: 1)
+      end
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-02-15"),
+          rate_properties: {"amount" => "5"})
+        create_bucket(bucket: Time.zone.parse("2027-02-15 01:00"), units: "4.0")
+      end
+
+      it "prices the carried maximum once at the closing rate from the buckets" do
+        usage = result.rate_card_usages.sole
+
+        expect(usage.segments.map { it.fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] } })
+          .to eq([[], [[5, 2, 5 * 500]]]) # max(5, 4) at 5 EUR, with both observations.
+        expect(usage.units).to eq(5)
+        expect(result.usage_path).to eq("buckets")
+      end
+
+      context "when the new rate has not started" do
+        let(:timestamp) { Time.zone.parse("2027-02-14 12:00:00") }
+
+        it "closes the reached run at the query cutoff rather than using the future rate" do
+          expect(result.rate_card_usages.sole.segments.map { it.fees.map { |fee| [fee.units, fee.events_count, fee.amount_cents] } })
+            .to eq([[[5, 1, 5 * 200]], []]) # The one reached observation at 2 EUR.
+          expect(result.usage_path).to eq("buckets")
+        end
       end
     end
 

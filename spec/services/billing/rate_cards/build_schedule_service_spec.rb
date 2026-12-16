@@ -27,7 +27,7 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
 
   def due_obligations(schedule, by:)
     obligations = []
-    obligation = schedule.next_obligation(from: contract_rate_card.effective_date.in_time_zone(timezone))
+    obligation = schedule.next_obligation(from: contract_rate_card.effective_date_in_billing_timezone)
     while obligation && obligation.billing_at <= by
       obligations << obligation
       obligation = schedule.next_obligation(from: obligation.segments.last.ended_at)
@@ -49,9 +49,17 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
     )
   end
 
-  it "builds a schedule when rates are available" do
-    expect(result).to be_success
-    expect(result.schedule).to be_a(Billing::RateCards::Schedule)
+  context "with a recurring metric" do
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+
+    it "builds a schedule whose obligations have the rate card's recurring metric" do
+      expect(result).to be_success
+      expect(result.schedule).to be_a(Billing::RateCards::Schedule)
+      expect(result.schedule.obligation_at(Time.utc(2026, 1, 15)))
+        .to have_attributes(billable_metric: be(billable_metric))
+    end
   end
 
   context "with multiple rates in the first cycle" do
@@ -210,6 +218,54 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       cycle = due_obligations(result.schedule, by: Time.utc(2026, 3, 1)).first.cycle
 
       expect(cycle.started_at).to eq(Time.utc(2026, 1, 14, 23))
+    end
+  end
+
+  # A card keeps the calendar it was created in, whatever the customer's timezone is now.
+  context "when the card stores its billing timezone" do
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card,
+        organization:, contract:, rate_card:, billing_timezone:,
+        billing_anchor_date: Date.new(2026, 1, 1),
+        effective_date: Date.new(2026, 1, 15)
+      )
+    end
+    let(:billing_timezone) { "UTC" }
+    let(:timezone) { "Asia/Tokyo" }
+
+    it "keeps UTC cycles after the customer moved to Asia/Tokyo" do
+      first, second = due_obligations(result.schedule, by: Time.utc(2026, 3, 2)).map(&:cycle)
+
+      expect([first.started_at, first.ended_at]).to eq([Time.utc(2026, 1, 15), Time.utc(2026, 2, 1)])
+      expect([second.started_at, second.ended_at]).to eq([Time.utc(2026, 2, 1), Time.utc(2026, 3, 1)])
+    end
+
+    context "when it was captured in Europe/Paris" do
+      let(:billing_timezone) { "Europe/Paris" }
+      let(:timezone) { "UTC" }
+
+      # Paris moves from UTC+1 to UTC+2 on 2026-03-29: April opens at 22:00Z, March at 23:00Z.
+      it "keeps contiguous Paris-midnight coverage across the DST change" do
+        segments = due_segments(result.schedule, by: Time.utc(2026, 5, 2))
+
+        expect(segments.map { [it.started_at, it.ended_at] }).to eq([
+          [Time.utc(2026, 1, 14, 23), Time.utc(2026, 1, 31, 23)],
+          [Time.utc(2026, 1, 31, 23), Time.utc(2026, 2, 28, 23)],
+          [Time.utc(2026, 2, 28, 23), Time.utc(2026, 3, 31, 22)],
+          [Time.utc(2026, 3, 31, 22), Time.utc(2026, 4, 30, 22)]
+        ])
+      end
+    end
+
+    context "when it is a legacy card without one" do
+      let(:billing_timezone) { nil }
+
+      it "follows the customer's current timezone" do
+        cycle = due_obligations(result.schedule, by: Time.utc(2026, 3, 1)).first.cycle
+
+        expect([cycle.started_at, cycle.ended_at]).to eq([Time.utc(2026, 1, 14, 15), Time.utc(2026, 1, 31, 15)])
+      end
     end
   end
 

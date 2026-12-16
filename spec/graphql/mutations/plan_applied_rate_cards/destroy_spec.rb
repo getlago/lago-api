@@ -53,6 +53,21 @@ RSpec.describe Mutations::PlanAppliedRateCards::Destroy do
     end
   end
 
+  context "when a plan credit allocation names the card's product" do
+    let(:membership) { create(:membership, organization: create(:organization, feature_flags: %w[product_catalog catalog_wallets])) }
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan: plan_rate_card.catalog_plan) }
+
+    before do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+    end
+
+    it "rejects the removal as attached to credit allocations" do
+      expect_unprocessable_entity(execution, details: {rateCard: ["attached_to_credit_allocations"]})
+
+      expect(plan_rate_card.reload).not_to be_discarded
+    end
+  end
+
   context "when the rate card belongs to another organization" do
     let(:plan_rate_card) { create(:plan_rate_card, organization: create(:organization)) }
     let!(:rate_phase) { nil }

@@ -15,7 +15,7 @@ module Resolvers
 
       type Types::Entitlement::PlanEntitlementObject.collection_type, null: false
 
-      # Bounded by the entitlement limit of a catalog plan: returned whole, as the REST v2 index.
+      # Bounded by the entitlement limit of a catalog plan: returned whole on one page.
       # The join drops the entitlements of a discarded feature.
       def resolve(catalog_plan_id:)
         catalog_plan = current_organization.catalog_plans.find(catalog_plan_id)
