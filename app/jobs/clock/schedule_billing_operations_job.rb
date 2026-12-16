@@ -13,11 +13,15 @@ module Clock
 
     def due_customer_ids
       timestamp = Time.current
-      # Organizations pending deletion are kept: their contracts were terminated at the request, so what is left due is
-      # their final coverage, which termination keeps on the cursor for this clock to bill.
-      due_cards = ContractRateCard.due_for_billing(timestamp).distinct
-        .order("contracts.customer_id").pluck("contracts.customer_id")
-      due_cards | Customer.with_due_periodic_operations(timestamp).order(:id).ids
+      due_cards = ContractRateCard.due_for_billing(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
+        .distinct.order("contracts.customer_id").pluck("contracts.customer_id")
+      due_cards | Customer.with_due_periodic_operations(timestamp).where.not(id: closing_customer_ids).order(:id).ids
+    end
+
+    # A contract of an organization pending deletion waits for its termination, which keeps its overdue coverage on the
+    # cursor: billed now, a new advance cycle would be invoiced to a closed organization.
+    def closing_customer_ids
+      Contract.active.where(organization_id: Organization.pending_deletion.select(:id)).select(:customer_id)
     end
   end
 end

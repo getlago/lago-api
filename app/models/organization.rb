@@ -249,8 +249,8 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
-  # The clocks that start new billing skip an organization pending deletion (`pending_deletion?`): its billing was
-  # terminated at the request. The contract billing clocks still bill the final coverage of its terminated contracts.
+  # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
+  # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
   scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 

@@ -39,19 +39,6 @@ RSpec.describe Subscriptions::OrganizationBillingService do
 
     before { subscription }
 
-    context "when the organization is pending deletion" do
-      let(:organization) { create(:organization, deletion_requested_at: Time.current) }
-      let(:billing_entity) { create(:billing_entity, organization:, timezone: billing_entity_timezone) }
-      let(:billing_at) { DateTime.parse("01 Jul 2022") }
-
-      it "bills none of its subscriptions" do
-        billing_service.call
-
-        expect(BillSubscriptionJob).not_to have_been_enqueued
-        expect(BillNonInvoiceableFeesJob).not_to have_been_enqueued
-      end
-    end
-
     def expect_to_bill_together(subscriptions, date)
       expect(BillSubscriptionJob).to have_been_enqueued
         .with(subscriptions, date.to_i, invoicing_reason: :subscription_periodic)

@@ -12,9 +12,6 @@ module Subscriptions
     end
 
     def call
-      # Its subscriptions were terminated at the deletion request: a subscription written after that is not billed.
-      return result if organization.pending_deletion?
-
       billable_subscriptions.group_by(&:customer_id).each do |_customer_id, customer_subscriptions|
         billing_subscriptions = []
         customer_subscriptions.each do |subscription|
