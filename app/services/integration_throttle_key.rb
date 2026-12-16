@@ -80,16 +80,43 @@ module IntegrationThrottleKey
     "#{(sandbox == "true") ? "quickbooks-sandbox" : "quickbooks"}:#{realm_id}"
   end
 
+  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer: the invoice's
+  # snapshot when it has one, even an empty one, otherwise the customer's only or default accounting link.
+  # When that link is NetSuite or Xero, or there is none, QuickBooks is not called.
   def self.lookup(klass, id)
-    customer_id = klass.unscoped.where(id:).pick(:customer_id)
+    customer_id, invoice_id = invoice_reference(klass, id)
     return unless customer_id
 
-    # The record jobs sync to the customer's first accounting link, read as customer.integration_customers
-    # .accounting_kind.first: when that link is NetSuite or Xero, QuickBooks is not called.
-    type, integration_id = IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
-      .order(:id).pick(:type, :integration_id)
+    snapshot = InvoiceConnection.where(invoice_id:, category: InvoiceConnection::CATEGORIES[:accounting])
+      .left_joins(:integration_customer)
+      .pick("integration_customers.type", "integration_customers.integration_id")
+
+    type, integration_id = snapshot || default_accounting_link(customer_id)
     integration_id if type == "IntegrationCustomers::QuickbooksCustomer"
   end
 
-  private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup
+  def self.default_accounting_link(customer_id)
+    links = IntegrationCustomers::BaseCustomer
+      .where(customer_id:, category: IntegrationCustomers::BaseCustomer::CATEGORIES[:accounting])
+      .order(is_default: :desc)
+      .limit(2)
+      .pluck(:type, :integration_id, :is_default)
+    type, integration_id, is_default = links.first
+    [type, integration_id] if links.one? || is_default
+  end
+
+  def self.invoice_reference(klass, id)
+    case klass.name
+    when "Invoice"
+      [klass.unscoped.where(id:).pick(:customer_id), id]
+    when "CreditNote"
+      klass.unscoped.where(id:).pick(:customer_id, :invoice_id)
+    when "Payment"
+      customer_id, payable_type, payable_id = klass.unscoped.where(id:).pick(:customer_id, :payable_type, :payable_id)
+      [customer_id, (payable_id if payable_type == "Invoice")]
+    end
+  end
+
+  private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
+    :default_accounting_link
 end
