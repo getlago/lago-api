@@ -358,6 +358,19 @@ RSpec.describe Contracts::UpdateService do
       expect(card.rate_phases.map(&:code)).to eq(["intro"])
     end
 
+    context "when the customer moved timezone since the replaced card was captured" do
+      let(:customer) { create(:customer, organization:, timezone: "Europe/Paris") }
+      let(:old_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:), billing_timezone: "UTC")
+      end
+
+      it "captures the customer's current timezone on the new cards" do
+        expect(result).to be_success
+        expect(contract.reload.applied_rate_cards.sole.billing_timezone).to eq("Europe/Paris")
+        expect(old_card.reload.billing_timezone).to eq("UTC")
+      end
+    end
+
     it "discards the replaced cards along with their phases" do
       result
 
@@ -486,6 +499,32 @@ RSpec.describe Contracts::UpdateService do
           expect(wallet).to have_attributes(code: "ai_credits", customer:)
           expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
         end
+
+        context "when an old credit allocation names an old card's slice" do
+          let(:old_allocation) do
+            create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: old_wallet, product: old_card.rate_card.product)
+          end
+
+          it "discards the old wallet before replacing the cards" do
+            expect(result).to be_success
+
+            expect(old_allocation.reload).to be_discarded
+            expect(old_wallet.reload).to be_discarded
+            expect(old_card.reload).to be_discarded
+            expect(old_wallet.deleted_at).to be < old_card.deleted_at
+            expect(contract.reload.applied_rate_cards.sole.rate_card).to eq(new_rate_card)
+            wallet = contract.wallets.sole
+            expect(wallet).not_to eq(old_wallet)
+            expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
+          end
+
+          it "looks for no credit allocation on each old card" do
+            statements = capture_sql { result }
+
+            expect(result).to be_success
+            expect(statements).not_to include(a_string_matching(/SELECT 1 AS one FROM "catalog_wallet_credit_allocations".*"product_id" =/))
+          end
+        end
       end
 
       context "when the wallets have alerts" do
@@ -552,12 +591,14 @@ RSpec.describe Contracts::UpdateService do
     let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
     let(:activation_product) { create(:product, :fixed, organization:) }
     let(:activation_rate_card) { create(:rate_card, organization:, product: activation_product, billing_timing: "advance") }
+    let(:billing_timezone) { nil }
     let(:inherited_card) do
       create(
         :contract_rate_card,
         organization:,
         contract:,
         rate_card: activation_rate_card,
+        billing_timezone:,
         effective_date: Date.new(2026, 10, 15),
         billing_anchor_date: Date.new(2026, 10, 15)
       )
@@ -567,6 +608,7 @@ RSpec.describe Contracts::UpdateService do
         :contract_rate_card,
         organization:,
         contract:,
+        billing_timezone:,
         effective_date: Date.new(2026, 10, 15),
         billing_anchor_date: Date.new(2026, 10, 1)
       )
@@ -589,6 +631,114 @@ RSpec.describe Contracts::UpdateService do
         billing_anchor_date: Date.new(2026, 11, 1)
       )
       expect(anchored_card.reload).to have_attributes(effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 10, 1))
+    end
+
+    context "when moving the start after the customer changed timezone" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:billing_timezone) { "America/New_York" }
+      let(:status) { :pending }
+      let(:ended_at) { nil }
+      let(:contract) do
+        create(:contract, status, organization:, customer:, catalog_plan:, started_at: Time.utc(2026, 10, 15, 4), ended_at:)
+      end
+      let(:activation_rate_card) { create(:rate_card, :advance, organization:, product: activation_product, proration: true) }
+      let(:params) { {started_at: "2027-01-10"} }
+      let(:first_billing_at) { Time.utc(2027, 1, 10, 5) }
+
+      before { customer.update!(timezone: "Europe/Paris") }
+
+      it "opens coverage on the next New York day without moving the card anchors to that day" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", started_at: Time.utc(2027, 1, 9, 23))
+        expect(inherited_card.reload).to have_attributes(
+          billing_timezone: "America/New_York",
+          effective_date: Date.new(2027, 1, 10),
+          billing_anchor_date: Date.new(2027, 1, 9),
+          next_billing_at: first_billing_at
+        )
+        expect(anchored_card.reload).to have_attributes(
+          effective_date: Date.new(2027, 1, 10), billing_anchor_date: Date.new(2026, 10, 1)
+        )
+      end
+
+      it "starts advance billing at the saved coverage date even after another timezone change" do
+        expect(result).to be_success
+        customer.update!(timezone: "UTC")
+
+        Contracts::ActivateService.call!(contract:, timestamp: first_billing_at)
+
+        expect(contract.reload).to be_active
+        expect(inherited_card.reload).to have_attributes(
+          effective_date: Date.new(2027, 1, 10), billing_anchor_date: Date.new(2027, 1, 9), next_billing_at: first_billing_at
+        )
+        operation = inherited_card.billing_operations.sole
+        expect(operation).to have_attributes(
+          action_type: "renew_fixed_advance", reason: "contract_activation",
+          billing_at: first_billing_at, coverage_started_at: first_billing_at, coverage_ended_at: Time.utc(2027, 2, 9, 5)
+        )
+        # Jan 10 to Feb 9 covers 30 of the 31 days in the Jan 9 to Feb 9 interval.
+        expect(operation.segments.sole.proration_ratio).to eq((BigDecimal("30") / 31).round(10))
+      end
+
+      it "moves the inherited anchor on a second start edit even though it differs from the effective date" do
+        expect(result).to be_success
+
+        described_class.call!(contract:, params: {started_at: "2027-01-18"})
+
+        expect(inherited_card.reload).to have_attributes(
+          effective_date: Date.new(2027, 1, 18), billing_anchor_date: Date.new(2027, 1, 17)
+        )
+        expect(anchored_card.reload.billing_anchor_date).to eq(Date.new(2026, 10, 1))
+      end
+
+      it "applies a new contract anchor without changing the rounded effective date" do
+        expect(result).to be_success
+
+        described_class.call!(contract:, params: {billing_anchor_date: "2027-01-05"})
+
+        expect(inherited_card.reload).to have_attributes(
+          effective_date: Date.new(2027, 1, 10), billing_anchor_date: Date.new(2027, 1, 5)
+        )
+      end
+
+      context "when the new start is at midday on the same calendar date in both timezones" do
+        let(:params) { {started_at: "2027-01-10T12:00:00+01:00"} }
+
+        it "still starts billing at the card's local midnight that day" do
+          expect(result).to be_success
+          expect(contract.reload.started_at).to eq(Time.utc(2027, 1, 10, 11))
+          expect(inherited_card.reload).to have_attributes(
+            effective_date: Date.new(2027, 1, 10), billing_anchor_date: Date.new(2027, 1, 10), next_billing_at: first_billing_at
+          )
+        end
+      end
+
+      context "when the contract is a draft" do
+        let(:status) { :draft }
+
+        it "rounds up the effective date without starting the contract" do
+          expect(result).to be_success
+          expect(contract.reload).to be_draft
+          expect(inherited_card.reload).to have_attributes(
+            effective_date: Date.new(2027, 1, 10), billing_anchor_date: Date.new(2027, 1, 9), next_billing_at: first_billing_at
+          )
+        end
+      end
+
+      context "when the contract ends before the next New York midnight" do
+        let(:ended_at) { Time.utc(2027, 1, 10, 2) }
+
+        it "accepts the edit but finds no coverage to bill at activation" do
+          expect(result).to be_success
+          expect(contract.reload.started_at).to eq(Time.utc(2027, 1, 9, 23))
+
+          Contracts::ActivateService.call!(contract:, timestamp: Time.utc(2027, 1, 10))
+
+          expect(contract.reload).to be_active
+          expect(inherited_card.reload).to have_attributes(effective_date: Date.new(2027, 1, 10), next_billing_at: nil)
+          expect(inherited_card.billing_operations).to be_empty
+        end
+      end
     end
 
     context "with a card left on a start date moved before cards followed it" do
@@ -861,6 +1011,48 @@ RSpec.describe Contracts::UpdateService do
           expect(contract.reload.name).to eq("Renamed")
         end
       end
+    end
+  end
+
+  context "when the new plan is being deleted", transaction: false do
+    let(:other_plan) { create(:catalog_plan, organization:) }
+    let(:params) { {plan_code: other_plan.code} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    after { release << true }
+
+    def hold_plan_deletion(catalog_plan_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan_id))
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    before do
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      contract
+    end
+
+    it "waits for the deletion, then returns a not found plan failure" do
+      holder = hold_plan_deletion(other_plan.id)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      updater.join
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("plan")
+      expect(contract.reload.catalog_plan).to eq(catalog_plan)
     end
   end
 

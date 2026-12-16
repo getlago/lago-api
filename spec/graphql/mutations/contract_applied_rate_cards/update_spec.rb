@@ -14,12 +14,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
   end
 
   let(:required_permission) { "contracts:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:contract) { create(:contract, :pending, organization:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5) }
   let(:input) { {id: contract_rate_card.id, units: 20, billingScope: "segment"} }
-
   let(:mutation) do
     <<~GQL
       mutation($input: UpdateContractAppliedRateCardInput!) {
@@ -33,6 +30,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Update do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"

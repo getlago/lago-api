@@ -64,6 +64,7 @@ jobs:
       KNAPSACK_PRO_CI_NODE_TOTAL: ${{ matrix.ci_node_total }}
       KNAPSACK_PRO_CI_NODE_INDEX: ${{ matrix.ci_node_index }}
       KNAPSACK_PRO_FIXED_QUEUE_SPLIT: true
+      KNAPSACK_PRO_TEST_FILE_EXCLUDE_PATTERN: "spec/integration/**/*_integration_spec.rb"
       KNAPSACK_PRO_LOG_LEVEL: info
       MISTRAL_API_KEY: ""
       MISTRAL_AGENT_ID: ""
@@ -105,13 +106,30 @@ jobs:
       - name: Add pdfcpu to PATH
         run: echo "$RUNNER_TEMP/pdfcpu-bin" >> "$GITHUB_PATH"
       - name: Run tests
+        id: specs
         run: |
+          # Queue mode resets spec_helper's filters between batches. Only example failures may retry.
+          options="--tag ~billing_scale --failure-exit-code 42 --error-exit-code 2"
+          status=0
           if [[ -z "$KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC" ]]; then
             echo "::warning::This is a community PR. We'll default to running the test using 'parallel_tests'."
-            bundle exec parallel_rspec --only-group "${KNAPSACK_PRO_CI_NODE_INDEX}" -n "${KNAPSACK_PRO_CI_NODE_TOTAL}" --exclude-pattern "spec/integration/.*_integration_spec.rb"
+            bundle exec parallel_rspec --only-group "$((KNAPSACK_PRO_CI_NODE_INDEX + 1))" -n "$KNAPSACK_PRO_CI_NODE_TOTAL" \
+              --exclude-pattern "spec/integration/.*_integration_spec.rb" --highest-exit-status --test-options "$options" || status=$?
           else
-            bundle exec rake knapsack_pro:queue:rspec
+            bundle exec rake "knapsack_pro:queue:rspec[$options]" || status=$?
           fi
-        continue-on-error: true
-      - name: retry failed tests
-        run: bundle exec rspec --only-failures
+          if [[ "$status" != 42 ]]; then
+            exit "$status"
+          fi
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+      - name: Retry failed examples
+        if: steps.specs.outputs.retry == 'true'
+        run: |
+          awk '$3 == "failed" { print $1 }' tmp/rspec_examples.txt > tmp/failed-examples.txt
+          test -s tmp/failed-examples.txt
+          bundle exec rspec --only-failures
+          # An empty or partial rerun can exit successfully. Require every original failure to pass.
+          awk 'NR == FNR { failed[$1] = 1; next }
+               $3 == "passed" { delete failed[$1] }
+               END { for (id in failed) print "Not passed on retry:", id; exit (length(failed) != 0) }' \
+            tmp/failed-examples.txt tmp/rspec_examples.txt

@@ -14,11 +14,8 @@ RSpec.describe Mutations::PlanAppliedRateCards::Destroy do
   end
 
   let(:required_permission) { "plans:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:plan_rate_card) { create(:plan_rate_card, organization:) }
   let!(:rate_phase) { create(:rate_phase, organization:, plan_rate_card:) }
-
   let(:mutation) do
     <<~GQL
       mutation($input: DestroyPlanAppliedRateCardInput!) {
@@ -29,6 +26,9 @@ RSpec.describe Mutations::PlanAppliedRateCards::Destroy do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -48,6 +48,21 @@ RSpec.describe Mutations::PlanAppliedRateCards::Destroy do
 
     it "rejects the removal as locked" do
       expect_unprocessable_entity(execution, details: {plan: ["plan_locked"]})
+
+      expect(plan_rate_card.reload).not_to be_discarded
+    end
+  end
+
+  context "when a plan credit allocation names the card's product" do
+    let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan: plan_rate_card.catalog_plan) }
+
+    before do
+      organization.enable_feature_flag!(:catalog_wallets)
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+    end
+
+    it "rejects the removal as attached to credit allocations" do
+      expect_unprocessable_entity(execution, details: {rateCard: ["attached_to_credit_allocations"]})
 
       expect(plan_rate_card.reload).not_to be_discarded
     end

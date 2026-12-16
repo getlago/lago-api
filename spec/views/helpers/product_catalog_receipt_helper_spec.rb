@@ -48,7 +48,7 @@ RSpec.describe ProductCatalogReceiptHelper do
   end
 
   describe ".periods" do
-    subject(:periods) { described_class.periods(invoice.fees.reload.to_a) }
+    subject(:periods) { described_class.periods(invoice.fees.reload.to_a, customer:) }
 
     let(:compute_fee) { product_fee(compute) }
     let(:storage_fee) { product_fee(storage) }
@@ -83,18 +83,18 @@ RSpec.describe ProductCatalogReceiptHelper do
 
     it "keeps product ordering, names and true-up parents after reloading" do
       fees = described_class.contracts(invoice).sole.last
-      ordered = described_class.periods(fees).sole.fees
+      ordered = described_class.periods(fees, customer:).sole.fees
 
       expect(ordered.map(&:id)).to eq([seats_fee.id, compute_fee.id, true_up_fee.id, storage_fee.id])
       expect(ordered.map { FeeDisplayHelper.fee_title(it) }).to eq([seats.invoice_name, compute.invoice_name, compute.invoice_name, storage.invoice_name])
       expect(ordered.third.true_up_parent_fee.invoice_name).to eq(compute.invoice_name)
     end
 
-    it "resolves the historical product names without additional queries after preloading" do
+    it "groups billing periods and resolves historical product names without additional queries after preloading" do
       fees = described_class.contracts(invoice).sole.last
 
       queries = capture_sql do
-        fees.each do |fee|
+        described_class.periods(fees, customer:).sole.fees.each do |fee|
           FeeDisplayHelper.fee_title(fee)
           fee.true_up_parent_fee&.invoice_name
         end

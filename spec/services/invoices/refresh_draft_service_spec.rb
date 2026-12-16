@@ -517,6 +517,52 @@ RSpec.describe Invoices::RefreshDraftService do
         end
       end
 
+      context "with a prorated recurring metered card captured in another timezone" do
+        let(:seed_fee) { nil }
+        let(:timestamp) { Time.utc(2026, 3, 1) }
+        let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
+        let(:product) { create(:product, :metered, organization:, billable_metric:) }
+        let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", proration: true) }
+        let(:rate_card_rate) do
+          create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1), rate_model: "standard",
+            billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "1"})
+        end
+        let(:billing_timezone) { "UTC" }
+        let(:contract_rate_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone:,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:operation) do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, invoice:,
+            action_type: "close_metered_arrears", reason: :periodic_continuation, billing_at: timestamp,
+            target_cycle_started_at: Time.utc(2026, 2, 1), processed_at: timestamp)
+        end
+
+        before do
+          # Feb 10 10:00 UTC is Feb 10 19:00 in Tokyo
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: Time.utc(2026, 2, 10, 10), properties: {quantity: 28})
+          # The February coverage was planned in UTC, then the customer moved east
+          customer.update!(timezone: "Asia/Tokyo")
+        end
+
+        it "prorates the refreshed fee on the card's days" do
+          expect(refresh_service.call).to be_success
+          # 28 units at 100 cents over the 19 UTC days Feb 10..Feb 28 of the 28-day February coverage
+          expect(invoice.reload.fees.sole).to have_attributes(invoiceable: product, amount_cents: 28 * 100 * 19 / 28)
+        end
+
+        context "with a legacy card without a billing timezone" do
+          let(:billing_timezone) { nil }
+
+          it "prorates the refreshed fee on the customer's current days" do
+            expect(refresh_service.call).to be_success
+            # 28 units over the 20 Tokyo days Feb 10..Mar 1 (the coverage ends Mar 1 09:00 in Tokyo) of 28
+            expect(invoice.reload.fees.sole).to have_attributes(amount_cents: 28 * 100 * 20 / 28)
+          end
+        end
+      end
+
       context "when an operation-owned draft originally has no fees" do
         let(:seed_fee) { nil }
         let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
@@ -608,6 +654,66 @@ RSpec.describe Invoices::RefreshDraftService do
           .to change { invoice.reload.applied_invoice_custom_sections.count }.from(0).to(1)
 
         expect(customer.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when the invoice bills a contract with a catalog wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
+        let(:wallet_attributes) { {} }
+
+        before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+        it "flags the contract for the clock without enqueueing a refresh" do
+          expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(invoice.reload.total_amount_cents).to eq(7_500)
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+
+        context "when catalog wallets are disabled" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+          it "does not flag the contract" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload.total_amount_cents).to eq(7_500)
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the contract only has a terminated wallet" do
+          let(:wallet_attributes) { {terminated_at: Time.current} }
+
+          it "does not flag the contract" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(false)
+          end
+        end
+
+        context "when the refresh keeps the total" do
+          let(:invoice) do
+            create(
+              :invoice,
+              :draft,
+              organization:,
+              customer:,
+              billing_entity: customer.billing_entity,
+              invoice_type: :contract,
+              currency: "USD",
+              ready_to_be_refreshed: true,
+              total_amount_cents: 7_500
+            )
+          end
+
+          it "flags the contract, as the amounts can move between its wallets" do
+            expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+            expect(invoice.reload.total_amount_cents).to eq(7_500)
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
       end
 
       context "when finalizing" do

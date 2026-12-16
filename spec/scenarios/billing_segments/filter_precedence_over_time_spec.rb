@@ -20,12 +20,12 @@ describe "Overlapping product filters priced over time" do
     end
   end
 
-  def attach(rate_card, effective_date:, rate_from: started_at)
+  def attach(rate_card, effective_date:, rate_from: started_at, billing_timezone: nil)
     RateCardRates::CreateService.call!(rate_card:, params: {
       code: "#{rate_card.code}-rate", effective_from: rate_from, rate_model: :standard,
       rate_properties: {"amount" => "1"}, billing_interval_unit: :month, billing_interval_count: 1
     })
-    card = create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:,
+    card = create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:, billing_timezone:,
       billing_anchor_date: started_at.to_date)
     ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card)
     card
@@ -78,6 +78,27 @@ describe "Overlapping product filters priced over time" do
       # Broad: 10 gold units of Oct 5, before the narrow card starts, plus 5 silver units.
       # Narrow: 20 gold units of Oct 15.
       expect(units_by_filter(from: started_at)).to eq([[broad_filter.id, 10 + 5], [narrow_filter.id, 20]])
+    end
+  end
+
+  context "when a Tokyo card starts pricing the narrow filter during the second cycle of a UTC card" do
+    let(:handoff) { Time.utc(2026, 11, 9, 15) } # Nov 10 at midnight in Tokyo
+
+    before do
+      travel_to(started_at) do
+        attach(broad_rate_card, effective_date: started_at.to_date, billing_timezone: "UTC")
+        attach(narrow_rate_card, effective_date: Date.new(2026, 11, 10), billing_timezone: "Asia/Tokyo")
+      end
+
+      bill_due_operations(Time.utc(2026, 11, 1, 1))
+      send_usage(at: handoff - 1.second, units: 10, tier: "gold")
+      send_usage(at: handoff, units: 20, tier: "gold")
+    end
+
+    it "bills the event before Tokyo midnight on the broad card and the boundary event only on the narrow card" do
+      bill_due_operations(Time.utc(2026, 12, 1, 1))
+
+      expect(units_by_filter(from: Time.utc(2026, 12, 1))).to eq([[broad_filter.id, 10], [narrow_filter.id, 20]])
     end
   end
 

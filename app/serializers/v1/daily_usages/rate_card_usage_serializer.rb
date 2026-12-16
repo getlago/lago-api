@@ -10,7 +10,7 @@ module V1
         {
           from_datetime: model.started_at,
           to_datetime: model.ended_at,
-          issuing_date: model.obligation.billing_at.in_time_zone(customer.applicable_timezone).to_date.iso8601,
+          issuing_date: model.obligation.billing_at.in_time_zone(contract_rate_card.applicable_billing_timezone).to_date.iso8601,
           currency: rate_card.currency,
           amount_cents: model.amount_cents,
           total_amount_cents: model.amount_cents + model.taxes_amount_cents,
@@ -24,8 +24,6 @@ module V1
 
       delegate :contract_rate_card, to: :model
       delegate :rate_card, to: :contract_rate_card
-      delegate :customer, to: :contract
-      delegate :contract, to: :contract_rate_card
       delegate :product, :product_filter, to: :rate_card
 
       def charge_usage
