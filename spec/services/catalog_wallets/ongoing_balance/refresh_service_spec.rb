@@ -95,6 +95,36 @@ describe CatalogWallets::OngoingBalance::RefreshService do
     end
   end
 
+  {
+    "the API" => ->(event) { Events::PostProcessService.call!(event:) },
+    "the events processor" => ->(event) do
+      Contracts::FlagRefreshedService.call!(organization_id: event.organization_id, external_contract_id: event.external_subscription_id)
+    end
+  }.each do |source, handle|
+    context "when a usage event arrives through #{source} after the estimate" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+      before do
+        wrap_first_estimate do
+          handle.call(create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: Time.zone.parse("2027-02-06")))
+        end
+      end
+
+      it "keeps the contract flagged, so the next refresh counts the event" do
+        result
+
+        expect(ongoing_columns(wallet)).to eq([[4_000, timestamp]])
+        expect(flagged?).to be(true)
+
+        described_class.call(contract:, timestamp: timestamp + 5.minutes)
+
+        expect(ongoing_columns(wallet)).to eq([[4_000 - 15_000, timestamp + 5.minutes]]) # one more event on the 150 EUR metered card
+        expect(flagged?).to be(false)
+      end
+    end
+  end
+
   context "when a change flags the contract once the balances are written" do
     before do
       allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **arguments, &block|
