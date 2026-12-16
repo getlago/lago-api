@@ -116,6 +116,9 @@ RSpec.describe Types::ActivityLogs::ActivityTypeEnum do
         contract_wallet_created
         contract_wallet_updated
         contract_wallet_deleted
+        contract_wallet_credit_allocation_created
+        contract_wallet_credit_allocation_updated
+        contract_wallet_credit_allocation_deleted
       ]
     )
   end

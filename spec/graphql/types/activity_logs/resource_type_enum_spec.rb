@@ -32,6 +32,7 @@ RSpec.describe Types::ActivityLogs::ResourceTypeEnum do
         order
         plan_wallet
         contract_wallet
+        contract_wallet_credit_allocation
       ]
     )
   end
