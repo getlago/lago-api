@@ -43,7 +43,10 @@ class CatalogWalletTransaction < ApplicationRecord
   has_one :metadata, class_name: "Metadata::ItemMetadata", as: :owner, dependent: :destroy
 
   scope :spendable, -> { inbound.settled.where(arel_table[:remaining_credit_amount_cents].gt(0)) }
+  scope :paid, -> { where(arel_table[:purchase_amount_cents].gt(0)) }
+  scope :automatic_paid, -> { inbound.allocation_type_ongoing_balance.paid }
   scope :in_spending_order, -> { order(:priority, arel_table[:purchase_amount_cents].gt(0), :created_at, :id) }
+  scope :counted_grants, -> { where(reason: "credit_allocation").where.not(status: "failed") }
 
   validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
   validates :credit_amount_cents, numericality: {only_integer: true, greater_than: 0}
@@ -55,6 +58,10 @@ class CatalogWalletTransaction < ApplicationRecord
   # Only an explicit false settles before the payment: true and nil both wait for it.
   def settles_at_finalization?
     invoice_requires_successful_payment == false
+  end
+
+  def automatic_paid?
+    inbound? && allocation_type_ongoing_balance? && purchase_amount_cents.to_i.positive?
   end
 end
 

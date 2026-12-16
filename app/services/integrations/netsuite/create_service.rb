@@ -34,6 +34,9 @@ module Integrations
           sync_payments: ActiveModel::Type::Boolean.new.cast(params[:sync_payments])
         )
 
+        failure = claim_connection_failure(integration)
+        return failure if failure
+
         integration.save!
 
         if integration.type == "Integrations::NetsuiteIntegration"

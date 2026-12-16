@@ -16,7 +16,7 @@ module Events
         matching_filters = target_filter.filter_index.matching_filters(event.properties)
 
         result.matching_filters = matching_filters
-        result.filter = matching_filters.min_by { |filter| target_filter.filter_precedence(filter) }
+        result.filter = matching_filters.min_by { |filter| target_filter.filter_precedence(filter, at: event.timestamp) }
         result
       end
 

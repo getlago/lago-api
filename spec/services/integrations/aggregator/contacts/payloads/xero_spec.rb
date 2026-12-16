@@ -26,7 +26,9 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
           "country" => customer.country,
           "state" => customer.state,
           "email" => customer.email,
-          "phone" => customer.phone
+          "phone" => customer.phone,
+          "address_line_1" => customer.address_line1,
+          "address_line_2" => customer.address_line2
         }.merge(contact_names)
       ]
     end
@@ -81,7 +83,9 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
           "country" => customer.country,
           "state" => customer.state,
           "email" => customer.email,
-          "phone" => customer.phone
+          "phone" => customer.phone,
+          "address_line_1" => customer.address_line1,
+          "address_line_2" => customer.address_line2
         }.merge(contact_names)
       ]
     end
@@ -120,6 +124,20 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Xero do
       it "returns the payload body" do
         expect(subject).to eq payload_body
       end
+    end
+  end
+
+  context "when the customer has no street address lines" do
+    let(:customer) { create_default(:customer, firstname:, lastname:, address_line1: nil, address_line2: nil) }
+    let(:firstname) { nil }
+    let(:lastname) { nil }
+
+    it "sends both address lines as nil in the create body" do
+      expect(payload.create_body.first).to include("address_line_1" => nil, "address_line_2" => nil)
+    end
+
+    it "sends both address lines as nil in the update body" do
+      expect(payload.update_body.first).to include("address_line_1" => nil, "address_line_2" => nil)
     end
   end
 end

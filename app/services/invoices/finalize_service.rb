@@ -21,7 +21,10 @@ module Invoices
       reserved_draft = invoice.draft? && invoice.total_amount_cents != 0
 
       invoice.finalized!
-      invoice.customer.flag_wallets_for_refresh if reserved_draft
+      if reserved_draft
+        invoice.customer.flag_wallets_for_refresh
+        Invoices::FlagContractWalletsForRefreshService.call(invoice:)
+      end
 
       Invoices::RefreshSearchTermsService.call!(invoice:)
 

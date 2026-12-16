@@ -445,6 +445,12 @@ module ScenariosHelper
     end
   end
 
+  def perform_credit_allocation_grants
+    clock_job do
+      Clock::GrantCreditAllocationsJob.perform_later
+    end
+  end
+
   private
 
   def fetch_subscription(external_id)

@@ -80,12 +80,12 @@ module Fees
     end
 
     def product_taxes
-      rate_card_taxes = fee.rate_card_rate.rate_card.taxes
+      rate_card_taxes = fee.rate_card_rate.rate_card.taxes.to_a
 
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan)
+        catalog_fallback_taxes(plan || fee.contract&.catalog_plan)
       end
     end
 

@@ -3,18 +3,17 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::ContractRateCardsController do
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+
   let(:contract) { create(:contract, :pending, organization:, customer:) }
-  let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:flat_keys) do
     %i[
       lago_id external_contract_id rate_card_code product_code product_filter_code units effective_date billing_anchor_date billing_scope next_billing_at
       created_at updated_at deleted_at
     ]
   end
-
-  before { organization.enable_feature_flag!(:product_catalog) }
 
   describe "POST /api/v2/contracts/:external_id/applied_rate_cards" do
     subject { post_with_token(organization, "/api/v2/contracts/#{external_id}/applied_rate_cards", {applied_rate_card: create_params}) }
@@ -387,6 +386,23 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(response).to have_http_status(:success)
       expect(contract_rate_card.reload.discarded?).to be(true)
       expect(json[:applied_rate_card][:deleted_at]).to eq(contract_rate_card.deleted_at.iso8601(6))
+    end
+
+    context "when a contract credit allocation names the rate card's product" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+
+      before do
+        organization.enable_feature_flag!(:catalog_wallets)
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: rate_card.product)
+      end
+
+      it "refuses the removal and keeps the applied rate card" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "attached_to_credit_allocations", field: "rate_card", meta: {}}])
+        expect(contract_rate_card.reload).not_to be_discarded
+      end
     end
   end
 end

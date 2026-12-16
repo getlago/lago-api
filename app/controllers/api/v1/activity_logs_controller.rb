@@ -56,17 +56,17 @@ module Api
       end
 
       def index_filters
-        {
-          from_date: params[:from_date],
-          to_date: params[:to_date],
-          activity_types: params[:activity_types],
-          activity_sources: params[:activity_sources],
-          user_emails: params[:user_emails],
-          external_customer_id: params[:external_customer_id],
-          external_subscription_id: params[:external_subscription_id],
-          resource_ids: params[:resource_ids],
-          resource_types: params[:resource_types]
-        }
+        params.permit(
+          :from_date,
+          :to_date,
+          :external_customer_id,
+          :external_subscription_id,
+          activity_types: [],
+          activity_sources: [],
+          user_emails: [],
+          resource_ids: [],
+          resource_types: []
+        )
       end
     end
   end

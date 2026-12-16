@@ -6,7 +6,9 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
   subject(:result) { described_class.call(contract_rate_card:) }
 
   let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let(:customer) { create(:customer, organization:, timezone:) }
+  let(:timezone) { nil }
+  let(:billing_timezone) { nil }
   let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.zone.parse("2026-09-30")) }
   let(:rate_card) { create(:rate_card, organization:) }
   # Seeded while the rate was monthly: the clock waits for the end of the first month.
@@ -16,6 +18,7 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
       organization:,
       contract:,
       rate_card:,
+      billing_timezone:,
       effective_date: Date.new(2026, 9, 30),
       billing_anchor_date: Date.new(2026, 9, 30),
       next_billing_at: Time.zone.parse("2026-10-30")
@@ -39,6 +42,46 @@ RSpec.describe ContractRateCards::ResetBillingClockService do
       cycle_started_at: Time.zone.parse("2026-09-30"), billing_at: Time.zone.parse("2026-10-07")
     )
     expect(contract_rate_card.reload.next_billing_at).to eq(Time.zone.parse("2026-10-07"))
+  end
+
+  context "when the card stores a timezone other than the customer's" do
+    let(:billing_timezone) { "UTC" }
+    let(:timezone) { "Asia/Tokyo" }
+
+    it "projects the clock from the card's midnight" do
+      expect(result.planned_operation).to have_attributes(
+        cycle_started_at: Time.utc(2026, 9, 30), billing_at: Time.utc(2026, 10, 7)
+      )
+      expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 10, 7))
+    end
+
+    # A Tokyo card starts at Sep 29 15:00Z; read in UTC it would start at the new rate and skip the first segment.
+    context "when a new rate starts during the card's first day" do
+      let(:billing_timezone) { "Asia/Tokyo" }
+      let(:timezone) { "UTC" }
+
+      before do
+        contract_rate_card.update!(billing_scope: "segment")
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 9, 30), billing_interval_unit: "week")
+      end
+
+      it "plans the segment before the new rate" do
+        expect(result.planned_operation).to have_attributes(
+          coverage_started_at: Time.utc(2026, 9, 29, 15), coverage_ended_at: Time.utc(2026, 9, 30)
+        )
+      end
+    end
+
+    context "when the card has no stored timezone" do
+      let(:billing_timezone) { nil }
+
+      it "projects the clock from the customer's midnight" do
+        expect(result.planned_operation).to have_attributes(
+          cycle_started_at: Time.utc(2026, 9, 29, 15), billing_at: Time.utc(2026, 10, 6, 15)
+        )
+        expect(contract_rate_card.reload.billing_timezone).to be_nil
+      end
+    end
   end
 
   context "with several pending operations" do

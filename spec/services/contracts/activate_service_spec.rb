@@ -449,6 +449,73 @@ RSpec.describe Contracts::ActivateService do
     end
   end
 
+  context "when the customer moved timezone after the card was captured" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:started_at) { Time.zone.parse("2026-03-01T00:00:00Z") }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card,
+        organization:,
+        contract:,
+        billing_timezone:,
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    before do
+      contract_rate_card
+      allow(ContractRateCards::SeedLifecycleService).to receive(:call!).and_call_original
+    end
+
+    it "does not reseed a card whose start day matches in its own timezone" do
+      expect(result).to be_success
+      expect(ContractRateCards::SeedLifecycleService).not_to have_received(:call!)
+      expect(contract_rate_card.reload).to have_attributes(
+        billing_timezone: "UTC",
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    context "with a stale card" do
+      let(:contract_rate_card) do
+        create(
+          :contract_rate_card,
+          organization:,
+          contract:,
+          billing_timezone:,
+          effective_date: Date.new(2026, 2, 15),
+          billing_anchor_date: Date.new(2026, 2, 15)
+        )
+      end
+
+      it "reseeds it in its own timezone" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: "UTC",
+          effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1)
+        )
+      end
+    end
+
+    context "with a legacy card without a timezone" do
+      let(:billing_timezone) { nil }
+
+      it "reseeds it in the customer's current timezone and leaves the timezone empty" do
+        expect(result).to be_success
+        # 2026-03-01T00:00Z is 2026-02-28 19:00 in New York
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: nil,
+          effective_date: Date.new(2026, 2, 28),
+          billing_anchor_date: Date.new(2026, 2, 28)
+        )
+      end
+    end
+  end
+
   context "with a card whose cadence changed while the contract was pending" do
     let(:rate_card) { create(:rate_card, organization:) }
     let(:timestamp) { Time.current }
@@ -480,6 +547,122 @@ RSpec.describe Contracts::ActivateService do
         action_type: "close_metered_arrears", reason: "contract_activation",
         billing_at: Time.zone.parse("2026-10-07"), target_cycle_started_at: Time.zone.parse("2026-09-30")
       )
+    end
+  end
+
+  context "with a contract wallet credit allocation" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:started_at) { Time.utc(2026, 1, 1) }
+    let(:timestamp) { Time.utc(2026, 3, 15) }
+    let(:product) { create(:product, :fixed, organization:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears") }
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card, organization:, contract:, rate_card:,
+        effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)
+      )
+    end
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:) }
+
+    before do
+      contract_rate_card
+      create(:rate_card_rate, organization:, rate_card:, effective_from: started_at, billing_interval_count: 1, billing_interval_unit: "month")
+      credit_allocation
+    end
+
+    it "activates the contract without a grant date" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+      expect(result).to be_success
+      expect(contract.reload).to be_active
+      expect(contract_rate_card.billing_operations.sole).to have_attributes(reason: "contract_activation")
+      expect(credit_allocation.reload.next_grant_at).to be_nil
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+      it "sets the first cycle start as the grant date" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 1, 1))
+      end
+
+      context "when a wallet has two credit allocations due" do
+        let(:other_credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product:) }
+
+        before { other_credit_allocation }
+
+        it "enqueues one grant settlement for the wallet" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id).exactly(:once)
+          expect(other_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 1, 1))
+        end
+      end
+
+      context "when a wallet's first grant falls after the activation" do
+        let(:timestamp) { Time.utc(2026, 4, 1) - 1.second }
+        let(:later_product) { create(:product, :fixed, organization:) }
+        let(:later_rate_card) { create(:rate_card, organization:, product: later_product, billing_timing: "arrears") }
+        let(:later_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+        let(:later_credit_allocation) do
+          create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: later_wallet, product: later_product)
+        end
+
+        before do
+          create(
+            :contract_rate_card, organization:, contract:, rate_card: later_rate_card,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1)
+          )
+          create(
+            :rate_card_rate, organization:, rate_card: later_rate_card, effective_from: Time.utc(2026, 4, 1),
+            billing_interval_count: 1, billing_interval_unit: "month"
+          )
+          later_credit_allocation
+        end
+
+        it "dates the grant without a settlement for that wallet" do
+          expect(result).to be_success
+          expect(later_credit_allocation.reload.next_grant_at).to eq(timestamp + 1.second)
+          expect(CatalogWallets::SettleDueGrantsJob).not_to have_been_enqueued.with(later_wallet.id)
+          expect(CatalogWallets::SettleDueGrantsJob).to have_been_enqueued.with(catalog_wallet.id)
+        end
+      end
+
+      context "when recomputing a credit allocation fails" do
+        let(:failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_schedule") }
+
+        before do
+          allow(CatalogWalletCreditAllocations::RecomputeNextGrantAtService).to receive(:call!)
+            .and_raise(failure.error)
+        end
+
+        it "rolls the activation back" do
+          expect { result }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+          expect(result).to be_failure
+          expect(contract.reload).to be_pending
+          expect(contract_rate_card.billing_operations).to be_empty
+        end
+      end
+
+      context "when the contract activates on its start" do
+        let(:timestamp) { started_at }
+
+        it "enqueues a grant settlement without a billing run" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
+          expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+          expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 1, 1))
+        end
+      end
+
+      context "when the start has not arrived yet" do
+        let(:timestamp) { started_at - 1.second }
+
+        it "keeps the credit allocation without a grant date" do
+          expect { result }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+          expect(contract.reload).to be_pending
+          expect(credit_allocation.reload.next_grant_at).to be_nil
+        end
+      end
     end
   end
 

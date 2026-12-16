@@ -89,6 +89,43 @@ RSpec.describe PlanRateCard do
     end
   end
 
+  describe "Scopes" do
+    describe ".priced" do
+      let(:organization) { create(:organization) }
+
+      it "takes the cards whose rate card has a rate" do
+        priced = create(:plan_rate_card, organization:, rate_card: create(:rate_card_rate, organization:).rate_card)
+        create(:plan_rate_card, organization:)
+
+        expect(described_class.priced).to contain_exactly(priced)
+      end
+    end
+
+    describe ".for_slice" do
+      let(:organization) { create(:organization) }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_card) { create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, product:)) }
+      let(:filter_card) do
+        create(:plan_rate_card, organization:, rate_card: create(:rate_card, organization:, product:, product_filter:))
+      end
+
+      before do
+        product_card
+        filter_card
+        create(:plan_rate_card, organization:)
+      end
+
+      it "takes the cards whose rate card prices the product alone" do
+        expect(described_class.for_slice(product.id, nil)).to eq([product_card])
+      end
+
+      it "takes the cards whose rate card prices the product filter" do
+        expect(described_class.for_slice(product.id, product_filter.id)).to eq([filter_card])
+      end
+    end
+  end
+
   describe "#edit_error_code" do
     it "is nil while the plan has no contracts" do
       expect(create(:plan_rate_card).edit_error_code).to be_nil

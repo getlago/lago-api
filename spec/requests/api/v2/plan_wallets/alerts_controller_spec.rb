@@ -88,6 +88,19 @@ RSpec.describe Api::V2::PlanWallets::AlertsController do
       end
     end
 
+    %w[applied_rate_cards entitlements].each do |other_resource|
+      context "when the wallet template is coded #{other_resource}" do
+        let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: other_resource, currency: "USD") }
+
+        it "returns the wallet template's alerts" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:alerts].map { it[:code] }).to eq(%w[low_ongoing low_balance])
+        end
+      end
+    end
+
     context "when the alerts have thresholds", :bullet do
       before do
         [alert, ongoing_alert].each do |wallet_alert|
@@ -225,6 +238,17 @@ RSpec.describe Api::V2::PlanWallets::AlertsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:alert][:lago_id]).to eq(alert.id)
+      end
+    end
+
+    context "when its code is the last segment of the credit allocations route" do
+      let(:alert) { create(:plan_wallet_alert, organization:, plan_wallet:, code: "credit_allocations") }
+
+      it "returns the alert, not the wallet's credit allocations" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:alert][:code]).to eq("credit_allocations")
       end
     end
 
