@@ -103,6 +103,7 @@ RSpec.describe Mutations::RateCardRates::Create do
 
       it "returns the saved UTC midnight from both the mutation and the query" do
         rate = execution["data"]["createRateCardRate"]
+        # 2027-01-01 00:00 minus 9h is 2026-12-31 15:00 UTC; take that day's midnight.
         expect(rate["effectiveFrom"]).to eq("2026-12-31T00:00:00Z")
 
         readback = execute_graphql(
@@ -114,6 +115,23 @@ RSpec.describe Mutations::RateCardRates::Create do
         )
 
         expect(readback["data"]["rateCardRate"]["effectiveFrom"]).to eq("2026-12-31T00:00:00Z")
+      end
+    end
+
+    context "when the server runs in Europe/Paris and receives a date without a time" do
+      let(:input) { super().merge(effectiveFrom: "2027-01-01") }
+
+      around do |example|
+        original_timezone = ENV["TZ"]
+        ENV["TZ"] = "Europe/Paris"
+        example.run
+      ensure
+        ENV["TZ"] = original_timezone
+      end
+
+      it "takes UTC midnight after the scalar parses the date at server-local midnight" do
+        # Paris midnight minus 1h is 2026-12-31 23:00 UTC; take that day's midnight.
+        expect(execution["data"]["createRateCardRate"]["effectiveFrom"]).to eq("2026-12-31T00:00:00Z")
       end
     end
 

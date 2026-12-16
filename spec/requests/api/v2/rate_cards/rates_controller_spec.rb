@@ -49,13 +49,16 @@ RSpec.describe Api::V2::RateCards::RatesController do
       expect(json[:rate][:effective_from]).to eq(1.month.from_now.beginning_of_day.iso8601(6))
     end
 
-    context "when an arrears card receives an offset datetime on a different UTC date" do
+    context "when a Tokyo organization's arrears card receives an offset datetime on a different UTC date" do
       let(:create_params) { super().merge(effective_from: "2026-12-01T00:00:00+09:00") }
+
+      before { organization.default_billing_entity.update!(timezone: "Asia/Tokyo") }
 
       it "saves and returns midnight on the UTC date" do
         subject
 
         expect(response).to have_http_status(:success)
+        # 2026-12-01 00:00 minus 9h is 2026-11-30 15:00 UTC; take that day's midnight.
         expect(json[:rate][:effective_from]).to eq("2026-11-30T00:00:00.000000Z")
 
         get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{create_params.fetch(:code)}")
@@ -83,6 +86,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
       it "preserves and returns the instant to the microsecond" do
         subject
 
+        # 2026-12-01 00:00:00.123456 minus 9h.
         saved_time = "2026-11-30T15:00:00.123456Z"
         expect(response).to have_http_status(:success)
         expect(json[:rate][:effective_from]).to eq(saved_time)
@@ -381,6 +385,7 @@ RSpec.describe Api::V2::RateCards::RatesController do
         subject
 
         expect(response).to have_http_status(:success)
+        # 2027-01-01 00:00 minus 9h is 2026-12-31 15:00 UTC; take that day's midnight.
         expect(json[:rate][:effective_from]).to eq("2026-12-31T00:00:00.000000Z")
         expect(rate.reload.effective_from).to eq(Time.utc(2026, 12, 31))
       end

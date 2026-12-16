@@ -55,6 +55,8 @@ RSpec.describe Mutations::RateCardRates::Update do
     around { |example| travel_to(Time.utc(2026, 11, 1)) { example.run } }
 
     it "stores the exact instant and returns it at GraphQL's existing seconds precision" do
+      # 2027-01-01 00:00:00.123456 minus 9h is 2026-12-31 15:00:00.123456 UTC.
+      # Resubmitting the response would drop the stored fractional seconds.
       expect(execution["data"]["updateRateCardRate"]["effectiveFrom"]).to eq("2026-12-31T15:00:00Z")
       expect(rate_card_rate.reload.effective_from).to eq(Time.iso8601("2026-12-31T15:00:00.123456Z"))
     end
