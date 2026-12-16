@@ -112,8 +112,7 @@ class FeeBoundariesHelper
     end.sort_by(&:billing_period)
   end
 
-  def self.format_billing_period(billing_period, customer:)
-    timezone = customer.applicable_timezone
+  def self.format_billing_period(billing_period, customer: nil, timezone: customer.applicable_timezone)
     from_date = billing_period.from_datetime&.in_time_zone(timezone)&.to_date
     to_date = billing_period.to_datetime&.in_time_zone(timezone)&.to_date
 
