@@ -29,6 +29,7 @@ module Types
       field :sub_total_excluding_taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :total_amount_cents, GraphQL::Types::BigInt, null: false
+      field :wallet_adjustment_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
       field :refunded_at, GraphQL::Types::ISO8601DateTime, null: true
