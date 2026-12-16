@@ -13,6 +13,7 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
   let(:event) { "purged" }
   let(:webhook_url) { "https://hooks.slack.com/services/test/webhook" }
   let(:subject_text) { "organization `#{organization.id}` (request `#{deletion_request.id}`)" }
+  let(:named_subject_text) { "*ACME Corp* #{subject_text}" }
 
   before do
     stub_const("ENV", ENV.to_h.merge("CS_ADMIN_SLACK_WEBHOOK_URL" => webhook_url))
@@ -25,7 +26,7 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
     text
   end
 
-  it "posts the purge with the rows deleted, and never the organization's name" do
+  it "posts the purge with the rows deleted, without the organization's name" do
     expect(result).to be_success
     expect(posted_text).to eq("[✅ Purged] #{subject_text}: 7 rows deleted.") # 3 customers + 4 invoices
   end
@@ -35,7 +36,7 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
 
     it "asks to stop the Data Pipeline sync" do
       result
-      expect(posted_text).to eq("[🧹 Purge started] #{subject_text}, attempt 2. Stop its Data Pipeline sync if it has one.")
+      expect(posted_text).to eq("[🧹 Purge started] #{named_subject_text}, attempt 2. Stop its Data Pipeline sync if it has one.")
     end
   end
 
@@ -45,7 +46,7 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
 
     it "names the reason" do
       result
-      expect(posted_text).to eq("[⏸️ Purge held] #{subject_text}: invoice_generating. It starts once this is settled, checked every hour.")
+      expect(posted_text).to eq("[⏸️ Purge held] #{named_subject_text}: invoice_generating. It starts once this is settled, checked every hour.")
     end
   end
 
@@ -55,7 +56,49 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
 
     it "names the error" do
       result
-      expect(posted_text).to eq("[❌ Purge failed] #{subject_text}, attempt 2: ActiveRecord::QueryCanceled, 57014, fees.")
+      expect(posted_text).to eq("[❌ Purge failed] #{named_subject_text}, attempt 2: ActiveRecord::QueryCanceled, 57014, fees.")
+    end
+
+    context "when the organization row is already gone" do
+      let(:deletion_request) do
+        create(:organization_deletion_request, organization_id: SecureRandom.uuid, attempts: 2, last_error:)
+      end
+
+      it "names its id only" do
+        expect(result).to be_success
+        expect(posted_text).to eq(
+          "[❌ Purge failed] organization `#{deletion_request.organization_id}` (request `#{deletion_request.id}`), " \
+          "attempt 2: ActiveRecord::QueryCanceled, 57014, fees."
+        )
+      end
+    end
+
+    context "when the name holds Slack markup" do
+      let(:organization) { create(:organization, name: "<!channel> R&D\n  Ltd") }
+
+      it "escapes it" do
+        result
+        expect(posted_text).to eq(
+          "[❌ Purge failed] *&lt;!channel&gt; R&amp;D Ltd* #{subject_text}, attempt 2: ActiveRecord::QueryCanceled, 57014, fees."
+        )
+      end
+    end
+  end
+
+  context "when the billing termination of the sandbox gave up" do
+    subject(:result) do
+      described_class.call(deletion_request:, event:, organization_id: sandbox.id, error_class: "LagoHttpClient::HttpError")
+    end
+
+    let(:event) { "termination_failed" }
+    let(:sandbox) { create(:organization, :sandbox, name: "ACME Corp sandbox", production_organization: organization) }
+
+    it "names the sandbox and the error class" do
+      result
+      expect(posted_text).to eq(
+        "[❌ Billing termination failed] *ACME Corp sandbox* organization `#{sandbox.id}` (request `#{deletion_request.id}`): " \
+        "LagoHttpClient::HttpError. Some subscriptions, contracts or wallets may still be live."
+      )
     end
   end
 

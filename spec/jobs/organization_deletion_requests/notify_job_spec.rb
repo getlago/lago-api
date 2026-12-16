@@ -16,6 +16,15 @@ RSpec.describe OrganizationDeletionRequests::NotifyJob do
     expect(a_request(:post, webhook_url)).to have_been_made.once
   end
 
+  it "passes the organization and the error class of a termination that gave up" do
+    stub_request(:post, webhook_url).to_return(status: 200, body: "ok")
+
+    described_class.perform_now(deletion_request.id, "termination_failed", deletion_request.organization_id, "RuntimeError")
+
+    expect(a_request(:post, webhook_url).with { JSON.parse(it.body).dig("blocks", 0, "text", "text").include?(": RuntimeError. Some") })
+      .to have_been_made.once
+  end
+
   context "when Slack is unavailable" do
     before { stub_request(:post, webhook_url).to_return(status: 503) }
 
