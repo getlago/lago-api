@@ -1,10 +1,16 @@
-table.total-table width="100%"
+- wallet_credit = prepaid_credit_before_tax_amount_cents.positive? || prepaid_credit_after_tax_amount_cents.positive?
+table.total-table width="100%" class=('total-table--with-credits' if wallet_credit)
   - if coupons_amount_cents.positive?
     - credits.coupon_kind.order(created_at: :asc).each do |credit|
       tr
         td.body-2
         td.body-2 #{credit.invoice_coupon_display_name}
         td.body-2 = '-' + MoneyHelper.format(credit.amount)
+  - if prepaid_credit_before_tax_amount_cents.positive?
+    tr
+      td.body-2
+      td.body-2 = I18n.t('invoice.prepaid_credits_before_tax')
+      td.body-2 = '-' + MoneyHelper.format(prepaid_credit_before_tax_amount)
   tr
     td.body-2
     td.body-2 = I18n.t('invoice.sub_total_without_tax')
@@ -34,6 +40,11 @@ table.total-table width="100%"
       td.body-2
       td.body-2 = I18n.t('invoice.credit_notes')
       td.body-2 = '-' + MoneyHelper.format(credit_notes_amount)
+  - if prepaid_credit_after_tax_amount_cents.positive?
+    tr
+      td.body-2
+      td.body-2 = I18n.t('invoice.prepaid_credits_after_tax')
+      td.body-2 = '-' + MoneyHelper.format(prepaid_credit_after_tax_amount)
   == SlimHelper.render('templates/invoices/v4/_prepaid_credits', self)
   tr
     td.body-2
