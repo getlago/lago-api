@@ -23,7 +23,11 @@ module Resolvers
         plan_wallet = ::PlanWallet.where(organization: current_organization).find_by(id: plan_wallet_id)
 
         if plan_wallet
-          plan_wallet.alerts.order(::CursorPagination::DEFAULT_SORT).page(page).per(limit)
+          ::UsageMonitoring::PlanWalletAlertsQuery.call(
+            organization: current_organization,
+            filters: {plan_wallet_id: plan_wallet.id},
+            pagination: {page:, limit:}
+          ).plan_wallet_alerts
         else
           not_found_error(resource: "plan_wallet")
         end
