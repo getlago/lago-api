@@ -1,0 +1,84 @@
+# Once the product catalog is on, the v1 subscription entitlement writes
+# (PATCH, DELETE of a feature, DELETE of a privilege) and the GraphQL
+# createOrUpdateSubscriptionEntitlement and removeSubscriptionEntitlement
+# mutations on a subscription created before it are refused with
+# legacy_billing_disabled. They write nothing and send no webhook, while the v1
+# and GraphQL reads still answer. These controllers check the ban before the
+# subscription lookup; the requests name existing records anyway.
+# Api::ForbidsLegacyBilling#forbid_legacy_billing! (REST) and
+# ForbidsLegacyBilling#ready? (GraphQL) decide the refusal.
+kind: flow
+description: refuses v1 and GraphQL subscription entitlement writes once the product catalog is on, and keeps the reads
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domains, value_type: string }] }
+  plan: { code: pro, name: Pro }
+  subscription: { external_id: sub }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10 }, sso: { domains: a.com } } }
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { max: 50 } } }
+  - webhooks
+  - organization: { feature_flags: [product_catalog] }
+
+  - patch: subscriptions/sub/entitlements
+    body: { entitlements: { seats: { max: 80 } } }
+    error: { status: 403, code: legacy_billing_disabled }
+  - delete: subscriptions/sub/entitlements/sso
+    error: { status: 403, code: legacy_billing_disabled }
+  - delete: subscriptions/sub/entitlements/seats/privileges/max
+    error: { status: 403, code: legacy_billing_disabled }
+  - graphql: |
+      mutation($input: CreateOrUpdateSubscriptionEntitlementInput!) {
+        createOrUpdateSubscriptionEntitlement(input: $input) { code }
+      }
+    variables:
+      input:
+        subscriptionId: $subscription.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "80" }] }
+    error: { code: legacy_billing_disabled }
+  - graphql: |
+      mutation($input: RemoveSubscriptionEntitlementInput!) {
+        removeSubscriptionEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input: { subscriptionId: $subscription.lago_id, featureCode: sso }
+    error: { code: legacy_billing_disabled }
+
+  - get: subscriptions/sub/entitlements
+    as: entitlements
+  - graphql: |
+      query($subscriptionId: ID!) {
+        subscriptionEntitlements(subscriptionId: $subscriptionId) {
+          collection { code privileges { code value } }
+        }
+      }
+    variables: { subscriptionId: $subscription.lago_id }
+    as: graphql_entitlements
+  - webhooks
+  - expect:
+      $entitlements:
+        - exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              - { code: max, name: null, value_type: integer, value: 50, plan_value: 10, override_value: 50, config: {} }
+            overrides: { max: 50 }
+        - exact:
+            code: sso
+            name: sso
+            description: null
+            privileges:
+              - { code: domains, name: null, value_type: string, value: a.com, plan_value: a.com, override_value: null, config: {} }
+            overrides: {}
+      $graphql_entitlements:
+        exact:
+          collection:
+            - { code: seats, privileges: [{ code: max, value: "50" }] }
+            - { code: sso, privileges: [{ code: domains, value: a.com }] }
+      $webhooks: []

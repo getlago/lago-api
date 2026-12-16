@@ -1,0 +1,56 @@
+# Once the product catalog is on, the v1 plan entitlement writes (POST, PATCH,
+# DELETE of a feature, DELETE of a privilege) on a plan written before it answer
+# 403 legacy_billing_disabled, write nothing and send no webhook, while the v1
+# reads still answer. Every request names an existing plan, feature and
+# privilege: an unknown plan answers 404 first, as the plan lookup runs before
+# the ban. Api::ForbidsLegacyBilling#forbid_legacy_billing! decides the refusal,
+# after Api::V1::Plans::BaseController#find_plan.
+kind: flow
+description: refuses v1 plan entitlement writes once the product catalog is on, and keeps the reads
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }, { code: admins, value_type: integer }] }
+  plan: { code: pro, name: Pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 10, admins: 2 } } }
+  - webhooks
+  - organization: { feature_flags: [product_catalog] }
+
+  - post: plans/pro/entitlements
+    body: { entitlements: { seats: { max: 20 } } }
+    error: { status: 403, code: legacy_billing_disabled }
+  - patch: plans/pro/entitlements
+    body: { entitlements: { seats: { admins: 5 } } }
+    error: { status: 403, code: legacy_billing_disabled }
+  - delete: plans/pro/entitlements/seats/privileges/max
+    error: { status: 403, code: legacy_billing_disabled }
+  - delete: plans/pro/entitlements/seats
+    error: { status: 403, code: legacy_billing_disabled }
+
+  - get: plans/pro/entitlements
+    as: entitlements
+  - get: plans/pro/entitlements/seats
+    as: seats_entitlement
+  - webhooks
+  - expect:
+      $entitlements:
+        - exact:
+            code: seats
+            name: seats
+            description: null
+            privileges:
+              unordered:
+                - { code: max, name: null, value_type: integer, value: 10, config: {} }
+                - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+      $seats_entitlement:
+        exact:
+          code: seats
+          name: seats
+          description: null
+          privileges:
+            unordered:
+              - { code: max, name: null, value_type: integer, value: 10, config: {} }
+              - { code: admins, name: null, value_type: integer, value: 2, config: {} }
+      $webhooks: []

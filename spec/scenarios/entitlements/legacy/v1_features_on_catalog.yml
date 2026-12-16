@@ -1,0 +1,108 @@
+# On a product catalog organization, the v1 feature routes still create, update,
+# read and delete features, and send feature.created, feature.updated and
+# feature.deleted with the v1 feature body of their response. A feature granted
+# on a catalog plan sends no plan.updated and no plan_entitlement.* event when
+# one of its privileges or the feature itself is deleted: this fan-out is left
+# out on purpose. Entitlement::FeatureCreateService#call,
+# Entitlement::FeatureUpdateService#call, Entitlement::PrivilegeDestroyService#call
+# and Entitlement::FeatureDestroyService#call decide the events. The v1 feature
+# body lists its privileges in no set order.
+kind: flow
+description: creates, updates and deletes features through v1 on a catalog organization, with feature.* webhooks only
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  catalog_plan: { code: pro }
+
+steps:
+  - post: features
+    body:
+      feature:
+        code: seats
+        name: Seats
+        description: Seat limits
+        privileges: [{ code: max, name: Maximum, value_type: integer }]
+    as: created
+  - webhooks
+  - expect:
+      $created:
+        exact:
+          code: seats
+          name: Seats
+          description: Seat limits
+          privileges: [{ code: max, name: Maximum, value_type: integer, config: {} }]
+          created_at: { format: timestamp }
+      $webhooks:
+        - exact:
+            webhook_type: feature.created
+            object_type: feature
+            organization_id: $organization.id
+            feature: $created
+
+  - post: /api/v2/plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - webhooks
+
+  # PUT is partial: it renames the feature and adds a privilege.
+  - put: features/seats
+    body: { feature: { name: Seats v2, privileges: [{ code: admins, value_type: integer }] } }
+    as: updated
+  - webhooks
+  - expect:
+      $updated:
+        exact:
+          code: seats
+          name: Seats v2
+          description: Seat limits
+          privileges:
+            unordered:
+              - { code: max, name: Maximum, value_type: integer, config: {} }
+              - { code: admins, name: null, value_type: integer, config: {} }
+          created_at: $created.created_at
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature: $updated
+
+  - delete: features/seats/privileges/max
+    as: without_max
+  - webhooks
+  - get: features/seats
+    as: fetched
+  - expect:
+      $without_max:
+        exact:
+          code: seats
+          name: Seats v2
+          description: Seat limits
+          privileges: [{ code: admins, name: null, value_type: integer, config: {} }]
+          created_at: $created.created_at
+      $fetched: $without_max
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature: $without_max
+
+  # The deleted feature is answered without its privileges, discarded with it.
+  - delete: features/seats
+    as: deleted
+  - webhooks
+  - expect:
+      $deleted:
+        exact:
+          code: seats
+          name: Seats v2
+          description: Seat limits
+          privileges: []
+          created_at: $created.created_at
+      $webhooks:
+        - exact:
+            webhook_type: feature.deleted
+            object_type: feature
+            organization_id: $organization.id
+            feature: $deleted
