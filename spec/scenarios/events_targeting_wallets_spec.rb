@@ -227,6 +227,83 @@ describe "Events Targeting Wallets Scenarios", transaction: false do
     end
   end
 
+  describe "usage sent to the top wallet before and after it runs out", :premium do
+    let(:plan) { create(:plan, organization:, amount_cents: 0) }
+    let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "value") }
+
+    let(:charge) do
+      create(
+        :standard_charge,
+        plan:,
+        billable_metric:,
+        accepts_target_wallet: true,
+        properties: {amount: "1"}
+      )
+    end
+
+    let(:wallet1) { create(:wallet, :with_inbound_transaction, customer:, code: "wallet_1", name: "Wallet 1", balance_cents: 1_000, credits_balance: 10.0, priority: 1) }
+    let(:wallet2) { create(:wallet, :with_inbound_transaction, customer:, code: "wallet_2", name: "Wallet 2", balance_cents: 10_000, credits_balance: 100.0, priority: 2) }
+
+    before do
+      organization.update!(premium_integrations: ["events_targeting_wallets"])
+      organization.enable_feature_flag!(:top_prio_wallet_stamping)
+      charge
+    end
+
+    it "moves new usage to the next wallet and leaves the first wallet's overflow due" do
+      jan15 = DateTime.new(2023, 1, 15)
+
+      travel_to(jan15) do
+        wallet1
+        wallet2
+
+        create_subscription({
+          external_customer_id: customer.external_id,
+          external_id: "sub_top_wallet",
+          plan_code: plan.code
+        })
+
+        customer.flag_wallets_for_refresh
+        recalculate_wallet_balances
+        expect(customer.reload.top_wallet_code).to eq("wallet_1")
+      end
+
+      subscription = customer.subscriptions.find_by(external_id: "sub_top_wallet")
+
+      travel_to(jan15 + 1.day) do
+        create_event({
+          code: billable_metric.code,
+          transaction_id: SecureRandom.uuid,
+          external_subscription_id: subscription.external_id,
+          properties: {value: "15", target_wallet_code: customer.top_wallet_code}
+        })
+
+        recalculate_wallet_balances
+        expect(customer.reload.top_wallet_code).to eq("wallet_2")
+
+        create_event({
+          code: billable_metric.code,
+          transaction_id: SecureRandom.uuid,
+          external_subscription_id: subscription.external_id,
+          properties: {value: "3", target_wallet_code: customer.top_wallet_code}
+        })
+      end
+
+      travel_to(DateTime.new(2023, 2, 1)) do
+        perform_billing
+      end
+
+      invoice = subscription.invoices.first
+      units_by_wallet = invoice.fees.charge.to_h { |fee| [fee.grouped_by["target_wallet_code"], fee.units] }
+
+      expect(units_by_wallet).to eq("wallet_1" => 15, "wallet_2" => 3)
+      expect(invoice.prepaid_credit_amount_cents).to eq(1_300)
+      expect(invoice.total_amount_cents).to eq(500)
+      expect(wallet1.reload.balance_cents).to eq(0)
+      expect(wallet2.reload.balance_cents).to eq(9_700)
+    end
+  end
+
   describe "pay in advance charges with wallet targeting", :premium do
     let(:plan) { create(:plan, organization:, amount_cents: 0) }
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "value") }

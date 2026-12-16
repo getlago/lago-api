@@ -111,5 +111,5 @@ omit_large_invoice_webhook_fees:
   owners: ["@mikeh-lago"]
 
 top_prio_wallet_stamping:
-  description: "Keep the code of each customer's top wallet (first by priority, not expired, ongoing balance above zero), which the events processor sets as the target wallet of events sent without one"
+  description: "Keep the code of each customer's top wallet (first by priority, not expired, ongoing balance above zero), which the events processor sets as the target wallet of events sent without one, for non-recurring count and sum metrics only"
   owners: ["@annvelents"]
