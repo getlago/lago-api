@@ -82,8 +82,8 @@ steps:
       $activity_logs:
         - activity_type: plan_entitlement.created
           activity_source: api
-          resource_type: Entitlement::Entitlement
-          resource_id: $granted.lago_id
+          resource_type: CatalogPlan
+          resource_id: $catalog_plan.lago_id
           activity_object:
             exact:
               lago_id: $granted.lago_id
