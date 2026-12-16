@@ -30,6 +30,7 @@ describe "integrations:tag_nango_connections" do # rubocop:disable RSpec/Describ
         out.include?("1 shared connection ids") &&
           out.include?("SHARED across organizations") &&
           shared.all? { |integration| out.include?(integration.id) } &&
+          out.include?("TAGGED #{untagged.type}:#{untagged.id} (org #{organization.id})") &&
           out.include?("tagged: 1") &&
           %w[xero-untagged hubspot-shared].none? { |connection_id| out.include?(connection_id) }
       end
@@ -54,11 +55,27 @@ describe "integrations:tag_nango_connections" do # rubocop:disable RSpec/Describ
     end
   end
 
+  context "with a connection already tagged with its organization" do
+    before do
+      stub_nango_connection(
+        connection_id: "xero-untagged",
+        provider_config_key: "xero",
+        tags: {"organization_id" => organization.id}
+      )
+    end
+
+    it "lists it as already owned" do
+      expect { tag_connections }.to output(a_string_including("ALREADY OWNED #{untagged.type}:#{untagged.id}")).to_stdout
+    end
+  end
+
   context "with DRY_RUN" do
     let(:dry_run) { "true" }
 
     it "writes no tag" do
-      expect { tag_connections }.to output(a_string_including("DRY RUN")).to_stdout
+      expect { tag_connections }.to output(
+        a_string_including("DRY RUN", "WOULD TAG #{untagged.type}:#{untagged.id}")
+      ).to_stdout
       expect(untagged_patch).not_to have_been_requested
     end
   end

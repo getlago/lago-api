@@ -152,6 +152,16 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
     end
   end
 
+  [Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse].each do |error_class|
+    context "when writing the tag breaks with #{error_class}" do
+      before { stub_request(:patch, connection_url).to_raise(error_class) }
+
+      it "returns a lookup failure" do
+        expect(result.error.error_code).to eq("connection_lookup_failed")
+      end
+    end
+  end
+
   context "with a sandbox QuickBooks integration flagged with a realm id mismatch" do
     let(:integration) do
       build(:quickbooks_integration, organization:, secrets: {connection_id:}.to_json,

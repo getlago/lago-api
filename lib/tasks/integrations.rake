@@ -32,11 +32,17 @@ namespace :integrations do
 
       claim = Integrations::Aggregator::ClaimConnectionService.call(integration:, dry_run:, check_shared: false)
 
-      if claim.success?
-        totals[claim.claimed ? :tagged : :already_owned] += 1
-      else
+      label = "#{integration.type}:#{integration.id} (org #{integration.organization_id})"
+
+      if claim.failure?
         totals[:failed] += 1
-        puts "  FAILED #{integration.type}:#{integration.id} (org #{integration.organization_id}): #{claim.error.message}"
+        puts "  FAILED #{label}: #{claim.error.message}"
+      elsif claim.claimed
+        totals[:tagged] += 1
+        puts "  #{dry_run ? "WOULD TAG" : "TAGGED"} #{label}"
+      else
+        totals[:already_owned] += 1
+        puts "  ALREADY OWNED #{label}"
       end
     end
 

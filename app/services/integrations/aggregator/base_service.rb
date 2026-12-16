@@ -25,6 +25,14 @@ module Integrations
         *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
         *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS
       ].uniq.freeze
+      # NOTE: The same for a Nango write, which can also fail while its body is sent or its response read
+      WRITE_ERRORS = [
+        *LOOKUP_ERRORS,
+        Net::WriteTimeout,
+        Errno::EPIPE,
+        IOError,
+        Net::HTTPBadResponse
+      ].uniq.freeze
 
       # The integrations that authorize through Nango, by Organization::INTEGRATIONS name.
       NANGO_INTEGRATION_TYPES = {

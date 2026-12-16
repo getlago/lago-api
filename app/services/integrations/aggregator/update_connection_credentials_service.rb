@@ -27,8 +27,7 @@ module Integrations
       rescue LagoHttpClient::HttpError => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e, status: e.error_code)
         update_failed
-      # These can hit while the POST body is sent or its response read; they are not lookup errors.
-      rescue *LOOKUP_ERRORS, Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse => e
+      rescue *WRITE_ERRORS => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e)
         update_failed
       end

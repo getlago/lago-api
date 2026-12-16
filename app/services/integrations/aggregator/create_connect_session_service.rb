@@ -37,7 +37,8 @@ module Integrations
         end
 
         response = http_client.post_with_response(body, headers)
-        data = JSON.parse(response.body)["data"]
+        # An empty body is not valid JSON: it is rescued like any unreadable answer.
+        data = JSON.parse(response.body.to_s)["data"]
 
         if data.is_a?(Hash) && data["token"].present?
           result.token = data["token"]
@@ -51,7 +52,7 @@ module Integrations
       rescue LagoHttpClient::HttpError => e
         log_failure(e, status: e.error_code)
         session_failed
-      rescue *BaseService::LOOKUP_ERRORS => e
+      rescue *BaseService::WRITE_ERRORS => e
         log_failure(e)
         session_failed
       end

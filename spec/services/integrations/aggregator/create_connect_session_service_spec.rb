@@ -132,6 +132,24 @@ RSpec.describe Integrations::Aggregator::CreateConnectSessionService, :premium d
     end
   end
 
+  context "when Nango answers with an empty body" do
+    let(:response_body) { nil }
+
+    it "returns a third party failure" do
+      expect(result.error.error_code).to eq("connect_session_failed")
+    end
+  end
+
+  [Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse].each do |error_class|
+    context "when the connection breaks with #{error_class}" do
+      before { stub_request(:post, sessions_url).to_raise(error_class) }
+
+      it "returns a third party failure" do
+        expect(result.error.error_code).to eq("connect_session_failed")
+      end
+    end
+  end
+
   context "when Nango cannot be reached" do
     before { stub_request(:post, sessions_url).to_raise(Net::ReadTimeout) }
 

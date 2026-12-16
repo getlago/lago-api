@@ -56,7 +56,7 @@ module Integrations
         else
           lookup_failed
         end
-      rescue *LOOKUP_ERRORS => e
+      rescue *WRITE_ERRORS => e
         log_failure(e)
         lookup_failed
       end
