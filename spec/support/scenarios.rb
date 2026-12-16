@@ -106,7 +106,9 @@ require "yaml"
 # escaped. Options next to the verb:
 #   body:    the JSON body, sent as written (post, put, patch, delete)
 #   params:  the query string, on any verb; references resolved
-#            (`after: $page1.meta.next_cursor`)
+#            (`after: $page1.meta.next_cursor`). A query string written in the
+#            path is kept on every verb (`post: features?expands[]=privileges`),
+#            and `params` are added after it
 #   raw:     true binds the whole response body; by default the step binds the
 #            value under its root key, `meta` left out (`contract_entitlements`
 #            gives the list)

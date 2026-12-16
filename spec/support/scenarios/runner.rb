@@ -207,7 +207,8 @@ module Scenarios
       options = resolve_references(step["options"])
       path = path.gsub(Scenarios::PATH_REFERENCE) { |reference| CGI.escapeURIComponent(dereference(reference).to_s) }
       path = "/api/v#{@scenario_api_version}/#{path}" unless path.start_with?("/")
-      path = "#{path}?#{options["params"].to_query}" if options["params"].present?
+      # A query string written in the path is kept, and `params` are added to it.
+      path = "#{path}#{path.include?("?") ? "&" : "?"}#{options["params"].to_query}" if options["params"].present?
       key = options["api_key"] || options.fetch("organization", @scenario_organization).api_keys.first
       headers = {"Content-Type" => "application/json", "Accept" => "application/json",
                  "Authorization" => "Bearer #{key.value}"}
