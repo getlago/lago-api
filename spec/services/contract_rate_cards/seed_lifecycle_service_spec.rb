@@ -110,6 +110,64 @@ RSpec.describe ContractRateCards::SeedLifecycleService do
     end
   end
 
+  context "when the customer moved timezone after the card was captured" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.zone.parse("2026-03-01T00:00:00Z")) }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card,
+        organization:,
+        contract:,
+        billing_timezone:,
+        effective_date: Date.new(2026, 2, 15),
+        billing_anchor_date: Date.new(2026, 2, 15)
+      )
+    end
+
+    it "derives the start day and inherited anchor in the card timezone" do
+      unit
+
+      expect(result).to be_success
+      expect(contract_rate_card.reload).to have_attributes(
+        billing_timezone: "UTC",
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+      expect(unit.reload.effective_date).to eq(Date.new(2026, 3, 1))
+    end
+
+    context "when the contract start is edited" do
+      before do
+        unit
+        contract.update!(started_at: Time.zone.parse("2026-04-01T00:00:00Z"))
+      end
+
+      it "reseeds on the card's calendar, as Contracts::UpdateService does" do
+        expect(result).to be_success
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: "UTC",
+          effective_date: Date.new(2026, 4, 1),
+          billing_anchor_date: Date.new(2026, 4, 1)
+        )
+      end
+    end
+
+    context "with a legacy card without a timezone" do
+      let(:billing_timezone) { nil }
+
+      it "falls back to the customer's current timezone and leaves the timezone empty" do
+        expect(result).to be_success
+        # 2026-03-01T00:00Z is 2026-02-28 19:00 in New York
+        expect(contract_rate_card.reload).to have_attributes(
+          billing_timezone: nil,
+          effective_date: Date.new(2026, 2, 28),
+          billing_anchor_date: Date.new(2026, 2, 28)
+        )
+      end
+    end
+  end
+
   context "with an anchor of the card's own" do
     let(:billing_anchor_date) { Date.new(2026, 11, 1) }
 

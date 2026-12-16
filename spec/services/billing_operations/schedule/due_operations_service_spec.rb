@@ -24,9 +24,10 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
   let(:interval_unit) { "day" }
   let(:rate_effective_from) { started_at }
   let(:contract_rate_card) do
-    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:,
+    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone:,
       effective_date: Date.new(2026, 10, 31), billing_anchor_date: Date.new(2026, 10, 31))
   end
+  let(:billing_timezone) { nil }
   let(:schedule) { Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule }
   let(:boundary) { Time.utc(2026, 11, 19) }
   let(:timestamp) { boundary }
@@ -133,6 +134,50 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
       queries = capture_sql { result }
 
       expect(queries.grep(/SELECT .*FROM "billing_operations"/).size).to eq(1)
+    end
+  end
+
+  # The card keeps the calendar it was created in after the customer's timezone changed.
+  context "when the card stores a timezone other than the customer's" do
+    let(:has_anchor) { false }
+    let(:billing_timezone) { "UTC" }
+    let(:timezone) { "America/Los_Angeles" }
+
+    it "starts from the card's midnight and keeps its daily boundaries" do
+      expect(result.billing_operations.map(&:billing_at)).to eq((1..19).map { Time.utc(2026, 11, it) })
+      expect(result.billing_operations.first.coverage_started_at).to eq(Time.utc(2026, 10, 31))
+    end
+
+    # A Tokyo card starts at Oct 30 15:00Z; read in UTC it would start at the new rate and skip the first segment.
+    context "when a new rate starts during the card's first day" do
+      let(:billing_timezone) { "Asia/Tokyo" }
+      let(:timezone) { "UTC" }
+      let(:billing_timing) { "advance" }
+      let(:billing_scope) { "segment" }
+      let(:timestamp) { Time.utc(2026, 10, 31) }
+      let(:rate_effective_from) { Time.utc(2026, 10, 1) }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 10, 31),
+          billing_interval_count: 1, billing_interval_unit: interval_unit)
+      end
+
+      it "keeps the segment before the new rate" do
+        expect(result.billing_operations.map { [it.coverage_started_at, it.coverage_ended_at] }).to eq([
+          [Time.utc(2026, 10, 30, 15), Time.utc(2026, 10, 31)],
+          [Time.utc(2026, 10, 31), Time.utc(2026, 10, 31, 15)]
+        ])
+      end
+    end
+
+    context "when the card has no stored timezone" do
+      let(:billing_timezone) { nil }
+      let(:boundary) { Time.utc(2026, 11, 19, 8) }
+
+      it "follows the customer's timezone" do
+        expect(result.billing_operations.first.coverage_started_at).to eq(Time.utc(2026, 10, 31, 7))
+        expect(result.billing_operations.map(&:billing_at)).to eq((1..19).map { Time.utc(2026, 11, it, (it == 1) ? 7 : 8) })
+      end
     end
   end
 

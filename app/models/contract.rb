@@ -98,13 +98,10 @@ class Contract < ApplicationRecord
       .first
   end
 
-  # The anchor every attached rate card inherits by default: the explicit
-  # anchor when one was signed, otherwise the day the contract starts — in
-  # the customer's timezone, since the engine interprets dates as
-  # customer-local days. A UTC truncation would shift the day around the
-  # customer's midnight.
-  def effective_billing_anchor_date
-    billing_anchor_date || started_at&.in_time_zone(customer.applicable_timezone)&.to_date
+  # A signed anchor applies in every timezone. Without one, the contract
+  # reports its customer-local start day, while a card supplies its own timezone.
+  def effective_billing_anchor_date(timezone: nil)
+    billing_anchor_date || started_at&.in_time_zone(timezone || customer.applicable_timezone)&.to_date
   end
 
   # Billing stops at the planned end or the termination, whichever comes first.
@@ -157,13 +154,20 @@ class Contract < ApplicationRecord
     billing_entity_id || customer&.billing_entity_id
   end
 
-  # The billing lifecycle a rate card inherits when attached: it starts on the
-  # contract's start day (customer-local) and shares its anchor and clock. An
-  # explicit anchor overrides the default.
-  def default_rate_card_lifecycle(billing_anchor_date: nil)
+  # Capture the timezone and derive lifecycle dates from that same snapshot on creation.
+  def rate_card_creation_attributes(billing_anchor_date: nil)
+    timezone = customer.applicable_timezone
+    default_rate_card_lifecycle(billing_anchor_date:, timezone:).merge(billing_timezone: timezone)
+  end
+
+  # The billing lifecycle a rate card inherits: it starts on the contract's start
+  # day in the card's timezone (the customer's when the card is created) and
+  # shares its anchor and clock. An explicit anchor overrides the default.
+  def default_rate_card_lifecycle(billing_anchor_date: nil, timezone: customer.applicable_timezone)
+    start_day = started_at.in_time_zone(timezone).to_date
     {
-      effective_date: started_at.in_time_zone(customer.applicable_timezone).to_date,
-      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date,
+      effective_date: start_day,
+      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date(timezone:),
       next_billing_at: started_at
     }
   end
@@ -197,13 +201,13 @@ class Contract < ApplicationRecord
   private
 
   # A filter is priced by the version of its card in effect (ContractRateCards::SelectEffectiveService):
-  # the last one created for the latest customer-local day reached. A version prices it from the
-  # start of that day, or from its first rate when that starts later, until the next version takes
-  # over, and not at all without a rate (Billing::RateCards::Schedule).
+  # the latest effective instant in each card's own calendar, with creation order breaking ties.
+  # A version prices from that instant, or from its first rate when that starts later, until the
+  # next version takes over, and not at all without a rate (Billing::RateCards::Schedule).
   def product_filter_pricing_windows(product_id:)
     @product_filter_pricing_windows ||= {}
     @product_filter_pricing_windows[product_id] ||= begin
-      timezone = customer.applicable_timezone
+      customer_timezone = customer.applicable_timezone
       cards = applied_rate_cards
         .joins(:rate_card)
         .where(rate_cards: {product_id:})
@@ -214,23 +218,25 @@ class Contract < ApplicationRecord
         .minimum(:effective_from)
 
       cards
-        .reorder("contract_rate_cards.effective_date", "contract_rate_cards.created_at", "contract_rate_cards.id")
-        .pluck("rate_cards.product_filter_id", :rate_card_id, "contract_rate_cards.effective_date")
+        .reorder("contract_rate_cards.created_at", "contract_rate_cards.id")
+        .pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date, :billing_timezone)
+        .map do |filter_id, rate_card_id, effective_date, billing_timezone|
+          [filter_id, rate_card_id, effective_date.in_time_zone(billing_timezone || customer_timezone)]
+        end
         .group_by(&:first)
-        .transform_values { |versions| pricing_windows(versions, first_rate_at, timezone) }
+        .transform_values { |versions| pricing_windows(versions, first_rate_at) }
         .reject { |_, windows| windows.empty? }
     end
   end
 
-  def pricing_windows(versions, first_rate_at, timezone)
-    in_effect = versions.group_by(&:last).values.map(&:last)
-    starts = in_effect.map { |*, effective_date| effective_date.in_time_zone(timezone) }
+  def pricing_windows(versions, first_rate_at)
+    in_effect = versions.index_by(&:last).values.sort_by(&:last)
 
-    windows = in_effect.each_with_index.filter_map do |(_, rate_card_id, _), index|
+    windows = in_effect.each_with_index.filter_map do |(_, rate_card_id, starts_at), index|
       next unless first_rate_at.key?(rate_card_id)
 
-      from = [starts[index], first_rate_at[rate_card_id]].max
-      to = starts[index + 1]
+      from = [starts_at, first_rate_at[rate_card_id]].max
+      to = in_effect[index + 1]&.last
       [from, to] if to.nil? || from < to
     end
 
