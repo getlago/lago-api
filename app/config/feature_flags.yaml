@@ -113,3 +113,7 @@ omit_large_invoice_webhook_fees:
 contract_lifetime_alerts:
   description: "Accept the lifetime window on contract alerts (alerts v2), until lifetime alerts are released"
   owners: ["@lovrocolic"]
+
+top_prio_wallet_stamping:
+  description: "The events processor sets the target wallet of events sent without one to the customer's first wallet (by priority, not expired, ongoing balance above zero) that can pay for the metric, for non-recurring count and sum metrics only"
+  owners: ["@annvelents"]
