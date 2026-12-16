@@ -11,6 +11,14 @@ require "rails_helper"
 # | 80 units at $1 (open window)  | 30_000        | 80 * 100 = 8_000   | 30_000 - 8_000 = 22_000 |
 # | Billing run, 80 on a draft    | 30_000        | 8_000 (draft)      | 30_000 - 8_000 = 22_000 |
 # | Draft deleted                 | 30_000        | 0                  | 30_000                  |
+#
+# Paid credit allocation: threshold 25_000, credit 7_000, purchase 5_500,
+# with an event between the refresh that queues the top-up and the top-up
+# | Step                      | balance_cents | usage         | ongoing_balance_cents   | <= 25_000?           |
+# |---------------------------|---------------|---------------|-------------------------|----------------------|
+# | 80 units, clock refresh   | 30_000        | 8_000         | 30_000 - 8_000 = 22_000 | yes: top-up queued   |
+# | -80 units, top-up runs    | 30_000        | 8_000 - 8_000 | 30_000                  | no: nothing bought   |
+# | or 8 units, top-up runs   | 30_000        | 8_000 + 800   | 30_000 - 8_800 = 21_200 | yes: 7_000 for 5_500 |
 describe "Contract wallet ongoing balance" do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "cw-customer") }
@@ -187,6 +195,36 @@ describe "Contract wallet ongoing balance" do
       expect(contract.reload.awaiting_wallet_refresh).to be(false)
     end
 
+    context "with a threshold top-up waiting in the queue when the draft is deleted" do
+      before do
+        create_usage("cw-contract", february - 1.minute, 20)
+        create(
+          :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet,
+          threshold_amount_cents: 20_000, credit_amount_cents: 3_000, purchase_amount_cents: 0,
+          invoice_requires_successful_payment: false
+        )
+        tick(february + 12.minutes)
+        travel_to(february + 15.minutes) do
+          Clock::RefreshContractWalletsOngoingBalanceJob.perform_now
+          perform_enqueued_jobs(only: CatalogWallets::RefreshJob)
+        end
+        travel_to(february + 16.minutes) do
+          api_call(perform_jobs: false) { delete_with_token(organization, "/api/v2/invoices/#{invoice.id}") }
+        end
+      end
+
+      it "gives the draft back before the check, then tops nothing up" do
+        # Read without the API helper, which runs the queued jobs: credit - draft of 100 units, at the threshold
+        expect(wallet.reload.ongoing_balance_cents).to eq(30_000 - 10_000)
+
+        travel_to(february + 17.minutes) { perform_enqueued_jobs(only: CatalogWallets::ThresholdTopUp::CreateJob) }
+
+        expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
+        expect(fetch_contract_wallet).to include(balance_cents: 30_000, ongoing_balance_cents: 30_000) # above the threshold again
+        expect(wallet.transactions.allocation_type_ongoing_balance).to be_empty
+      end
+    end
+
     it "moves the draft from the ongoing balance to the balance once it is finalized" do
       tick(february + 12.minutes)
       run_wallet_refresh_clock(february + 15.minutes)
@@ -207,6 +245,71 @@ describe "Contract wallet ongoing balance" do
       expect(fetch_contract_wallet).to include(balance_cents: 30_000 - 8_000, ongoing_balance_cents: 30_000 - 8_000)
       expect(Time.zone.parse(fetch_contract_wallet[:last_ongoing_balance_sync_at])).to eq(february + 20.minutes)
       expect(contract.reload.awaiting_wallet_refresh).to be(false)
+    end
+  end
+
+  context "with a threshold top-up waiting in the queue when a usage event arrives", :premium do
+    let(:automatic_entries) { wallet.transactions.allocation_type_ongoing_balance }
+    let(:purchase_invoices) { customer.invoices.where(invoice_type: :credit_purchase) }
+
+    before do
+      fund_wallet(january + 1.hour, "300")
+      create(
+        :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet,
+        threshold_amount_cents: 25_000, credit_amount_cents: 7_000, purchase_amount_cents: 5_500,
+        invoice_requires_successful_payment: false
+      )
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      travel_to(Time.zone.parse("2027-01-10 12:05:00")) do
+        Clock::RefreshContractWalletsOngoingBalanceJob.perform_now
+        perform_enqueued_jobs(only: CatalogWallets::RefreshJob)
+      end
+      travel_to(Time.zone.parse("2027-01-10 12:06:00")) do
+        create_event(
+          {external_contract_id: "cw-contract", code: "cw-usage", timestamp: Time.current.to_i, properties: {"quantity" => late_quantity}},
+          perform_jobs: false
+        )
+        perform_enqueued_jobs(only: Events::PostProcessJob)
+      end
+    end
+
+    def run_threshold_top_up
+      travel_to(Time.zone.parse("2027-01-10 12:07:00")) do
+        perform_enqueued_jobs(only: CatalogWallets::ThresholdTopUp::CreateJob)
+      end
+    end
+
+    context "with a correction of the usage" do
+      let(:late_quantity) { -80 }
+
+      it "buys nothing" do
+        # Read without the API helper, which runs the queued jobs: credit - 80 units at $1, below the threshold
+        expect(wallet.reload.ongoing_balance_cents).to eq(30_000 - 8_000)
+        expect(CatalogWallets::ThresholdTopUp::CreateJob).to have_been_enqueued.with(wallet.id)
+
+        run_threshold_top_up
+
+        expect(automatic_entries).to be_empty
+        expect(purchase_invoices).to be_empty
+        expect(fetch_contract_wallet).to include(balance_cents: 30_000, ongoing_balance_cents: 30_000) # 80 - 80 units
+      end
+    end
+
+    context "with more usage" do
+      let(:late_quantity) { 8 }
+
+      it "buys the credit once, without waiting for the next clock run" do
+        run_threshold_top_up
+
+        expect(automatic_entries.sole).to have_attributes(status: "settled", credit_amount_cents: 7_000)
+        expect(purchase_invoices.sole).to have_attributes(status: "finalized", fees_amount_cents: 5_500)
+
+        run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:10:00"))
+
+        # credit + purchase - 88 units at $1
+        expect(fetch_contract_wallet).to include(balance_cents: 30_000 + 7_000, ongoing_balance_cents: 37_000 - 8_800)
+        expect(automatic_entries.reload.count).to eq(1)
+      end
     end
   end
 
