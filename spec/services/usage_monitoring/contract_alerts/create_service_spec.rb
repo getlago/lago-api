@@ -262,6 +262,15 @@ RSpec.describe UsageMonitoring::ContractAlerts::CreateService, :premium do
     end
   end
 
+  context "with an unknown field in the window" do
+    let(:params) { super().merge(window: {type: "lifetime", size: 30}) }
+
+    it "returns a validation failure on that field" do
+      expect(result.error.messages).to eq({"window.size": ["value_is_invalid"]})
+      expect(organization.contract_alerts).to be_empty
+    end
+  end
+
   [{}, {type: nil}, {type: "rolling"}, {type: ""}, {type: 1}].each do |window|
     context "with window #{window.inspect}" do
       let(:params) { super().merge(window:) }

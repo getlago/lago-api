@@ -130,6 +130,9 @@ module UsageMonitoring
         return "contract_interval" if window.nil?
         return validation_error(:window, "value_is_invalid") unless window.is_a?(Hash)
 
+        unknown = window.keys - %w[type]
+        return validation_error(:"window.#{unknown.first}", "value_is_invalid") if unknown.any?
+
         if ContractAlert::WINDOW_TYPES.value?(window[:type])
           window[:type]
         else
