@@ -134,6 +134,15 @@ RSpec.describe Fees::CreateTrueUpService do
         )
       end
 
+      it "reuses the records its parent fee has loaded" do
+        shared = %i[organization billing_entity invoice contract contract_rate_card rate_card_rate]
+        shared.each { fee.public_send(it) }
+
+        true_up_fee = result.true_up_fee
+        expect(shared.map { true_up_fee.association(it).target.equal?(fee.public_send(it)) }).to eq([true] * shared.size)
+        expect(true_up_fee.association(:product_filter)).not_to be_loaded
+      end
+
       context "when fee is nil" do
         let(:fee) { nil }
 

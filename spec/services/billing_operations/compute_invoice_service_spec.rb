@@ -296,12 +296,14 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     subject(:result) { described_class.call!(invoice:, segments_by_operation:, context:) }
 
     let(:card_count) { 3 }
+    let(:min_amount_cents) { 0 }
     let(:metered_cards) do
       Array.new(card_count) do
         metric = create(:billable_metric, organization:, aggregation_type: :count_agg)
         product = create(:product, :metered, organization:, billable_metric: metric)
         card_rate_card = create(:rate_card, organization:, product:, currency: "USD")
-        create(:rate_card_rate, organization:, rate_card: card_rate_card, effective_from: started_at, rate_properties: {"amount" => "10"})
+        create(:rate_card_rate, organization:, rate_card: card_rate_card, effective_from: started_at, rate_properties: {"amount" => "10"},
+          min_amount_cents:)
         create(:event, organization:, customer:, external_subscription_id: contract.external_id,
           code: metric.code, timestamp: started_at + 1.hour, properties: {})
         create(:contract_rate_card, organization:, contract:, rate_card: card_rate_card, units: 1,
@@ -371,6 +373,30 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         expect(invoice.fees.reload.map { it.applied_taxes.count }).to eq([1] * card_count)
         expect(computed_fees.size).to eq(card_count)
         expect(computed_fees).to all(have_received(:save!).exactly(0).times)
+      end
+
+      context "with a minimum above the usage" do
+        let(:min_amount_cents) { 1_500 }
+
+        shared_examples "true-up fees taxed from their parent's records" do
+          it "taxes each true-up fee without loading its parent's records again" do
+            queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+            # $10 of usage and a $5 true-up to the $15 minimum per card, taxed at 10%
+            expect(result.invoice).to have_attributes(fees_amount_cents: 1_500 * card_count, taxes_amount_cents: 150 * card_count)
+            expect(computed_fees.size).to eq(2 * card_count)
+            expect(tax_source_reads(queries).size).to eq(6)
+            expect(queries.grep(/FROM "(?:rate_card_rates|invoices)" WHERE/)).to be_empty
+          end
+        end
+
+        it_behaves_like "true-up fees taxed from their parent's records"
+
+        context "with six cards" do
+          let(:card_count) { 6 }
+
+          it_behaves_like "true-up fees taxed from their parent's records"
+        end
       end
 
       context "with six cards" do
