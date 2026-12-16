@@ -51,6 +51,19 @@ module Types
     field :destroy_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Destroy
     field :update_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Update
 
+    field :create_contract_wallet, mutation: Mutations::ContractWallets::Create
+    field :destroy_contract_wallet, mutation: Mutations::ContractWallets::Destroy
+    field :update_contract_wallet, mutation: Mutations::ContractWallets::Update
+
+    field :create_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Create
+    field :destroy_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Destroy
+    field :update_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Update
+
+    field :create_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Create
+    field :destroy_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Destroy
+    field :update_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Update
+
+
     field :create_charge, mutation: Mutations::Charges::Create
     field :create_contract, mutation: Mutations::Contracts::Create
     field :create_contract_alert, mutation: Mutations::Contracts::Alerts::Create

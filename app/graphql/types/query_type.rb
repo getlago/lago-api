@@ -47,6 +47,12 @@ module Types
     field :contract_entitlement, resolver: Resolvers::Entitlement::ContractEntitlementResolver
     field :contract_entitlements, resolver: Resolvers::Entitlement::ContractEntitlementsResolver
     field :contract_usages, resolver: Resolvers::ContractUsagesResolver
+    field :contract_wallet, resolver: Resolvers::ContractWalletResolver
+    field :contract_wallet_alert, resolver: Resolvers::ContractWallets::AlertResolver
+    field :contract_wallet_alerts, resolver: Resolvers::ContractWallets::AlertsResolver
+    field :contract_wallet_credit_allocation, resolver: Resolvers::ContractWallets::CreditAllocationResolver
+    field :contract_wallet_credit_allocations, resolver: Resolvers::ContractWallets::CreditAllocationsResolver
+    field :contract_wallets, resolver: Resolvers::ContractWalletsResolver
     field :contracts, resolver: Resolvers::ContractsResolver
     field :coupon, resolver: Resolvers::CouponResolver
     field :coupons, resolver: Resolvers::CouponsResolver

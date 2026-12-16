@@ -34,6 +34,20 @@ RSpec.describe LagoApiSchema do
     )
   end
 
+  it "names the input of each contract wallet credit allocation and alert mutation after the mutation" do
+    input_type_names = %w[
+      createContractWalletCreditAllocation updateContractWalletCreditAllocation
+      createContractWalletAlert updateContractWalletAlert
+    ].index_with { described_class.mutation.get_field(it).get_argument("input").type.unwrap.graphql_name }
+
+    expect(input_type_names).to eq(
+      "createContractWalletCreditAllocation" => "CreateContractWalletCreditAllocationInput",
+      "updateContractWalletCreditAllocation" => "UpdateContractWalletCreditAllocationInput",
+      "createContractWalletAlert" => "CreateContractWalletAlertInput",
+      "updateContractWalletAlert" => "UpdateContractWalletAlertInput"
+    )
+  end
+
   describe ".introspection_enabled?" do
     it "is enabled in development and test" do
       %w[development test].each do |env|
