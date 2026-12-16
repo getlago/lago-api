@@ -150,14 +150,15 @@ module BillingOperations
 
     def create_contract_invoice(segments, segments_by_operation)
       contract = segments.first.contract
+      operations = segments_by_operation.filter_map { |operation, planned_segments| operation if planned_segments.any? }
       invoice = nil
       outputs = {}
       context = nil
       ActiveRecord::Base.transaction(requires_new: true) do
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, billing_entity: contract.billing_entity || customer.billing_entity,
-          invoice_type: :contract, invoicing_reason: :subscription_periodic,
-          currency: segments.first.currency, datetime: segments.first.billing_at,
+          invoice_type: :contract, currency: segments.first.currency, datetime: timestamp,
+          recurring: Invoice.recurring_contract?(operations, at: timestamp, timezone: customer.applicable_timezone),
           purchase_order_number: contract.purchase_order_number
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize

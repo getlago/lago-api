@@ -18,8 +18,8 @@ module Invoices
       return result if customer.vies_check_in_progress?
 
       ActiveRecord::Base.transaction do
-        invoice.issuing_date = issuing_date
-        invoice.payment_due_date = payment_due_date
+        invoice.issuing_date = invoice.issuing_date_on_finalization
+        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
 
         Invoices::ComputeAmountsFromFees.call(invoice:)
         Invoices::ApplyInvoiceCustomSectionsService.call(invoice:)
@@ -75,23 +75,6 @@ module Invoices
 
     def customer
       @customer ||= invoice.customer
-    end
-
-    def issuing_date
-      @issuing_date ||= if issuing_date_keep_anchor?
-        invoice.issuing_date
-      else
-        Time.current.in_time_zone(customer.applicable_timezone).to_date
-      end
-    end
-
-    def issuing_date_keep_anchor?
-      invoice.invoice_subscriptions.first&.recurring? &&
-        customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-    end
-
-    def payment_due_date
-      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
     end
 
     def should_create_credit_note_credit?

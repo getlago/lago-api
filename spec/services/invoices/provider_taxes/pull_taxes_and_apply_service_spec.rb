@@ -306,6 +306,26 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result.invoice.applied_taxes.count).to eq(2)
         end
 
+        context "with a contract renewal that keeps its anchor" do
+          let(:customer) { create(:customer, organization:, billing_entity:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+          let(:invoice) do
+            create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract,
+              tax_status: :pending, issuing_date: Date.new(2026, 2, 1), created_at: Time.utc(2026, 2, 1))
+          end
+          let(:contract) { create(:contract, organization:, customer:) }
+
+          before do
+            create(:billing_operation, organization:, invoice:, reason: :periodic_continuation, billing_at: invoice.created_at,
+              contract_rate_card: create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card))
+          end
+
+          it "keeps the issuing date when the provider responds later" do
+            travel_to(Time.utc(2026, 2, 4)) { described_class.call!(invoice:) }
+
+            expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 1))
+          end
+        end
+
         context "with the last billing of a terminated contract" do
           let(:contract) { create(:contract, :terminated, organization:, customer:) }
           let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card) }

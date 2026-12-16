@@ -232,6 +232,14 @@ class Invoice < ApplicationRecord
     %w[customer]
   end
 
+  # A catch-up renewal is periodic too, but its billing day predates processing.
+  def self.recurring_contract?(operations, at:, timezone:)
+    operations.any? do |operation|
+      operation.periodic_continuation? &&
+        (operation.processed_at || at).in_time_zone(timezone).all_day.cover?(operation.billing_at)
+    end
+  end
+
   def payment_invoices
     Invoice.where(id: id)
   end
@@ -511,6 +519,27 @@ class Invoice < ApplicationRecord
     return fees.any? { it.contract_id.present? } if fees.loaded?
 
     contract_fees.exists?
+  end
+
+  def recurring?
+    if contract?
+      self.class.recurring_contract?(billing_operations, at: created_at, timezone:)
+    else
+      invoice_subscriptions.first&.recurring? || false
+    end
+  end
+
+  def issuing_date_billing_entity
+    (contract? && billing_entity) || customer.billing_entity
+  end
+
+  def issuing_date_on_finalization
+    adjustment = customer.applicable_subscription_invoice_issuing_date_adjustment(billing_entity: issuing_date_billing_entity)
+    if adjustment == "keep_anchor" && recurring?
+      issuing_date
+    else
+      Time.current.in_time_zone(customer.applicable_timezone).to_date
+    end
   end
 
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.

@@ -19,21 +19,20 @@ module Invoices
         return result.forbidden_failure!(code: "cannot_finalize_with_pending_taxes") if invoice.tax_pending?
         drafted_issuing_date = invoice.issuing_date
 
-        invoice.issuing_date = issuing_date
+        invoice.issuing_date = invoice.issuing_date_on_finalization if invoice.subscription?
         refresh_result = Invoices::RefreshDraftService.call(invoice:, context: :finalize)
         if invoice.tax_pending?
-          # When we need to fetch taxes, the invoice isn't finalized until taxes are pulled.
-          # So we can't show the final issuing/payment due dates yet.
-          # We'll set those in Inovoices::ProviderTaxes::PullTaxesAndApplyService
-          # once the taxes are successfully pulled.
-          invoice.update!(issuing_date: drafted_issuing_date)
+          # Keep the draft date until taxes are resolved.
+          invoice.update!(issuing_date: drafted_issuing_date) if invoice.subscription?
           # rubocop:disable Rails/TransactionExitStatement
           return refresh_result
           # rubocop:enable Rails/TransactionExitStatement
         end
         refresh_result.raise_if_error!
 
-        invoice.payment_due_date = payment_due_date
+        # A contract fee refresh can cross midnight in the customer's timezone.
+        invoice.issuing_date = invoice.issuing_date_on_finalization if invoice.contract?
+        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
         Invoices::TransitionToFinalStatusService.call(invoice:)
         invoice.save!
 
@@ -67,28 +66,6 @@ module Invoices
     private
 
     attr_accessor :invoice, :result
-
-    def issuing_date
-      @issuing_date ||=
-        if issuing_date_keep_anchor?
-          invoice.issuing_date
-        else
-          Time.current.in_time_zone(invoice.customer.applicable_timezone).to_date
-        end
-    end
-
-    def issuing_date_keep_anchor?
-      recurring_invoice? &&
-        invoice.customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-    end
-
-    def recurring_invoice?
-      invoice.invoice_subscriptions.first&.recurring? || invoice.billing_operations.exists?
-    end
-
-    def payment_due_date
-      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
-    end
 
     def track_credit_note_created(credit_note)
       SegmentTrackJob.perform_later(

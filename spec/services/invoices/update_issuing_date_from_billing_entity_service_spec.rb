@@ -158,6 +158,34 @@ RSpec.describe Invoices::UpdateIssuingDateFromBillingEntityService do
     end
   end
 
+  context "when extending grace for a recurring contract draft with keep_anchor" do
+    let(:subscription_invoice_issuing_date_adjustment) { "keep_anchor" }
+    let(:previous_issuing_date_settings) { super().merge(subscription_invoice_issuing_date_adjustment:) }
+    let(:new_grace_period) { 15 }
+    let(:issuing_date) { Date.new(2026, 2, 1) }
+    let(:expected_finalization_date) { issuing_date + old_grace_period }
+    let(:invoice) do
+      create(:invoice, :draft, customer:, invoice_type: :contract, created_at: Time.utc(2026, 2, 1),
+        issuing_date:, expected_finalization_date:, payment_due_date:)
+    end
+    let(:organization) { customer.organization }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+
+    before do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
+        reason: :periodic_continuation, billing_at: invoice.created_at)
+    end
+
+    it "moves the finalization date without moving the issue or due date" do
+      described_class.call!(invoice:, previous_issuing_date_settings:)
+
+      expect(invoice.reload).to have_attributes(
+        issuing_date:, payment_due_date:, expected_finalization_date: issuing_date + new_grace_period
+      )
+    end
+  end
+
   context "with issuing date preferences" do
     let(:recurring) { true }
 

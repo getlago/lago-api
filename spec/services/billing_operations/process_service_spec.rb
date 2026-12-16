@@ -1210,6 +1210,40 @@ RSpec.describe BillingOperations::ProcessService do
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.drafted", invoice)
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.ready_to_finalize", invoice)
     end
+
+    context "when the customer keeps the subscription anchor" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3,
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:operation) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 15),
+          rate_properties: {"amount" => "62"})
+        super()
+      end
+
+      it "keeps the billing day for an on-time renewal spanning two rates" do
+        invoice = result.invoices.sole
+
+        expect(operation.segments.size).to eq(2)
+        expect(invoice).to be_recurring
+        expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+        expect(invoice.expected_finalization_date).to eq(Date.new(2026, 2, 4)) # Feb 1 + 3 days
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date)
+      end
+
+      context "when catching up a missed renewal" do
+        let(:timestamp) { cursor + 1.day }
+
+        it "projects the issue date from the processing day" do
+          invoice = result.invoices.sole
+
+          expect(operation.segments.size).to eq(2)
+          expect(invoice).not_to be_recurring
+          expect(invoice.issuing_date).to eq(Date.new(2026, 2, 5)) # Feb 2 + 3 days
+        end
+      end
+    end
   end
 
   context "when the contract billing entity has a grace period" do

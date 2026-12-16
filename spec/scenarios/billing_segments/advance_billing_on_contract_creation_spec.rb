@@ -91,16 +91,14 @@ describe "A contract billed in advance invoices on creation" do
   context "when the contract is backdated" do
     let(:started_at) { "2026-12-01T00:00:00Z" }
     let(:current_time) { Time.zone.parse("2026-12-07 13:38:09") }
+    let(:invoice) { customer.invoices.sole }
 
-    it "issues the invoice on the finalization day" do
-      perform_enqueued_jobs { expect(create_contract).to be_success }
-
-      invoice = Invoice.where(customer:).sole
-      expect(invoice).to have_attributes(
+    def expect_december_invoice(issued_on:, due_on: issued_on)
+      expect(invoice.reload).to have_attributes(
         status: "finalized",
         total_amount_cents: 5_000, # 5 units at 10 EUR
-        issuing_date: Date.new(2026, 12, 7),
-        payment_due_date: Date.new(2026, 12, 7) # due on receipt (default payment term) of the finalization day
+        issuing_date: issued_on,
+        payment_due_date: due_on
       )
       expect(invoice.fees.sole).to have_attributes(
         amount_cents: 5_000,
@@ -109,6 +107,51 @@ describe "A contract billed in advance invoices on creation" do
           "to_datetime" => "2026-12-31T23:59:59.999999Z"
         )
       )
+    end
+
+    it "issues the invoice on the finalization day" do
+      perform_enqueued_jobs { expect(create_contract).to be_success }
+
+      expect_december_invoice(issued_on: Date.new(2026, 12, 7))
+    end
+
+    context "with a three-day grace period", :premium do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", currency: "EUR", invoice_grace_period: 3,
+          subscription_invoice_issuing_date_adjustment: "keep_anchor",
+          payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+      end
+
+      before do
+        api_call do
+          post_with_token(organization, "/api/v2/contracts", {contract: {
+            external_id: "contract-advance", code: "initial", external_customer_id: customer.external_id,
+            plan_code: catalog_plan.code, started_at:
+          }})
+        end
+      end
+
+      it "projects from activation and issues on early manual finalization" do
+        expect(invoice).to have_attributes(
+          status: "draft", issuing_date: Date.new(2026, 12, 10), expected_finalization_date: Date.new(2026, 12, 10),
+          payment_due_date: Date.new(2027, 1, 9) # Dec 10 + net 30
+        )
+
+        travel 1.day
+        api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/finalize") }
+
+        expect_december_invoice(issued_on: Date.new(2026, 12, 8), due_on: Date.new(2027, 1, 7)) # Dec 8 + net 30
+      end
+
+      it "waits for the grace period to expire before automatic finalization" do
+        travel_to(Time.utc(2026, 12, 9, 23, 20))
+        clock_job { Clock::FinalizeInvoicesJob.perform_now }
+        expect(invoice.reload).to be_draft
+
+        travel 1.hour
+        clock_job { Clock::FinalizeInvoicesJob.perform_now }
+        expect_december_invoice(issued_on: Date.new(2026, 12, 10), due_on: Date.new(2027, 1, 9)) # Dec 10 + net 30
+      end
     end
 
     # Publishing activates the draft today, so its backdated invoice is finalized, and issued, today.
@@ -122,20 +165,7 @@ describe "A contract billed in advance invoices on creation" do
         contract = Contract.find_by(customer:, external_id: "contract-advance")
         perform_enqueued_jobs { expect(Contracts::PublishService.call(contract:)).to be_success }
 
-        invoice = Invoice.where(customer:).sole
-        expect(invoice).to have_attributes(
-          status: "finalized",
-          total_amount_cents: 5_000, # 5 units at 10 EUR
-          issuing_date: Date.new(2026, 12, 7),
-          payment_due_date: Date.new(2026, 12, 7) # due on receipt (default payment term) of the publication day
-        )
-        expect(invoice.fees.sole).to have_attributes(
-          amount_cents: 5_000,
-          properties: hash_including(
-            "from_datetime" => "2026-12-01T00:00:00.000000Z",
-            "to_datetime" => "2026-12-31T23:59:59.999999Z"
-          )
-        )
+        expect_december_invoice(issued_on: Date.new(2026, 12, 7))
       end
     end
   end

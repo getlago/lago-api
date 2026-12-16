@@ -70,6 +70,37 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
         end
       end
 
+      context "when extending grace for contract drafts with keep_anchor" do
+        let(:params) { {invoice_grace_period: 2} }
+        let(:customer) { create(:customer, organization:, invoice_grace_period: 1) }
+        let(:contract_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+        let(:contract) { create(:contract, customer:, organization:, billing_entity: contract_entity) }
+        let(:billing_at) { Time.utc(2026, 2, 1) }
+        let(:invoice_to_be_finalized) { contract_draft(:periodic_continuation, Date.new(2026, 2, 1)) }
+        let(:invoice_to_not_be_finalized) { contract_draft(:contract_termination, Date.new(2026, 2, 2)) }
+
+        def contract_draft(reason, issuing_date)
+          invoice = create(:invoice, :draft, customer:, organization:, invoice_type: :contract, billing_entity: contract_entity,
+            created_at: billing_at, issuing_date:, expected_finalization_date: Date.new(2026, 2, 2))
+          create(:billing_operation, organization:, customer:, invoice:, billing_at:, reason:,
+            contract_rate_card: create(:contract_rate_card, organization:, contract:))
+          invoice
+        end
+
+        it "moves both finalization dates but only the termination issue and due dates" do
+          travel_to(billing_at) { described_class.call!(customer:, params:) }
+
+          expect(invoice_to_be_finalized.reload).to have_attributes(
+            issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1),
+            expected_finalization_date: Date.new(2026, 2, 3)
+          )
+          expect(invoice_to_not_be_finalized.reload).to have_attributes(
+            issuing_date: Date.new(2026, 2, 3), payment_due_date: Date.new(2026, 2, 3),
+            expected_finalization_date: Date.new(2026, 2, 3)
+          )
+        end
+      end
+
       context "when the draft invoice has a snapshotted payment term" do
         let(:invoice_to_not_be_finalized) do
           create(:invoice, status: :draft, customer:,

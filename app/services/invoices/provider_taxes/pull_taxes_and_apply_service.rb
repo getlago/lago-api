@@ -44,8 +44,8 @@ module Invoices
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
-            invoice.issuing_date = issuing_date
-            invoice.payment_due_date = payment_due_date
+            invoice.issuing_date = invoice.issuing_date_on_finalization
+            invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
           end
 
           Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
@@ -143,24 +143,6 @@ module Invoices
       def create_applied_prepaid_credit
         prepaid_credit_result = Credits::AppliedPrepaidCreditsService.call!(invoice:)
         invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
-      end
-
-      def issuing_date
-        @issuing_date ||=
-          if issuing_date_keep_anchor?
-            invoice.issuing_date
-          else
-            Time.current.in_time_zone(customer.applicable_timezone).to_date
-          end
-      end
-
-      def issuing_date_keep_anchor?
-        invoice.invoice_subscriptions.first&.recurring? &&
-          customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-      end
-
-      def payment_due_date
-        @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
       end
 
       def customer
