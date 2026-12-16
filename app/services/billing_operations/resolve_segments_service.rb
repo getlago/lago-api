@@ -19,7 +19,7 @@ module BillingOperations
           billing_at: operation.billing_at, proration_ratio: row.proration_ratio, pricing_units_by_code:
         ).billing_segment
         if operation.contract_rate_card.product.fixed?
-          # Operations created before units were saved used the card's first term.
+          # Legacy operations used the initial quantity, even if a change was scheduled later.
           segment.units = row.units || operation.contract_rate_card.initial_units
           segment.prepaid_units = row.prepaid_units
           segment.units_intervals = row.units_intervals

@@ -433,6 +433,25 @@ RSpec.describe Invoices::RefreshDraftService do
       end
 
       context "with saved fixed pricing inputs" do
+        context "when a legacy advance card has only a scheduled quantity" do
+          let(:rate_card) { create(:rate_card, :advance, organization:, product:, currency: "USD") }
+          let(:contract_rate_card) do
+            create(:contract_rate_card, organization:, contract:, rate_card:,
+              effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
+          end
+
+          before do
+            operation.segments.sole.update!(units: nil)
+            contract_rate_card.terms.create!(organization:, units: 12, effective_date: Date.new(2026, 2, 5), application_timing: :next_billing_cycle)
+          end
+
+          it "ignores the scheduled quantity when refreshing the original draft" do
+            expect(refresh_service.call).to be_success
+            expect(invoice.reload.total_amount_cents).to eq(0)
+            expect(invoice.fees.sole.units).to eq(0)
+          end
+        end
+
         it "refreshes and finalizes a draft created before units were saved" do
           operation.segments.sole.update!(units: nil)
 

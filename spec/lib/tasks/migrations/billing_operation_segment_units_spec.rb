@@ -42,6 +42,25 @@ RSpec.describe "migrations:billing_operation_segment_units" do # rubocop:disable
     expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: nil)
   end
 
+  context "with only a scheduled term" do
+    let(:card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+
+    before do
+      card.terms.create!(organization:, units: 12, effective_date: Date.current, application_timing: :next_billing_cycle)
+    end
+
+    it "backfills a pending operation with zero" do
+      expect { task.invoke }.to output(/BACKFILL operation=#{operation.id}/).to_stdout
+      expect(row.reload.units).to eq(0)
+    end
+
+    it "leaves a billed operation for review" do
+      operation.update!(invoice: create(:invoice, organization:, customer:, invoice_type: :contract), processed_at: Time.current)
+      expect { task.invoke }.to raise_error(/1 billing operations require review/).and output(/BLOCKED operation=#{operation.id}/).to_stdout
+      expect(row.reload.units).to be_nil
+    end
+  end
+
   it "fills missing units on a billed renewal and preserves saved quantities on reruns" do
     operation.update!(invoice: create(:invoice, organization:, customer:, invoice_type: :contract), processed_at: Time.current)
     saved = operation.segments.create!(organization:, position: 1, rate_card_rate: rate,
