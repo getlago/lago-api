@@ -3856,7 +3856,8 @@ CREATE TABLE public.coupons (
     limited_plans boolean DEFAULT false NOT NULL,
     deleted_at timestamp(6) without time zone,
     limited_billable_metrics boolean DEFAULT false NOT NULL,
-    description text
+    description text,
+    allowed_fee_types character varying[] DEFAULT '{}'::character varying[] NOT NULL
 );
 
 
@@ -19652,6 +19653,7 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261215101551'),
+('20261211105954'),
 ('20261211092822'),
 ('20261210171804'),
 ('20261210171801'),
