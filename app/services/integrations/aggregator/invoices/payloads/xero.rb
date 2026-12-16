@@ -16,7 +16,10 @@ module Integrations
 
           def body
             super.map do |invoice_payload|
-              invoice_payload.merge("reference" => invoice.purchase_order_number)
+              invoice_payload.merge(
+                "reference" => invoice.purchase_order_number,
+                "fees" => with_taxes_in_hundredths(invoice_payload["fees"], resource: invoice)
+              )
             end
           end
 

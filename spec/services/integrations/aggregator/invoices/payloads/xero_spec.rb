@@ -324,5 +324,31 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
         end
       end
     end
+
+    context "with taxes in several currencies" do
+      let_it_be(:organization) { create(:organization) }
+      let_it_be(:integration) { create(:xero_integration, organization:) }
+      let_it_be(:customer) { create(:customer, organization:) }
+      let_it_be(:integration_customer) { create(:xero_customer, customer:, integration:) }
+      let_it_be(:fallback_mapping) { create(:xero_collection_mapping, integration:, mapping_type: :fallback_item) }
+
+      let(:invoice) { create(:invoice, customer:, organization:, currency:, taxes_amount_cents: 300) }
+      let(:taxes) { payload.first["fees"].map { |line| line["taxes_amount_cents"] } }
+
+      before do
+        create(:fee, invoice:, amount_cents: 1000, amount_currency: currency, taxes_amount_cents: 100)
+        create(:fee, invoice:, amount_cents: 2000, amount_currency: currency, taxes_amount_cents: 200)
+      end
+
+      {"EUR" => [100, 200], "JPY" => [10_000, 20_000], "KWD" => [10, 20]}.each do |currency, expected|
+        context "when the currency is #{currency}" do
+          let(:currency) { currency }
+
+          it "sends the tax of each line in hundredths of the currency unit" do
+            expect(taxes).to match_array(expected)
+          end
+        end
+      end
+    end
   end
 end

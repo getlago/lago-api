@@ -95,5 +95,35 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Xero do
 
       it_behaves_like "a payload with the xero tax type"
     end
+
+    context "with taxes in several currencies" do
+      let_it_be(:organization) { create(:organization) }
+      let_it_be(:integration) { create(:xero_integration, organization:) }
+      let_it_be(:customer) { create(:customer, organization:) }
+      let_it_be(:integration_customer) { create(:xero_customer, customer:, integration:) }
+      let_it_be(:fallback_mapping) { create(:xero_collection_mapping, integration:, mapping_type: :fallback_item) }
+
+      let(:invoice) { create(:invoice, customer:, organization:, currency:) }
+      let(:credit_note) { create(:credit_note, customer:, invoice:, taxes_rate: 10.0, taxes_amount_cents: 300, credit_amount_currency: currency, total_amount_currency: currency) }
+      let(:taxes) { payload.first["fees"].map { |line| line["taxes_amount_cents"] } }
+
+      before do
+        [1000, 2000].each do |amount_cents|
+          fee = create(:fee, invoice:, amount_cents:, amount_currency: currency)
+          create(:credit_note_item, credit_note:, fee:, amount_cents:, amount_currency: currency)
+        end
+        credit_note.reload
+      end
+
+      {"EUR" => [100, 200], "JPY" => [10_000, 20_000], "KWD" => [10, 20]}.each do |currency, expected|
+        context "when the currency is #{currency}" do
+          let(:currency) { currency }
+
+          it "sends the tax of each line in hundredths of the currency unit" do
+            expect(taxes).to match_array(expected)
+          end
+        end
+      end
+    end
   end
 end
