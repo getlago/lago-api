@@ -79,6 +79,26 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(renewal.reload.total_amount_cents).to eq(24_800)
   end
 
+  context "with two increases on the same day and no due renewal" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: true) }
+    let(:later) do
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
+        action_type: "reconcile_advance_coverage", units: 13, billing_at: change_time + 1.hour, target_cycle_started_at: cursor)
+    end
+
+    before do
+      described_class.call!(customer:, timestamp: renewal_at)
+      later
+    end
+
+    it "groups both increases on one invoice" do
+      invoice = result.invoices.sole
+      expect(invoice.fees.pluck(:units)).to contain_exactly(2, 3)
+      expect([change.reload.invoice_id, later.reload.invoice_id]).to eq([invoice.id, invoice.id])
+      expect(card.reload.next_billing_at).to eq(Time.utc(2026, 2, 1))
+    end
+  end
+
   context "when a renewal and an adjustment share an invoice date" do
     let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: true) }
     let(:change_time) { cursor + 12.hours }
