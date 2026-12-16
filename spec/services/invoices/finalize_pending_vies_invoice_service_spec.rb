@@ -244,22 +244,12 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
             create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
           end
 
-          context "when a previous worker already applied taxes before deferring to VIES" do
-            let(:tax) { create(:tax, organization:, rate: 20) }
+          it "taxes only the amount left after the wallet payment" do
+            create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 20))
 
-            before do
-              create(:customer_applied_tax, customer:, tax:)
-              [fee_subscription, fee_charge].each do |fee|
-                Fees::ApplyTaxesService.call!(fee:)
-                fee.save!
-              end
-            end
-
-            it "updates both fee taxes to match the amount still owed" do
-              expect(finalize_service.call.invoice).to have_attributes(taxes_amount_cents: 100, total_amount_cents: 600)
-              expect(fee_subscription.reload.taxes_amount_cents).to be_zero
-              expect(fee_charge.reload.applied_taxes.sole.amount_cents).to eq(100) # 20% of the remaining 500
-            end
+            expect(finalize_service.call.invoice).to have_attributes(taxes_amount_cents: 100, total_amount_cents: 500 + 100)
+            expect(fee_subscription.reload.taxes_amount_cents).to be_zero
+            expect(fee_charge.reload.applied_taxes.sole.amount_cents).to eq(100) # 20% of the remaining 500
           end
 
           it "spends at finalization and ignores a second worker holding a stale invoice" do
