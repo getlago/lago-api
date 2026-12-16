@@ -907,11 +907,9 @@ RSpec.describe Charge do
       end
     end
 
-    context "when accepts_target_wallet of the child differs" do
+    context "when accepts_target_wallet of the child differs", :premium do
       let(:organization) { create(:organization, premium_integrations: ["events_targeting_wallets"]) }
       let(:child_attributes) { {accepts_target_wallet: true} }
-
-      around { |example| lago_premium!(&example) }
 
       it { is_expected.to be(false) }
 
