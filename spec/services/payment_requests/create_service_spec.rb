@@ -165,8 +165,8 @@ RSpec.describe PaymentRequests::CreateService, :premium do
         result = create_service.call
 
         expect(result).not_to be_success
-        expect(result.error).to be_a(BaseService::ValidationFailure)
-        expect(result.error.messages[:lago_invoice_ids]).to eq(["invoices_have_different_accounting_connections"])
+        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error.code).to eq("invoices_have_different_accounting_connections")
       end
 
       it "does not create a payment request" do
@@ -180,7 +180,8 @@ RSpec.describe PaymentRequests::CreateService, :premium do
           result = create_service.call
 
           expect(result).not_to be_success
-          expect(result.error.messages[:lago_invoice_ids]).to eq(["invoices_have_different_accounting_connections"])
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("invoices_have_different_accounting_connections")
         end
       end
 
