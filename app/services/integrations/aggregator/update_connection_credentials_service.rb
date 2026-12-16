@@ -27,8 +27,7 @@ module Integrations
       rescue LagoHttpClient::HttpError => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e, status: e.error_code)
         update_failed
-      # These can hit while the POST body is sent or its response read; they are not lookup errors.
-      rescue *LOOKUP_ERRORS, Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse => e
+      rescue *WRITE_ERRORS => e
         log_nango_failure(UPDATE_FAILURE_MESSAGE, e)
         update_failed
       end
@@ -46,7 +45,9 @@ module Integrations
         payload = {
           provider_config_key: provider_key,
           connection_id: integration.connection_id,
-          credentials: nango_credentials
+          credentials: nango_credentials,
+          # Nango replaces the tags of the connection on every POST, and clears them when none are sent.
+          tags: {ClaimConnectionService::ORGANIZATION_TAG => integration.organization_id}
         }
 
         # Nango refuses a TBA connection without connection_config.accountId, even when only a secret changes.

@@ -28,7 +28,8 @@ RSpec.describe Integrations::Aggregator::UpdateConnectionCredentialsService do
     {
       provider_config_key: "anrok",
       connection_id:,
-      credentials: {type: "API_KEY", apiKey: "fake-new-anrok-key"}
+      credentials: {type: "API_KEY", apiKey: "fake-new-anrok-key"},
+      tags: {organization_id: organization.id}
     }
   end
 
@@ -60,7 +61,7 @@ RSpec.describe Integrations::Aggregator::UpdateConnectionCredentialsService do
   end
 
   context "with an Anrok integration" do
-    it "posts the new API key to the existing Nango connection once" do
+    it "posts the new API key and the organization tag to the existing Nango connection once" do
       expect(result).to be_success
       expect(WebMock).to have_requested(:post, connections_url)
         .with(body: expected_body.to_json, headers: request_headers).once
@@ -93,11 +94,12 @@ RSpec.describe Integrations::Aggregator::UpdateConnectionCredentialsService do
           token_secret: "fake-token-secret",
           config_override: {client_id: "fake-client-id", client_secret: "fake-client-secret"}
         },
+        tags: {organization_id: organization.id},
         connection_config: {accountId: "acc_98765"}
       }
     end
 
-    it "posts the new TBA credentials and account id to the existing Nango connection once" do
+    it "posts the new TBA credentials, account id and organization tag to the existing Nango connection once" do
       expect(result).to be_success
       expect(WebMock).to have_requested(:post, connections_url)
         .with(body: expected_body.to_json, headers: request_headers).once

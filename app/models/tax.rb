@@ -3,6 +3,7 @@
 class Tax < ApplicationRecord
   include PaperTrailTraceable
   include Discard::Model
+  include IntegrationMappable
 
   ORDERS = %w[name rate].freeze
 

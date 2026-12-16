@@ -80,7 +80,10 @@ module Invoices
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
           Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+            customer.flag_wallets_for_refresh
+            Invoices::FlagContractWalletsForRefreshService.call(invoice:)
+          end
           invoice.reload
 
           result.invoice = invoice
