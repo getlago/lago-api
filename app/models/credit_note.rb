@@ -117,7 +117,7 @@ class CreditNote < ApplicationRecord
   end
 
   def should_sync_credit_note?
-    finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes } &&
+    finalized? && invoice.accounting_integration&.sync_credit_notes == true &&
       !invoice.product_catalog?
   end
 

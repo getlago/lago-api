@@ -23,7 +23,7 @@ module Integrations
         end
 
         def integration_customer
-          @integration_customer ||= customer&.integration_customers&.accounting_kind&.first
+          @integration_customer ||= subscription&.effective_accounting_connection
         end
       end
     end
