@@ -113,6 +113,8 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           }
         ]
       end
+
+      it_behaves_like "a payload with the xero tax type"
     end
 
     context "with a single billable metric charge" do
@@ -306,6 +308,19 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           zero_item = fees.last
           expect(zero_item["units"]).to eq(5)
           expect(zero_item["precise_unit_amount"]).to eq(0.0)
+        end
+
+        context "when only the paid fee has a mapped tax" do
+          let(:tax) { create(:tax, organization:) }
+
+          before do
+            create(:fee_applied_tax, fee: positive_fee, tax:)
+            create(:xero_mapping, integration:, mappable: tax, settings: {external_id: "OUTPUT2"})
+          end
+
+          it "sends the tax type on the zero-amount line too" do
+            expect(payload.first["fees"].map { |line| line["tax_type"] }).to eq(%w[OUTPUT2 OUTPUT2])
+          end
         end
       end
     end

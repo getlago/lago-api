@@ -78,7 +78,22 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Xero do
             }
           )
         end
+
+        context "when the tax of the credited fees is mapped" do
+          let(:tax) { create(:tax, organization:) }
+
+          before do
+            credit_note.items.each { |item| create(:fee_applied_tax, fee: item.fee, tax:) }
+            create(:xero_mapping, integration:, mappable: tax, settings: {external_id: "OUTPUT2"})
+          end
+
+          it "sends the tax type on the coupon line" do
+            expect(payload.first["fees"]).to include(hash_including("description" => "Coupons", "tax_type" => "OUTPUT2"))
+          end
+        end
       end
+
+      it_behaves_like "a payload with the xero tax type"
     end
   end
 end
