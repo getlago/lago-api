@@ -77,5 +77,24 @@ RSpec.describe Mutations::Invoices::RetryPayment do
 
       expect(data["id"]).to eq(invoice.id)
     end
+
+    context "with a connection code" do
+      before { allow(Invoices::Payments::RetryService).to receive(:call).and_call_original }
+
+      it "retries the payment through that connection" do
+        execute_graphql(
+          current_organization: organization,
+          current_user: user,
+          permissions: required_permission,
+          query: mutation,
+          variables: {
+            input: {id: invoice.id, connectionCode: "gocardless_eu"}
+          }
+        )
+
+        expect(Invoices::Payments::RetryService).to have_received(:call)
+          .with(invoice:, payment_method_params: nil, connection_code: "gocardless_eu")
+      end
+    end
   end
 end

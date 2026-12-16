@@ -163,7 +163,8 @@ module Api
 
         result = Invoices::Payments::RetryService.call(
           invoice:,
-          payment_method_params: retry_payment_params[:payment_method]
+          payment_method_params: retry_payment_params[:payment_method],
+          connection_code: retry_payment_params[:connection_code]
         )
         return render_error_response(result) unless result.success?
 
@@ -363,6 +364,7 @@ module Api
 
       def retry_payment_params
         params.permit(
+          :connection_code,
           payment_method: [
             :payment_method_type,
             :payment_method_id
