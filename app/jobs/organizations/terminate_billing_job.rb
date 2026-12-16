@@ -19,8 +19,11 @@ module Organizations
       notify_termination_failed(job.arguments.first, error)
       raise error
     end
-    # Declared last, so it takes precedence over the failure it inherits from.
-    retry_on BaseService::LockAcquisitionFailure, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
+    # Declared last, so it takes precedence over the failure it inherits from, and tells CS too once its retries are spent.
+    retry_on BaseService::LockAcquisitionFailure, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay do |job, error|
+      notify_termination_failed(job.arguments.first, error)
+      raise error
+    end
 
     def self.notify_termination_failed(organization, error)
       # The request belongs to the production, the sandbox's included.

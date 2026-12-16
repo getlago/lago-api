@@ -32,6 +32,7 @@ end
 #  reason               :text             not null
 #  started_at           :datetime
 #  status               :enum             default("pending"), not null
+#  versions_cursors     :jsonb            not null
 #  created_at           :datetime         not null
 #  updated_at           :datetime         not null
 #  organization_id      :uuid             not null

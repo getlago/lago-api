@@ -112,7 +112,7 @@ module OrganizationDeletionRequests
     def purge_sandbox(sandbox)
       return unless (purge = purge_organization(sandbox))
 
-      save_progress(purge.deleted_counts)
+      save_progress(sandbox, purge)
       result.resume = true
     end
 
@@ -122,7 +122,7 @@ module OrganizationDeletionRequests
       if purge.finished
         trace(:purged, deleted_rows: deletion_request.deleted_counts.values.sum)
       else
-        save_progress(purge.deleted_counts)
+        save_progress(production, purge)
         result.resume = true
       end
     end
@@ -130,7 +130,8 @@ module OrganizationDeletionRequests
     # Nil when another run holds the purge of the organization, such as one the clock restarted while the first was
     # still running: that run saves its progress and asks for the next one, so this one leaves the request as it is.
     def purge_organization(organization, **)
-      Organizations::PurgeService.call!(organization:, time_budget:, **)
+      versions_cursor = deletion_request.versions_cursors[organization.id].to_i
+      Organizations::PurgeService.call!(organization:, time_budget:, versions_cursor:, **)
     rescue BaseService::ConflictFailure => e
       raise unless e.code == "purge_in_progress"
 
@@ -145,9 +146,14 @@ module OrganizationDeletionRequests
 
     # Touches the request even when nothing was deleted: the clock restarts a purging request left untouched. A finished
     # slice also resets the count of temporary failures.
-    def save_progress(deleted_counts)
-      deletion_request.update!(deleted_counts: merged_counts(deleted_counts), last_error: nil, updated_at: Time.current)
-      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{deleted_counts.to_json}")
+    def save_progress(organization, purge)
+      deletion_request.update!(
+        deleted_counts: merged_counts(purge.deleted_counts),
+        versions_cursors: deletion_request.versions_cursors.merge(organization.id => purge.versions_cursor),
+        last_error: nil,
+        updated_at: Time.current
+      )
+      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{purge.deleted_counts.to_json}")
     end
 
     def merged_counts(deleted_counts)

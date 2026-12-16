@@ -94,6 +94,23 @@ RSpec.describe Organizations::TerminateBillingJob do
     it "retries the job instead of dying" do
       expect { described_class.perform_now(organization) }.to have_enqueued_job(described_class)
     end
+
+    context "when its retries are spent" do
+      let(:deletion_request) { create(:organization_deletion_request, organization_id: organization.id) }
+      let(:job) do
+        described_class.new(organization).tap do
+          it.exception_executions = {[BaseService::LockAcquisitionFailure].to_s => described_class::MAX_LOCK_RETRY_ATTEMPTS - 1}
+        end
+      end
+
+      before { deletion_request }
+
+      it "tells CS with the error class, and raises" do
+        expect { job.perform_now }.to raise_error(BaseService::LockAcquisitionFailure)
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
+          .with(deletion_request.id, "termination_failed", organization.id, "BaseService::LockAcquisitionFailure")
+      end
+    end
   end
 
   it_behaves_like "a unique job" do

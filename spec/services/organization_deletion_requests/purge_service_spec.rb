@@ -7,12 +7,14 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
 
   let(:organization) { create(:organization, deletion_requested_at: 91.days.ago) }
   let(:deletion_request) do
-    create(:organization_deletion_request, organization_id: organization.id, purge_at:, status:, last_error:, deleted_counts:)
+    create(:organization_deletion_request, organization_id: organization.id, purge_at:, status:, last_error:, deleted_counts:,
+      versions_cursors:)
   end
   let(:purge_at) { 1.minute.ago }
   let(:status) { :pending }
   let(:last_error) { nil }
   let(:deleted_counts) { {} }
+  let(:versions_cursors) { {} }
   let(:time_budget) { 1.minute }
   let(:customer) { create(:customer, organization:) }
 
@@ -232,6 +234,19 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         expect(result.resume).to be(true)
         expect(deletion_request.reload).to be_purging
         expect(deletion_request.last_error).to be_nil
+      end
+
+      context "with the sweep of versions under way" do
+        let(:versions_cursors) { {organization.id => 42} }
+
+        before { allow(Organizations::PurgeService).to receive(:call!).and_call_original }
+
+        it "picks it up where the last slice stopped, and saves where this one stops" do
+          result
+
+          expect(Organizations::PurgeService).to have_received(:call!).with(hash_including(organization:, versions_cursor: 42))
+          expect(deletion_request.reload.versions_cursors).to eq(organization.id => 42)
+        end
       end
     end
   end
