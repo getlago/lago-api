@@ -4147,7 +4147,7 @@ RSpec.describe Invoice do
       let(:invoice) { build(:invoice, customer:, organization:) }
       # As Invoices::PreviewContextService builds it: never saved.
       let(:anrok_customer) do
-        customer.integration_customers.build(integration: create(:anrok_integration, organization:), type: "IntegrationCustomers::AnrokCustomer")
+        customer.build_anrok_customer(integration: build(:anrok_integration, organization:))
       end
 
       before { anrok_customer }

@@ -40,13 +40,11 @@ module Invoices
         created_at: Time.current,
         updated_at: Time.current
       )
-      invoice.build_tax_connection(
-        organization:,
-        integration_customer: first_subscription.effective_tax_connection
-      )
       invoice.credits = []
       invoice.subscriptions = subscriptions
       invoice.fees = []
+
+      build_tax_connection
 
       subscriptions.each do |subscription|
         sub_boundaries = boundaries(subscription)
@@ -136,6 +134,21 @@ module Invoices
         Subscriptions::DatesService
           .new_instance(subscription, Time.current, current_usage: true)
           .end_of_period
+      end
+    end
+
+    def build_tax_connection
+      tax_connection = invoice.build_tax_connection(
+        organization:,
+        integration_customer: first_subscription.effective_tax_connection
+      )
+
+      return if organization.feature_flag_enabled?(:multi_connection)
+
+      if tax_connection.integration_customer.is_a?(IntegrationCustomers::AnrokCustomer)
+        customer.anrok_customer = tax_connection.integration_customer
+      else
+        customer.avalara_customer = tax_connection.integration_customer
       end
     end
 
