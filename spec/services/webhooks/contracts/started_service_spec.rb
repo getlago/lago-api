@@ -20,14 +20,16 @@ RSpec.describe Webhooks::Contracts::StartedService do
   end
   let(:rate_card) do
     create(:rate_card, organization: contract.organization, code: "standard",
-      product: create(:product, organization: contract.organization, code: "platform"))
+      product: create(:product, :fixed, organization: contract.organization, code: "platform"))
   end
+  let(:billing_timezone) { nil }
   let(:applied_rate_card) do
     create(
       :contract_rate_card,
       organization: contract.organization,
       contract:,
       rate_card:,
+      billing_timezone:,
       units: 2,
       next_billing_at: Time.zone.parse("2026-02-01T00:00:00Z"),
       effective_date: Date.new(2026, 1, 1),
@@ -40,7 +42,7 @@ RSpec.describe Webhooks::Contracts::StartedService do
     applied_rate_card
   end
 
-  describe ".call" do
+  shared_examples "a contract.started webhook" do
     it "creates a webhook with every serialized contract field" do
       webhook_service.call
 
@@ -88,6 +90,18 @@ RSpec.describe Webhooks::Contracts::StartedService do
           }]
         }
       )
+    end
+  end
+
+  describe ".call" do
+    it_behaves_like "a contract.started webhook"
+
+    context "when the contract is active before the card's local midnight" do
+      let(:billing_timezone) { "America/New_York" }
+
+      around { |example| travel_to(Time.utc(2026, 1, 1)) { example.run } }
+
+      it_behaves_like "a contract.started webhook"
     end
   end
 end
