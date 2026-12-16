@@ -18,7 +18,7 @@ namespace :migrations do
           rows = missing_units.where(billing_operation_id: operation.id)
           next if operation.cancelled_at? || (operation.processed_at? && !operation.invoice_id?) || !rows.exists?
 
-          term = operation.contract_rate_card.terms.first
+          term = operation.contract_rate_card.initial_term
           if operation.invoice_id && operation.processed_at && (!term || term.updated_at > operation.processed_at)
             puts "BLOCKED operation=#{operation.id}: cannot verify units at the time of billing"
             blocked += 1
