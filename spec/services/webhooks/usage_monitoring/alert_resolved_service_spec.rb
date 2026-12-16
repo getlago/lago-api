@@ -67,7 +67,7 @@ RSpec.describe Webhooks::UsageMonitoring::AlertResolvedService do
       let(:customer) { create(:customer, external_id: "acme", currency: "USD") }
       let(:contract) { create(:contract, customer:, external_id: "ctr_123") }
       let(:product) { create(:product, organization: customer.organization, code: "llm_tokens") }
-      let(:alert) { create(:contract_usage_units_alert, organization: customer.organization, contract_external_id: "ctr_123", product:, code: "tokens", name: "Tokens") }
+      let(:alert) { create(:contract_usage_units_alert, :lifetime, organization: customer.organization, contract_external_id: "ctr_123", product:, code: "tokens", name: "Tokens") }
       let(:resolved_alert) do
         create(
           :contract_triggered_alert,
@@ -104,6 +104,7 @@ RSpec.describe Webhooks::UsageMonitoring::AlertResolvedService do
             "current_value" => "1500.0",
             "previous_value" => "1500.0",
             "scope" => [{"type" => "contract", "product_code" => "llm_tokens", "with_product_filters" => false}],
+            "window" => {"type" => "lifetime"},
             "recovered_thresholds" => [{"code" => "warn", "value" => "1200.0", "recurring" => false}],
             "in_alarm_thresholds" => [],
             "fully_resolved" => true,
