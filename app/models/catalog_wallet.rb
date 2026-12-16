@@ -25,6 +25,12 @@ class CatalogWallet < ApplicationRecord
     balance_cents.positive?
   end
 
+  # Before the ongoing balance is first computed its column holds a default, while with no usage deducted yet the
+  # ongoing balance is the balance itself
+  def current_ongoing_balance_cents
+    last_ongoing_balance_sync_at? ? ongoing_balance_cents : balance_cents
+  end
+
   private
 
   # A contract is invoiced in one currency, so a wallet in another one could never pay.

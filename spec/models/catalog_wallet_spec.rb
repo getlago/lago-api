@@ -165,6 +165,28 @@ describe CatalogWallet do
     end
   end
 
+  describe "#current_ongoing_balance_cents" do
+    subject(:catalog_wallet) do
+      build(:catalog_wallet, balance_cents: 500, ongoing_balance_cents: 200, last_ongoing_balance_sync_at:)
+    end
+
+    context "when the ongoing balance was never synced" do
+      let(:last_ongoing_balance_sync_at) { nil }
+
+      it "returns the balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(500)
+      end
+    end
+
+    context "when the ongoing balance was synced" do
+      let(:last_ongoing_balance_sync_at) { Time.current }
+
+      it "returns the stored ongoing balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(200)
+      end
+    end
+  end
+
   describe "#funded?" do
     it "is true once the wallet holds money" do
       expect(build(:catalog_wallet, balance_cents: 1).funded?).to be(true)
