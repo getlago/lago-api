@@ -62,7 +62,7 @@ module Contracts
     # day, from which billing would invoice periods before the contract started.
     def reseed_stale_rate_card(card)
       start_day = contract.default_rate_card_lifecycle(timezone: card.applicable_billing_timezone)[:effective_date]
-      return if card.effective_date == start_day
+      return if card.effective_date == start_day || card.starts_on_next_billing_day?(contract.started_at)
 
       own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
       ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock: false)

@@ -91,6 +91,14 @@ class ContractRateCard < ApplicationRecord
     effective_date.in_time_zone(applicable_billing_timezone)
   end
 
+  # The saved effective date identifies a rounded start without consulting the customer's current timezone.
+  def starts_on_next_billing_day?(started_at)
+    return false unless billing_timezone && started_at
+
+    local_start = started_at.in_time_zone(billing_timezone)
+    local_start != local_start.beginning_of_day && effective_date == local_start.to_date.next_day
+  end
+
   def cycle_closing_units?
     return false unless billing_scope_cycle?
     return false unless rate_card.arrears? && rate_card.product.metered?
@@ -99,11 +107,11 @@ class ContractRateCard < ApplicationRecord
     metric.max_agg? || metric.latest_agg?
   end
 
-  # A card seeded from its contract carries the contract's explicit anchor, or
-  # its own start day when the contract set none: an anchor matching what it
-  # would have inherited follows the contract, any other was set on the card.
-  def inherited_billing_anchor?(contract_billing_anchor_date)
-    billing_anchor_date == (contract_billing_anchor_date || effective_date)
+  # Without an explicit contract anchor, the card inherits the local start day before rounding.
+  def inherited_billing_anchor?(contract_billing_anchor_date, contract_started_at: nil)
+    default_anchor = contract_billing_anchor_date ||
+      (starts_on_next_billing_day?(contract_started_at) ? effective_date.prev_day : effective_date)
+    billing_anchor_date == default_anchor
   end
 
   # NOTE: Metered advance billing has no periodic action unless it renews displayed recurring usage
