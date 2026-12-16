@@ -1,4 +1,4 @@
-# The format of a scenario, in one file (spec/support/scenarios.rb documents
+# The format of a scenario, in one file (spec/scenarios/README.md documents
 # each key). A contract overrides one privilege of its catalog plan through
 # REST, sends one contract_entitlement.updated webhook and activity log, then
 # sets the same value through GraphQL, which changes nothing and sends nothing.
@@ -14,61 +14,52 @@ given:
   customer:
   seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
   catalog_plan: { code: pro }
-  plan_seats:
-    type: value
-    value: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
   contract: { external_id: ctr }
 
 steps:
-  - post: plans/pro/entitlements
-    body: $plan_seats
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: 50 }
-  - get: contracts/ctr/entitlements/seats
+  # Actions of spec/support/scenarios/actions.yml: the path arguments fill the
+  # path, the others make the body.
+  - grant_plan_entitlement: { code: pro, feature_code: seats, values: [{ privilege_code: max, value: 10 }] }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: 50 }
+  - get_contract_entitlement: { external_id: ctr, feature_code: seats }
     as: entitlement
-  - expect:
-      $entitlement:
-        ~exact:
-          lago_contract_id: $contract.lago_id
-          feature_code: seats
-          source: plan
-          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect:
+      ~exact:
+        lago_contract_id: $contract.lago_id
+        feature_code: seats
+        source: plan
+        values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
   - webhooks: { types: [contract_entitlement.*, contract.updated] }
-  - expect:
-      $webhooks:
-        - ~exact:
-            webhook_type: contract_entitlement.updated
-            object_type: contract_entitlement
-            organization_id: $organization.id
-            contract_entitlement: $entitlement
+    expect:
+      - ~exact:
+          webhook_type: contract_entitlement.updated
+          object_type: contract_entitlement
+          organization_id: $organization.id
+          contract_entitlement: $entitlement
   - activity_logs: { types: [contract_entitlement.*] }
-  - expect:
-      $activity_logs:
-        - activity_type: contract_entitlement.updated
-          activity_source: api
-          activity_object: { ~exact: $entitlement }
-          activity_object_changes:
-            values:
-              - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
-              - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+    expect:
+      - activity_type: contract_entitlement.updated
+        activity_source: api
+        activity_object: { ~exact: $entitlement }
+        activity_object_changes:
+          values:
+            - [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+            - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
 
-  - graphql: |
-      mutation($input: UpdateContractEntitlementInput!) {
-        updateContractEntitlement(input: $input) { code privileges { code value source } }
-      }
-    variables:
-      input:
-        contractId: $contract.lago_id
-        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "50" }] }
+  # A GraphQL-only action: its arguments are the variables of the query.
+  - update_contract_entitlement:
+      contractId: $contract.lago_id
+      entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "50" }] }
     permissions: [contracts:update]
-    as: updated
-  - webhooks
-  - activity_logs
-  - expect:
-      $updated: { code: seats, privileges: [{ code: max, value: "50", source: contract }] }
-      $webhooks: []
-      $activity_logs: []
+    expect: { code: seats, privileges: [{ code: max, value: "50" }] }
+  - webhooks:
+    expect: []
+  - activity_logs:
+    expect: []
+  # The GraphQL action of a name that also has REST actions.
+  - get_contract_entitlements: { contractId: $contract.lago_id }
+    via: graphql
+    expect: { collection: [{ code: seats, privileges: [{ code: max, value: "50" }] }] }
 
-  - put: contracts/ctr/entitlements/seats/values/max
-    body: { value: many }
+  - update_contract_entitlement_value: { external_id: ctr, feature_code: seats, privilege_code: max, value: many }
     error: { status: 422, code: validation_errors }

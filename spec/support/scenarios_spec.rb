@@ -285,6 +285,13 @@ RSpec.describe Scenarios do
       it "loads every action" do
         expect(aliases.keys).to eq(Scenarios::Aliases.all.keys)
       end
+
+      it "lists every name in its index comment, with its versions, in the order of the actions" do
+        index = yaml.scan(/^#   (\w+) +(\S+(?: (?:v\d|graphql))*) /).map { |name, versions| [name, versions.split] }
+        expect(index).to eq(aliases.map { |name, actions|
+          [name, actions.map { it["graphql"] ? "graphql" : "v#{it["api_version"]}" }.sort_by { (it == "graphql") ? "z" : it }]
+        })
+      end
     end
 
     context "with a GraphQL action that takes its arguments as one variable" do

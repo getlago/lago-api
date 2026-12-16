@@ -1,4 +1,4 @@
-# Named actions for scenario steps (spec/support/scenarios.rb, "Actions").
+# Named actions for scenario steps (spec/scenarios/README.md, "Actions").
 #
 # A REST action takes `name`, `method`, `path`, and optionally `root` and
 # `api_version`. Its step arguments become the body, under `root` when it is
@@ -15,6 +15,49 @@
 # named by `variable`. A name can have one GraphQL action next to its REST
 # actions: a step runs the REST action, and the GraphQL one with
 # `via: graphql`.
+
+# Index (a spec checks that it lists every action, in order)
+#
+# Features
+#   create_feature                             v1 v2          POST /features
+#   get_features                               v1 v2          GET /features
+#   get_feature                                v1 v2          GET /features/:code
+#   update_feature                             v1 v2          PUT /features/:code
+#   delete_feature                             v1 v2          DELETE /features/:code
+#   create_feature_privilege                   v1 v2          POST /features/:feature_code/privileges
+#   get_feature_privileges                     v1 v2          GET /features/:feature_code/privileges
+#   get_feature_privilege                      v1 v2          GET /features/:feature_code/privileges/:code
+#   update_feature_privilege                   v1 v2          PUT /features/:feature_code/privileges/:code
+#   delete_feature_privilege                   v1 v2          DELETE /features/:feature_code/privileges/:code
+#
+# Plan entitlements
+#   grant_plan_entitlement                     v1 v2          POST /plans/:code/entitlements
+#   update_plan_entitlements                   v1             PATCH /plans/:code/entitlements
+#   get_plan_entitlements                      v1 v2          GET /plans/:code/entitlements
+#   get_plan_entitlement                       v1 v2          GET /plans/:code/entitlements/:feature_code
+#   update_plan_entitlement_value              v1 v2          PUT /plans/:code/entitlements/:feature_code/values/:privilege_code
+#   delete_plan_entitlement                    v1 v2          DELETE /plans/:code/entitlements/:feature_code
+#   delete_plan_entitlement_value              v1 v2          DELETE /plans/:code/entitlements/:feature_code/values/:privilege_code
+#   delete_plan_entitlement_privilege          v1             DELETE /plans/:code/entitlements/:feature_code/privileges/:privilege_code
+#
+# Contracts and their entitlements
+#   create_contract                            v2             POST /contracts
+#   update_contract                            v2             PUT /contracts/:external_id
+#   get_contract                               v2             GET /contracts/:external_id
+#   delete_contract                            v2             DELETE /contracts/:external_id
+#   grant_contract_entitlement                 v1 v2          POST /contracts/:external_id/entitlements
+#   get_contract_entitlements                  v1 v2 graphql  GET /contracts/:external_id/entitlements
+#   get_contract_entitlement                   v1 v2          GET /contracts/:external_id/entitlements/:feature_code
+#   update_contract_entitlement_value          v1 v2          PUT /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+#   delete_contract_entitlement                v1 v2          DELETE /contracts/:external_id/entitlements/:feature_code
+#   delete_contract_entitlement_value          v1 v2          DELETE /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+#   update_contract_entitlement                graphql        GraphQL only
+#
+# Subscription entitlements (v1)
+#   get_subscription_entitlements              v1             GET /subscriptions/:external_id/entitlements
+#   update_subscription_entitlements           v1             PATCH /subscriptions/:external_id/entitlements
+#   delete_subscription_entitlement            v1             DELETE /subscriptions/:external_id/entitlements/:feature_code
+#   delete_subscription_entitlement_privilege  v1             DELETE /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
 
 # Features
 
