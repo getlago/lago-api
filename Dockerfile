@@ -18,8 +18,8 @@
 # reproducible. Renovate (getlago/lago-packages renovate/lago-bases) moves tag
 # and digest together when a newer base is published; the base refresh
 # rebuilds deployed tags with a newer RUNTIME_IMAGE in between.
-ARG BUILD_IMAGE=ghcr.io/getlago/lago-api-build:20261023-r68@sha256:1be707d0b9d93d10f8bab391bb030dc2d9e048566ce6137e5ba7800aa16c9b88
-ARG RUNTIME_IMAGE=ghcr.io/getlago/lago-api-base:20261023-r68@sha256:5848809572ac6168901c318af2dc85b121cc74b75901a06a51d9d7eacbd2fbfc
+ARG BUILD_IMAGE=ghcr.io/getlago/lago-api-build:20261216-r3707@sha256:a41a279fbb221326b49692774f975c6d5fdbf10027dc7ace32269873aebbfd39
+ARG RUNTIME_IMAGE=ghcr.io/getlago/lago-api-base:20261216-r3706@sha256:45e92144a0d6ec2961c0b6ef7339ab7dc0c499762d45988f54051b557432499f
 
 FROM ${BUILD_IMAGE} AS build
 
