@@ -20,7 +20,6 @@ module OrganizationDeletionRequests
     TIME_BUDGET = 5.minutes
     HOLD_LIMIT = 7.days
     MAX_TEMPORARY_FAILURES = 5
-    PENDING_PAYMENT_STATUSES = %w[pending processing].freeze
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
     TEMPORARY_ERRORS = [
@@ -74,7 +73,7 @@ module OrganizationDeletionRequests
         next deletion_request.purging? unless deletion_request.pending?
         next false if deletion_request.purge_at.future?
 
-        if (reason = hold_reason)
+        if (reason = deletion_request.hold_reason)
           if Time.current >= deletion_request.purge_at + HOLD_LIMIT
             mark_failed("reason" => reason)
           else
@@ -86,17 +85,6 @@ module OrganizationDeletionRequests
         deletion_request.update!(status: :purging, started_at: Time.current, attempts: deletion_request.attempts + 1, last_error: nil)
         trace(:purging, attempts: deletion_request.attempts)
         true
-      end
-    end
-
-    # The final invoices and payments of the terminations must settle first: the purge would delete them midway.
-    def hold_reason
-      organization_ids = [deletion_request.organization_id, *Organization.where(production_organization_id: deletion_request.organization_id).ids]
-
-      if Invoice.where(organization_id: organization_ids, status: :generating).exists?
-        "invoice_generating"
-      elsif Payment.where(organization_id: organization_ids, payable_payment_status: PENDING_PAYMENT_STATUSES).exists?
-        "payment_pending"
       end
     end
 

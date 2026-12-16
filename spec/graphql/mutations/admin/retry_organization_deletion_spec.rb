@@ -40,6 +40,8 @@ RSpec.describe Mutations::Admin::RetryOrganizationDeletion do
       "lastError" => {"class" => "ActiveRecord::LockWaitTimeout"}
     )
     expect(deletion_request.reload).to be_pending
+    expect(CsAdminAuditLog.where(action: :deletion_retried).pluck(:actor_user_id, :reason))
+      .to eq([[admin_user.id, "The purge failed on a lock timeout"]])
   end
 
   it "answers not found for an unknown request", :premium do

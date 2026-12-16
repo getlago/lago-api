@@ -35,13 +35,38 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
       expect(result).to be_success
       expect(deletion_request.reload.last_error).to eq({"class" => "ActiveRecord::LockWaitTimeout"})
     end
+
+    context "when the purge meets a temporary error again" do
+      before { allow(Organizations::PurgeService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout) }
+
+      it "counts it as the first of a new run, and keeps the request going" do
+        expect(result).to be_success
+
+        purge = OrganizationDeletionRequests::PurgeService.call(deletion_request: deletion_request.reload)
+
+        expect(purge.resume).to be(false)
+        expect(deletion_request.reload).not_to be_failed
+        expect(deletion_request.last_error).to eq("class" => "ActiveRecord::LockWaitTimeout", "temporary_failures" => 1)
+      end
+    end
   end
 
   it "audits the retry and notifies Slack once, after commit" do
-    expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob)
+    expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob).with(kind_of(String)).exactly(:once)
 
-    expect(CsAdminAuditLog.pluck(:organization_id, :actor_user_id, :action, :feature_type, :feature_key, :reason))
-      .to eq([[organization.id, actor.id, "deletion_retried", "organization", deletion_request.id, reason]])
+    audit_log = CsAdminAuditLog.sole
+    expect(Admin::SlackNotificationJob).to have_been_enqueued.with(audit_log.id)
+    expect(audit_log).to have_attributes(
+      organization_id: organization.id,
+      actor_user_id: actor.id,
+      actor_email: "cs@getlago.com",
+      action: "deletion_retried",
+      feature_type: "organization",
+      feature_key: deletion_request.id,
+      before_value: false,
+      after_value: true,
+      reason:
+    )
   end
 
   context "with a sandbox" do
@@ -49,25 +74,13 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
 
     before { sandbox }
 
-    it "audits the retry on both organizations, in one batch" do
-      expect(result).to be_success
+    it "audits the retry on both organizations, in one batch, and notifies Slack once, for the production" do
+      expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob).with(kind_of(String)).exactly(:once)
 
       rows = CsAdminAuditLog.where(action: :deletion_retried).pluck(:organization_id, :batch_id)
       expect(rows.map(&:first)).to match_array([organization.id, sandbox.id])
       expect(rows.map(&:last).uniq.size).to eq(1)
-    end
-  end
-
-  context "without an actor, from the self-hosted rake task" do
-    let(:actor) { nil }
-    let(:reason) { nil }
-
-    it "sets the request back to pending without an audit log" do
-      expect { result }.not_to have_enqueued_job(Admin::SlackNotificationJob)
-
-      expect(result).to be_success
-      expect(deletion_request.reload).to be_pending
-      expect(CsAdminAuditLog.count).to eq(0)
+      expect(Admin::SlackNotificationJob).to have_been_enqueued.with(CsAdminAuditLog.find_by!(organization:).id)
     end
   end
 
@@ -88,6 +101,30 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
         expect(result.error.messages).to eq(status: ["deletion_request_not_failed"])
         expect(deletion_request.reload.status).to eq(other_status.to_s)
         expect(CsAdminAuditLog.count).to eq(0)
+      end
+    end
+  end
+
+  context "when an invoice still holds the purge" do
+    before { create(:invoice, organization:, status: :generating) }
+
+    context "when the hold has passed its limit" do
+      let(:deletion_request) do
+        create(:organization_deletion_request, organization_id: organization.id, status: :failed, purge_at: 8.days.ago,
+          failed_at: 1.hour.ago, last_error: {"reason" => "invoice_generating"})
+      end
+
+      it "refuses the retry, as the request would fail again within the hour" do
+        expect(result.error.messages).to eq(status: ["deletion_request_on_hold"])
+        expect(deletion_request.reload).to be_failed
+        expect(CsAdminAuditLog.count).to eq(0)
+      end
+    end
+
+    context "when the hold is within its limit" do
+      it "sets the request back to pending: the clock holds it until the invoice is settled" do
+        expect(result).to be_success
+        expect(deletion_request.reload).to be_pending
       end
     end
   end

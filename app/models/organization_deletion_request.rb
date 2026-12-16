@@ -6,6 +6,7 @@
 class OrganizationDeletionRequest < ApplicationRecord
   STATUSES = {pending: "pending", purging: "purging", purged: "purged", failed: "failed"}.freeze
   PURGE_DELAY = 90.days
+  PENDING_PAYMENT_STATUSES = %w[pending processing].freeze
 
   enum :status, STATUSES, validate: true
 
@@ -15,6 +16,18 @@ class OrganizationDeletionRequest < ApplicationRecord
 
   validates :purge_at, :reason, presence: true
   validates :attempts, numericality: {only_integer: true, greater_than_or_equal_to: 0}
+
+  # What holds the purge back, if anything: the final invoices and payments of the terminations must settle first, as
+  # the purge would delete them midway.
+  def hold_reason
+    organization_ids = [organization_id, *Organization.where(production_organization_id: organization_id).ids]
+
+    if Invoice.where(organization_id: organization_ids, status: :generating).exists?
+      "invoice_generating"
+    elsif Payment.where(organization_id: organization_ids, payable_payment_status: PENDING_PAYMENT_STATUSES).exists?
+      "payment_pending"
+    end
+  end
 end
 
 # == Schema Information
