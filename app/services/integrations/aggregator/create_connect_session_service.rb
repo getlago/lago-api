@@ -30,6 +30,12 @@ module Integrations
           return result.single_validation_failure!(field: :integration_type, error_code: "value_is_invalid")
         end
 
+        return result.forbidden_failure! unless License.premium?
+
+        unless integration_enabled?
+          return result.forbidden_failure!(code: "premium_integration_missing")
+        end
+
         response = http_client.post_with_response(body, headers)
         data = JSON.parse(response.body)["data"]
 
@@ -53,6 +59,13 @@ module Integrations
       private
 
       attr_reader :organization, :integration_type, :sandbox
+
+      # The same access rules as the create service of each integration.
+      def integration_enabled?
+        return true if Organization::NON_PREMIUM_INTEGRATIONS.include?(integration_type.to_s)
+
+        organization.public_send(:"#{integration_type}_enabled?")
+      end
 
       def provider_config_key
         type = BaseService::NANGO_INTEGRATION_TYPES[integration_type.to_s]

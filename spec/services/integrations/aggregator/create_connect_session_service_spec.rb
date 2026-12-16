@@ -2,10 +2,11 @@
 
 require "rails_helper"
 
-RSpec.describe Integrations::Aggregator::CreateConnectSessionService do
+RSpec.describe Integrations::Aggregator::CreateConnectSessionService, :premium do
   subject(:result) { described_class.call(organization:, integration_type:, sandbox:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, premium_integrations:) }
+  let(:premium_integrations) { %w[avalara hubspot netsuite quickbooks xero] }
   let(:integration_type) { "hubspot" }
   let(:sandbox) { false }
   let(:sessions_url) { "https://api.nango.dev/connect/sessions" }
@@ -67,6 +68,37 @@ RSpec.describe Integrations::Aggregator::CreateConnectSessionService do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ValidationFailure)
       expect(result.error.messages).to eq(integration_type: ["value_is_invalid"])
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
+  context "when the integration is not enabled for the organization" do
+    let(:premium_integrations) { %w[avalara netsuite quickbooks xero] }
+
+    it "returns a forbidden failure without calling Nango" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("premium_integration_missing")
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
+  context "with an integration available to every premium organization" do
+    let(:integration_type) { "anrok" }
+    let(:premium_integrations) { [] }
+
+    it "creates a session" do
+      expect(result).to be_success
+      expect(result.provider_config_key).to eq("anrok")
+    end
+  end
+
+  context "without a premium license", premium: false do
+    let(:integration_type) { "anrok" }
+
+    it "returns a forbidden failure without calling Nango" do
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("feature_unavailable")
       expect(a_request(:post, sessions_url)).not_to have_been_made
     end
   end

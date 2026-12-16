@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Mutations::Integrations::Nango::CreateConnectSession do
+RSpec.describe Mutations::Integrations::Nango::CreateConnectSession, :premium do
   let(:required_permission) { "organization:integrations:create" }
   let(:mutation) do
     <<-GQL
@@ -27,7 +27,8 @@ RSpec.describe Mutations::Integrations::Nango::CreateConnectSession do
     )
   end
 
-  let_it_be(:membership) { create(:membership) }
+  let_it_be(:organization) { create(:organization, premium_integrations: %w[quickbooks xero]) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   before do
     stub_request(:post, sessions_url).to_return(
@@ -58,6 +59,14 @@ RSpec.describe Mutations::Integrations::Nango::CreateConnectSession do
 
     it "returns the sandbox provider config key" do
       expect(result["data"]["createNangoConnectSession"]["providerConfigKey"]).to eq("quickbooks-sandbox")
+    end
+  end
+
+  context "when the integration is not enabled for the organization" do
+    let(:input) { {integrationType: "hubspot"} }
+
+    it "returns a forbidden error" do
+      expect_graphql_error(result:, message: "premium_integration_missing")
     end
   end
 
