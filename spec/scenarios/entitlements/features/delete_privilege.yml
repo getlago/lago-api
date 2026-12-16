@@ -1,0 +1,112 @@
+# Deletes privileges granted by a catalog plan and overridden by a contract,
+# one through REST v2 (a privilege the contract removed) and one through REST v1
+# (a privilege the contract set). Their plan values, contract values and
+# contract removals are discarded, the other values stay, and a privilege
+# created again with the same code gets no value back. Each delete sends
+# feature.updated only: catalog plans and contracts get no plan_entitlement.*
+# or contract_entitlement.* event (left out on purpose), legacy plans get
+# plan.updated (legacy_plan_fan_out.yml). Entitlement::PrivilegeDestroyService#call
+# decides it.
+kind: flow
+description: deletes privileges that a catalog plan grants and a contract overrides, through REST v2 and v1
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats:
+    type: feature
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: admins, value_type: integer }
+      - { code: viewers, value_type: integer }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: seats
+        values:
+          - { privilege_code: max, value: 10 }
+          - { privilege_code: admins, value: 2 }
+          - { privilege_code: viewers, value: 1 }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - put: contracts/ctr/entitlements/seats/values/admins
+    body: { value: null }
+  - get: contracts/ctr/entitlements/seats
+    as: contract_entitlement
+  - expect:
+      $contract_entitlement.values:
+        unordered:
+          - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+          - { privilege_code: admins, value: null, plan_value: 2, source: contract }
+          - { privilege_code: viewers, value: 1, plan_value: 1, source: plan }
+  - webhooks
+
+  - delete: features/seats/privileges/admins
+    as: admins_deleted
+  - expect:
+      $admins_deleted: { code: admins, feature_code: seats, deleted_at: { format: timestamp_usec } }
+  - get: plans/pro/entitlements/seats
+    as: plan_entitlement
+  - get: contracts/ctr/entitlements/seats
+    as: contract_entitlement
+  - webhooks
+  - expect:
+      $plan_entitlement.values:
+        unordered:
+          - { privilege_code: max, value: 10 }
+          - { privilege_code: viewers, value: 1 }
+      $contract_entitlement:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            unordered:
+              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+              - { privilege_code: viewers, value: 1, plan_value: 1, source: plan }
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: seats
+              description: null
+              created_at: { format: timestamp }
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, config: {} }
+                  - { code: viewers, name: null, value_type: integer, config: {} }
+
+  - delete: /api/v1/features/seats/privileges/max
+  - get: plans/pro/entitlements/seats
+    as: plan_entitlement
+  - get: contracts/ctr/entitlements/seats
+    as: contract_entitlement
+  - webhooks
+  - expect:
+      $plan_entitlement.values: [{ privilege_code: viewers, value: 1 }]
+      $contract_entitlement.values: [{ privilege_code: viewers, value: 1, plan_value: 1, source: plan }]
+      $webhooks:
+        - webhook_type: feature.updated
+          feature: { privileges: [{ code: viewers, name: null, value_type: integer, config: {} }] }
+
+  # A privilege created again with a deleted code is a new privilege, with no value.
+  - post: features/seats/privileges
+    body: { privilege: { code: admins, value_type: integer } }
+  - get: plans/pro/entitlements/seats
+    as: plan_entitlement
+  - get: contracts/ctr/entitlements/seats
+    as: contract_entitlement
+  - webhooks
+  - expect:
+      $plan_entitlement.values: [{ privilege_code: viewers, value: 1 }]
+      $contract_entitlement.values: [{ privilege_code: viewers, value: 1, plan_value: 1, source: plan }]
+      $webhooks: [{ webhook_type: feature.updated }]

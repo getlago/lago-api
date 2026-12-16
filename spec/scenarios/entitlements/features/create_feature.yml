@@ -1,0 +1,202 @@
+# Creates a feature with one privilege of each value type through REST v2, then
+# another through GraphQL, and reads both back through REST v1, REST v2 and
+# GraphQL. Each create sends one feature.created webhook, with the v1 render.
+# `select_options` are kept in the privilege config (v1, GraphQL) and rendered
+# flat by v2. Entitlement::FeatureCreateService#call creates the feature and its
+# privileges; Api::V2::FeaturesController#privilege_params builds the config.
+kind: flow
+description: creates a feature with its privileges through REST v2 and GraphQL, and reads it on every interface
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+steps:
+  - post: features?expands[]=privileges
+    body:
+      feature:
+        code: seats
+        name: Seats
+        description: Seats of the account
+        privileges:
+          - { code: max, name: Maximum, value_type: integer }
+          - { code: label, name: Label }
+          - { code: sso, name: SSO, value_type: boolean }
+          - { code: tier, name: Tier, value_type: select, select_options: [small, large] }
+    as: created
+  - expect:
+      $created:
+        exact:
+          lago_id: { format: uuid }
+          code: seats
+          name: Seats
+          description: Seats of the account
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+          privileges:
+            unordered:
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: seats
+                  code: max
+                  name: Maximum
+                  value_type: integer
+                  select_options: null
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: seats
+                  code: label
+                  name: Label
+                  value_type: string
+                  select_options: null
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: seats
+                  code: sso
+                  name: SSO
+                  value_type: boolean
+                  select_options: null
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: seats
+                  code: tier
+                  name: Tier
+                  value_type: select
+                  select_options: [small, large]
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+
+  - webhooks: { types: [feature.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.created
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Seats
+              description: Seats of the account
+              created_at: { format: timestamp }
+              privileges:
+                unordered:
+                  - { code: max, name: Maximum, value_type: integer, config: {} }
+                  - { code: label, name: Label, value_type: string, config: {} }
+                  - { code: sso, name: SSO, value_type: boolean, config: {} }
+                  - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+
+  # The v1 read keeps the select options in the config, as the webhook.
+  - get: /api/v1/features/seats
+    as: v1_feature
+  - expect:
+      $v1_feature:
+        exact:
+          code: seats
+          name: Seats
+          description: Seats of the account
+          created_at: { format: timestamp }
+          privileges:
+            unordered:
+              - { code: max, name: Maximum, value_type: integer, config: {} }
+              - { code: label, name: Label, value_type: string, config: {} }
+              - { code: sso, name: SSO, value_type: boolean, config: {} }
+              - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+
+  - graphql: |
+      query {
+        feature(code: "seats") {
+          id code name description privilegesCount
+          privileges { code name valueType config { selectOptions } }
+        }
+      }
+    as: gql_feature
+  - expect:
+      $gql_feature:
+        exact:
+          id: $created.lago_id
+          code: seats
+          name: Seats
+          description: Seats of the account
+          privilegesCount: 4
+          privileges:
+            unordered:
+              - { code: max, name: Maximum, valueType: integer, config: { selectOptions: null } }
+              - { code: label, name: Label, valueType: string, config: { selectOptions: null } }
+              - { code: sso, name: SSO, valueType: boolean, config: { selectOptions: null } }
+              - { code: tier, name: Tier, valueType: select, config: { selectOptions: [small, large] } }
+
+  # The same shape through GraphQL, read back through REST v2.
+  - graphql: |
+      mutation($input: CreateFeatureInput!) {
+        createFeature(input: $input) { id code }
+      }
+    variables:
+      input:
+        code: storage
+        name: Storage
+        privileges:
+          - { code: plan, name: Plan, valueType: select, config: { selectOptions: [basic, pro] } }
+          - { code: quota, valueType: integer }
+    permissions: [features:create]
+    as: gql_created
+  - get: features/storage
+    params: { expands: [privileges] }
+    as: storage
+  - expect:
+      $storage:
+        exact:
+          lago_id: $gql_created.id
+          code: storage
+          name: Storage
+          description: null
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+          privileges:
+            unordered:
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: storage
+                  code: plan
+                  name: Plan
+                  value_type: select
+                  select_options: [basic, pro]
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+              - exact:
+                  lago_id: { format: uuid }
+                  feature_code: storage
+                  code: quota
+                  name: null
+                  value_type: integer
+                  select_options: null
+                  created_at: { format: timestamp_usec }
+                  updated_at: { format: timestamp_usec }
+                  deleted_at: null
+  - webhooks: { types: [feature.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.created
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: storage
+              name: Storage
+              description: null
+              created_at: { format: timestamp }
+              privileges:
+                unordered:
+                  - { code: plan, name: Plan, value_type: select, config: { select_options: [basic, pro] } }
+                  - { code: quota, name: null, value_type: integer, config: {} }

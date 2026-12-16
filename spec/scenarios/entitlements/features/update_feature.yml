@@ -1,0 +1,144 @@
+# Updates the name and the description of a feature granted by a catalog plan
+# and overridden by a contract, through REST v2 (partial body, PATCH and PUT),
+# REST v1 (partial body) and GraphQL (whole feature, every privilege sent). The
+# privileges, the plan values and the contract values stay as they were. Each
+# update sends one feature.updated webhook, even when nothing changed, and no
+# plan.updated, plan_entitlement.* or contract_entitlement.* event: only legacy
+# plans get plan.updated (legacy_plan_fan_out.yml).
+# Entitlement::FeatureUpdateService#call decides it (partial: true for REST,
+# false for GraphQL).
+kind: flow
+description: updates a feature name and description through REST v2, REST v1 and GraphQL, keeping privileges and values
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats:
+    type: feature
+    name: Seats
+    privileges:
+      - { code: max, value_type: integer }
+      - { code: tier, value_type: select, config: { select_options: [small, large] } }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body:
+      entitlement:
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }]
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - webhooks
+
+  - patch: features/seats
+    body: { feature: { description: Seat limits } }
+    as: updated
+  - expect:
+      $updated:
+        exact:
+          lago_id: $seats.lago_id
+          code: seats
+          name: Seats
+          description: Seat limits
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - get: features/seats
+    params: { expands: [privileges] }
+    as: feature
+  - expect:
+      $feature.privileges:
+        unordered:
+          - { code: max, value_type: integer, select_options: null, deleted_at: null }
+          - { code: tier, value_type: select, select_options: [small, large], deleted_at: null }
+  - webhooks
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: feature.updated
+            object_type: feature
+            organization_id: $organization.id
+            feature:
+              code: seats
+              name: Seats
+              description: Seat limits
+              created_at: { format: timestamp }
+              privileges:
+                unordered:
+                  - { code: max, name: null, value_type: integer, config: {} }
+                  - { code: tier, name: null, value_type: select, config: { select_options: [small, large] } }
+
+  # The same body again changes nothing and still sends feature.updated.
+  - put: features/seats
+    body: { feature: { description: Seat limits } }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { name: Seats, description: Seat limits } }
+
+  - put: /api/v1/features/seats
+    body: { feature: { name: Seat count } }
+    as: v1_updated
+  - expect:
+      $v1_updated: { name: Seat count, description: Seat limits }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { name: Seat count, description: Seat limits } }
+
+  # GraphQL replaces the whole feature: every privilege is sent, so none is discarded.
+  # The given feature is the v1 render, which has no id: the v2 read gives it.
+  - get: features/seats
+    as: seats_v2
+  - graphql: |
+      mutation($input: UpdateFeatureInput!) {
+        updateFeature(input: $input) { name description privileges { code } }
+      }
+    variables:
+      input:
+        id: $seats_v2.lago_id
+        name: Seats
+        description: Seats of the account
+        privileges: [{ code: max }, { code: tier }]
+    permissions: [features:update]
+    as: gql_updated
+  - expect:
+      $gql_updated:
+        exact:
+          name: Seats
+          description: Seats of the account
+          privileges: { unordered: [{ code: max }, { code: tier }] }
+  - webhooks
+  - expect:
+      $webhooks:
+        - { webhook_type: feature.updated, feature: { name: Seats, description: Seats of the account } }
+
+  # Neither the plan nor the contract changed.
+  - get: plans/pro/entitlements/seats
+    as: plan_entitlement
+  - expect:
+      $plan_entitlement:
+        exact:
+          lago_id: { format: uuid }
+          plan_code: pro
+          feature_code: seats
+          values: { unordered: [{ privilege_code: max, value: 10 }, { privilege_code: tier, value: small }] }
+          created_at: { format: timestamp_usec }
+          updated_at: { format: timestamp_usec }
+          deleted_at: null
+  - get: contracts/ctr/entitlements/seats
+    as: contract_entitlement
+  - expect:
+      $contract_entitlement:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            unordered:
+              - { privilege_code: max, value: 50, plan_value: 10, source: contract }
+              - { privilege_code: tier, value: small, plan_value: small, source: plan }
