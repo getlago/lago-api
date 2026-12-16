@@ -233,6 +233,7 @@ RSpec.describe Charges::UpdateChildrenService do
 
           expect(described_class.call(**cascade_args, child_ids: [child_charge.id])).to be_success
           expect(child_charge.reload.properties).to eq("amount" => "400")
+          expect(sibling_charge.reload.properties).to eq("amount" => "300")
 
           resume << true
 
@@ -267,6 +268,46 @@ RSpec.describe Charges::UpdateChildrenService do
 
           expect([cascade.value, override.value]).to all(be_success)
           expect(child_charge.reload.applied_pricing_unit.conversion_rate).to eq(9.5)
+        end
+
+        it "keeps the old price when it is set again on the subscription meanwhile" do
+          subscription
+          first_args = cascade_args.merge(child_ids: [child_charge.id])
+          cascade = in_thread { described_class.call(**first_args) }
+          paused.pop(timeout: 10)
+          override = in_thread { override_child({properties: {amount: "300"}}) }
+          wait_for_blocked_session
+
+          resume << true
+
+          expect([cascade.value, override.value]).to all(be_success)
+          expect(child_charge.reload.properties).to eq("amount" => "300")
+        end
+
+        it "keeps a price and a conversion rate set with plan_overrides meanwhile" do
+          subscription
+          plan_overrides = {
+            charges: [{
+              id: child_charge.id,
+              billable_metric_id: billable_metric.id,
+              charge_model: "standard",
+              properties: {amount: "300"},
+              applied_pricing_unit: {conversion_rate: 9.5}
+            }]
+          }
+          first_args = cascade_args.merge(child_ids: [child_charge.id])
+          cascade = in_thread { described_class.call(**first_args) }
+          paused.pop(timeout: 10)
+          override = in_thread do
+            Subscriptions::UpdateService.call!(subscription: Subscription.find(subscription.id), params: {plan_overrides:})
+          end
+          wait_for_blocked_session
+
+          resume << true
+
+          expect([cascade.value, override.value]).to all(be_success)
+          expect(child_charge.reload.properties).to eq("amount" => "300")
+          expect(child_charge.applied_pricing_unit.conversion_rate).to eq(9.5)
         end
       end
 

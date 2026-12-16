@@ -29,7 +29,7 @@ RSpec.describe Charges::UpdateChildrenBatchJob do
   end
 
   describe "retry_on" do
-    [ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked].each do |error_class|
+    [ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked].each do |error_class|
       context "when a #{error_class} error is raised" do
         before { allow(Charges::UpdateChildrenService).to receive(:call!).and_raise(error_class) }
 
