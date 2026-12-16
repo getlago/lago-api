@@ -61,6 +61,7 @@ class FixedCharge < ApplicationRecord
   # A cascade writes the code to every live child, customized or not.
   def outdated_children?(cascade_params)
     return false if cascade_params[:code].blank?
+    return false if cascade_params[:charge_model].to_s != charge_model
 
     children.where(charge_model:)
       .where.not(code: cascade_params[:code])

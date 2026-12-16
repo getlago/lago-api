@@ -1092,7 +1092,7 @@ RSpec.describe Plans::UpdateService do
           it "does not enqueue the job for updating charge" do
             expect do
               plans_service.call
-            end.not_to have_enqueued_job(Charges::DestroyChildrenJob)
+            end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
           end
         end
 
@@ -1145,6 +1145,63 @@ RSpec.describe Plans::UpdateService do
               child_charge.update!(properties: {amount: "250", pricing_group_keys: ["region"]})
 
               expect { plans_service.call }.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
+          context "when the group keys were removed earlier without a cascade" do
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "250", pricing_group_keys: ["region"], presentation_group_keys: [{value: "region"}]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "removes them from the child and keeps its own price" do
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) { plans_service.call }
+
+              expect(child_charge.reload.properties).to eq("amount" => "250")
+            end
+          end
+
+          context "when a child has the group keys under the legacy name" do
+            let(:existing_charge) do
+              create(
+                :standard_charge,
+                plan:,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", pricing_group_keys: ["region"]}
+              )
+            end
+            let(:charge_args) { super().merge(properties: {amount: "300", pricing_group_keys: ["region"]}) }
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", grouped_by: ["region"]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "renames them, so the child receives the next price change" do
+              new_price_args = {
+                cascade_updates: true,
+                charges: [charge_args.merge(properties: {amount: "400", pricing_group_keys: ["region"]})]
+              }
+
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) do
+                plans_service.call
+                described_class.call(plan: Plan.find(plan.id), params: new_price_args)
+              end
+
+              expect(child_charge.reload.properties).to eq("amount" => "400", "pricing_group_keys" => ["region"])
             end
           end
 

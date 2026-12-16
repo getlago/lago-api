@@ -846,6 +846,19 @@ RSpec.describe Charge do
         it { is_expected.to be(false) }
       end
 
+      context "when the cascade does not send a charge model" do
+        let(:cascade_params) { {code: "storage"} }
+
+        it { is_expected.to be(false) }
+      end
+
+      context "when the child has another charge model" do
+        let(:child_attributes) { super().merge(charge_model: "dynamic") }
+        let(:billable_metric) { create(:sum_billable_metric, organization:) }
+
+        it { is_expected.to be(false) }
+      end
+
       context "when the subscription of the child is terminated" do
         let(:subscription_status) { :terminated }
 
@@ -879,7 +892,13 @@ RSpec.describe Charge do
       context "when the child has the same keys under the legacy name" do
         let(:child_properties) { {amount: "20", grouped_by: ["region"]} }
 
-        it { is_expected.to be(false) }
+        it { is_expected.to be(true) }
+      end
+
+      context "when the child has the same keys under both names" do
+        let(:child_properties) { {amount: "20", pricing_group_keys: ["region"], grouped_by: ["region"]} }
+
+        it { is_expected.to be(true) }
       end
     end
 
@@ -889,10 +908,14 @@ RSpec.describe Charge do
       it { is_expected.to be(true) }
     end
 
-    context "when the child has empty pricing group keys" do
-      let(:child_properties) { {amount: "20", pricing_group_keys: []} }
+    [[], nil].each do |empty_value|
+      context "when the group keys of the child are #{empty_value.inspect}" do
+        let(:child_properties) do
+          {amount: "20", pricing_group_keys: empty_value, grouped_by: empty_value, presentation_group_keys: empty_value}
+        end
 
-      it { is_expected.to be(false) }
+        it { is_expected.to be(false) }
+      end
     end
 
     context "when the charge has presentation group keys" do
@@ -917,6 +940,12 @@ RSpec.describe Charge do
         let(:cascade_params) { super().merge(accepts_target_wallet: false) }
 
         it { is_expected.to be(true) }
+
+        context "when the organization no longer has the integration" do
+          before { organization.update!(premium_integrations: []) }
+
+          it { is_expected.to be(false) }
+        end
       end
     end
   end
