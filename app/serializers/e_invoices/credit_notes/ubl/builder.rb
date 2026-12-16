@@ -68,7 +68,7 @@ module EInvoices
           line_extension_amount: -Money.new(credit_note.items.sum(:precise_amount_cents)),
           tax_exclusive_amount: -Money.new(credit_note.sub_total_excluding_taxes_amount_cents),
           tax_inclusive_amount: -Money.new(credit_note.sub_total_including_taxes_amount_cents),
-          charge_total_amount: Money.new(credit_note.precise_coupons_adjustment_amount_cents),
+          charge_total_amount: Money.new(allowances),
           prepaid_amount: 0,
           payable_amount: -Money.new(credit_note.precise_total)
         )

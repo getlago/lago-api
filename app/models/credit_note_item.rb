@@ -40,6 +40,22 @@ class CreditNoteItem < ApplicationRecord
     item_proportion_to_fee * fee.sub_total_excluding_taxes_amount_cents
   end
 
+  def credited_portion(fee_amount_cents)
+    return 0.to_d if fee.amount_cents.zero?
+
+    fee_amount_cents * precise_amount_cents / fee.amount_cents
+  end
+
+  def precise_wallet_adjustment_amount_cents
+    return 0.to_d if fee.precise_wallet_coverage_before_tax_amount_cents.zero?
+
+    # Whole-cent coverage can round up past the fee's fractional balance after coupons.
+    available = fee.amount_cents - fee.precise_coupons_amount_cents
+    return 0.to_d unless available.positive?
+
+    credited_portion([fee.precise_wallet_coverage_before_tax_amount_cents, available].min)
+  end
+
   def fee_rate
     precise_amount_cents.fdiv(fee.precise_amount_cents.nonzero? || 1)
   end

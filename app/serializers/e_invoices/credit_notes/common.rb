@@ -23,8 +23,8 @@ module EInvoices
         booked_amounts = if credit_note.invoice.provider_taxes?
           Integrations::Aggregator::Taxes::Allocation.by_group(
             credit_note.taxes_amount_cents, grouped_items.values,
-            amount: ->(item) { prorated_tax_amount(item, :taxes_amount_cents) },
-            precise_amount: ->(item) { prorated_tax_amount(item, :taxes_precise_amount_cents) }
+            amount: ->(item) { item.credited_portion(item.fee.taxes_amount_cents) },
+            precise_amount: ->(item) { item.credited_portion(item.fee.taxes_precise_amount_cents) }
           )
         else
           precise_amounts = grouped_items.keys.zip(basis_amounts).map { |rate, basis| basis * rate.to_d / 100 }
@@ -39,24 +39,25 @@ module EInvoices
       end
 
       def allowances
-        credit_note.precise_coupons_adjustment_amount_cents
+        credit_note.precise_adjustment_amount_cents
       end
 
       def allowances_per_tax_rate
         credit_note.items.each_with_object(Hash.new(0)) do |item, rates|
-          item_fee_rate = item.fee.amount_cents.zero? ? 0 : item.precise_amount_cents.fdiv(item.fee.precise_amount_cents)
-          rates[item.fee.taxes_rate] += item.fee.precise_coupons_amount_cents * item_fee_rate
+          rates[item.fee.taxes_rate] += item_allowance(item)
         end.sort.to_h
       end
 
       private
 
-      def prorated_tax_amount(item, attribute)
-        if item.fee.amount_cents.zero?
-          0.to_d
-        else
-          item.fee.public_send(attribute) * item.precise_amount_cents / item.fee.amount_cents
+      def item_allowance(item)
+        # Match the credit note's split on wallet invoices, preserving the original coupon-only calculation.
+        if credit_note.invoice.prepaid_credit_before_tax_amount_cents.positive?
+          return item.credited_portion(item.fee.precise_coupons_amount_cents) + item.precise_wallet_adjustment_amount_cents
         end
+        return 0.to_d if item.fee.amount_cents.zero?
+
+        item.fee.precise_coupons_amount_cents * item.precise_amount_cents.fdiv(item.fee.precise_amount_cents)
       end
     end
   end

@@ -83,7 +83,11 @@ describe CatalogWallets::SpendingRules::StageAmount do
     end
 
     it "spreads the credit only over the remaining 20 and 100 cents" do
-      expect(labelled_amounts).to eq([["Data exports", 75], ["Support", 15]])
+      # The 30-cent credit is split over 100 for Data exports and 90 - 70 = 20 for Support.
+      expect(labelled_amounts).to eq([
+        ["Data exports", 100 - 30 * 100 / 120],
+        ["Support", 20 - 30 * 20 / 120]
+      ])
     end
   end
 

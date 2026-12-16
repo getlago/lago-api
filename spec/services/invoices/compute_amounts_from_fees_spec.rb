@@ -26,7 +26,7 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
   end
 
   context "with coupons and wallet coverage" do
-    let(:invoice) { create(:invoice, organization:, customer:, prepaid_credit_before_tax_amount_cents: 251) }
+    let(:invoice) { create(:invoice, organization:, customer:, prepaid_credit_before_tax_amount_cents: 151 + 100) }
     let(:fee1) do
       create(:fee, invoice:, amount_cents: 151, precise_amount_cents: "150.8", precise_wallet_coverage_before_tax_amount_cents: 151)
     end
@@ -38,9 +38,17 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     it "taxes the uncovered subtotal and leaves the after-tax payment to the caller" do
       expect(compute_amounts.call).to be_success
       expect(fee1.reload).to have_attributes(taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
-      expect(fee2.reload).to have_attributes(sub_total_excluding_taxes_amount_cents: 179, taxes_amount_cents: 54)
-      expect(invoice).to have_attributes(fees_amount_cents: 530, coupons_amount_cents: 100,
-        sub_total_excluding_taxes_amount_cents: 179, taxes_amount_cents: 54, total_amount_cents: 233)
+      expect(fee2.reload).to have_attributes(
+        sub_total_excluding_taxes_amount_cents: 379 - 100 - 100, # fee less coupon and before-tax wallet credit
+        taxes_amount_cents: 54 # 179 * (10% + 20%) = 53.7, rounded
+      )
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 151 + 379,
+        coupons_amount_cents: 100,
+        sub_total_excluding_taxes_amount_cents: 530 - 100 - (151 + 100), # fees less coupon and both wallet payments
+        taxes_amount_cents: 54,
+        total_amount_cents: 179 + 54
+      )
     end
   end
 

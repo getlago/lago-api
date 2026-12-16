@@ -38,6 +38,7 @@ class CreditNote < ApplicationRecord
   monetize :total_amount_cents
   monetize :taxes_amount_cents,
     :coupons_adjustment_amount_cents,
+    :wallet_adjustment_amount_cents,
     :sub_total_excluding_taxes_amount_cents,
     with_model_currency: :total_amount_currency
 
@@ -139,12 +140,27 @@ class CreditNote < ApplicationRecord
     sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
+  def precise_wallet_adjustment_amount_cents
+    return 0.to_d unless invoice.prepaid_credit_before_tax_amount_cents.positive?
+
+    ActiveRecord::Associations::Preloader.new(records: items.to_a, associations: :fee).call
+    items.sum(&:precise_wallet_adjustment_amount_cents)
+  end
+
+  def wallet_adjustment_amount_cents
+    precise_wallet_adjustment_amount_cents.round
+  end
+
+  def precise_adjustment_amount_cents
+    precise_coupons_adjustment_amount_cents + precise_wallet_adjustment_amount_cents
+  end
+
   def sub_total_excluding_taxes_amount_cents
-    (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
+    (items.sum(&:precise_amount_cents) - precise_adjustment_amount_cents).round
   end
 
   def precise_total
-    items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents + precise_taxes_amount_cents
+    items.sum(&:precise_amount_cents) - precise_adjustment_amount_cents + precise_taxes_amount_cents
   end
 
   def taxes_rounding_adjustment

@@ -281,7 +281,14 @@ class Fee < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    amount_cents - precise_coupons_amount_cents - precise_wallet_coverage_before_tax_amount_cents
+    subtotal = amount_cents - precise_coupons_amount_cents
+    return subtotal if precise_wallet_coverage_before_tax_amount_cents.zero?
+
+    [subtotal - precise_wallet_coverage_before_tax_amount_cents, 0.to_d].max
+  end
+
+  def sub_total_including_taxes_amount_cents
+    sub_total_excluding_taxes_amount_cents + taxes_amount_cents
   end
 
   def sub_total_excluding_taxes_precise_amount_cents

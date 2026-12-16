@@ -101,7 +101,7 @@ module CreditNotes
       taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
       return result.fail_with_error!(taxes_result.error) unless taxes_result.success?
 
-      credit_note.credit_amount_cents = compute_creditable_amount(taxes_result)
+      credit_note.credit_amount_cents = compute_creditable_amount
       compute_refundable_amount
 
       credit_note.credit_amount_cents = 0 if invoice.credit?
@@ -112,10 +112,10 @@ module CreditNotes
       credit_note.items.sum(&:precise_amount_cents) == credit_note.invoice.fees.sum(&:creditable_amount_cents)
     end
 
-    def compute_creditable_amount(taxes_result)
+    def compute_creditable_amount
       (
         credit_note.items.sum(&:amount_cents) -
-        taxes_result.coupons_adjustment_amount_cents +
+        credit_note.precise_adjustment_amount_cents +
         credit_note.precise_taxes_amount_cents
       ).round
     end

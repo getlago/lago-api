@@ -27,6 +27,22 @@ RSpec.describe EInvoices::CreditNotes::Cii::Builder do
   end
 
   describe ".serialize" do
+    context "with a before-tax wallet payment" do
+      let(:invoice) { create(:invoice, prepaid_credit_before_tax_amount_cents: 40) }
+      let(:credit_note) { create(:credit_note, invoice:) }
+      let(:credit_note_item1) { nil }
+      let(:credit_note_item2) { nil }
+
+      it "includes the prorated payment in both the adjustment and the tax basis" do
+        fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 40)
+        create(:credit_note_item, credit_note:, fee:, amount_cents: 20, precise_amount_cents: 20)
+        credit_note.reload
+
+        expect(subject).to contains_xml_node("//ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:ChargeTotalAmount").with_value("0.08") # 40% of 20 cents
+        expect(subject).to contains_xml_node("//ram:ApplicableTradeTax/ram:BasisAmount").with_value("-0.12") # -(20 - 8)
+      end
+    end
+
     context "when CrossIndustryInvoice tag" do
       it "contains the tag" do
         expect(subject).to contains_xml_node("//rsm:CrossIndustryInvoice")

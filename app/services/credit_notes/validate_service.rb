@@ -56,11 +56,7 @@ module CreditNotes
     end
 
     def precise_total_items_amount_cents
-      (
-        credit_note.items.sum(&:precise_amount_cents) -
-          credit_note.precise_coupons_adjustment_amount_cents +
-          credit_note.precise_taxes_amount_cents
-      ).round
+      credit_note.precise_total.round
     end
 
     def valid_invoice_status?

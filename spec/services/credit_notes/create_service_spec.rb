@@ -671,6 +671,21 @@ RSpec.describe CreditNotes::CreateService do
         end
       end
 
+      context "with a coupon and a before-tax payment" do
+        let(:credit_amount_cents) { 50 - 5 - 20 } # half of the fee, coupon and wallet payment
+
+        it "keeps both adjustments separate after reloading the note" do
+          invoice.update!(coupons_amount_cents: 10, prepaid_credit_before_tax_amount_cents: 40,
+            total_amount_cents: 100 - 10 - 40, total_paid_amount_cents: 100 - 10 - 40)
+          fee1.update!(precise_coupons_amount_cents: 10, precise_wallet_coverage_before_tax_amount_cents: 40)
+
+          expect(result).to be_success
+          expect(result.credit_note.reload).to have_attributes(coupons_adjustment_amount_cents: 10 / 2,
+            precise_wallet_adjustment_amount_cents: 40 / 2, sub_total_excluding_taxes_amount_cents: credit_amount_cents,
+            total_amount_cents: credit_amount_cents, precise_total: credit_amount_cents)
+        end
+      end
+
       it "creates a partial credit without changing the source invoice" do
         expect(result).to be_success
 

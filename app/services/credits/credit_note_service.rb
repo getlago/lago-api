@@ -113,7 +113,7 @@ module Credits
 
     def apply_credit_to_fees(credit, remaining_invoice_amount)
       invoice.fees.reload.each do |fee|
-        fee_amount_after_tax = fee.sub_total_excluding_taxes_amount_cents + fee.taxes_amount_cents
+        fee_amount_after_tax = fee.sub_total_including_taxes_amount_cents
 
         fee.precise_credit_notes_amount_cents += (
           credit.amount_cents * (fee_amount_after_tax - fee.precise_credit_notes_amount_cents)

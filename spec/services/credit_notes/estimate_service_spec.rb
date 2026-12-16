@@ -29,6 +29,24 @@ RSpec.describe CreditNotes::EstimateService, :premium do
 
   let(:params) { {invoice_id: invoice&.id, amount_cents: 9, reference: "ref1"} }
 
+  context "with before-tax coverage and no coupon" do
+    let(:invoice) do
+      create(:invoice, organization:, customer:, fees_amount_cents: 100, prepaid_credit_before_tax_amount_cents: 40,
+        sub_total_including_taxes_amount_cents: 60, total_amount_cents: 60, payment_status: :succeeded, version_number: 3)
+    end
+    let(:fee) { create(:fee, invoice:, amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 40) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 20}] }
+
+    it "reduces the credit without reporting a coupon" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      expect(result.credit_note).to have_attributes(coupons_adjustment_amount_cents: 0, precise_coupons_adjustment_amount_cents: 0,
+        precise_wallet_adjustment_amount_cents: 40 * 20 / 100, sub_total_excluding_taxes_amount_cents: 20 - 8,
+        total_amount_cents: 20 - 8, precise_total: 20 - 8)
+    end
+  end
+
   context "when invoice is subscription" do
     let(:fee1) do
       create(:fee, invoice:, amount_cents: 10, taxes_amount_cents: 1, taxes_rate: 20, precise_coupons_amount_cents: 5)

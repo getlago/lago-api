@@ -117,13 +117,14 @@ RSpec.describe Credits::CreditNoteService do
     end
 
     context "with before-tax wallet coverage" do
-      let(:amount_cents) { 80 }
+      let(:amount_cents) { (60 - 20) + 40 } # fee1 less wallet credit, plus fee2
       let(:fee1) { create(:fee, invoice:, subscription:, amount_cents: 60, taxes_amount_cents: 0, precise_wallet_coverage_before_tax_amount_cents: 20) }
 
       it "splits the two credits by what the fees still owe" do
         expect(credit_service.call).to be_success
-        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(35)
-        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(35)
+        # Each fee owes 40. The first credit pays 20 * 40/80 = 10, the second pays 50 * (40 - 10)/(80 - 20) = 25.
+        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(10 + 25)
+        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(10 + 25)
       end
     end
 

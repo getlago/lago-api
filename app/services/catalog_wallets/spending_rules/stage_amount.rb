@@ -36,7 +36,7 @@ module CatalogWallets
       # shares rounded, so they can add up to more or less than the invoice was credited. Spread again from the invoice's
       # credit by the same weights, the fees owe what the invoice does, to the half cent.
       def self.credited_by_fee(invoice)
-        weights = invoice.fees.index_with { it.sub_total_excluding_taxes_amount_cents + it.taxes_amount_cents }
+        weights = invoice.fees.index_with(&:sub_total_including_taxes_amount_cents)
         total = weights.values.sum
 
         if total.positive? && invoice.credit_notes_amount_cents.positive?

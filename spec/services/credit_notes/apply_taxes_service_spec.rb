@@ -74,8 +74,18 @@ RSpec.describe CreditNotes::ApplyTaxesService do
     end
     let(:items) { [build(:credit_note_item, fee: fee1, amount_cents: 20, precise_amount_cents: 20)] }
 
-    it "deducts the same share of the coupon and before-tax payment" do
-      expect(apply_service.call.coupons_adjustment_amount_cents).to eq(10)
+    it "separates the coupon from the before-tax payment and taxes only the remainder" do
+      tax = create(:tax, organization:, rate: 20)
+      create(:fee_applied_tax, fee: fee1, tax:)
+      create(:invoice_applied_tax, invoice:, tax:)
+
+      result = apply_service.call
+
+      expect(result.coupons_adjustment_amount_cents).to eq(10 * 20 / 100)
+      expect(result.wallet_adjustment_amount_cents).to eq(40 * 20 / 100)
+      expect(result.applied_taxes.sole.base_amount_cents).to eq(20 - 2 - 8)
+      expect(result.taxes_amount_cents).to eq(10 * 20 / 100)
+      expect(result.taxes_rate).to eq(20)
     end
   end
 
