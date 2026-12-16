@@ -1,10 +1,10 @@
+# BUG-PLANS-1: the copy sends plan_entitlement.created webhooks and activity
+# logs in production: Entitlement::PlanEntitlementsUpdateService#render_entitlement_changes?
+# ignores send_webhook for a catalog plan.
 # Copying a sandbox catalog plan to production (copyToProduction) copies its
 # entitlements and their values to the production plan. The copy passes
 # send_webhook: false, so production gets no plan_entitlement.* webhook and no
-# plan_entitlement.* activity log. Not confirmed by a run:
-# Entitlement::PlanEntitlementsUpdateService#render_entitlement_changes?
-# ignores send_webhook for a catalog plan, so reading the code suggests the copy
-# sends plan_entitlement.created for each entitlement (BUG-4 of the matrix).
+# plan_entitlement.* activity log.
 # CopyToProduction::Items::CatalogPlanItem#copy_entitlements! writes the
 # entitlements; CopyToProduction::CopyService#call runs the copy.
 kind: flow
@@ -14,6 +14,7 @@ organization:
   feature_flags: [product_catalog]
   self_serve: true
   sandbox: { feature_flags: [product_catalog] }
+pins: [BUG-PLANS-1]
 
 given:
   seats: { type: feature, organization: $sandbox, privileges: [{ code: max, value_type: integer }] }
