@@ -1,0 +1,121 @@
+# Removes a feature from a contract with DELETE on the feature. A plan feature
+# is hidden from the contract, with its pinned values dropped, while the plan
+# keeps it. A feature only the contract grants is discarded. The response and
+# the contract_entitlement.deleted webhook and activity log render the
+# entitlement as it was before the removal. A feature that no longer applies
+# answers 404 `feature`, and a later grant applies it again.
+# Entitlement::ContractFeatureRemoveService#call decides it.
+kind: flow
+description: removes a plan feature and a contract-only feature from a contract
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  storage: { type: feature, privileges: [{ code: limit, value_type: integer }] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+  - webhooks
+  - activity_logs
+
+  # A plan feature with a pinned value.
+  - delete: contracts/ctr/entitlements/seats
+    as: seats_removed
+  - expect:
+      $seats_removed:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.deleted
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $seats_removed
+  - activity_logs: { types: [contract_entitlement.*] }
+  - expect:
+      $activity_logs:
+        - activity_type: contract_entitlement.deleted
+          activity_source: api
+          resource_type: Contract
+          resource_id: $contract.lago_id
+          activity_object: { exact: $seats_removed }
+          activity_object_changes:
+            exact:
+              values:
+                - [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+                - null
+
+  - get: contracts/ctr/entitlements/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - delete: contracts/ctr/entitlements/seats
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  # The plan keeps the feature.
+  - get: plans/pro/entitlements/seats
+    as: plan_seats
+  - expect:
+      $plan_seats:
+        feature_code: seats
+        values: [{ privilege_code: max, value: 10 }]
+
+  # A feature only the contract grants.
+  - delete: contracts/ctr/entitlements/storage
+    as: storage_removed
+  - expect:
+      $storage_removed:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: storage
+          source: contract
+          values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.deleted
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $storage_removed
+
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $entitlements: []
+
+  # The removed plan feature comes back with a grant, without the dropped pin.
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: seats } }
+    as: seats_back
+  - expect:
+      $seats_back:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: plan }]
+
+  - delete: contracts/ctr/entitlements/unknown
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]

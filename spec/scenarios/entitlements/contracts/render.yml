@@ -1,0 +1,71 @@
+# The render of a contract entitlement is the same on every surface: the write
+# response, the show and list reads, the webhook body and the activity log
+# object. It holds `lago_contract_id`, `feature_code`, `source` and `values`,
+# each value with `plan_value` and `source`, and no timestamps (the `exact`
+# matchers fail on any other key). A removed plan value renders `value: null`
+# with source `contract`; values keep their JSON type (integer, boolean,
+# select). V2::ContractEntitlementSerializer#serialize renders it.
+kind: flow
+description: renders a contract entitlement the same way in responses, reads, webhooks and activity logs
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats:
+    type: feature
+    privileges: [{ code: max, value_type: integer }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  # The newer privileges list first in the values.
+  - travel: "@now+1m"
+  - post: features/seats/privileges
+    body: { privilege: { code: sso, value_type: boolean } }
+  - put: plans/pro/entitlements/seats/values/sso
+    body: { value: true }
+  - travel: "@now+1m"
+  - post: features/seats/privileges
+    body: { privilege: { code: tier, value_type: select, select_options: [small, large] } }
+  - put: contracts/ctr/entitlements/seats/values/tier
+    body: { value: large }
+  - webhooks
+  - activity_logs
+
+  # Removes the plan value of max.
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: null }
+    as: written
+  - expect:
+      $written:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values:
+            - { privilege_code: tier, value: large, plan_value: null, source: contract }
+            - { privilege_code: sso, value: true, plan_value: true, source: plan }
+            - { privilege_code: max, value: null, plan_value: 10, source: contract }
+
+  - get: contracts/ctr/entitlements/seats
+    as: shown
+  - get: contracts/ctr/entitlements
+    as: listed
+  - webhooks: { types: [contract_entitlement.*] }
+  - activity_logs: { types: [contract_entitlement.*] }
+  - expect:
+      $shown: { exact: $written }
+      $listed: [{ exact: $written }]
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.updated
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: { exact: $written }
+      $activity_logs:
+        - activity_type: contract_entitlement.updated
+          activity_object: { exact: $written }

@@ -1,0 +1,98 @@
+# One contract entitlement, read through REST v2 and GraphQL: a plan feature
+# with a pinned value and a feature only the contract grants. A feature that
+# does not apply to the contract (never granted, removed by the contract, or
+# unknown) answers 404 `feature` on both. Api::V2::Contracts::EntitlementsController#show
+# and Resolvers::Entitlement::ContractEntitlementResolver#resolve read it from
+# Entitlement::SubscriptionEntitlement.for_contract_feature and .for_contract.
+kind: flow
+description: shows one contract entitlement, and answers 404 for a feature that does not apply
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domain, value_type: string }] }
+  storage: { type: feature, privileges: [{ code: limit, value_type: integer }] }
+  beta: { type: feature, privileges: [] }
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domain, value: a.com }] } }
+  - put: contracts/ctr/entitlements/seats/values/max
+    body: { value: 50 }
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: limit, value: 100 }] } }
+
+  - get: contracts/ctr/entitlements/seats
+    as: seats_entitlement
+  - get: contracts/ctr/entitlements/storage
+    as: storage_entitlement
+  - expect:
+      $seats_entitlement:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 10, source: contract }]
+      $storage_entitlement:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: storage
+          source: contract
+          values: [{ privilege_code: limit, value: 100, plan_value: null, source: contract }]
+
+  - graphql: |
+      query($contractId: ID!, $featureCode: String!) {
+        contractEntitlement(contractId: $contractId, featureCode: $featureCode) {
+          code source privileges { code value planValue source }
+        }
+      }
+    variables: { contractId: $contract.lago_id, featureCode: seats }
+    permissions: [contracts:view]
+    as: graphql_seats
+  - expect:
+      $graphql_seats:
+        exact:
+          code: seats
+          source: plan
+          privileges: [{ code: max, value: "50", planValue: "10", source: contract }]
+
+  # A feature of the organization that neither the plan nor the contract grants.
+  - get: contracts/ctr/entitlements/beta
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - get: contracts/ctr/entitlements/unknown
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+
+  # A plan feature that the contract removed no longer applies to it, while the
+  # plan keeps it.
+  - delete: contracts/ctr/entitlements/sso
+  - get: contracts/ctr/entitlements/sso
+    error:
+      status: 404
+      code: resource_not_found
+      details: [{ code: resource_not_found, field: base, meta: { resource: feature } }]
+  - graphql: |
+      query($contractId: ID!, $featureCode: String!) {
+        contractEntitlement(contractId: $contractId, featureCode: $featureCode) { code }
+      }
+    variables: { contractId: $contract.lago_id, featureCode: sso }
+    permissions: [contracts:view]
+    error: { code: not_found, details: { feature: [not_found] } }
+  - get: plans/pro/entitlements/sso
+    as: plan_sso
+  - expect:
+      $plan_sso:
+        feature_code: sso
+        values: [{ privilege_code: domain, value: a.com }]

@@ -1,0 +1,149 @@
+# Grants features on a contract with POST: a feature the catalog plan lacks,
+# and plan features that the contract removed, which apply again. Granted values
+# are pinned: a later plan change does not move them, even when they equal the
+# plan value at the time of the grant. A grant without values gives the plan
+# values back. A feature that already applies is refused. Each grant sends one
+# contract_entitlement.created webhook and activity log on the contract.
+# Entitlement::ContractEntitlementGrantService#call grants through
+# Entitlement::ContractEntitlementUpdateService#call (pinned: true,
+# require_unapplied_features: true), which sends the events.
+kind: flow
+description: grants a feature on a contract, pins its values, and restores a removed plan feature
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  sso: { type: feature, privileges: [{ code: domain, value_type: string }] }
+  storage:
+    type: feature
+    privileges: [{ code: tier, value_type: select, config: { select_options: [small, large] } }]
+  catalog_plan: { code: pro }
+  contract: { external_id: ctr, code: ctr }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: sso, values: [{ privilege_code: domain, value: a.com }] } }
+  - webhooks
+
+  # A feature the plan lacks.
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: large }] } }
+    as: storage_granted
+  - expect:
+      $storage_granted:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: storage
+          source: contract
+          values: [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
+  - webhooks: { types: [contract_entitlement.*, contract.updated] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.created
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $storage_granted
+  - activity_logs: { types: [contract_entitlement.*] }
+  - expect:
+      $activity_logs:
+        - activity_type: contract_entitlement.created
+          activity_source: api
+          resource_type: Contract
+          resource_id: $contract.lago_id
+          activity_object: { exact: $storage_granted }
+          activity_object_changes:
+            exact:
+              values:
+                - null
+                - [{ privilege_code: tier, value: large, plan_value: null, source: contract }]
+
+  # A feature that applies already, from the plan or from the contract, is refused.
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 20 }] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_already_exist, field: feature_code, meta: {} }]
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: storage, values: [{ privilege_code: tier, value: small }] } }
+    error:
+      status: 422
+      code: validation_errors
+      details: [{ code: value_already_exist, field: feature_code, meta: {} }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []
+
+  # A removed plan feature granted back with the plan value: the value is pinned.
+  - delete: contracts/ctr/entitlements/seats
+  - webhooks
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+    as: seats_granted
+  - expect:
+      $seats_granted:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 10, plan_value: 10, source: contract }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.created
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $seats_granted
+
+  # A removed plan feature granted back without values gets the plan values.
+  - delete: contracts/ctr/entitlements/sso
+  - webhooks
+  - post: contracts/ctr/entitlements
+    body: { entitlement: { feature_code: sso } }
+    as: sso_granted
+  - expect:
+      $sso_granted:
+        exact:
+          lago_contract_id: $contract.lago_id
+          feature_code: sso
+          source: plan
+          values: [{ privilege_code: domain, value: a.com, plan_value: a.com, source: plan }]
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: contract_entitlement.created
+            object_type: contract_entitlement
+            organization_id: $organization.id
+            contract_entitlement: $sso_granted
+
+  # The plan values change: the pinned seats value stays, the sso value follows
+  # the plan, and the contract gets no event.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - put: plans/pro/entitlements/sso/values/domain
+    body: { value: b.com }
+  - get: contracts/ctr/entitlements
+    as: entitlements
+  - expect:
+      $entitlements:
+        unordered:
+          - lago_contract_id: $contract.lago_id
+            feature_code: seats
+            source: plan
+            values: [{ privilege_code: max, value: 10, plan_value: 20, source: contract }]
+          - lago_contract_id: $contract.lago_id
+            feature_code: sso
+            source: plan
+            values: [{ privilege_code: domain, value: b.com, plan_value: b.com, source: plan }]
+          - $storage_granted
+  - webhooks: { types: [contract_entitlement.*] }
+  - expect:
+      $webhooks: []
