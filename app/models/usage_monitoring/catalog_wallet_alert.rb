@@ -27,6 +27,12 @@ module UsageMonitoring
         catalog_wallet.balance_cents
       end
     end
+
+    # A balance alert starts once its wallet holds money, since at 0 every line would be in alarm; an ongoing balance
+    # alert starts even at 0
+    def baseline_due?(catalog_wallet)
+      catalog_wallet.funded? || ongoing_balance?
+    end
   end
 end
 
