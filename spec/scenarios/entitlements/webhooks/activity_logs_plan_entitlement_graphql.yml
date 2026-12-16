@@ -1,0 +1,126 @@
+# The GraphQL writes on a catalog plan entitlement produce the same activity
+# logs as REST v2: one plan_entitlement.created, .updated or .deleted per
+# change, filed under the catalog plan, with the V2 plan entitlement render as
+# the object, from the front source, and no plan.updated log. A write that
+# changes nothing produces no log.
+# createOrUpdateCatalogPlanEntitlement goes through
+# Entitlement::PlanEntitlementsUpdateService#send_entitlement_events, and
+# removeCatalogPlanEntitlement through
+# Entitlement::PlanEntitlementDestroyService#send_deleted_events;
+# Utils::ActivityLog#activity_source maps the graphql source to front.
+kind: flow
+description: logs one plan_entitlement activity per GraphQL change, from the front source
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+
+steps:
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "10" }] }
+    permissions: [plans:update]
+  - get: plans/pro/entitlements/seats
+    as: seats_entitlement
+  - activity_logs: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $activity_logs:
+        - activity_type: plan_entitlement.created
+          activity_source: front
+          api_key_id: null
+          organization_id: $organization.id
+          resource_type: CatalogPlan
+          resource_id: $catalog_plan.lago_id
+          external_customer_id: null
+          activity_object:
+            exact:
+              lago_id: $seats_entitlement.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+          activity_object_changes:
+            exact:
+              values: [null, [{ privilege_code: max, value: 10 }]]
+
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "25" }] }
+    permissions: [plans:update]
+  - activity_logs: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $activity_logs:
+        - activity_type: plan_entitlement.updated
+          activity_source: front
+          resource_type: CatalogPlan
+          resource_id: $catalog_plan.lago_id
+          activity_object:
+            exact:
+              lago_id: $seats_entitlement.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 25 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+          activity_object_changes:
+            exact:
+              values:
+                - [{ privilege_code: max, value: 10 }]
+                - [{ privilege_code: max, value: 25 }]
+
+  # The same values again change nothing: no log.
+  - graphql: |
+      mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
+        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input:
+        catalogPlanId: $catalog_plan.lago_id
+        entitlement: { featureCode: seats, privileges: [{ privilegeCode: max, value: "25" }] }
+    permissions: [plans:update]
+  - activity_logs: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $activity_logs: []
+
+  - graphql: |
+      mutation($input: RemoveCatalogPlanEntitlementInput!) {
+        removeCatalogPlanEntitlement(input: $input) { featureCode }
+      }
+    variables:
+      input: { catalogPlanId: $catalog_plan.lago_id, featureCode: seats }
+    permissions: [plans:update]
+  - activity_logs: { types: [plan_entitlement.*, plan.updated] }
+  - expect:
+      $activity_logs:
+        - activity_type: plan_entitlement.deleted
+          activity_source: front
+          resource_type: CatalogPlan
+          resource_id: $catalog_plan.lago_id
+          activity_object:
+            exact:
+              lago_id: $seats_entitlement.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 25 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: { format: timestamp }
+          activity_object_changes:
+            exact:
+              values: [[{ privilege_code: max, value: 25 }], null]
