@@ -21,7 +21,7 @@ given:
 steps:
   - graphql: |
       mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
-        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
       }
     variables:
       input:
@@ -55,7 +55,7 @@ steps:
 
   - graphql: |
       mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
-        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
       }
     variables:
       input:
@@ -87,7 +87,7 @@ steps:
   # The same values again change nothing: no log.
   - graphql: |
       mutation($input: CreateOrUpdateCatalogPlanEntitlementInput!) {
-        createOrUpdateCatalogPlanEntitlement(input: $input) { featureCode }
+        createOrUpdateCatalogPlanEntitlement(input: $input) { code }
       }
     variables:
       input:
