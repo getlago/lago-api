@@ -107,10 +107,13 @@ class ContractRateCard < ApplicationRecord
     metric.max_agg? || metric.latest_agg?
   end
 
-  # Without an explicit contract anchor, the card inherits the local start day before rounding.
+  # Without an explicit contract anchor, a card inherits its contract's local start day, before
+  # any rounding. A card starting after that day inherited it too, so an anchor on its own start
+  # day was set on it.
   def inherited_billing_anchor?(contract_billing_anchor_date, contract_started_at: nil)
+    contract_start_day = contract_started_at&.in_time_zone(applicable_billing_timezone)&.to_date
     default_anchor = contract_billing_anchor_date ||
-      (starts_on_next_billing_day?(contract_started_at) ? effective_date.prev_day : effective_date)
+      ((contract_start_day && effective_date > contract_start_day) ? contract_start_day : effective_date)
     billing_anchor_date == default_anchor
   end
 
@@ -148,6 +151,10 @@ class ContractRateCard < ApplicationRecord
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
       effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
+  end
+
+  def starts_before_contract_end?
+    contract.billing_ends_at.nil? || effective_date_in_billing_timezone < contract.billing_ends_at
   end
 
   def edit_error_code

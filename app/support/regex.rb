@@ -14,4 +14,7 @@ module Regex
 
   # Matches ISO8601 datetime strings, e.g., "2022-09-05T12:23:12Z" or "2022-09-05T12:23:12+00:00"
   ISO8601_DATETIME = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\z/
+
+  # Matches ISO8601 calendar dates only, e.g., "2022-09-05"
+  ISO8601_DATE = /\A\d{4}-\d{2}-\d{2}\z/
 end

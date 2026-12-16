@@ -156,7 +156,7 @@ module Contracts
     end
 
     # The cards were seeded from the previous start and anchor: an inherited
-    # anchor follows the contract, one set on the card is kept.
+    # start or anchor follows the contract, one set on the card is kept.
     def reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
       cards = contract.applied_rate_cards.preload(:terms, contract: {customer: :billing_entity})
       cards = cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS) if reset_billing_clock
@@ -165,7 +165,7 @@ module Contracts
         inherits_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date, contract_started_at: previous_started_at)
         ContractRateCards::SeedLifecycleService.call!(
           contract_rate_card: card, billing_anchor_date: (card.billing_anchor_date unless inherits_anchor),
-          start_day_floor:, reset_billing_clock:
+          start_day_floor:, reset_billing_clock:, previous_contract_started_at: previous_started_at
         )
         card.rate_card.rates.reset if reset_billing_clock
       end
