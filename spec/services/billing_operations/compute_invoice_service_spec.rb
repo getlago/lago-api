@@ -273,12 +273,23 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         context "when the entire fee was taxed on purchase" do
           let(:credit) { 1_500 }
 
-          it "finishes immediately without requesting taxes" do
+          it "clears a failed draft tax status without requesting taxes again" do
+            invoice.update!(tax_status: :failed)
+
             expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
             expect(invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 1_000,
-              taxes_amount_cents: 0, total_amount_cents: 0, payment_status: "succeeded")
-            expect(invoice).not_to be_tax_pending
+              taxes_amount_cents: 0, total_amount_cents: 0, payment_status: "succeeded", tax_status: "succeeded")
             expect(wallet.reload.balance_cents).to eq(500)
+          end
+
+          context "when refreshing a draft" do
+            let(:context) { :draft }
+
+            it "requests taxes without spending the available credit" do
+              expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+              expect(invoice.reload).to have_attributes(status: "draft", tax_status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+              expect(wallet.transactions.outbound).to be_empty
+            end
           end
         end
       end
