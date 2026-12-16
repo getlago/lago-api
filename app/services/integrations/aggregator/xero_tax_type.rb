@@ -13,9 +13,8 @@ module Integrations
       end
 
       def tax_type
-        return @tax_type if defined?(@tax_type)
-
-        @tax_type = mapped_tax_type(single_tax_id)
+        @tax_type = mapped_tax_type(single_tax_id) unless defined?(@tax_type)
+        @tax_type
       end
 
       def single_tax_id
