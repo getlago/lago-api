@@ -22,18 +22,28 @@ RSpec.describe Types::ActivityLogs::Object do
   end
 
   describe "#resource", clickhouse: true do
-    subject(:resource) { described_class.authorized_new(activity_log, context).resource }
+    subject(:resource) { run_graphql_field("ActivityLog.resource", activity_log) }
 
-    let(:context) { GraphQL::Query.new(LagoApiSchema, "{ __typename }").context }
     let(:membership) { create(:membership) }
-    let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization: membership.organization) }
+    let(:organization) { membership.organization }
+    let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:) }
     let(:activity_log) do
       build(:clickhouse_activity_log, membership:, resource: credit_allocation, activity_type: "plan_wallet_credit_allocation.created")
     end
 
-    it "resolves a plan credit allocation, which has no GraphQL type, to nil" do
-      expect(activity_log.resource).to eq(credit_allocation)
-      expect(resource).to be_nil
+    it "resolves a plan credit allocation to its record" do
+      expect(resource).to eq(credit_allocation)
+    end
+
+    context "when the resource is a deleted contract wallet" do
+      let(:contract_wallet) { create(:catalog_wallet, organization:, deleted_at: Time.current) }
+      let(:activity_log) do
+        build(:clickhouse_activity_log, membership:, resource: contract_wallet, activity_type: "contract_wallet.deleted")
+      end
+
+      it "still resolves the wallet, as other soft-deleted resources" do
+        expect(resource).to eq(contract_wallet)
+      end
     end
   end
 end
