@@ -5,6 +5,7 @@ module Clickhouse
     RESOURCE_TYPES_WITH_DISCARDED = %w[
       BillableMetric Plan CatalogPlan Customer BillingEntity Coupon ProductCategory Product ProductFilter RateCard
       RateCardRate PlanRateCard ContractRateCard PlanWallet CatalogWallet CatalogWalletCreditAllocation
+      PlanWalletCreditAllocation
     ].freeze
 
     RESOURCE_TYPES = {
@@ -31,6 +32,7 @@ module Clickhouse
       contract_rate_card: "ContractRateCard",
       contract_wallet: "CatalogWallet",
       contract_wallet_credit_allocation: "CatalogWalletCreditAllocation",
+      plan_wallet_credit_allocation: "PlanWalletCreditAllocation",
       contract: "Contract",
       quote: "Quote",
       order_form: "OrderForm",
@@ -133,6 +135,9 @@ module Clickhouse
       contract_wallet_credit_allocation_created: "contract_wallet_credit_allocation.created",
       contract_wallet_credit_allocation_updated: "contract_wallet_credit_allocation.updated",
       contract_wallet_credit_allocation_deleted: "contract_wallet_credit_allocation.deleted",
+      plan_wallet_credit_allocation_created: "plan_wallet_credit_allocation.created",
+      plan_wallet_credit_allocation_updated: "plan_wallet_credit_allocation.updated",
+      plan_wallet_credit_allocation_deleted: "plan_wallet_credit_allocation.deleted",
       contract_created: "contract.created",
       contract_updated: "contract.updated",
       contract_published: "contract.published",
