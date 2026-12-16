@@ -12,6 +12,7 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:charge).of_type("Charge")
     expect(subject).to have_field(:contract).of_type("Contract")
     expect(subject).to have_field(:contract_rate_card).of_type("ContractAppliedRateCard")
+    expect(subject).to have_field(:contract_wallet_transaction).of_type("ContractWalletTransaction")
     expect(subject).to have_field(:currency).of_type("CurrencyEnum!")
     expect(subject).to have_field(:description).of_type("String")
     expect(subject).to have_field(:grouped_by).of_type("JSON!")
@@ -175,6 +176,37 @@ RSpec.describe Types::Fees::Object do
 
       it "returns nil" do
         expect(subject).to be_nil
+      end
+    end
+  end
+
+  describe "#contract_wallet_transaction" do
+    subject { run_graphql_field("Fee.contractWalletTransaction", fee) }
+
+    context "when fee is a credit purchase" do
+      let(:fee) { create(:credit_purchase_fee) }
+
+      it "returns the purchased entry and its wallet" do
+        expect(subject).to eq(fee.invoiceable)
+        expect(run_graphql_field("ContractWalletTransaction.wallet", subject)).to eq(fee.invoiceable.catalog_wallet)
+        expect(run_graphql_field("Fee.walletTransaction", fee)).to be_nil
+      end
+    end
+
+    context "when fee is not a credit purchase" do
+      let(:fee) { build(:charge_fee) }
+
+      it "returns nil" do
+        expect(subject).to be_nil
+      end
+    end
+
+    context "when fee is a credit" do
+      let(:fee) { create(:credit_fee) }
+
+      it "returns nil while the wallet transaction is set" do
+        expect(subject).to be_nil
+        expect(run_graphql_field("Fee.walletTransaction", fee)).to eq(fee.invoiceable)
       end
     end
   end

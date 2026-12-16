@@ -14,6 +14,7 @@ module Types
       field :charge, Types::Charges::Object, null: true
       field :contract, Types::Contracts::Object, null: true
       field :contract_rate_card, Types::ContractAppliedRateCards::Object, null: true
+      field :contract_wallet_transaction, Types::ContractWalletTransactions::Object, null: true
       field :currency, Types::CurrencyEnum, null: false
       field :description, String, null: true
       field :fixed_charge, Types::FixedCharges::Object, null: true
@@ -66,6 +67,10 @@ module Types
 
       def wallet_transaction
         object.invoiceable if object.credit?
+      end
+
+      def contract_wallet_transaction
+        dataloader.with(Sources::ActiveRecordAssociation, :invoiceable).load(object) if object.credit_purchase?
       end
 
       def invoice_is_regeneration

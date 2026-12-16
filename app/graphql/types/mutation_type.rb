@@ -63,6 +63,8 @@ module Types
     field :destroy_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Destroy
     field :update_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Update
 
+    field :top_up_contract_wallet, mutation: Mutations::ContractWalletTransactions::TopUp
+    field :void_contract_wallet_transaction, mutation: Mutations::ContractWalletTransactions::Void
 
     field :create_charge, mutation: Mutations::Charges::Create
     field :create_contract, mutation: Mutations::Contracts::Create
