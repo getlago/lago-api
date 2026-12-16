@@ -1,0 +1,63 @@
+# A write on catalog plan entitlements sends plan_entitlement.* events only: the contracts of the plan inherit the
+# change, a contract read shows it, and no contract_entitlement.* event is sent, for a contract that only inherits
+# the value or one that pinned its own.
+# Entitlement::PlanEntitlementsUpdateService#send_entitlement_events, Entitlement::PlanEntitlementPrivilegeDestroyService
+# and Entitlement::PlanEntitlementDestroyService send plan events only; the contract events come from the contract
+# services (Entitlement::Concerns::ContractEntitlementEventsConcern).
+kind: flow
+description: sends no contract entitlement event when only the catalog plan entitlements change
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  customer:
+  other: customer
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+  inheriting: { type: contract, external_id: ctr_inherit }
+  pinning: { type: contract, external_id: ctr_pin, external_customer_id: $other.external_id }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+  - put: contracts/ctr_pin/entitlements/seats/values/max
+    body: { value: 50 }
+  - webhooks
+
+  # A plan value change reaches the inheriting contract without a contract event.
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan_entitlement.updated }
+  - get: contracts/ctr_inherit/entitlements/seats
+    as: inherited
+  - get: contracts/ctr_pin/entitlements/seats
+    as: pinned
+  - expect:
+      $inherited:
+        exact:
+          lago_contract_id: $inheriting.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 20, plan_value: 20, source: plan }]
+      $pinned:
+        exact:
+          lago_contract_id: $pinning.lago_id
+          feature_code: seats
+          source: plan
+          values: [{ privilege_code: max, value: 50, plan_value: 20, source: contract }]
+
+  - delete: plans/pro/entitlements/seats/values/max
+  - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan_entitlement.updated }
+
+  - delete: plans/pro/entitlements/seats
+  - webhooks: { types: [plan_entitlement.*, contract_entitlement.*, contract.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan_entitlement.deleted }

@@ -1,0 +1,107 @@
+# The plan_entitlement.* webhooks of a catalog plan, each body compared whole: a grant sends created, a value set or
+# removed sends updated with the values after the write, a feature removal sends deleted with the values the
+# entitlement held before. No plan.updated is sent.
+# Entitlement::PlanEntitlementsUpdateService#send_entitlement_events (grant, value set),
+# Entitlement::PlanEntitlementPrivilegeDestroyService#call (value removal) and
+# Entitlement::PlanEntitlementDestroyService#call (feature removal) send them; V2::PlanEntitlementSerializer renders
+# them, at whole seconds.
+kind: flow
+description: sends one plan_entitlement webhook per write on a catalog plan, with the V2 render
+api_version: 2
+organization:
+  feature_flags: [product_catalog]
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  catalog_plan: { code: pro }
+
+steps:
+  - post: plans/pro/entitlements
+    body: { entitlement: { feature_code: seats, values: [{ privilege_code: max, value: 10 }] } }
+    as: granted
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.created
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 10 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  - put: plans/pro/entitlements/seats/values/max
+    body: { value: 20 }
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 20 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  - delete: plans/pro/entitlements/seats/values/max
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: []
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  - patch: plans/pro/entitlements/seats/values/max
+    body: { value: 30 }
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.updated
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 30 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: null
+
+  # The values are discarded with the entitlement: the body carries the ones it held before.
+  - delete: plans/pro/entitlements/seats
+  - webhooks: { types: [plan_entitlement.*, plan.*] }
+  - expect:
+      $webhooks:
+        - exact:
+            webhook_type: plan_entitlement.deleted
+            object_type: plan_entitlement
+            organization_id: $organization.id
+            plan_entitlement:
+              lago_id: $granted.lago_id
+              plan_code: pro
+              feature_code: seats
+              values: [{ privilege_code: max, value: 30 }]
+              created_at: { format: timestamp }
+              updated_at: { format: timestamp }
+              deleted_at: { format: timestamp }

@@ -1,0 +1,42 @@
+# An organization without the product catalog gets none of the plan_entitlement.* or contract_entitlement.* events:
+# entitlement writes on a legacy plan through v1 keep sending plan.updated only, even when nothing changed.
+# Entitlement::PlanEntitlementsUpdateService#call sends plan.updated for a legacy plan and tracks entitlement changes
+# only for a catalog plan; Webhooks::BaseService#call also skips the product catalog only event types
+# (config/webhook_event_types.yml, `product_catalog_only: true`) for an organization without the catalog, a guard no
+# API path of such an organization reaches (spec/jobs/send_webhook_job_spec.rb covers it).
+kind: flow
+description: sends plan.updated and no entitlement event for legacy plan entitlement writes without the catalog
+api_version: 1
+
+given:
+  seats: { type: feature, privileges: [{ code: max, value_type: integer }] }
+  plan: { code: basic }
+
+steps:
+  - post: plans/basic/entitlements
+    body: { entitlements: { seats: { max: 10 } } }
+  - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan.updated, object_type: plan }
+
+  - patch: plans/basic/entitlements
+    body: { entitlements: { seats: { max: 20 } } }
+  - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan.updated, object_type: plan }
+
+  # The same values again still send plan.updated, as before entitlement events existed.
+  - patch: plans/basic/entitlements
+    body: { entitlements: { seats: { max: 20 } } }
+  - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan.updated, object_type: plan }
+
+  - delete: plans/basic/entitlements/seats
+  - webhooks: { types: [plan.*, plan_entitlement.*, contract_entitlement.*] }
+  - expect:
+      $webhooks:
+        - { webhook_type: plan.updated, object_type: plan }
