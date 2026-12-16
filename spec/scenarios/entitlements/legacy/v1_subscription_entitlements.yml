@@ -160,7 +160,11 @@ steps:
               payment_method: $subscription.payment_method
               plan: $subscription.plan
               activation_rules: []
-              connections: {}
+              connections:
+                payment: { behavior: inherit, code: null }
+                tax: { behavior: inherit, code: null }
+                accounting: { behavior: inherit, code: null }
+                crm: { behavior: inherit, code: null }
 
   # The same values again change nothing and still send subscription.updated.
   - patch: subscriptions/sub/entitlements
