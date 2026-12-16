@@ -30,7 +30,7 @@ RSpec.describe Organizations::DeactivateService do
     expect(result.audit_log).to have_attributes(
       action: "org_deactivated", organization:, actor_user: actor, actor_email: actor.email,
       feature_type: "organization", feature_key: "payment_overdue", before_value: true, after_value: false,
-      reason: "Deactivated for payment_overdue"
+      reason: "Deactivated (payment overdue)"
     )
   end
 
@@ -86,7 +86,7 @@ RSpec.describe Organizations::DeactivateService do
     it "stores the note and puts it in the audit log" do
       expect(result).to be_success
       expect(organization.reload.deactivation_note).to eq("Duplicate account of a closed customer")
-      expect(result.audit_log.reason).to eq("Deactivated for other: Duplicate account of a closed customer")
+      expect(result.audit_log.reason).to eq("Deactivated (other): Duplicate account of a closed customer")
     end
   end
 
