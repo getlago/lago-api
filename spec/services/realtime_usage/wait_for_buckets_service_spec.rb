@@ -115,6 +115,72 @@ RSpec.describe RealtimeUsage::WaitForBucketsService, clickhouse: {clean_before: 
       end
     end
 
+    context "when waiting on a contract" do
+      subject(:reason) do
+        described_class.call(
+          organization_id: organization.id,
+          pending: {contract.id => watermark_ms},
+          lane: :contract_usage_alerts,
+          source: :contract
+        ).reason
+      end
+
+      let(:contract) { create(:contract, organization:, customer:) }
+
+      context "when its product bucket has caught up to the watermark" do
+        before do
+          create(:clickhouse_product_usage_bucket, organization:, contract:, last_ingested_at: Time.zone.at(0, watermark_ms, :millisecond))
+        end
+
+        it "returns no reason" do
+          expect(reason).to be_nil
+        end
+      end
+
+      context "when its product bucket is behind the watermark" do
+        before do
+          create(:clickhouse_product_usage_bucket, organization:, contract:, last_ingested_at: watermark - 1.second)
+        end
+
+        it "gives up with the reason and a warning" do
+          expect(reason).to eq(:bucket_wait_timeout)
+          expect(Rails.logger).to have_received(:warn).with(
+            "[realtime_usage] usage buckets did not catch up lane=contract_usage_alerts " \
+            "organization_id=#{organization.id} pending=#{[contract.id].inspect}"
+          )
+        end
+      end
+
+      context "when only another contract has caught up" do
+        before do
+          create(
+            :clickhouse_product_usage_bucket,
+            organization:, contract: create(:contract, organization:, customer:),
+            last_ingested_at: watermark + 1.second
+          )
+        end
+
+        it "does not treat it as caught up" do
+          expect(reason).to eq(:bucket_wait_timeout)
+        end
+      end
+
+      context "when only a subscription bucket holds that id" do
+        before do
+          create(
+            :clickhouse_usage_bucket,
+            organization:, customer:, subscription:,
+            subscription_id: contract.id,
+            last_ingested_at: watermark + 1.second
+          )
+        end
+
+        it "does not treat it as caught up" do
+          expect(reason).to eq(:bucket_wait_timeout)
+        end
+      end
+    end
+
     context "without a pending subscription" do
       subject(:reason) { described_class.call(organization_id: organization.id, pending: {}, lane: :wallet_refresh).reason }
 
