@@ -227,7 +227,7 @@ RSpec.describe GuardsSignupAttempts do
     it "logs the rule without the IP", :sentry do
       61.times { run("query { checkThing { ok } }") }
 
-      expect(Rails.logger).to have_received(:warn).with("GuardsSignupAttempts limit reached rule=signup_status_per_ip trusted_ip=false")
+      expect(Rails.logger).to have_received(:warn).with("Signup attempts limit reached rule=signup_status_per_ip trusted_ip=false")
       expect(sentry_events).to be_empty
     end
 
@@ -239,6 +239,12 @@ RSpec.describe GuardsSignupAttempts do
   end
 
   describe "GUARDS" do
+    it "gives the password_reset guard its own Google budget, separate from signup's" do
+      expect(described_class::GUARDS[:password_reset].captcha_rules)
+        .to eq(described_class::PASSWORD_RESET_CAPTCHA_RULES)
+      expect(described_class::GUARDS[:sign_up].captcha_rules).to eq(described_class::CAPTCHA_RULES)
+    end
+
     it "names only existing rules and reCAPTCHA actions" do
       guards = described_class::GUARDS.values
       rules = (guards.flat_map(&:rules) + described_class::CAPTCHA_RULES).uniq

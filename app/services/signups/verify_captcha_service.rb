@@ -8,7 +8,8 @@ module Signups
     SIGNUP_GOOGLE = "signup_google"
     SIGNUP_RESEND = "signup_resend"
     SIGNUP_CONFIRM = "signup_confirm"
-    ACTIONS = [SIGNUP, SIGNUP_GOOGLE, SIGNUP_RESEND, SIGNUP_CONFIRM].freeze
+    PASSWORD_RESET = "password_reset"
+    ACTIONS = [SIGNUP, SIGNUP_GOOGLE, SIGNUP_RESEND, SIGNUP_CONFIRM, PASSWORD_RESET].freeze
 
     SITEVERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"
     DEFAULT_MIN_SCORE = 0.5
@@ -24,6 +25,31 @@ module Signups
 
     # Whether a token would be sent to Google at all: the guard counts only those against the Google budget.
     def self.sendable?(token) = token.present? && token.length <= MAX_TOKEN_LENGTH
+
+    def self.secret_key = ENV["LAGO_RECAPTCHA_SECRET_KEY"]
+
+    # An explicit switch, independent of the key's presence, read in any case (a non-boolean spelling is refused
+    # at boot by validate!).
+    def self.password_reset_enforced?(value: ENV["LAGO_RECAPTCHA_PASSWORD_RESET"]) = value.to_s.strip.downcase == "true"
+
+    # Run at boot. With enforcement on, a missing key or a LAGO_FRONT_URL that is not this region's front fails every
+    # reset closed (the siteverify hostname is checked against it), so refuse the deploy instead of breaking resets.
+    def self.validate!(value: ENV["LAGO_RECAPTCHA_PASSWORD_RESET"], key: secret_key, front_url: ENV["LAGO_FRONT_URL"])
+      normalized = value.to_s.strip.downcase
+      unless ["", "true", "false"].include?(normalized)
+        raise ArgumentError, "LAGO_RECAPTCHA_PASSWORD_RESET must be true or false, got #{value.inspect}"
+      end
+      return unless normalized == "true"
+
+      if key.to_s.strip.empty?
+        raise ArgumentError, "LAGO_RECAPTCHA_SECRET_KEY must be set when LAGO_RECAPTCHA_PASSWORD_RESET is true"
+      end
+      if front_url.to_s.strip.empty?
+        raise ArgumentError,
+          "LAGO_FRONT_URL must be set to this region's front origin when LAGO_RECAPTCHA_PASSWORD_RESET is true; " \
+          "the reCAPTCHA hostname check compares against it"
+      end
+    end
 
     def initialize(token:, action:, remote_ip: nil)
       @token = token
@@ -64,7 +90,7 @@ module Signups
     attr_reader :token, :action, :remote_ip
 
     def secret_key
-      ENV["LAGO_RECAPTCHA_SECRET_KEY"]
+      self.class.secret_key
     end
 
     # A malformed value never lowers the bar: it refuses every token instead.

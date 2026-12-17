@@ -1,16 +1,22 @@
 # frozen_string_literal: true
 
 # Public self-serve signup endpoints call signup_guard_error right after the self-serve gate, before any other work.
+# Password reset calls it too, without that gate, when its enforcement switch is on.
 # GUARDS holds each endpoint's rules, narrowest first, and reCAPTCHA action, so endpoints declare none of their own.
 module GuardsSignupAttempts
   extend ActiveSupport::Concern
   include ThrottlesAuthAttempts
 
-  Guard = Data.define(:captcha_action, :rules)
-
   # Counted for each token that will reach Google, once the business limits pass, to bound those calls.
   CAPTCHA_RULES = %i[signup_captcha_per_ip signup_captcha_per_ip_block].freeze
+  # Password reset has its own Google budget so a reset scanner cannot starve the signup one.
+  PASSWORD_RESET_CAPTCHA_RULES = %i[password_reset_captcha_per_ip password_reset_captcha_per_ip_block].freeze
   SIGNUP_RULES = %i[signup_per_ip signup_per_ip_daily signup_per_ip_block].freeze
+
+  # Each guard carries its own Google budget (captcha_rules), so a new captcha action cannot silently reuse signup's.
+  Guard = Data.define(:captcha_action, :rules, :captcha_rules) do
+    def initialize(captcha_action:, rules:, captcha_rules: CAPTCHA_RULES) = super
+  end
 
   GUARDS = {
     sign_up: Guard.new(captcha_action: Signups::VerifyCaptchaService::SIGNUP, rules: SIGNUP_RULES),
@@ -32,7 +38,13 @@ module GuardsSignupAttempts
     signup_verification: Guard.new(captcha_action: nil, rules: %i[signup_verification_per_ip signup_lookup_per_ip_block]),
     signup_status: Guard.new(captcha_action: nil, rules: %i[signup_status_per_ip signup_lookup_per_ip_block]),
     exchange_signup_secret: Guard.new(captcha_action: nil, rules: %i[signup_exchange_per_ip signup_lookup_per_ip_block]),
-    signup_email_check: Guard.new(captcha_action: nil, rules: %i[signup_email_check_per_ip signup_lookup_per_ip_block])
+    signup_email_check: Guard.new(captcha_action: nil, rules: %i[signup_email_check_per_ip signup_lookup_per_ip_block]),
+    # Stops a network already over the per-IP reset limit before calling Google; the mutation keeps the per-email limit.
+    password_reset: Guard.new(
+      captcha_action: Signups::VerifyCaptchaService::PASSWORD_RESET,
+      rules: %i[password_reset_per_ip],
+      captcha_rules: PASSWORD_RESET_CAPTCHA_RULES
+    )
   }.freeze
 
   class_methods do
@@ -56,7 +68,7 @@ module GuardsSignupAttempts
   # that bounds those calls.
   def signup_captcha_error(guard, captcha_token)
     return too_many_attempts_error if signup_rules_at_limit?(guard.rules)
-    if Signups::VerifyCaptchaService.sendable?(captcha_token) && signup_rules_over_limit?(CAPTCHA_RULES)
+    if Signups::VerifyCaptchaService.sendable?(captcha_token) && signup_rules_over_limit?(guard.captcha_rules)
       return too_many_attempts_error
     end
 
@@ -82,10 +94,13 @@ module GuardsSignupAttempts
   # address, so every client shares one counter. A public proxy missing from LAGO_TRUSTED_PROXIES never shows here.
   def report_signup_limit(rule)
     trusted = trusted_proxy_ip?
-    Rails.logger.warn("#{GuardsSignupAttempts.name} limit reached rule=#{rule} trusted_ip=#{trusted}")
+    reset = rule.to_s.start_with?("password_reset")
+    flow = reset ? "Password reset" : "Signup"
+    Rails.logger.warn("#{flow} attempts limit reached rule=#{rule} trusted_ip=#{trusted}")
 
-    if trusted && Auth::AttemptsThrottle.first_in_period?("signup_trusted_proxy", 10.minutes)
-      Sentry.capture_message("Signup attempts limit reached from a trusted proxy address", level: :warning, extra: {rule:})
+    throttle_key = reset ? "password_reset_trusted_proxy" : "signup_trusted_proxy"
+    if trusted && Auth::AttemptsThrottle.first_in_period?(throttle_key, 10.minutes)
+      Sentry.capture_message("#{flow} attempts limit reached from a trusted proxy address", level: :warning, extra: {rule:})
     end
   end
 
