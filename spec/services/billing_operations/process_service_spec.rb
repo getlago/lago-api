@@ -893,19 +893,28 @@ RSpec.describe BillingOperations::ProcessService do
 
     context "when the second batch is computed" do
       let(:computed_invoices) { [] }
+      let(:computed_operations) { [] }
       let(:previous_fees_loaded) { [] }
+      let(:previous_operation_records_loaded) { [] }
 
       before do
         allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
-          previous_fees_loaded << computed_invoices.last.association(:fees).loaded? if computed_invoices.any?
+          if computed_invoices.any?
+            previous_fees_loaded << computed_invoices.last.association(:fees).loaded?
+            previous_operation_records_loaded.concat(computed_operations.last.map do |previous|
+              previous.association(:segments).loaded? || previous.association(:contract_rate_card).loaded?
+            end)
+          end
           computed_invoices << args[:invoice]
+          computed_operations << args[:segments_by_operation].keys
           original.call(**args)
         end
       end
 
-      it "no longer holds the fees of the first invoice" do
+      it "no longer holds the fees or the loaded records of the first batch" do
         expect(result.invoices.size).to eq(2)
         expect(previous_fees_loaded).to eq([false])
+        expect(previous_operation_records_loaded).to eq([false])
       end
     end
 
@@ -1035,6 +1044,65 @@ RSpec.describe BillingOperations::ProcessService do
         expect(rate_queries.size).to eq(1)
       end
 
+      context "when each card has its own rate card" do
+        let(:other_rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "USD", proration: true) }
+        let(:other_rate) do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card,
+            effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "40"})
+        end
+        let(:other_operation) {
+          other_rate
+          super()
+        }
+
+        it "bills and taxes each segment from the rates its own card loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([3100, 4000])
+          # Once to group the due operations, once for the locked batch: the segments' taxes read none.
+          expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/)).to be_empty
+        end
+      end
+
+      context "when a phase overrides the first card's rate" do
+        let(:override) { create(:rate_override, organization:, rate_properties: {"amount" => "17"}) }
+        let(:operation) {
+          create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override)
+          super()
+        }
+
+        it "bills the override its card's phases loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100]) # $17 override, $31 rate.
+          expect(queries.grep(/FROM "rate_overrides" WHERE/).size).to eq(1)
+        end
+
+        context "when the override has since been discarded" do
+          before { override.discard! }
+
+          it "bills the saved override, which the phase no longer lists" do
+            expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100])
+          end
+        end
+      end
+
+      context "when a saved segment's rate has since been discarded" do
+        before do
+          operation
+          other_operation
+          rate.discard!
+        end
+
+        it "bills the saved rate, which the card no longer lists, loaded once for both segments" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards, at the saved rate.
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/).size).to eq(1)
+        end
+      end
+
       it "loads terms once for the batch and bills both fixed cards" do
         queries = capture_sql { result }
 
@@ -1090,6 +1158,64 @@ RSpec.describe BillingOperations::ProcessService do
 
           expect(result).to be_success
           expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+        end
+
+        context "when the rate card prices a filter" do
+          let(:rate_card) do
+            create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "USD", proration: true)
+          end
+          let(:segments) { [] }
+
+          before do
+            allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+              segments.concat(args[:segments_by_operation].values.flatten)
+              original.call(**args)
+            end
+          end
+
+          it "gives each card the filter its product loaded" do
+            queries = capture_sql { result }
+
+            expect(result).to be_success
+            expect(segments.size).to eq(2)
+            expect(segments).to all(satisfy { |segment|
+              card = segment.contract_rate_card
+              card.rate_card.product_filter.equal?(card.product.filters.sole)
+            })
+            expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+          end
+
+          context "when the filters both rate cards price have since been discarded" do
+            let(:other_product_filter) { create(:product_filter, organization:, product:) }
+            let(:other_rate_card) do
+              create(:rate_card, organization:, product:, product_filter: other_product_filter, billing_timing:,
+                currency: "USD", proration: true)
+            end
+            let(:other_rate) do
+              create(:rate_card_rate, organization:, rate_card: other_rate_card,
+                effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"})
+            end
+            let(:other_operation) {
+              other_rate
+              super()
+            }
+
+            before do
+              create(:product_filter_value, organization:, product_filter: other_product_filter, billable_metric_filter: filter_key, value: "us")
+              operation
+              other_operation
+              [product_filter, other_product_filter].each(&:discard!)
+            end
+
+            it "loads both filters and their values once, which their product no longer lists" do
+              queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+              expect(result).to be_success
+              expect(segments.map { it.contract_rate_card.rate_card.product_filter }).to match_array([product_filter, other_product_filter])
+              expect(queries.grep(/FROM "product_filters" WHERE "product_filters"."id"/).size).to eq(1)
+              expect(queries.grep(/FROM "product_filter_values" WHERE/).size).to eq(1)
+            end
+          end
         end
       end
     end
