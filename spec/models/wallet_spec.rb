@@ -176,8 +176,8 @@ RSpec.describe Wallet do
       wallet
     end
 
-    def picked_by_events_processor
-      sql = described_class.sanitize_sql_array([go_query, customer.id, subscription.plan_id, Time.current, metric.id])
+    def picked_by_events_processor(plan_id: subscription.plan_id)
+      sql = described_class.sanitize_sql_array([go_query, customer.id, plan_id, Time.current, metric.id])
       described_class.connection.select_value(sql)
     end
 
@@ -188,7 +188,8 @@ RSpec.describe Wallet do
     def picked_by_ongoing_balance
       allocations = Wallets::Balance::AllocateOngoingUsageByWalletsService.call!(
         customer:,
-        wallets: customer.wallets.active.in_application_order.includes(:wallet_targets, :recurring_transaction_rules).to_a,
+        wallets: customer.wallets.active.in_application_order.includes(:wallet_targets, :recurring_transaction_rules)
+          .reject(&:reserved_for_expiration_invoice?),
         current_usage_fees: [fee],
         draft_invoices_fees: [],
         progressive_billing_fees: [],
@@ -199,9 +200,9 @@ RSpec.describe Wallet do
     end
 
     def expect_same_wallet(code)
-      expect(picked_by_billing).to eq(code), "Billing uses #{picked_by_billing.inspect}, the query #{code.inspect}. #{out_of_sync}"
+      expect(picked_by_billing).to eq(code), "Billing uses #{picked_by_billing.inspect} instead of #{code.inspect}. #{out_of_sync}"
       expect(picked_by_ongoing_balance).to eq(code),
-        "The ongoing balance uses #{picked_by_ongoing_balance.inspect}, the query #{code.inspect}. #{out_of_sync}"
+        "The ongoing balance uses #{picked_by_ongoing_balance.inspect} instead of #{code.inspect}. #{out_of_sync}"
     end
 
     context "with wallets of every order and limit" do
@@ -221,18 +222,16 @@ RSpec.describe Wallet do
       end
 
       it "is the wallet that billing and the ongoing balance use first, until none can pay" do
-        picked = []
-        loop do
-          code = picked_by_events_processor
-          expect_same_wallet(code)
-          break if code.nil?
-
-          picked << code
-          customer.wallets.find_by!(code:).update!(status: :terminated)
+        picked = Array.new(9) do
+          picked_by_events_processor.tap do |code|
+            expect_same_wallet(code)
+            customer.wallets.find_by(code:)&.update!(status: :terminated)
+          end
         end
 
-        expect(picked).to eq(%w[
-          metric subscriptions_and_metric charges charges_and_other_metric expires_first expires_later older newer
+        expect(picked).to eq([
+          "metric", "subscriptions_and_metric", "charges", "charges_and_other_metric",
+          "expires_first", "expires_later", "older", "newer", nil
         ])
       end
     end
@@ -250,7 +249,37 @@ RSpec.describe Wallet do
       end
     end
 
+    context "when the first wallet has no code" do
+      let(:wallet_without_code) { create_wallet(nil, priority: 1) }
+
+      before do
+        fee
+        wallet_without_code
+        create_wallet("next", priority: 2)
+      end
+
+      it "is the next wallet, while billing uses the one without a code" do
+        expect(picked_by_events_processor).to eq("next")
+        expect(Credits::AllocatePrepaidCreditsByWalletsService.call!(invoice:).wallet_transactions.keys.first)
+          .to eq(wallet_without_code), out_of_sync
+      end
+    end
+
+    context "when the first wallet belongs to another customer" do
+      before do
+        create(:wallet, customer: create(:customer, organization:), organization:, code: "other_customer",
+          priority: 1, balance_cents: 1000, ongoing_balance_cents: 1000)
+        create_wallet("own", priority: 2)
+      end
+
+      it "is the wallet of the customer" do
+        expect(picked_by_events_processor).to eq("own")
+      end
+    end
+
     context "when the first wallet is in another currency than the plan" do
+      let(:usd_plan) { create(:plan, organization:, amount_currency: "USD") }
+
       before do
         fee
         create_wallet("usd", priority: 1, currency: "USD")
@@ -259,6 +288,7 @@ RSpec.describe Wallet do
 
       it "is the wallet in the currency of the plan" do
         expect(picked_by_events_processor).to eq("eur")
+        expect(picked_by_events_processor(plan_id: usd_plan.id)).to eq("usd")
         expect_same_wallet("eur")
       end
     end
@@ -266,7 +296,8 @@ RSpec.describe Wallet do
     context "when the usage of the period already takes the whole first wallet" do
       before do
         create_wallet("used_up", priority: 1, ongoing_balance_cents: 0)
-        create_wallet("next", priority: 2)
+        create_wallet("overdrawn", priority: 2, ongoing_balance_cents: -500)
+        create_wallet("next", priority: 3, ongoing_balance_cents: 1)
       end
 
       it "is the next wallet" do
@@ -275,9 +306,10 @@ RSpec.describe Wallet do
     end
 
     context "when the first wallet has expired but is still active" do
-      let(:expired_wallet) { create_wallet("expired", priority: 1, expiration_at: 1.minute.ago) }
+      let(:expired_wallet) { create_wallet("expired", priority: 1, expiration_at: Time.current) }
 
       before do
+        freeze_time
         fee
         expired_wallet
         create_wallet("next", priority: 2)
@@ -291,9 +323,9 @@ RSpec.describe Wallet do
       context "when it is reserved for its expiration invoice" do
         before { create(:applied_wallet_expiration, wallet: expired_wallet) }
 
-        it "is the next wallet, like billing" do
+        it "is the next wallet, like billing and the ongoing balance" do
           expect(picked_by_events_processor).to eq("next")
-          expect(picked_by_billing).to eq("next"), out_of_sync
+          expect_same_wallet("next")
         end
       end
     end

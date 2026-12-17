@@ -115,5 +115,5 @@ contract_lifetime_alerts:
   owners: ["@lovrocolic"]
 
 top_prio_wallet_stamping:
-  description: "The events processor sets the target wallet of events sent without one to the customer's first wallet (by priority, not expired, ongoing balance above zero) that can pay for the metric, for non-recurring count and sum metrics only"
+  description: "The events processor sets the target wallet of events sent without one to the customer's first wallet (by priority, in the currency of the plan, not expired, ongoing balance above zero) that can pay for the metric, for non-recurring count and sum metrics only"
   owners: ["@annvelents"]
