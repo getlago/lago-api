@@ -18,8 +18,8 @@ module PaymentProviders
             payment_method_id: payment_method_id
           )
 
-          # The customer can be deleted between the link lookup and the payment method update.
-          if update_result.error&.code == :deleted_customer
+          # NOTE: The customer can be deleted between the link lookup and the payment method update.
+          if update_result.error.is_a?(BaseService::ServiceFailure) && update_result.error.code.to_s == "deleted_customer"
             result
           else
             update_result

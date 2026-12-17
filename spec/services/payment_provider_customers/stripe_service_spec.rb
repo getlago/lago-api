@@ -471,10 +471,10 @@ RSpec.describe PaymentProviderCustomers::StripeService do
         stripe_customer
         payment_method
 
-        # The raw join has no kept scope, so the link is found while its customer loads as nil.
-        allow(PaymentProviderCustomers::StripeCustomer).to receive(:joins).and_wrap_original do |original, *|
-          Customer.find(customer.id).discard!
-          original.call("INNER JOIN customers ON customers.id = payment_provider_customers.customer_id")
+        # The real lookup finds the link while the customer is kept, then the customer is deleted before it is loaded.
+        allow_any_instance_of(PaymentProviderCustomers::StripeCustomer).to receive(:customer).and_wrap_original do |original| # rubocop:disable RSpec/AnyInstance
+          Customer.find_by(id: customer.id)&.discard!
+          original.call
         end
       end
 

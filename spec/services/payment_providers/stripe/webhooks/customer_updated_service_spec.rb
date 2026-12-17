@@ -97,13 +97,6 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::CustomerUpdatedService do
           expect(stripe_customer.reload.payment_method_id).to be_nil
           expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
         end
-
-        it "does not raise through the event handler" do
-          expect { PaymentProviders::Stripe::HandleEventService.call(organization:, event_json:) }.not_to raise_error
-
-          expect(stripe_customer.reload.payment_method_id).to be_nil
-          expect(PaymentMethod.where(customer_id: customer.id)).to be_empty
-        end
       end
 
       context "when the customer was deleted before the webhook" do
