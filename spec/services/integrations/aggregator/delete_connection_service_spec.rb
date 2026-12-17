@@ -50,7 +50,7 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
 
       lines = log_output.string.lines
       expect(lines.size).to eq(1)
-      expect(lines.first).to include("QuickBooks connection deletion failed")
+      expect(lines.first).to include("Nango connection deletion failed")
       expect(lines.first).to include(organization.id)
       expect(lines.first).to include('"provider_config_key":"quickbooks"')
       expect(lines.first).to include(%("error":"#{error_class}"))
@@ -159,6 +159,22 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     it "deletes the connection" do
       expect(result).to be_success
       expect(WebMock).to have_requested(:delete, connection_url).once
+    end
+  end
+
+  context "with a Xero integration" do
+    let(:integration) { create(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
+    let(:provider_config_key) { "xero" }
+
+    it "deletes the connection with the Xero provider config key" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).with(headers: request_headers).once
+    end
+
+    context "when a Xero integration of another organization uses the connection" do
+      before { create(:xero_integration, secrets: {connection_id:}.to_json) }
+
+      it_behaves_like "a silent skip"
     end
   end
 

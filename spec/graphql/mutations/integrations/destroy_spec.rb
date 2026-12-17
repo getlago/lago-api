@@ -29,7 +29,10 @@ RSpec.describe Mutations::Integrations::Destroy do
   let_it_be(:user) { create_default(:user) }
   let_it_be(:membership) { create_default(:membership) }
 
-  before { integration }
+  before do
+    stub_request(:delete, %r{\Ahttps://api\.nango\.dev/connection/}).to_return(status: 204)
+    integration
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
