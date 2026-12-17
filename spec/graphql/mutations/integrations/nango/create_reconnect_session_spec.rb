@@ -34,6 +34,7 @@ RSpec.describe Mutations::Integrations::Nango::CreateReconnectSession, :premium 
   end
 
   before do
+    stub_nango_connections(tags: {"organization_id" => organization.id})
     stub_request(:post, sessions_url).to_return(
       status: 201,
       body: {data: {token: "nango_reconnect_session_token", expires_at: "2026-12-14T12:30:00.000Z"}}.to_json

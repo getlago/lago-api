@@ -16,6 +16,7 @@ RSpec.describe Integrations::Aggregator::CreateReconnectSessionService, :premium
 
   before do
     allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+    stub_nango_connections(tags: {"organization_id" => organization.id})
     stub_request(:post, sessions_url).to_return(status: response_status, body: response_body)
   end
 
@@ -113,6 +114,28 @@ RSpec.describe Integrations::Aggregator::CreateReconnectSessionService, :premium
     end
   end
 
+  context "when the connection id is used by another organization" do
+    before { create(:xero_integration, secrets: {connection_id:}.to_json) }
+
+    it "refuses without issuing a reconnect session" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("connection_not_owned")
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
+  context "when the connection is tagged with another organization" do
+    before { stub_nango_connections(tags: {"organization_id" => create(:organization).id}) }
+
+    it "refuses without issuing a reconnect session" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("connection_not_owned")
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
   context "when Nango fails" do
     let(:response_status) { 500 }
     let(:response_body) { {error: "nango_reconnect_session_token"}.to_json }
@@ -140,6 +163,25 @@ RSpec.describe Integrations::Aggregator::CreateReconnectSessionService, :premium
 
     it "returns a third party failure" do
       expect(result.error.error_code).to eq("reconnect_session_failed")
+    end
+  end
+
+  context "when Nango answers with a non-hash data" do
+    let(:response_body) { {data: "nope"}.to_json }
+
+    it "returns a third party failure" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("reconnect_session_failed")
+    end
+  end
+
+  context "when Nango answers with a token but no expiry" do
+    let(:response_body) { {data: {token: "nango_reconnect_session_token"}}.to_json }
+
+    it "returns the token with no expiry" do
+      expect(result).to be_success
+      expect(result.token).to eq("nango_reconnect_session_token")
+      expect(result.expires_at).to be_nil
     end
   end
 

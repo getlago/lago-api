@@ -37,6 +37,11 @@ module Integrations
           return result.forbidden_failure!(code: "premium_integration_missing")
         end
 
+        # Verify the connection still belongs to the organization before re-issuing a session, the same
+        # ownership check creation runs. A connection shared with, or tagged by, another organization is refused.
+        claim = ClaimConnectionService.call(integration:)
+        return result.fail_with_error!(claim.error) unless claim.success?
+
         response = http_client.post_with_response(body, headers)
         # An empty body is not valid JSON: it is rescued like any unreadable answer.
         data = JSON.parse(response.body.to_s)["data"]
