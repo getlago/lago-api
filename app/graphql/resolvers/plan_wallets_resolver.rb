@@ -26,7 +26,7 @@ module Resolvers
           organization: current_organization,
           filters: {plan_id: plan.id},
           pagination: {page:, limit:}
-        ).plan_wallets.reorder(::CursorPagination::DEFAULT_SORT).preload(::V2::WalletScope::SELECTORS_PRELOAD)
+        ).plan_wallets.preload(::V2::WalletScope::SELECTORS_PRELOAD)
       else
         not_found_error(resource: "plan")
       end
