@@ -18,6 +18,8 @@ module Resolvers
       type Types::Entitlement::PlanEntitlementObject.collection_type, null: false
 
       def resolve(catalog_plan_id:, page: nil, limit: nil)
+        return validation_error(messages: {limit: ["value_is_out_of_range"]}) if limit && !limit.positive?
+
         catalog_plan = current_organization.catalog_plans.find(catalog_plan_id)
 
         result = ::Entitlement::PlanEntitlementsQuery.call(

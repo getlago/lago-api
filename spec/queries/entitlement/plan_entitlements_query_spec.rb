@@ -11,8 +11,8 @@ RSpec.describe Entitlement::PlanEntitlementsQuery do
   let(:new_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at: 1.day.ago) }
 
   before do
-    old_row
     new_row
+    old_row
     discarded = create(:feature, organization:)
     create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: discarded)
     discarded.discard!

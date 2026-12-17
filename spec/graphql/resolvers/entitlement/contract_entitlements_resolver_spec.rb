@@ -219,6 +219,14 @@ RSpec.describe Resolvers::Entitlement::ContractEntitlementsResolver do
       end
     end
 
+    context "with a limit of zero" do
+      let(:pagination) { {limit: 0} }
+
+      it "returns a validation error on the limit" do
+        expect_unprocessable_entity(execution, details: {limit: ["value_is_out_of_range"]})
+      end
+    end
+
     it "returns the requested page with the effective entitlements of its features" do
       # storage, api and seats in pages of 2: the second page holds seats, with the contract value of max
       expect(execution["errors"]).to be_nil

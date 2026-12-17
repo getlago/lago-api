@@ -194,6 +194,14 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
       end
       let(:newest_first_codes) { [sso_entitlement, storage_entitlement].sort_by(&:id).map { it.feature.code } + ["seats"] }
 
+      context "with a limit of zero" do
+        let(:pagination) { {limit: 0} }
+
+        it "returns a validation error on the limit" do
+          expect_unprocessable_entity(result, details: {limit: ["value_is_out_of_range"]})
+        end
+      end
+
       it "returns the requested page with its metadata" do
         # 3 entitlements in pages of 2: the second page holds the oldest one
         expect(result["errors"]).to be_nil

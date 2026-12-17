@@ -20,6 +20,8 @@ module Resolvers
       # Pages on the plan or contract row that grants each feature, then resolves the effective entitlement of the
       # features of the page.
       def resolve(contract_id:, page: nil, limit: nil)
+        return validation_error(messages: {limit: ["value_is_out_of_range"]}) if limit && !limit.positive?
+
         contract = current_organization.contracts.find(contract_id)
 
         result = ::Entitlement::ContractEntitlementsQuery.call(
