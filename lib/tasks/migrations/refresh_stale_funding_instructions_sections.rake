@@ -101,13 +101,16 @@ class RefreshStaleFundingInstructionsSections
     Match.new(customer:, stripe_customer:, attached:)
   end
 
-  # Cases where the sync would fail or call the wrong Stripe account
+  # Cases where the sync would fail, call the wrong Stripe account or change the customer's settings
   def skip_reason(customer, stripe_customer)
     payment_provider = stripe_customer.payment_provider
     currency = (customer.currency || customer.organization.default_currency).downcase
 
     if customer.payment_provider != "stripe"
       :not_paying_through_stripe
+    elsif customer.skip_invoice_custom_sections
+      # The sync attaches the section with skip_invoice_custom_sections false, which would undo the customer's choice
+      :skips_invoice_custom_sections
     elsif payment_provider.nil?
       :no_payment_provider
     elsif payment_provider.code != customer.payment_provider_code

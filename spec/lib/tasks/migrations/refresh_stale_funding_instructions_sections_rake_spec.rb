@@ -283,6 +283,22 @@ RSpec.describe "migrations:refresh_stale_funding_instructions_sections" do # rub
         end
       end
 
+      context "when the customer skips invoice custom sections" do
+        let(:customer) do
+          create(:customer, organization:, currency: customer_currency, payment_provider: "stripe",
+            payment_provider_code: payment_provider.code, skip_invoice_custom_sections: true)
+        end
+
+        it "discards it without enqueuing the sync, and keeps the customer setting" do
+          expect { task.invoke }.to output(
+            a_string_including(line_for(section, stripe_customer, "discarded, no sync (skips_invoice_custom_sections)"), "discarded=1")
+          ).to_stdout
+          expect(InvoiceCustomSection.find_by(id: section.id)).to be_nil
+          expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).not_to have_been_enqueued
+          expect(customer.reload.skip_invoice_custom_sections).to be(true)
+        end
+      end
+
       context "when the section was created after the connection" do
         let(:section_created_at) { Time.current }
 
