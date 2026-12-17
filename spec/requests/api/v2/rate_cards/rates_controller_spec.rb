@@ -9,7 +9,6 @@ RSpec.describe Api::V2::RateCards::RatesController do
   describe "POST /api/v2/rate_cards/:rate_card_id/rates" do
     subject { post_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates", {rate: create_params}) }
 
-    let(:day) { 1.month.from_now.to_date.iso8601 }
     let(:create_params) do
       {
         code: "launch_price",
@@ -50,18 +49,26 @@ RSpec.describe Api::V2::RateCards::RatesController do
       expect(json[:rate][:effective_from]).to eq(1.month.from_now.beginning_of_day.iso8601(6))
     end
 
-    context "when an arrears card receives a datetime string" do
-      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
+    context "when a Tokyo organization's arrears card receives an offset datetime on a different UTC date" do
+      let(:create_params) { super().merge(effective_from: "2026-12-01T00:00:00+09:00") }
 
-      it "canonicalizes it to its day's midnight" do
+      before { organization.default_billing_entity.update!(timezone: "Asia/Tokyo") }
+
+      it "saves and returns midnight on the UTC date" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("#{day}T00:00:00.000000Z")
+        # 2026-12-01 00:00 minus 9h is 2026-11-30 15:00 UTC; take that day's midnight.
+        expect(json[:rate][:effective_from]).to eq("2026-11-30T00:00:00.000000Z")
+
+        get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{create_params.fetch(:code)}")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq("2026-11-30T00:00:00.000000Z")
       end
 
-      context "when the day already has a rate" do
-        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse(day)) }
+      context "when the UTC day already has a rate" do
+        before { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 30)) }
 
         it "returns a value_already_exist error" do
           subject
@@ -73,15 +80,22 @@ RSpec.describe Api::V2::RateCards::RatesController do
     end
 
     context "with an advance card" do
-      let(:rate_card) { create(:rate_card, organization:, billing_timing: "advance") }
+      let(:rate_card) { create(:rate_card, :advance, organization:) }
+      let(:create_params) { super().merge(effective_from: "2026-12-01T00:00:00.123456+09:00") }
 
-      before { create_params[:effective_from] = "#{day}T17:00:00Z" }
-
-      it "accepts a datetime and returns it in full" do
+      it "preserves and returns the instant to the microsecond" do
         subject
 
+        # 2026-12-01 00:00:00.123456 minus 9h.
+        saved_time = "2026-11-30T15:00:00.123456Z"
         expect(response).to have_http_status(:success)
-        expect(json[:rate][:effective_from]).to eq("#{day}T17:00:00.000000Z")
+        expect(json[:rate][:effective_from]).to eq(saved_time)
+        expect(rate_card.rates.find_by!(code: create_params.fetch(:code)).effective_from).to eq(Time.iso8601(saved_time))
+
+        get_with_token(organization, "/api/v2/rate_cards/#{rate_card.code}/rates/#{create_params.fetch(:code)}")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:rate][:effective_from]).to eq(saved_time)
       end
     end
 
@@ -360,6 +374,21 @@ RSpec.describe Api::V2::RateCards::RatesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:rate][:min_amount_cents]).to eq(500)
+    end
+
+    context "when moving an arrears rate using an offset datetime" do
+      let(:update_params) { {effective_from: "2027-01-01T00:00:00+09:00"} }
+
+      around { |example| travel_to(Time.utc(2026, 11, 1)) { example.run } }
+
+      it "saves and returns midnight on the UTC date" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        # 2027-01-01 00:00 minus 9h is 2026-12-31 15:00 UTC; take that day's midnight.
+        expect(json[:rate][:effective_from]).to eq("2026-12-31T00:00:00.000000Z")
+        expect(rate.reload.effective_from).to eq(Time.utc(2026, 12, 31))
+      end
     end
 
     context "when updating the rate_properties" do
