@@ -3,13 +3,13 @@
 module CatalogWallets
   module SpendingRules
     module StageAmount
-      def self.call(fee_inputs, tax_application:)
+      def self.call(fee_inputs, tax_application:, coverage_by_fee: {}, tax_by_fee: {})
         check_tax_application!(tax_application)
 
         booked_tax = Hash.new { |taxes, invoice| taxes[invoice] = invoice.booked_tax_by_fee }
         credited = Hash.new { |shares, invoice| shares[invoice] = credited_by_fee(invoice) }
         ranked = fee_inputs
-          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax, credited)) }
+          .map { |input| input.with(ranking_amount: precise_amount(input.fee, tax_application, booked_tax, credited, coverage_by_fee, tax_by_fee)) }
 
         round_per_invoice(FeeOrder.sort(ranked))
       end
@@ -21,15 +21,14 @@ module CatalogWallets
           "Invalid tax_application: #{tax_application}. Valid values are: #{CatalogWalletSettings::TAX_APPLICATIONS.values.join(", ")}"
       end
 
-      def self.precise_amount(fee, tax_application, booked_tax, credited)
+      def self.precise_amount(fee, tax_application, booked_tax, credited, coverage_by_fee, tax_by_fee)
         if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
           fee.sub_total_excluding_taxes_amount_cents
-        elsif fee.invoice
-          # A fee its invoice has not booked yet, such as one built outside `invoice.fees`, keeps its own tax and credit.
-          tax = booked_tax[fee.invoice].fetch(fee, fee.taxes_amount_cents)
-          fee.sub_total_excluding_taxes_amount_cents + tax - credited[fee.invoice].fetch(fee, fee.precise_credit_notes_amount_cents)
         else
-          fee.sub_total_excluding_taxes_amount_cents + fee.taxes_amount_cents - fee.precise_credit_notes_amount_cents
+          # A fee its invoice has not booked yet, such as one built outside `invoice.fees`, keeps its own tax and credit.
+          tax = tax_by_fee.fetch(fee) { fee.invoice ? booked_tax[fee.invoice].fetch(fee, fee.taxes_amount_cents) : fee.taxes_amount_cents }
+          credit = fee.invoice ? credited[fee.invoice].fetch(fee, fee.precise_credit_notes_amount_cents) : fee.precise_credit_notes_amount_cents
+          fee.sub_total_excluding_taxes_amount_cents - coverage_by_fee.fetch(fee, 0) + tax - credit
         end
       end
 

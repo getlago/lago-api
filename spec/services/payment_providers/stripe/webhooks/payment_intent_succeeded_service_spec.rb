@@ -42,6 +42,28 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentSucceededService
         expect(payment.provider_payment_method_data["last4"]).to eq("4242")
       end
 
+      it "passes the payment intent setup_future_usage to the payment method job" do
+        payment = create(:payment, provider_payment_id: event.data.object.id, payable: invoice)
+
+        expect { event_service.call }.to have_enqueued_job(Payments::SetPaymentMethodAndCreateReceiptJob)
+          .with(payment:, provider_payment_method_id: event.data.object.payment_method, setup_future_usage: nil)
+      end
+
+      context "when the payment intent was set up for off-session use" do
+        let(:event_json) do
+          get_stripe_fixtures("webhooks/payment_intent_succeeded.json", version:) do |h|
+            h["data"]["object"]["setup_future_usage"] = "off_session"
+          end
+        end
+
+        it "passes off_session to the payment method job" do
+          payment = create(:payment, provider_payment_id: event.data.object.id, payable: invoice)
+
+          expect { event_service.call }.to have_enqueued_job(Payments::SetPaymentMethodAndCreateReceiptJob)
+            .with(payment:, provider_payment_method_id: event.data.object.payment_method, setup_future_usage: "off_session")
+        end
+      end
+
       it "does not enqueue a payment receipt job" do
         customer = create(:customer, organization:)
         payable = create(:invoice, customer:, issuing_date: "2025-03-17", organization:)

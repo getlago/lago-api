@@ -3,9 +3,9 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::PlanRateCardsController do
-  let(:organization) { create(:organization) }
-  let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:rate_card) { create(:rate_card, organization:) }
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:rate_card) { create(:rate_card, organization:) }
   let(:flat_keys) { %i[lago_id plan_code rate_card_code product_code product_filter_code units billing_scope created_at updated_at deleted_at] }
 
   describe "POST /api/v2/plans/:plan_code/applied_rate_cards" do
@@ -373,6 +373,23 @@ RSpec.describe Api::V2::PlanRateCardsController do
         subject
 
         expect(response).to have_http_status(:unprocessable_entity)
+      end
+    end
+
+    context "when a plan credit allocation names the rate card's product" do
+      let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
+
+      before do
+        organization.enable_feature_flag!(:catalog_wallets)
+        create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
+      end
+
+      it "refuses the removal and keeps the applied rate card" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "attached_to_credit_allocations", field: "rate_card", meta: {}}])
+        expect(plan_rate_card.reload).not_to be_discarded
       end
     end
   end

@@ -34,7 +34,10 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     end
   end
   let(:rate_card) { build_stubbed(:rate_card, product:, product_filter:, code: "api_monthly", currency: "EUR") }
-  let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:, contract: build_stubbed(:contract, customer:)) }
+  let(:billing_timezone) { nil }
+  let(:contract_rate_card) do
+    build_stubbed(:contract_rate_card, rate_card:, billing_timezone:, contract: build_stubbed(:contract, customer:))
+  end
   let(:billing_segment) do
     build_stubbed(
       :billing_segment,
@@ -54,11 +57,12 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
   end
 
   let(:expected_rate_model) { "standard" }
+  let(:expected_issuing_date) { "2027-03-01" }
   let(:expected_payload) do
     {
       from_datetime: Time.zone.parse("2027-02-01T00:00:00Z"),
       to_datetime: BillingSegment.inclusive_end(Time.zone.parse("2027-03-01T00:00:00Z")),
-      issuing_date: "2027-03-01",
+      issuing_date: expected_issuing_date,
       currency: "EUR",
       amount_cents: 700, # 500 + 200
       total_amount_cents: 700,
@@ -130,6 +134,35 @@ RSpec.describe V1::DailyUsages::RateCardUsageSerializer do
     end
 
     it "serializes the latest segment's rate model with usage from both segments" do
+      expect(payload).to eq(expected_payload)
+    end
+  end
+
+  context "when the card stores a billing timezone other than the customer's" do
+    let(:billing_timezone) { "America/New_York" }
+    # Billed at 2027-03-01T00:00Z, 19:00 on Feb 28 in New York.
+    let(:expected_issuing_date) { "2027-02-28" }
+
+    it "renders the issuing date on the card's day" do
+      expect(payload).to eq(expected_payload)
+    end
+  end
+
+  context "when the customer timezone changed after the card stored its own" do
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    let(:billing_timezone) { "UTC" }
+
+    it "keeps the issuing date on the card's day" do
+      expect(payload).to eq(expected_payload)
+    end
+  end
+
+  context "when the card has no stored billing timezone" do
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    # The customer's day, as before the card stored a timezone: 19:00 on Feb 28 in New York.
+    let(:expected_issuing_date) { "2027-02-28" }
+
+    it "renders the issuing date on the customer's day" do
       expect(payload).to eq(expected_payload)
     end
   end

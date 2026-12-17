@@ -150,8 +150,11 @@ RSpec.describe Events::BillingPeriodFilters::EventMatchingService do
 
       before do
         create(:product_filter_value, value: "card", billable_metric_filter: payment_method, product_filter: card_filter)
-        create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product:, product_filter: card_filter))
-        create(:contract_rate_card, organization:, contract: other_contract, rate_card: create(:rate_card, organization:, product:, product_filter:))
+        [[contract, card_filter], [other_contract, product_filter]].each do |priced_contract, priced_filter|
+          priced_rate_card = create(:rate_card, organization:, product:, product_filter: priced_filter)
+          create(:rate_card_rate, organization:, rate_card: priced_rate_card, effective_from: Time.utc(2026, 1, 1))
+          create(:contract_rate_card, organization:, contract: priced_contract, rate_card: priced_rate_card)
+        end
         allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
       end
 
@@ -204,12 +207,53 @@ RSpec.describe Events::BillingPeriodFilters::EventMatchingService do
       before do
         create(:product_filter_value, value: "card", billable_metric_filter: payment_method, product_filter: card_filter)
         priced_rate_card = create(:rate_card, organization:, product:, product_filter:)
+        create(:rate_card_rate, organization:, rate_card: priced_rate_card, effective_from: Time.utc(2026, 1, 1))
         create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card)
       end
 
       it "selects the priced filter" do
         expect(service_result.matching_filters).to eq([product_filter, card_filter])
         expect(service_result.filter).to eq(product_filter)
+      end
+    end
+
+    context "when a card starts to price a lower-ranked filter during the segment" do
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
+          cycle_started_at: Time.utc(2026, 10, 1))
+      end
+      let(:card_filter) { create(:product_filter, organization:, product:) }
+      let(:event) do
+        create(:event, organization_id: organization.id, code: billable_metric.code, timestamp:,
+          properties: {"payment_method" => "card"})
+      end
+      let(:timestamp) { Time.utc(2026, 10, 9, 23, 59) }
+
+      before do
+        create(:product_filter_value, value: "card", billable_metric_filter: payment_method, product_filter: card_filter)
+        priced_rate_card = create(:rate_card, organization:, product:, product_filter:)
+        create(:rate_card_rate, organization:, rate_card: priced_rate_card, effective_from: Time.utc(2026, 1, 1))
+        create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card, effective_date: Date.new(2026, 10, 10))
+      end
+
+      it "selects the higher-ranked filter for an event before the card starts" do
+        expect(service_result.filter).to eq(card_filter)
+      end
+
+      context "when the event happens once the card has started" do
+        let(:timestamp) { Time.utc(2026, 10, 10) }
+
+        it "selects the priced filter" do
+          expect(service_result.filter).to eq(product_filter)
+        end
+      end
+
+      context "with a recurring metric" do
+        let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+
+        it "selects the filter priced by the segment's end" do
+          expect(service_result.filter).to eq(product_filter)
+        end
       end
     end
 

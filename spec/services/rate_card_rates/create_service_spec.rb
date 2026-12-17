@@ -243,10 +243,11 @@ RSpec.describe RateCardRates::CreateService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.ago.beginning_of_day)
     end
 
-    it "accepts that organization's today" do
+    it "accepts the organization's today and saves its UTC midnight even on the next UTC day" do
       params[:effective_from] = "2026-09-14"
 
       expect(result).to be_success
+      expect(result.rate_card_rate.reload.effective_from).to eq(Time.utc(2026, 9, 14))
     end
 
     it "still rejects the day before it" do

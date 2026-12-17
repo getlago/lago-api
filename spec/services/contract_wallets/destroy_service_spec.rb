@@ -32,6 +32,22 @@ describe ContractWallets::DestroyService do
     expect(statements).to include(a_string_matching(/FROM "contracts".*FOR NO KEY UPDATE/))
   end
 
+  it "does not flag a contract left without a wallet" do
+    result
+
+    expect(contract.reload.awaiting_wallet_refresh).to be(false)
+  end
+
+  context "when the contract has another wallet" do
+    before { create(:catalog_wallet, organization:, customer:, contract:) }
+
+    it "flags the contract for a wallet refresh without enqueueing it" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
   context "when the wallet has taxes, a scope and spent credit" do
     let(:applied_tax) { create(:catalog_wallet_applied_tax, organization:, catalog_wallet: contract_wallet) }
     let(:selector) { create(:catalog_wallet_selector, organization:, catalog_wallet: contract_wallet) }

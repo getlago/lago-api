@@ -334,6 +334,40 @@ RSpec.describe LagoHttpClient::Client do
     end
   end
 
+  describe "#patch_with_response" do
+    let(:request_body) { {data: "patched"} }
+    let(:request_headers) { {"Authorization" => "Bearer token"} }
+
+    context "when response is successful" do
+      before do
+        stub_request(:patch, url)
+          .with(
+            body: request_body.to_json,
+            headers: {"Content-Type" => "application/json", "Authorization" => "Bearer token"}
+          )
+          .to_return(body: "Patched", status: 200)
+      end
+
+      it "returns the raw Net::HTTP response" do
+        response = client.patch_with_response(request_body, request_headers)
+
+        expect(response).to be_a(Net::HTTPResponse)
+        expect(response.code).to eq "200"
+        expect(response.body).to eq "Patched"
+      end
+    end
+
+    context "when response status code is NOT 2xx" do
+      before do
+        stub_request(:patch, url).to_return(body: "Error", status: 404)
+      end
+
+      it "raises an HttpError" do
+        expect { client.patch_with_response({}, {}) }.to raise_error(LagoHttpClient::HttpError)
+      end
+    end
+  end
+
   describe "#post_multipart_file" do
     let(:url) { "http://example.com/upload" }
     let(:file_content) { "file content" }

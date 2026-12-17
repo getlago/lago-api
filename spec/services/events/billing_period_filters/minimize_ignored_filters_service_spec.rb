@@ -147,6 +147,61 @@ RSpec.describe Events::BillingPeriodFilters::MinimizeIgnoredFiltersService do
     end
   end
 
+  describe "clauses applying during parts of the window" do
+    let(:within_key) { Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY }
+    let(:early) { [Time.utc(2026, 10, 10), nil] }
+    let(:late) { [Time.utc(2026, 10, 20), nil] }
+    let(:bounded) { [Time.utc(2026, 10, 10), Time.utc(2026, 10, 15)] }
+
+    context "when a clause has no property key left" do
+      let(:ignored_filters) { [{"size" => [], within_key => [early]}, {"steps" => ["25"]}] }
+
+      it "drops the clause, as it would exclude every event of its parts" do
+        expect(service_result.ignored_filters).to eq([{"steps" => ["25"]}])
+      end
+    end
+
+    context "when a clause applying always covers one applying during parts" do
+      let(:ignored_filters) { [{"size" => ["512"], "steps" => ["25"], within_key => [early]}, {"size" => ["512"]}] }
+
+      it "drops the one applying during parts" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"]}])
+      end
+    end
+
+    context "when a clause applying during parts constrains fewer keys than one applying always" do
+      let(:ignored_filters) { [{"size" => ["512"], "steps" => ["25"]}, {"size" => ["512"], within_key => [early]}] }
+
+      it "keeps both, as the first one also leaves out the events outside the parts" do
+        expect(service_result.ignored_filters).to eq(ignored_filters)
+      end
+    end
+
+    context "when clauses on the same values apply during different parts" do
+      let(:ignored_filters) { [{"size" => ["512"], within_key => [late]}, {"size" => ["512"], within_key => [bounded]}] }
+
+      it "merges them into one applying during either part" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"], within_key => [late, bounded]}])
+      end
+    end
+
+    context "when clauses applying during the same part differ on a single key" do
+      let(:ignored_filters) { [{"size" => ["512"], within_key => [bounded]}, {"size" => ["1024"], within_key => [bounded]}] }
+
+      it "merges them on that key" do
+        expect(service_result.ignored_filters).to eq([{"size" => %w[512 1024], within_key => [bounded]}])
+      end
+    end
+
+    context "when clauses differing on a single key apply during parts starting together" do
+      let(:ignored_filters) { [{"size" => ["512"], within_key => [early]}, {"size" => ["1024"], within_key => [bounded]}] }
+
+      it "keeps them apart, as the parts differ" do
+        expect(service_result.ignored_filters).to eq(ignored_filters)
+      end
+    end
+  end
+
   describe "with a charge holding thousands of filters" do
     let(:models) { Array.new(160) { "model-#{it}" } }
     let(:types) { %w[input output cached] }

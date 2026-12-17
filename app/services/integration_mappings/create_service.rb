@@ -33,6 +33,13 @@ module IntegrationMappings
         mappable_attributes = {mappable: product}
       end
 
+      if params[:mappable_type] == "Tax"
+        tax = organization.taxes.find_by(id: params[:mappable_id])
+        return result.not_found_failure!(resource: "tax") unless tax
+
+        mappable_attributes = {mappable: tax}
+      end
+
       integration_mapping = IntegrationMappings::Factory.new_instance(integration:).new(
         organization:,
         integration:,

@@ -283,5 +283,56 @@ RSpec.describe Coupons::PreviewService do
         expect(result.invoice.credits.length).to eq(2)
       end
     end
+
+    context "when coupon has fee type limitations" do
+      let(:invoice) do
+        build(
+          :invoice,
+          fees_amount_cents: 300,
+          sub_total_excluding_taxes_amount_cents: 300,
+          currency: "EUR",
+          customer: subscription.customer
+        )
+      end
+
+      let(:fee) { build(:fee, amount_cents: 200, invoice:, subscription:) }
+      let(:charge_fee) { build(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+      let(:coupon) { build(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"]) }
+      let(:applied_coupon) do
+        build(
+          :applied_coupon,
+          coupon:,
+          customer: subscription.customer,
+          percentage_rate: 100.00
+        )
+      end
+      let(:applied_coupons) { [applied_coupon] }
+
+      before { invoice.fees = [fee, charge_fee] }
+
+      it "computes the credit from the targeted fees only" do
+        result = preview_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.coupons_amount_cents).to eq(200) # 100% of the 200 subscription fee, charge fee untouched
+        expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(100)
+        expect(result.invoice.credits.length).to eq(1)
+        expect(fee.precise_coupons_amount_cents).to eq(200)
+        expect(charge_fee.precise_coupons_amount_cents).to eq(0)
+      end
+
+      context "when no fee matches the targeted fee types" do
+        before { invoice.fees = [charge_fee] }
+
+        it "does not create a credit" do
+          result = preview_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.coupons_amount_cents).to eq(0)
+          expect(result.invoice.credits.length).to eq(0)
+        end
+      end
+    end
   end
 end

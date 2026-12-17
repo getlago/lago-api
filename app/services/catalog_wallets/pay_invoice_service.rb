@@ -43,14 +43,8 @@ module CatalogWallets
 
     attr_reader :invoice, :tax_application
 
-    # A periodic fee carries no window, as billing starts none after the contract's end. A fee priced from an event
-    # keeps its own start: the event can come after the end, before the contract is terminated.
     def fee_inputs
-      @fee_inputs ||= invoice.fees.map { SpendingRules::FeeInput.new(fee: it, window_started_at: event_window_started_at(it)) }
-    end
-
-    def event_window_started_at(fee)
-      Time.zone.parse(fee.properties["from_datetime"].to_s) if fee.pay_in_advance_event_transaction_id
+      @fee_inputs ||= invoice.fees.map { SpendingRules::FeeInput.from_invoiced_fee(it) }
     end
 
     # Checked before the lock, as v1 does, since most contract customers have none. A terminated or deleted wallet

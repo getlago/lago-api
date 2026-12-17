@@ -460,6 +460,42 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           end
         end
 
+        context "when an ignored filter applies only during parts of the window" do
+          let(:windows) { [[subscription_started_at + 10.days, nil]] }
+          let(:ignored_filters) do
+            [
+              {"city" => ["caen"]},
+              {
+                "city" => ["cambridge", "london"], "country" => ["united kingdom"],
+                Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => windows
+              }
+            ]
+          end
+
+          it "keeps the events it matches before them" do
+            # The london event of day 5 is counted, the united kingdom cambridge one of day 10, at the part's start, is not
+            expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+          end
+
+          context "with a part ending inside the window" do
+            let(:windows) { [[subscription_started_at + 1.day, subscription_started_at + 5.days], [subscription_started_at + 9.days, nil]] }
+
+            it "keeps the events it matches outside the parts" do
+              # The london event of day 5 is counted, as the first part ends then, the cambridge one of day 10 is not
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+            end
+          end
+
+          context "with a part ending before the last event it matches" do
+            let(:windows) { [[subscription_started_at + 6.days, subscription_started_at + 10.days]] }
+
+            it "keeps the events it matches from the part's end" do
+              # The london event of day 5 and the united kingdom cambridge one of day 10, at the part's end, are both counted
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 6, events_count: 6))
+            end
+          end
+        end
+
         # Charge filters with no values or duplicate values should not exist but
         # can due to missing validations. They produce empty hashes or hashes with
         # all-empty-array values in ignored_filters, which would generate invalid
@@ -795,7 +831,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with colons in the quoted values" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
         let(:code) { "bm:1" }
         let(:matching_filters) { {"region" => ["eu:west"]} }
         let(:events) do
@@ -884,7 +920,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the number of unique active event properties" do
           expect(event_store.prorated_unique_count.value.round(3)).to eq(2.258) # 16/31 + 15/31 + 14/31 + 13/31 + 12/31
@@ -2864,7 +2900,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the weighted sum of event properties" do
           result = event_store.weighted_sum

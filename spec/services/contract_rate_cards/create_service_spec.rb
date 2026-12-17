@@ -5,11 +5,12 @@ require "rails_helper"
 RSpec.describe ContractRateCards::CreateService do
   subject(:result) { described_class.call(contract:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+
   let(:catalog_plan) { nil }
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
-  let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
   let(:activity_log_calls) { [] }
@@ -34,6 +35,36 @@ RSpec.describe ContractRateCards::CreateService do
     expect(card.rate_phases.sole.code).to eq("default")
   end
 
+  describe "billing timezone" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR", timezone: "Europe/Paris") }
+    let(:contract) { create(:contract, :pending, organization:, customer:, started_at:) }
+    let(:started_at) { Time.utc(2026, 10, 1, 22, 30) }
+
+    it "derives the new card's dates in the captured customer timezone" do
+      expect(result).to be_success
+      expect(result.contract_rate_card.reload).to have_attributes(
+        billing_timezone: "Europe/Paris",
+        effective_date: Date.new(2026, 10, 2),
+        billing_anchor_date: Date.new(2026, 10, 2)
+      )
+    end
+
+    context "when the customer has no timezone" do
+      let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR", timezone: nil) }
+      let(:started_at) { Time.utc(2026, 10, 1, 18) }
+
+      it "derives the new card's dates in the captured billing entity timezone" do
+        expect(result).to be_success
+        expect(result.contract_rate_card.reload).to have_attributes(
+          billing_timezone: "Asia/Tokyo",
+          effective_date: Date.new(2026, 10, 2),
+          billing_anchor_date: Date.new(2026, 10, 2)
+        )
+      end
+    end
+  end
+
   context "when the rate card has a price" do
     let(:contract) do
       create(
@@ -53,6 +84,24 @@ RSpec.describe ContractRateCards::CreateService do
       expect(result).to be_success
       expect(result.contract_rate_card.next_billing_at).to eq(Time.utc(2026, 2, 1))
       expect(result.contract_rate_card.billing_operations).to be_empty
+    end
+
+    context "when the first phase sets a weekly interval" do
+      let(:params) do
+        super().merge(rate_phases: [
+          {code: "ramp", position: 1, billing_interval_cycle_count: 3,
+           rate_override: {rate_model: "standard", rate_properties: {amount: "2"}, billing_interval_count: 1, billing_interval_unit: "week"}},
+          {code: "steady", position: 2}
+        ])
+      end
+
+      it "uses the saved phase to set the arrears clock" do
+        expect(result).to be_success
+        expect(result.contract_rate_card.reload).to have_attributes(
+          billing_anchor_date: Date.new(2026, 1, 1),
+          next_billing_at: Time.utc(2026, 1, 22) # The first weekly period starts on January 15.
+        )
+      end
     end
   end
 
