@@ -46,6 +46,20 @@ RSpec.describe BillingOperations::ResolveReconciliationUnitsService do
     end
   end
 
+  %i[coverage_started_at coverage_ended_at].each do |column|
+    it "refuses to bill again when the original renewal has no #{column}" do
+      # Legacy rows can predate the NOT VALID constraints. Roll the constraint change back with the example.
+      ApplicationRecord.transaction(requires_new: true) do
+        ApplicationRecord.connection.remove_check_constraint(:billing_operations, name: "billing_operations_#{column}_null")
+        previous_operation.update_column(column, nil) # rubocop:disable Rails/SkipsModelValidations -- simulate a pre-migration renewal
+
+        expect(result).to be_failure
+        expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
   it "uses the quantities saved on the completed operation" do
     expect(inputs).to include(units: 10, prepaid_units: 8)
   end

@@ -34,6 +34,15 @@ RSpec.describe BillingOperations::ResolveFixedUnitsService do
     units_change
   end
 
+  context "with a metered card" do
+    let(:product) { create(:product, organization:) }
+    let(:proration) { false }
+
+    it "leaves quantities to the usage calculation" do
+      expect(result.inputs).to eq({})
+    end
+  end
+
   it "uses elapsed seconds across a daylight-saving transition" do
     # March has 743 hours in New York. The change comes after 347.5 hours, with 395.5 remaining.
     expect(inputs.fetch(:units)).to be_within(1e-25).of((8 * 347.5.to_d + 5 * 395.5.to_d) / 743)

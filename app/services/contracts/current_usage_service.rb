@@ -120,7 +120,8 @@ module Contracts
           ActiveRecord::Associations::Preloader.new(records: metered_cards, associations: {product: {filters: {values: :billable_metric_filter}}}).call
         end
         @advance_operations = advance_operations(fixed_cards, obligations)
-        @units_histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization, contract_rate_cards: fixed_cards).histories
+        @units_histories = ContractRateCardUnitsHistoryQuery.call!(organization: contract.organization,
+          contract_rate_cards: fixed_cards, from: fixed_cards.map { obligations.fetch(it).coverage_started_at }.min).histories
       end
       codes = cards.filter_map { |card| card.rate_card.applied_pricing_unit_code.presence }.uniq
       @pricing_units_by_code = codes.any? ? contract.organization.pricing_units.where(code: codes).index_by(&:code) : {}
@@ -130,8 +131,7 @@ module Contracts
       cards = fixed_cards.select { it.rate_card.advance? }
       return {} if cards.empty?
 
-      arrivals = BillingOperation.fixed_advance_renewals.or(BillingOperation.units_changes)
-      arrivals.where(organization: contract.organization, customer:, contract_rate_card: cards,
+      BillingOperation.advance_coverage.where(organization: contract.organization, customer:, contract_rate_card: cards,
         target_cycle_started_at: obligations.map { |_, obligation| obligation.cycle.started_at },
         billing_at: ..timestamp, cancelled_at: nil)
         .includes(segments: [:rate_card_rate, :rate_override]).order(:billing_at, :created_at, :id)
@@ -201,11 +201,7 @@ module Contracts
     end
 
     def billing_segments(card, obligation)
-      quantities = if card.product.fixed?
-        BillingOperations::ResolveFixedUnitsService.call!(contract_rate_card: card, obligation:, history: units_histories.fetch(card.id)).inputs
-      else
-        {}
-      end
+      quantities = BillingOperations::ResolveFixedUnitsService.call!(contract_rate_card: card, obligation:, history: units_histories[card.id]).inputs
       obligation.segments.map do |segment|
         BillingSegments::BuildService.call!(
           contract_rate_card: card, **obligation.pricing_inputs_for(segment), units: quantities.dig(segment, :units), pricing_units_by_code: @pricing_units_by_code
@@ -246,7 +242,7 @@ module Contracts
     end
 
     def rate_card_usage(card, obligation, billing_segments, provider)
-      history = units_histories.fetch(card.id) if card.product.fixed?
+      history = units_histories[card.id]
       segments = if history && card.rate_card.advance?
         advance_usage_segments(card, obligation, billing_segments, history)
       else

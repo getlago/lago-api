@@ -29,6 +29,15 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
       units: 6, billing_at: timestamp)
   end
 
+  it "skips units changes for metered cards when billing" do
+    metered = create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product: create(:product, organization:)))
+    queries = capture_sql do
+      histories = described_class.call!(organization:, contract_rate_cards: [metered], billing_only: true).histories
+      expect(histories.fetch(metered.id).units_by_timestamp).to be_empty
+    end
+    expect(queries.grep(/FROM "billing_operations"/)).to be_empty
+  end
+
   it "loads only quantity history in one query for the requested organization" do
     queries = capture_sql { result }
     history_queries = queries.grep(/FROM "billing_operations"/)

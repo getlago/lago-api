@@ -18,6 +18,9 @@ module BillingOperations
     end
 
     def call
+      result.inputs = {}
+      return result unless contract_rate_card.rate_card.product.fixed?
+
       result.inputs = obligation.segments.index_with do |segment|
         if contract_rate_card.rate_card.advance?
           {units: history.units_at(segment.started_at) || 0.to_d}
@@ -33,7 +36,7 @@ module BillingOperations
     attr_reader :contract_rate_card, :obligation
 
     def history
-      @history ||= ContractRateCards::UnitsHistory.for(contract_rate_card)
+      @history ||= ContractRateCards::UnitsHistory.for(contract_rate_card, from: obligation.coverage_started_at)
     end
 
     def arrears_inputs(segment)

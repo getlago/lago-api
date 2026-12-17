@@ -20,7 +20,7 @@ module BillingOperations
 
       result.operation = ApplicationRecord.transaction(requires_new: true) do
         operation = create_operation
-        SaveSegmentsService.call!(operation:, obligation: planned_operation.obligation, units_history:)
+        Segments::CreateService.call!(operation:, obligation: planned_operation.obligation, units_history:)
         operation
       end
       result

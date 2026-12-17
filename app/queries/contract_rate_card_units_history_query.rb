@@ -3,7 +3,8 @@
 class ContractRateCardUnitsHistoryQuery < BaseQuery
   Result = BaseResult[:histories]
 
-  def initialize(organization:, contract_rate_cards:, from: nil)
+  def initialize(organization:, contract_rate_cards:, from: nil, billing_only: false)
+    @billing_only = billing_only
     @from = from
     @contract_rate_cards = contract_rate_cards
     super(organization:)
@@ -11,18 +12,24 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
 
   def call
     cards = contract_rate_cards.select { |card| card.organization_id == organization.id }
+    metered = []
+    if billing_only
+      ActiveRecord::Associations::Preloader.new(records: cards, associations: {rate_card: :product}).call
+      cards, metered = cards.partition { it.rate_card.product.fixed? }
+    end
     preload_associations(cards)
     changes = changes_by_card(cards)
 
     result.histories = cards.to_h do |card|
       [card.id, build_history(card, changes.fetch(card.id, []))]
     end
+    metered.each { |card| result.histories[card.id] = ContractRateCards::UnitsHistory.empty }
     result
   end
 
   private
 
-  attr_reader :contract_rate_cards, :from
+  attr_reader :contract_rate_cards, :from, :billing_only
 
   def preload_associations(cards)
     ActiveRecord::Associations::Preloader.new(records: cards, associations: [:terms, {contract: :customer}]).call

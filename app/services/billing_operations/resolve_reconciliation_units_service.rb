@@ -16,10 +16,11 @@ module BillingOperations
 
     def call
       result.inputs = {}
+      # The overlap query cannot tell which units were prepaid if a legacy renewal has no bounds.
+      return missing_saved_units if previous_renewals.missing_coverage.exists?
+
       rows = saved_segments
-      if rows.any? { it.units.nil? }
-        return result.single_validation_failure!(field: :operation, error_code: "missing_saved_units")
-      end
+      return missing_saved_units if rows.any? { it.units.nil? }
 
       each_adjustment(coverage_by_start(rows)) do |segment, coverage|
         result.inputs[segment] = adjustment_inputs(segment, coverage)
@@ -34,7 +35,7 @@ module BillingOperations
     delegate :contract_rate_card, to: :operation
 
     def history
-      @history ||= ContractRateCards::UnitsHistory.for(contract_rate_card)
+      @history ||= ContractRateCards::UnitsHistory.for(contract_rate_card, from: obligation.coverage_started_at)
     end
 
     def saved_segments
@@ -58,12 +59,18 @@ module BillingOperations
         .map { |values| SavedSegment.new(*values) }
     end
 
+    def missing_saved_units
+      result.single_validation_failure!(field: :operation, error_code: "missing_saved_units")
+    end
+
+    def previous_renewals
+      contract_rate_card.billing_operations.fixed_advance_renewals.where(organization_id: operation.organization_id,
+        target_cycle_started_at: operation.target_cycle_started_at, cancelled_at: nil, billing_at: ..operation.billing_at)
+    end
+
     def previous_operations
-      scope = contract_rate_card.billing_operations.where(organization_id: operation.organization_id,
-        target_cycle_started_at: operation.target_cycle_started_at, cancelled_at: nil)
-      renewals = scope.fixed_advance_renewals.where(billing_at: ..operation.billing_at)
       changes = operation.reconciliations.units_changes.where(cancelled_at: nil, billing_at: ...operation.billing_at).unscope(:order)
-      renewals.or(changes)
+      previous_renewals.or(changes)
     end
 
     # A deleted price can leave a prepaid quantity that expires inside a live segment.
@@ -112,8 +119,7 @@ module BillingOperations
       if coverage
         coverage.proration_ratio * elapsed_seconds(segment.started_at, segment.ended_at) / elapsed_seconds(coverage.started_at, coverage.ended_at)
       else
-        window = obligation.cycle.calendar.interval_containing(segment.started_at)
-        elapsed_seconds(segment.started_at, segment.ended_at) / elapsed_seconds(window.begin, window.end)
+        obligation.adjustment_proration_ratio_for(segment)
       end
     end
 

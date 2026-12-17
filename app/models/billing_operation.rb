@@ -67,6 +67,8 @@ class BillingOperation < ApplicationRecord
   }
   scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
   scope :units_changes, -> { where(action_type: "reconcile_advance_coverage", reason: "contract_units_change") }
+  scope :advance_coverage, -> { fixed_advance_renewals.or(units_changes) }
+  scope :missing_coverage, -> { where(coverage_started_at: nil).or(where(coverage_ended_at: nil)) }
   scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_changes) }
   scope :earliest_per_contract_rate_card, -> {
     select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
@@ -97,6 +99,14 @@ class BillingOperation < ApplicationRecord
   end
 
   def cycle_coverage_window = coverage_started_at...coverage_ended_at
+
+  # A failed scheduling pass may have rolled back a renewal due before this change.
+  def waiting_for_renewal?(first_in_batch: nil)
+    return false unless units_change?
+    return false if first_in_batch&.action_type == "renew_fixed_advance" && first_in_batch.cycle_coverage_window.cover?(billing_at)
+
+    contract_rate_card.needs_reconciliation? && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= billing_at
+  end
 
   def units_change?
     action_type == "reconcile_advance_coverage" && reason == "contract_units_change"

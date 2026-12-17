@@ -10,6 +10,17 @@ module ContractRateCards
     State = Data.define(:units, :scheduled_term)
     private_constant :State
 
+    def self.empty
+      new(terms: [], changes: [], schedule: nil)
+    end
+
+    # Activation precedes any units changes, so only the preloaded terms apply.
+    def self.initial(card, schedule:)
+      return empty unless card.rate_card.product.fixed?
+
+      new(terms: card.terms, changes: [], schedule:)
+    end
+
     def self.for(card, from: nil)
       ContractRateCardUnitsHistoryQuery.call!(organization: card.organization, contract_rate_cards: [card], from:).histories.fetch(card.id)
     end

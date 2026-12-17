@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe BillingOperations::SaveSegmentsService do
+RSpec.describe BillingOperations::Segments::CreateService do
   subject(:result) { described_class.call(operation:, obligation:) }
 
   let(:organization) { create(:organization) }

@@ -83,7 +83,7 @@ module Contracts
             contract_rate_card: card,
             action_type: card.periodic_billing_action,
             reason: BillingOperation::REASONS.fetch(:contract_activation),
-            planned_operation:, units_history: initial_units_history(card, clock.schedule)
+            planned_operation:, units_history: ContractRateCards::UnitsHistory.initial(card, schedule: clock.schedule)
           )
           created_operation = true
         end
@@ -103,13 +103,6 @@ module Contracts
       contract.billing_cycle_credit_allocations.due_for_grant(timestamp).distinct.pluck(:catalog_wallet_id).each do |catalog_wallet_id|
         CatalogWallets::SettleDueGrantsJob.perform_after_commit(catalog_wallet_id)
       end
-    end
-
-    def initial_units_history(card, schedule)
-      return unless card.rate_card.product.fixed?
-
-      # Units changes require an active contract. Its first operation only needs the preloaded terms.
-      ContractRateCards::UnitsHistory.new(terms: card.terms, changes: [], schedule:)
     end
 
     def cards_for_activation
