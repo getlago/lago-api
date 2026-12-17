@@ -1005,6 +1005,26 @@ RSpec.describe BillingOperations::ProcessService do
         expect(rate_queries.size).to eq(1)
       end
 
+      it "taxes each segment from the rates its card loaded" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards.
+        # Once to group the due operations, once for the locked batch: the segments' taxes read none.
+        expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+      end
+
+      context "when a saved segment's rate has since been discarded" do
+        before do
+          operation
+          other_operation
+          rate.discard!
+        end
+
+        it "bills the saved rate, which the card no longer lists" do
+          expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards, at the saved rate.
+        end
+      end
+
       it "loads terms once for the batch and bills both fixed cards" do
         queries = capture_sql { result }
 
@@ -1060,6 +1080,29 @@ RSpec.describe BillingOperations::ProcessService do
 
           expect(result).to be_success
           expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+        end
+
+        context "when the rate card prices a filter" do
+          let(:rate_card) do
+            create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "USD", proration: true)
+          end
+          let(:segments) { [] }
+
+          before do
+            allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+              segments.concat(args[:segments_by_operation].values.flatten)
+              original.call(**args)
+            end
+          end
+
+          it "gives each card the filter its product loaded" do
+            expect(result).to be_success
+            expect(segments.size).to eq(2)
+            expect(segments).to all(satisfy { |segment|
+              card = segment.contract_rate_card
+              card.rate_card.product_filter.equal?(card.product.filters.sole)
+            })
+          end
         end
       end
     end

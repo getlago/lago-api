@@ -148,8 +148,30 @@ module BillingOperations
           {contract: :customer}
         ]}
       ).call
+      share_preloaded_records(operations)
       codes = operations.filter_map { it.contract_rate_card.rate_card.applied_pricing_unit_code }.uniq
       @pricing_units_by_code = codes.any? ? customer.organization.pricing_units.where(code: codes).index_by(&:code) : {}
+    end
+
+    # The preloader loads a separate copy of a record for each path that reaches it: a card's rates through its
+    # segment rows, and its filter through its product. The batch keeps them all until it commits.
+    def share_preloaded_records(operations)
+      filters_by_product = {}.compare_by_identity
+      operations.each do |operation|
+        card = operation.contract_rate_card
+        rate_card = card.rate_card
+        rates = rate_card.rates.index_by(&:id)
+        operation.segments.each do |row|
+          rate = rates[row.rate_card_rate_id]
+          row.association(:rate_card_rate).target = rate if rate
+        end
+
+        next unless rate_card.product_filter_id
+
+        filters = filters_by_product[card.product] ||= card.product.filters.index_by(&:id)
+        filter = filters[rate_card.product_filter_id]
+        rate_card.association(:product_filter).target = filter if filter
+      end
     end
 
     # An obsolete terminal renewal bills nothing, but still completes and clears its clock.
