@@ -4,7 +4,7 @@ module Invoices
   class CreateGeneratingService < BaseService
     Result = BaseResult[:invoice]
 
-    def initialize(customer:, invoice_type:, datetime:, currency:, charge_in_advance: false, skip_charges: false, invoice_id: nil, invoicing_reason: nil, subscription_gated: false, billing_entity: nil, purchase_order_number: nil, payment_term: nil, payment_term_source: nil, subscription: nil, progressive_billing_trigger: nil) # rubocop:disable Metrics/ParameterLists
+    def initialize(customer:, invoice_type:, datetime:, currency:, charge_in_advance: false, skip_charges: false, invoice_id: nil, recurring: false, subscription_gated: false, billing_entity: nil, purchase_order_number: nil, payment_term: nil, payment_term_source: nil, subscription: nil, progressive_billing_trigger: nil) # rubocop:disable Metrics/ParameterLists
       @customer = customer
       @invoice_type = invoice_type
       @currency = currency
@@ -12,7 +12,7 @@ module Invoices
       @charge_in_advance = charge_in_advance
       @skip_charges = skip_charges
       @invoice_id = invoice_id
-      @recurring = invoicing_reason&.to_sym == :subscription_periodic
+      @recurring = recurring
       @subscription_gated = subscription_gated
       @billing_entity = billing_entity
       @purchase_order_number = purchase_order_number

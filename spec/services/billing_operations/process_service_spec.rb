@@ -782,6 +782,36 @@ RSpec.describe BillingOperations::ProcessService do
   context "when finalization fails after billing commits" do
     before { allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_raise("finalization failed") }
 
+    context "when a delayed activation is retried alongside a period-end renewal" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_anchor: "current_period_end",
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:activation_contract) { create(:contract, organization:, customer:, started_at: contract.started_at) }
+      let(:activation_card) do
+        create(:contract_rate_card, organization:, contract: activation_contract, rate_card:, units: 1, next_billing_at: Time.utc(2026, 1, 25),
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: activation_card,
+          action_type: "close_fixed_arrears", reason: :contract_activation, billing_at: activation_card.next_billing_at, target_cycle_started_at:)
+      end
+
+      it "numbers invoices in order of their final issuing dates" do
+        travel_to(Time.utc(2026, 1, 30, 12))
+        expect { described_class.call!(customer:, timestamp: Time.current) }.to raise_error("finalization failed")
+        allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_call_original
+
+        travel_to(Time.utc(2026, 2, 1, 12))
+        described_class.call!(customer:, timestamp: Time.current)
+
+        expect(customer.invoices.finalized.order(:sequential_id).pluck(:issuing_date)).to eq(
+          [Date.new(2026, 1, 31), Date.new(2026, 2, 1)]
+        )
+      end
+    end
+
     it "finalizes the existing invoice on retry without repeating billing" do
       expect { result }.to raise_error("finalization failed")
       expect(contract_rate_card.billing_operations.sole.processed_at).to eq(timestamp)
@@ -1298,6 +1328,40 @@ RSpec.describe BillingOperations::ProcessService do
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.drafted", invoice)
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.ready_to_finalize", invoice)
     end
+
+    context "when the customer keeps the subscription anchor" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3,
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:operation) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 15),
+          rate_properties: {"amount" => "62"})
+        super()
+      end
+
+      it "keeps the billing day for an on-time renewal spanning two rates" do
+        invoice = result.invoices.sole
+
+        expect(operation.segments.size).to eq(2)
+        expect(invoice).to be_recurring
+        expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+        expect(invoice.expected_finalization_date).to eq(Date.new(2026, 2, 4)) # Feb 1 + 3 days
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date)
+      end
+
+      context "when catching up a missed renewal" do
+        let(:timestamp) { cursor + 1.day }
+
+        it "projects the issue date from the processing day" do
+          invoice = result.invoices.sole
+
+          expect(operation.segments.size).to eq(2)
+          expect(invoice).not_to be_recurring
+          expect(invoice.issuing_date).to eq(Date.new(2026, 2, 5)) # Feb 2 + 3 days
+        end
+      end
+    end
   end
 
   context "when the contract billing entity has a grace period" do
@@ -1428,13 +1492,33 @@ RSpec.describe BillingOperations::ProcessService do
       end
 
       context "without a grace period" do
-        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0) }
+        let(:customer) do
+          create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0,
+            subscription_invoice_issuing_date_anchor: "current_period_end", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+        end
 
-        it "links only the operation that produced a fee" do
+        it "links only the operation that produced a fee and keeps its renewal anchor" do
           invoice = result.invoices.sole
           expect(invoice).to be_finalized
+          expect(invoice.issuing_date).to eq(Date.new(2026, 1, 31))
           expect(invoice.billing_operations.pluck(:id)).to eq([fixed_operation.id])
           expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
+        end
+
+        context "when only a termination produces a fee" do
+          let(:fixed_operation) do
+            create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: fixed_card,
+              action_type: "close_fixed_arrears", reason: :contract_termination, billing_at: cursor, target_cycle_started_at:)
+          end
+
+          it "does not anchor the invoice to the empty renewal" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations).to eq([fixed_operation])
+            expect(invoice).not_to be_recurring
+            expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+            expect(invoice.payment_due_date).to eq(Date.new(2026, 2, 1))
+          end
         end
       end
 

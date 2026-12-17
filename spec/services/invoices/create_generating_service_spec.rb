@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Invoices::CreateGeneratingService do
   subject(:create_service) do
-    described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, invoicing_reason:)
+    described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, recurring:)
   end
 
   let(:customer) { create(:customer) }
@@ -12,7 +12,6 @@ RSpec.describe Invoices::CreateGeneratingService do
   let(:currency) { "EUR" }
   let(:datetime) { Time.current }
   let(:charge_in_advance) { false }
-  let(:invoicing_reason) { "subscription_starting" }
   let(:recurring) { false }
 
   describe "call" do
@@ -263,7 +262,7 @@ RSpec.describe Invoices::CreateGeneratingService do
 
       context "when subscription_gated is true" do
         subject(:create_service) do
-          described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, invoicing_reason:, subscription_gated: true)
+          described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, recurring:, subscription_gated: true)
         end
 
         it "skips grace period and uses current date as issuing date" do
@@ -334,7 +333,7 @@ RSpec.describe Invoices::CreateGeneratingService do
       end
 
       let(:invoice_type) { :subscription }
-      let(:invoicing_reason) { "subscription_periodic" }
+      let(:recurring) { true }
       let(:invoice_grace_period) { 3 }
 
       context "with current_period_end + keep_anchor" do
@@ -450,7 +449,7 @@ RSpec.describe Invoices::CreateGeneratingService do
       end
 
       context "when invoice is not recurring" do
-        let(:invoicing_reason) { "subscription_starting" }
+        let(:recurring) { false }
 
         let(:subscription_invoice_issuing_date_anchor) { "current_period_end" }
         let(:subscription_invoice_issuing_date_adjustment) { "keep_anchor" }

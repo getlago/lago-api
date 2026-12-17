@@ -306,6 +306,160 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result.invoice.applied_taxes.count).to eq(2)
         end
 
+        context "when a contract is finalized before the projected date" do
+          let(:invoice) do
+            create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract,
+              tax_status: :pending, issuing_date: Date.new(2026, 12, 10), expected_finalization_date: Date.new(2026, 12, 10),
+              payment_term: {term_type: "net", days: 30}, net_payment_term: 30, payment_due_date: Date.new(2027, 1, 9))
+          end
+
+          around { |example| travel_to(Time.utc(2026, 12, 8, 12)) { example.run } }
+
+          it "sends Anrok the final issue and tax dates" do
+            described_class.call!(invoice:)
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-08", "tax_date" => "2026-12-08")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 8), payment_due_date: Date.new(2027, 1, 7) # Dec 8 + net 30
+            )
+          end
+
+          context "when the tax request crosses customer-local midnight" do
+            let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/New_York") }
+            let(:correction) { {status: 200, body:} }
+            let(:original_body) do
+              response = JSON.parse(body)
+              original = response["succeededInvoices"].sole
+              original["id"] = "original"
+              original["fees"].first["tax_amount_cents"] = 100
+              original["fees"].first["tax_breakdown"].sole.merge!("rate" => "0.05", "tax_amount" => 100)
+              response.to_json
+            end
+
+            before do
+              travel_to(Time.utc(2026, 12, 9, 4, 59, 59))
+              stub_nango_action(lambda { |_request|
+                travel 2.seconds
+                {status: 200, body: original_body}
+              }, correction)
+            end
+
+            it "updates the same Anrok transaction and uses the corrected taxes and due date" do
+              described_class.call!(invoice:)
+
+              expect(nango_action_payloads.map { it.dig("input", 0).values_at("id", "issuing_date", "tax_date") }).to eq([
+                [invoice.id, "2026-12-08", "2026-12-08"], [invoice.id, "2026-12-09", "2026-12-09"]
+              ])
+              expect(invoice.reload).to have_attributes(
+                status: "finalized", issuing_date: Date.new(2026, 12, 9), payment_due_date: Date.new(2027, 1, 8), # Dec 9 + net 30
+                taxes_amount_cents: 350, finalized_at: Time.utc(2026, 12, 9, 5, 0, 1)
+              )
+              expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
+            end
+
+            context "when midnight falls while applying the taxes" do
+              before do
+                stub_nango_action({status: 200, body: original_body}, correction)
+                allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_wrap_original do |original, **args|
+                  travel 2.seconds
+                  original.call(**args)
+                end
+              end
+
+              it "rolls back the stale taxes before publishing the corrected invoice once" do
+                described_class.call!(invoice:)
+
+                expect(invoice.reload).to have_attributes(
+                  status: "finalized", issuing_date: Date.new(2026, 12, 9), taxes_amount_cents: 350
+                )
+                expect(fixed_product_fee.reload.applied_taxes.sole.amount_cents).to eq(200)
+                expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
+              end
+            end
+
+            context "with Avalara" do
+              let(:integration_tax) { create(:avalara_integration, organization:) }
+              let(:integration_customer_tax) { create(:avalara_customer, integration: integration_tax, customer:) }
+
+              it "keeps one resource pointing to the adjusted transaction" do
+                described_class.call!(invoice:)
+
+                expect(nango_action_payloads.map { it.dig("input", 0).values_at("id", "issuing_date") }).to eq([
+                  [invoice.id, "2026-12-08"], [invoice.id, "2026-12-09"]
+                ])
+                expect(invoice.reload.integration_resources.sole.external_id).to eq("transaction-id-12345")
+                expect(invoice).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 9), taxes_amount_cents: 350)
+              end
+            end
+
+            context "when the correction fails" do
+              let(:correction) { {status: 501, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/error_script_response.json"))} }
+
+              it "does not publish the stale result or change the projected dates" do
+                described_class.call!(invoice:)
+
+                expect(invoice.reload).to have_attributes(
+                  status: "failed", tax_status: "failed", issuing_date: Date.new(2026, 12, 10), payment_due_date: Date.new(2027, 1, 9)
+                )
+                expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", invoice)
+              end
+            end
+          end
+
+          context "with Avalara" do
+            let(:integration_tax) { create(:avalara_integration, organization:) }
+            let(:integration_customer_tax) { create(:avalara_customer, integration: integration_tax, customer:) }
+
+            it "submits the date saved on the final invoice" do
+              described_class.call!(invoice:)
+
+              expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 8))
+              expect(nango_action_payloads.sole.dig("input", 0, "issuing_date")).to eq(invoice.issuing_date.iso8601)
+            end
+          end
+
+          context "when the provider rejects the invoice" do
+            let(:body) { File.read(Rails.root.join("spec/fixtures/integration_aggregator/error_script_response.json")) }
+
+            before { stub_nango_action(status: 501, body:) }
+
+            it "keeps the original dates" do
+              described_class.call!(invoice:)
+
+              expect(invoice.reload).to have_attributes(
+                status: "failed", issuing_date: Date.new(2026, 12, 10), payment_due_date: Date.new(2027, 1, 9)
+              )
+            end
+          end
+        end
+
+        context "with a contract renewal that keeps its anchor" do
+          let(:customer) { create(:customer, organization:, billing_entity:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+          let(:invoice) do
+            create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract,
+              tax_status: :pending, issuing_date: Date.new(2026, 2, 1), created_at: Time.utc(2026, 2, 1))
+          end
+          let(:contract) { create(:contract, organization:, customer:) }
+
+          before do
+            create(:billing_operation, organization:, invoice:, reason: :periodic_continuation, billing_at: invoice.created_at,
+              contract_rate_card: create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card))
+          end
+
+          it "keeps the issuing date when the provider responds later" do
+            travel_to(Time.utc(2026, 2, 4, 23, 59, 59))
+            stub_nango_action(lambda { |_request|
+              travel 2.seconds
+              {status: 200, body:}
+            })
+            described_class.call!(invoice:)
+
+            expect(a_request(:post, nango_action_endpoint)).to have_been_made.once
+            expect(nango_action_payloads.sole.dig("input", 0, "issuing_date")).to eq("2026-02-01")
+            expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 1))
+          end
+        end
+
         context "with the last billing of a terminated contract" do
           let(:contract) { create(:contract, :terminated, organization:, customer:) }
           let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: usage_rate_card) }
