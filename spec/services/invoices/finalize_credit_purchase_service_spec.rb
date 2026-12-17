@@ -507,10 +507,10 @@ describe Invoices::FinalizeCreditPurchaseService do
 
     it_behaves_like "a settled entry"
 
-    it "leaves the invoice unchanged, without a webhook" do
+    it "leaves the invoice unchanged and enqueues no job" do
       expect { result }
         .to not_change { invoice.reload.attributes }
-        .and not_have_enqueued_job(SendWebhookJob)
+        .and not_have_enqueued_job
 
       expect(result).to be_success
       expect(result.invoice).to eq(invoice)
