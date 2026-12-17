@@ -74,6 +74,12 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     )
   end
 
+  it "prices only the product of the alert" do
+    result
+
+    expect(Contracts::CurrentUsageService).to have_received(:call!).with(hash_including(filters: {product_ids: [product.id]}))
+  end
+
   context "with a contract-wide alert and an alert on another product" do
     let(:other_product) { create(:product, :metered, organization:, billable_metric: create(:billable_metric, organization:, code: "storage")) }
     let(:contract_wide_alert) do
@@ -91,7 +97,7 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     it "evaluates those the triggered metric moves, on one usage read" do
       expect(result.outcome).to eq(:evaluated)
 
-      expect(Contracts::CurrentUsageService).to have_received(:call!).once
+      expect(Contracts::CurrentUsageService).to have_received(:call!).with(hash_including(filters: {})).once
       expect(product_alert.reload.last_processed_at).to eq(now)
       expect(contract_wide_alert.reload).to have_attributes(previous_value: 1000, last_processed_at: now) # 5 units at 2 EUR
       expect(other_product_alert.reload.last_processed_at).to be_nil

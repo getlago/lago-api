@@ -62,6 +62,7 @@ module UsageMonitoring
         contract:,
         timestamp: measured_at,
         apply_taxes: false, # Never use taxes for alerting
+        filters: usage_filters,
         use_usage_buckets: true,
         latency_caller: "realtime_alerts",
         report_bucket_served_segments: true
@@ -76,6 +77,13 @@ module UsageMonitoring
 
       result.outcome = events_alerts.empty? ? :evaluated : :partial
       result.reason = :events_path if events_alerts.any?
+    end
+
+    # A contract-wide alert reads every card; product alerts only read the cards of their products.
+    def usage_filters
+      product_ids = alerts_moved_by_codes.map(&:product_id).uniq
+
+      product_ids.include?(nil) ? {} : {product_ids:}
     end
 
     def process(alerts, usage, measured_at)

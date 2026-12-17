@@ -46,6 +46,13 @@ RSpec.describe ContractUsageAlertsConsumer do
 
   after { ENV["LAGO_REALTIME_USAGE_ALERTS_ENABLED"] = nil }
 
+  it "runs in the usage alerts group on a connection of its own, so it never holds back the subscription alerts" do
+    group = Karafka::App.routes.find { it.name == "lago_usage_alerts_consumer" }
+
+    expect(group.subscription_groups.map { it.topics.map(&:consumer) })
+      .to contain_exactly([SubscriptionUsageAlertsConsumer], [described_class])
+  end
+
   it "evaluates the contract's alerts for the triggered metric at the trigger watermark" do
     consumer.consume
 
