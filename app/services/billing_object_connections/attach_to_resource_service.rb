@@ -49,9 +49,13 @@ module BillingObjectConnections
         destroy_override(category)
       elsif behavior == BillingObjectConnection::BEHAVIORS[:skip]
         upsert_override(category, behavior: :skip, connection: nil)
-      else
+      elsif specific?(behavior)
         upsert_override(category, behavior: :specific, connection: choice[:connection])
       end
+    end
+
+    def specific?(behavior)
+      behavior.blank? || behavior == BillingObjectConnection::BEHAVIORS[:specific]
     end
 
     def destroy_override(category)

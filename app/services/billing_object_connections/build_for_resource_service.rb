@@ -45,9 +45,13 @@ module BillingObjectConnections
 
       if behavior == BillingObjectConnection::BEHAVIORS[:skip]
         build_override(category, behavior: :skip, connection: nil)
-      elsif behavior != BillingObjectConnection::INHERIT_BEHAVIOR
+      elsif specific?(behavior)
         build_override(category, behavior: :specific, connection: choice[:connection])
       end
+    end
+
+    def specific?(behavior)
+      behavior.blank? || behavior == BillingObjectConnection::BEHAVIORS[:specific]
     end
 
     def build_override(category, behavior:, connection:)

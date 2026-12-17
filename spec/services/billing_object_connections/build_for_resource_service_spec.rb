@@ -123,6 +123,15 @@ RSpec.describe BillingObjectConnections::BuildForResourceService do
       end
     end
 
+    context "when the behavior is unknown" do
+      let(:params) { {connections: {tax: {behavior: "whatever"}}} }
+
+      it "builds nothing" do
+        expect(result).to be_success
+        expect(resource.billing_object_connections).to be_empty
+      end
+    end
+
     context "when the code belongs to another customer" do
       let(:other_customer) { create(:customer, organization:) }
       let(:params) { {connections: {payment: {code: "stripe_other"}}} }
