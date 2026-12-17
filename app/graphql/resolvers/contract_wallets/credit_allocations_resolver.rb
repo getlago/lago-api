@@ -23,8 +23,11 @@ module Resolvers
         contract_wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: contract_wallet_id)
 
         if contract_wallet
-          # Also loads the grant counts, so they take no query per row.
-          ::V2::CatalogWalletCreditAllocationSerializer.listed(contract_wallet.credit_allocations).page(page).per(limit)
+          ::CatalogWalletCreditAllocationsQuery.call(
+            organization: current_organization,
+            filters: {catalog_wallet_id: contract_wallet.id},
+            pagination: {page:, limit:}
+          ).credit_allocations
         else
           not_found_error(resource: "contract_wallet")
         end

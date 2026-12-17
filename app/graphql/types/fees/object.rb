@@ -69,8 +69,11 @@ module Types
         object.invoiceable if object.credit?
       end
 
+      # Behind the same flags as the contract wallet queries.
       def contract_wallet_transaction
-        dataloader.with(Sources::ActiveRecordAssociation, :invoiceable).load(object) if object.credit_purchase?
+        if object.credit_purchase? && catalog_wallets_enabled?
+          dataloader.with(Sources::ActiveRecordAssociation, :invoiceable).load(object)
+        end
       end
 
       def invoice_is_regeneration
@@ -114,6 +117,13 @@ module Types
           filter: Types::Fees::PresentationBreakdownBuilder::ALL,
           filter_breakdown: Types::Fees::PresentationBreakdownBuilder::DISPLAY_IN_INVOICE
         )
+      end
+
+      private
+
+      def catalog_wallets_enabled?
+        organization = dataloader.with(Sources::ActiveRecordAssociation, :organization).load(object)
+        organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
       end
     end
   end

@@ -186,10 +186,20 @@ RSpec.describe Types::Fees::Object do
     context "when fee is a credit purchase" do
       let(:fee) { create(:credit_purchase_fee) }
 
+      before { fee.organization.update!(feature_flags: %w[product_catalog catalog_wallets]) }
+
       it "returns the purchased entry and its wallet" do
         expect(subject).to eq(fee.invoiceable)
         expect(run_graphql_field("ContractWalletTransaction.wallet", subject)).to eq(fee.invoiceable.catalog_wallet)
         expect(run_graphql_field("Fee.walletTransaction", fee)).to be_nil
+      end
+
+      context "without the catalog_wallets flag" do
+        before { fee.organization.update!(feature_flags: %w[product_catalog]) }
+
+        it "returns nil, as the contract wallet queries answer feature_unavailable" do
+          expect(subject).to be_nil
+        end
       end
     end
 

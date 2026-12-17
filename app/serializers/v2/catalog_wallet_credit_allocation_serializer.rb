@@ -61,7 +61,8 @@ module V2
       if plan_credit_allocation?
         {}
       else
-        {granted_billing_cycles: model.granted_billing_cycles, remaining_billing_cycles: model.remaining_billing_cycles}
+        granted = model.granted_billing_cycles
+        {granted_billing_cycles: granted, remaining_billing_cycles: model.remaining_billing_cycles(granted)}
       end
     end
 

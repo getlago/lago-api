@@ -118,6 +118,8 @@ RSpec.describe Resolvers::ActivityLogResolver, clickhouse: true do
       let(:clickhouse_activity_log) do
         create(:clickhouse_activity_log, membership:, organization:, resource:, activity_type:)
       end
+      let(:feature_flags) { %w[product_catalog catalog_wallets] }
+      let(:organization) { Organization.find(membership.organization_id).tap { it.update!(feature_flags:) } }
 
       context "with a plan wallet" do
         let(:resource) { create(:plan_wallet, organization:) }
@@ -221,6 +223,38 @@ RSpec.describe Resolvers::ActivityLogResolver, clickhouse: true do
             "activityId" => clickhouse_activity_log.activity_id,
             "resource" => {"__typename" => "WalletCreditAllocation", "id" => resource.id, "walletId" => resource.catalog_wallet_id}
           )
+        end
+      end
+
+      context "without the catalog_wallets flag" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        {
+          plan_wallet: "plan_wallet.created",
+          catalog_wallet: "contract_wallet.created",
+          plan_wallet_credit_allocation: "plan_wallet_credit_allocation.created",
+          catalog_wallet_credit_allocation: "contract_wallet_credit_allocation.created"
+        }.each do |factory, type|
+          context "with a #{factory} resource" do
+            let(:resource) { create(factory, organization:) }
+            let(:activity_type) { type }
+
+            it "returns no resource, as the wallet queries answer feature_unavailable" do
+              result = execute_graphql(
+                current_user: membership.user,
+                current_organization: organization,
+                permissions: required_permission,
+                query:,
+                variables: {activityLogId: clickhouse_activity_log.activity_id}
+              )
+
+              expect(result["errors"]).to be_nil
+              expect(result["data"]["activityLog"]).to eq(
+                "activityId" => clickhouse_activity_log.activity_id,
+                "resource" => nil
+              )
+            end
+          end
         end
       end
     end

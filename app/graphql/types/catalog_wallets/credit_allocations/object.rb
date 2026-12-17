@@ -54,12 +54,19 @@ module Types
           end
         end
 
+        # Counted in one grouped query per page when the list did not select the count with the rows.
         def granted_billing_cycles
-          plan_credit_allocation? ? nil : object.granted_billing_cycles
+          if plan_credit_allocation? || object.ongoing_balance?
+            nil
+          elsif object.has_attribute?(:granted_billing_cycles)
+            object.granted_billing_cycles
+          else
+            dataloader.with(Sources::CountByForeignKey, ::CatalogWalletTransaction, :credit_allocation_id, :counted_grants).load(object.id)
+          end
         end
 
         def remaining_billing_cycles
-          plan_credit_allocation? ? nil : object.remaining_billing_cycles
+          plan_credit_allocation? ? nil : object.remaining_billing_cycles(granted_billing_cycles)
         end
 
         private

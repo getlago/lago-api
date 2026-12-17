@@ -322,17 +322,23 @@ describe CatalogWalletCreditAllocation do
       expect(allocation.granted_billing_cycles).to eq(2) # settled + pending, the failed grant left out
     end
 
-    it "counts the grants once when the count and the remaining cycles are both read" do
-      granted_billing_cycles = remaining_billing_cycles = nil
+    it "counts a grant made after a first read" do
+      expect(allocation.granted_billing_cycles).to eq(2) # settled + pending
 
-      statements = capture_sql do
-        granted_billing_cycles = allocation.granted_billing_cycles
-        remaining_billing_cycles = allocation.remaining_billing_cycles
-      end
+      create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, organization: catalog_wallet.organization,
+        credit_allocation: allocation, source_cycle_started_at: cycle_start + 3.months)
 
-      expect(granted_billing_cycles).to eq(2) # settled + pending, the failed grant left out
+      expect(allocation.granted_billing_cycles).to eq(3) # settled + pending + the new grant
+      expect(allocation.remaining_billing_cycles).to eq(0) # 3 billing cycles - 3 grants
+    end
+
+    it "derives the remaining cycles from a count already read, without counting again" do
+      remaining_billing_cycles = nil
+
+      statements = capture_sql { remaining_billing_cycles = allocation.remaining_billing_cycles(2) }
+
       expect(remaining_billing_cycles).to eq(1) # 3 billing cycles - 2 grants
-      expect(statements.grep(/COUNT/).size).to eq(1)
+      expect(statements).to be_empty
     end
 
     context "when the count is preloaded" do
