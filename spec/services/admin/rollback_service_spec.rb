@@ -239,7 +239,21 @@ RSpec.describe Admin::RollbackService do
       end
 
       it "refuses it with its own code" do
-        expect(service.call.error.messages[:action]).to eq(["cannot_rollback_activation_change"])
+        expect(service.call.error.messages[:feature_type]).to eq(["cannot_rollback_activation_change"])
+        expect(CsAdminAuditLog.count).to eq(1)
+      end
+    end
+
+    context "when the audit log is a reactivation" do
+      subject(:service) { described_class.new(actor:, audit_log: original_log, reason: "Trying to undo a reactivation") }
+
+      let(:original_log) do
+        create(:cs_admin_audit_log, actor_user: actor, action: :org_reactivated, organization:, feature_type: :organization,
+          feature_key: "fraud", before_value: false, after_value: true, reason: "Reactivated: Cleared by legal")
+      end
+
+      it "refuses it with its own code" do
+        expect(service.call.error.messages[:feature_type]).to eq(["cannot_rollback_activation_change"])
         expect(CsAdminAuditLog.count).to eq(1)
       end
     end

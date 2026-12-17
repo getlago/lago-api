@@ -14,7 +14,7 @@ module Mutations
       input_object_class Types::Admin::ReactivateOrganizationInput
       type Types::Admin::OrganizationType
 
-      def resolve(organization_id:, note: nil)
+      def resolve(organization_id:, note:)
         result = ::Organizations::ReactivateService.call(
           organization: Organization.find_by(id: organization_id),
           actor: current_user,

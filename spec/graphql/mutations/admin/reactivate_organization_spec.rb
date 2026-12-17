@@ -20,12 +20,12 @@ RSpec.describe Mutations::Admin::ReactivateOrganization do
 
   before { allow(ApiKeys::CacheService).to receive(:expire_all_cache) }
 
-  def reactivate(current_user: admin_user, organization_id: organization.id, note: nil)
+  def reactivate(current_user: admin_user, organization_id: organization.id, note: "Bill paid")
     execute_graphql(current_user:, query:, variables: {input: {organizationId: organization_id, note:}})
   end
 
   it "reactivates the organization and tells the CS Slack channel", :premium do
-    payload = reactivate(note: "Bill paid")["data"]["adminReactivateOrganization"]
+    payload = reactivate["data"]["adminReactivateOrganization"]
 
     expect(payload).to eq(
       "id" => organization.id,
@@ -39,10 +39,21 @@ RSpec.describe Mutations::Admin::ReactivateOrganization do
     expect(Admin::SlackNotificationJob).to have_been_enqueued.with(CsAdminAuditLog.sole.id)
   end
 
-  it "refuses an organization that is not deactivated", :premium do
-    result = reactivate(organization_id: create(:organization).id)
+  it "refuses a blank note", :premium do
+    result = reactivate(note: " ")
 
-    expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "organization_not_deactivated")
+    expect(result["errors"].first["extensions"]).to include("code" => "unprocessable_entity", "details" => {"note" => ["value_is_mandatory"]})
+    expect(organization.reload).to be_deactivated
+  end
+
+  context "with an organization that is not deactivated", :premium do
+    let(:organization) { create(:organization) }
+
+    it "refuses it" do
+      result = reactivate
+
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "organization_not_deactivated")
+    end
   end
 
   context "with a CS admin", :premium do
@@ -51,8 +62,24 @@ RSpec.describe Mutations::Admin::ReactivateOrganization do
     it_behaves_like "a self-serve entry point"
   end
 
-  it "refuses a user who is not a CS admin", :premium do
-    expect(reactivate(current_user: create(:user))["errors"].first["extensions"]["code"]).to eq("unauthorized")
-    expect(organization.reload).to be_deactivated
+  context "with a user who is not a CS admin", :premium do
+    let(:user) { create(:user) }
+
+    it "refuses them" do
+      expect(reactivate(current_user: user)["errors"].first["extensions"]["code"]).to eq("unauthorized")
+      expect(organization.reload).to be_deactivated
+    end
+
+    context "when self-serve is off" do
+      let(:self_serve_env) { {"LAGO_SELF_SERVE_ENABLED" => "false"} }
+
+      it "refuses them as unauthorized" do
+        expect(reactivate(current_user: user)["errors"].first["extensions"]["code"]).to eq("unauthorized")
+      end
+    end
+  end
+
+  it_behaves_like "a CS admin operation" do
+    subject(:response) { reactivate(current_user:) }
   end
 end

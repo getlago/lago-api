@@ -79,10 +79,15 @@ module Admin
 
     # The audit row keeps the deactivation reason as its feature key, so the message still reads right once the
     # organization changed again.
+    # The job runs right after the change, so the sandbox it reads is the one the change locked or unlocked.
     def sandbox_lock_text
-      return "" unless ::Organization.deactivation_locks_sandbox?(audit_log.feature_key)
-
-      audit_log.org_deactivated? ? " (sandbox locked too)" : " (sandbox unlocked too)"
+      if !::Organization.deactivation_locks_sandbox?(audit_log.feature_key) || !audit_log.organization.sandbox_organization
+        ""
+      elsif audit_log.org_deactivated?
+        " (sandbox locked too)"
+      else
+        " (sandbox unlocked too)"
+      end
     end
 
     def mirrored_text
