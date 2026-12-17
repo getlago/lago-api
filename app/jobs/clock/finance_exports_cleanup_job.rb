@@ -10,8 +10,14 @@ module Clock
       # The literal predicate of `index_active_storage_blobs_on_finance_exports`, so that the index serves it.
       ActiveStorage::Blob.unattached
         .where("active_storage_blobs.filename LIKE '%_finance_export.csv'")
+        # `_` is a wildcard in LIKE: the suffix must match exactly.
+        .where("right(active_storage_blobs.filename, 19) = '_finance_export.csv'")
         .where(created_at: ...FinanceAssistant::ExportService::EXPIRATION_PERIOD.ago)
-        .find_each(&:purge)
+        .find_each do |blob|
+          # The file first, unlike `Blob#purge`: when deleting it fails, the row stays for the next run.
+          blob.delete
+          blob.destroy!
+        end
     end
   end
 end
