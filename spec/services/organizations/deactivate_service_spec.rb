@@ -10,6 +10,8 @@ RSpec.describe Organizations::DeactivateService do
   let(:reason) { "payment_overdue" }
   let(:note) { nil }
 
+  include_context "with self-serve enabled"
+
   before { allow(ApiKeys::CacheService).to receive(:expire_all_cache) }
 
   it "stores who deactivated the organization, when and why, and clears its API key cache" do
@@ -41,8 +43,6 @@ RSpec.describe Organizations::DeactivateService do
   context "with the fraud reason" do
     let(:organization) { create(:organization, :self_serve, :with_sandbox) }
     let(:reason) { "fraud" }
-
-    include_context "with self-serve enabled"
 
     it "locks the sandbox too and clears its API key cache" do
       sandbox = organization.sandbox_organization
@@ -120,9 +120,24 @@ RSpec.describe Organizations::DeactivateService do
   context "with an organization waiting for a payment method" do
     let(:organization) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
 
-    it "deactivates it" do
+    it "deactivates it and keeps the earlier status in the audit log" do
       expect(result).to be_success
       expect(organization.reload.activation_status).to eq("deactivated")
+      expect(result.audit_log).to have_attributes(
+        before_value: false, reason: "Deactivated (payment overdue), was waiting for a payment method"
+      )
+    end
+  end
+
+  context "when self-serve is off" do
+    let(:self_serve_env) { {"LAGO_SELF_SERVE_ENABLED" => "false"} }
+
+    it "refuses, since every organization would still read active" do
+      expect { result }.not_to change(CsAdminAuditLog, :count)
+
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("self_serve_disabled")
+      expect(organization.reload.activation_status).to eq("active")
     end
   end
 

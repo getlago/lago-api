@@ -111,6 +111,13 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_is_self_serve")
     end
 
+    it "refuses a deactivated target" do
+      target.update!(activation_status: "deactivated", deactivation_reason: "fraud", deactivated_at: Time.current)
+
+      expect(refusal).to eq("sandbox_is_deactivated")
+      expect(target.reload).to be_production
+    end
+
     it "refuses a target with a live payment provider" do
       create(:stripe_provider, organization: target, secret_key: "sk_live_123")
 

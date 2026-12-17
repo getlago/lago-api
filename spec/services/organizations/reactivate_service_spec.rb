@@ -12,6 +12,8 @@ RSpec.describe Organizations::ReactivateService do
   let(:actor) { create(:user) }
   let(:note) { nil }
 
+  include_context "with self-serve enabled"
+
   before { allow(ApiKeys::CacheService).to receive(:expire_all_cache) }
 
   it "opens the organization again, clears the deactivation and its API key cache" do
@@ -66,8 +68,6 @@ RSpec.describe Organizations::ReactivateService do
   context "with a sandbox locked with its production" do
     let(:organization) { create(:organization, :self_serve, :with_sandbox) }
 
-    include_context "with self-serve enabled"
-
     before { Organizations::DeactivateService.call!(organization:, actor:, reason: "compliance") }
 
     it "unlocks the sandbox and clears its API key cache" do
@@ -78,6 +78,38 @@ RSpec.describe Organizations::ReactivateService do
       expect(sandbox.reload.sandbox_locked?).to be(false)
       expect(ApiKeys::CacheService).to have_received(:expire_all_cache).with(sandbox).twice
       expect(CsAdminAuditLog.newest_first.first).to have_attributes(action: "org_reactivated", feature_key: "compliance")
+    end
+  end
+
+  context "with a reason that leaves the sandbox open" do
+    let(:organization) { create(:organization, :self_serve, :with_sandbox) }
+
+    before { Organizations::DeactivateService.call!(organization:, actor:, reason: "payment_overdue") }
+
+    it "does not clear the sandbox's API key cache" do
+      expect(result).to be_success
+      expect(ApiKeys::CacheService).not_to have_received(:expire_all_cache).with(organization.sandbox_organization)
+    end
+  end
+
+  context "when self-serve is off" do
+    let(:self_serve_env) { {"LAGO_SELF_SERVE_ENABLED" => "false"} }
+
+    it "refuses" do
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("self_serve_disabled")
+      expect(organization.reload.activation_status).to eq("deactivated")
+    end
+  end
+
+  context "when the audit log cannot be written" do
+    before { allow(actor).to receive(:email).and_return(nil) }
+
+    it "stores nothing" do
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(organization.reload.activation_status).to eq("deactivated")
+      expect(ApiKeys::CacheService).not_to have_received(:expire_all_cache)
     end
   end
 
