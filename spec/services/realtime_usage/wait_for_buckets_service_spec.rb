@@ -135,6 +135,14 @@ RSpec.describe RealtimeUsage::WaitForBucketsService, clickhouse: {clean_before: 
         it "returns no reason" do
           expect(reason).to be_nil
         end
+
+        it "measures the wait under its lane" do
+          freeze_time
+
+          reason
+
+          expect(bucket_wait).to have_received(:measure).with({lane: :contract_usage_alerts}, 0)
+        end
       end
 
       context "when its product bucket is behind the watermark" do
@@ -148,6 +156,15 @@ RSpec.describe RealtimeUsage::WaitForBucketsService, clickhouse: {clean_before: 
             "[realtime_usage] usage buckets did not catch up lane=contract_usage_alerts " \
             "organization_id=#{organization.id} pending=#{[contract.id].inspect}"
           )
+        end
+      end
+
+      context "when the watermark is older than the stale cutoff, without a product bucket at it" do
+        let(:watermark) { 1.minute.ago }
+
+        it "gives up without waiting it out" do
+          expect(reason).to eq(:stale_watermark)
+          expect(Rails.logger).to have_received(:warn).with(/behind a stale watermark/)
         end
       end
 
