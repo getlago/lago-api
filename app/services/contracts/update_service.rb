@@ -8,8 +8,9 @@ module Contracts
   # pricing and schedule are signed: only the administrative fields in
   # EDITABLE_WHILE_ACTIVE can change, and a locked field is accepted only when
   # it carries the value already stored. Finished contracts are read-only.
-  # Moving the end date does not reschedule card clocks: a clock that already
-  # stopped at the previous end stays stopped, and nothing restarts it yet.
+  # Extending or clearing an active contract's end replans its card clocks from
+  # their completed billing, except a card whose last billed cycle was partial.
+  # Bringing the end forward is left to termination at the new end.
   class UpdateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
@@ -126,6 +127,7 @@ module Contracts
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
       lifecycle_moved = start_moved || contract.billing_anchor_date_changed?
+      end_extended = contract.active? && end_extended?
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
@@ -149,6 +151,7 @@ module Contracts
         start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved
         reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
       end
+      restart_billing_clocks if end_extended
 
       # A start moved to today or earlier takes effect now, as on create. Other
       # edits leave activation to the clock, so a contract it cannot activate
@@ -173,6 +176,22 @@ module Contracts
         )
         card.rate_card.rates.reset if reset_billing_clock
       end
+    end
+
+    # Adding an end to an open-ended contract or bringing it forward is not an extension.
+    def end_extended?
+      previous_ended_at = contract.ended_at_was
+      previous_ended_at.present? && (contract.ended_at.nil? || contract.ended_at > previous_ended_at)
+    end
+
+    # A card whose schedule ran out at the previous end has no cursor: replan it
+    # from its completed billing, as a rate edit does, unless its last cycle was partial.
+    def restart_billing_clocks
+      contract.applied_rate_cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS)
+        .find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
+          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, keep_after_partial_cycle: true)
+          card.rate_card.rates.reset
+        end
     end
 
     # The wallets came from the previous plan, as the rate cards did. Their scope, taxes and metadata stay on the
