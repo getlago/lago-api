@@ -376,6 +376,14 @@ RSpec.describe DailyUsages::FillHistoryService do
       it "returns the terminated_at date" do
         expect(subject).to eq(subscription.terminated_at.to_date)
       end
+
+      context "when to_date is before the termination" do
+        let(:to_date) { Time.zone.today - 1.week }
+
+        it "returns the to_date date" do
+          expect(subject).to eq(to_date)
+        end
+      end
     end
 
     context "when subscription is active" do

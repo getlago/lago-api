@@ -11,12 +11,20 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
   let(:calls) { create(:sum_billable_metric, organization:, code: "calls", field_name: "count") }
   let(:seats_charge) { organization.charges.find_by!(billable_metric: seats) }
   let(:calls_charge) { organization.charges.find_by!(billable_metric: calls) }
-  let(:subscription) { organization.subscriptions.sole }
-  let(:daily_usage) { subscription.daily_usages.find_by!(usage_date: Date.new(2025, 2, 28)) }
+  let(:external_ids) { ["sub_seats"] }
+  let(:subscription) { organization.subscriptions.find_by!(external_id: "sub_seats") }
+  let(:daily_usage) { last_daily_usage(subscription) }
+  let(:midnight) { 0 } # UTC hour at which a day starts for the customer
   let(:env) { {"ORGANIZATION_ID" => organization.id, "FROM_DATE" => "2025-02-15", "DRY_RUN" => "false"} }
 
   def send_usage(code, properties)
-    create_event({code:, transaction_id: SecureRandom.uuid, external_subscription_id: subscription.external_id, properties:})
+    external_ids.each do |external_subscription_id|
+      create_event({code:, transaction_id: SecureRandom.uuid, external_subscription_id:, properties:})
+    end
+  end
+
+  def last_daily_usage(subscription)
+    subscription.daily_usages.find_by!(usage_date: Date.new(2025, 2, 28))
   end
 
   def run_task
@@ -64,21 +72,23 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
           {billable_metric_id: calls.id, charge_model: "standard", pay_in_advance: false, properties: {amount: "1"}}
         ]
       })
-      create_subscription({external_customer_id: customer.external_id, external_id: "sub_seats", plan_code: "seats", billing_time: "calendar"})
+      external_ids.each do |external_id|
+        create_subscription({external_customer_id: customer.external_id, external_id:, plan_code: "seats", billing_time: "calendar"})
+      end
     end
 
     travel_to(DateTime.new(2025, 1, 1, 12)) { %w[a b].each { send_usage("seats", {seat_id: it, operation_type: "add"}) } }
-    travel_to(DateTime.new(2025, 2, 1, 0, 10)) { perform_billing }
+    travel_to(DateTime.new(2025, 2, 1, midnight, 10)) { perform_billing }
     travel_to(DateTime.new(2025, 2, 10, 12)) do
       send_usage("seats", {seat_id: "c", operation_type: "add"})
       send_usage("calls", {count: 5})
     end
-    travel_to(DateTime.new(2025, 2, 28, 0, 10)) { perform_usage_update }
-    travel_to(DateTime.new(2025, 3, 1, 0, 10)) { perform_billing }
-    travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+    travel_to(DateTime.new(2025, 2, 28, midnight, 10)) { perform_usage_update }
+    travel_to(DateTime.new(2025, 3, 1, midnight, 10)) { perform_billing }
+    travel_to(DateTime.new(2025, 4, 1, midnight, 10)) { perform_billing }
     travel_back
 
-    double_count(daily_usage)
+    organization.subscriptions.each { double_count(last_daily_usage(it)) }
   end
 
   it "repairs the double-counted row in place, and leaves it on a second run" do
@@ -145,6 +155,28 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
 
     it "leaves the row" do
       expect { expect(run_task).to include("nothing to repair") }.not_to change { daily_usage.reload.attributes }
+    end
+  end
+
+  context "when SUBSCRIPTION_IDS lists one of two subscriptions" do
+    let(:external_ids) { %w[sub_seats sub_other] }
+    let(:env) { super().merge("SUBSCRIPTION_IDS" => subscription.id) }
+
+    it "only repairs the row of this subscription" do
+      other_daily_usage = last_daily_usage(organization.subscriptions.find_by!(external_id: "sub_other"))
+
+      expect { expect(run_task).to include("Summary: repaired=1") }.not_to change { other_daily_usage.reload.attributes }
+      expect(seats_usage(daily_usage.reload.usage)).to eq([3, 2 * 2800 + 1900])
+    end
+  end
+
+  context "when the customer is behind UTC" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:midnight) { 5 }
+
+    it "repairs the row" do
+      expect(run_task).to include("usage_date=2025-02-28 repaired", "Summary: repaired=1")
+      expect(seats_usage(daily_usage.reload.usage)).to eq([3, 2 * 2800 + 1900])
     end
   end
 
