@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Organizations::PurgeService do
   subject(:result) { described_class.call(organization:, time_budget:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, deletion_requested_at: Time.current) }
   let(:time_budget) { 10.minutes }
   let(:customer) { create(:customer, organization:) }
 
@@ -22,8 +22,20 @@ RSpec.describe Organizations::PurgeService do
       .to raise_error(ArgumentError, "batch_size must be at least 1")
   end
 
+  context "when no deletion request closed the organization" do
+    let(:organization) { create(:organization) }
+
+    before { customer }
+
+    it "refuses to purge it, and deletes nothing" do
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("organization_not_pending_deletion")
+      expect(Customer.exists?(customer.id)).to be(true)
+    end
+  end
+
   context "with a production whose sandbox still exists" do
-    let(:organization) { create(:organization, :with_sandbox) }
+    let(:organization) { create(:organization, :with_sandbox, deletion_requested_at: Time.current) }
 
     before { customer }
 
@@ -381,6 +393,33 @@ RSpec.describe Organizations::PurgeService do
         expect(ActiveStorage::Attachment.where(record_type: "Invoice", record_id: invoices.map(&:id)).sole.record_id).to eq(left.id)
         expect(left.file.blob.service.exist?(left.file.blob.key)).to be(true)
       end
+    end
+  end
+
+  context "when another job deletes rows that a batch picked", transaction: false do
+    subject(:result) { described_class.call(organization:, time_budget:, batch_size: 2) }
+
+    let(:webhook_endpoint) { create(:webhook_endpoint, organization:) }
+    let(:webhooks) { create_list(:webhook, 3, webhook_endpoint:) }
+
+    before do
+      webhooks
+      short_batches = 0
+
+      # The first batch of webhooks reports one row fewer than it picked, as when the cleanup of old webhooks took it.
+      allow(ActiveRecord::Base.connection).to receive(:select_values).and_wrap_original do |original, sql, *args|
+        ids = original.call(sql, *args)
+        next ids unless sql.start_with?('DELETE FROM "webhooks"') && short_batches.zero?
+
+        short_batches += 1
+        ids.first(1)
+      end
+    end
+
+    it "finishes the table before deleting the rows it references" do
+      expect(result.finished).to be(true)
+      expect(Webhook.where(id: webhooks.map(&:id))).to be_empty
+      expect(Organization.exists?(organization.id)).to be(false)
     end
   end
 

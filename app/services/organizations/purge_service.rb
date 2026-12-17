@@ -23,6 +23,8 @@ module Organizations
 
     def call
       return result.not_found_failure!(resource: "organization") unless organization
+      # Only an organization closed by a deletion request, which closes its sandbox along with it.
+      return result.forbidden_failure!(code: "organization_not_pending_deletion") unless organization.pending_deletion?
       # Every batch must commit on its own: a SET LOCAL would outlive it, and the tombstones of the deferred
       # `record_deletion()` triggers would be written after the organization row is gone. Not `transaction_open?`: the
       # transaction of a test fixture cannot be joined.
@@ -86,7 +88,8 @@ module Organizations
 
       loop do
         return false if out_of_time?
-        break if delete_batch(table, size) < size
+        # A batch also comes up short when another job deleted rows it picked, such as the cleanup of old webhooks.
+        break if delete_batch(table, size) < size && !remaining?(table)
       end
 
       true
