@@ -57,6 +57,8 @@ namespace :recipes do
       kill_switch = ActiveModel::Type::Boolean.new.cast(ENV["LAGO_REALTIME_USAGE_ENABLED"])
       puts "  LAGO_REALTIME_USAGE_ENABLED: #{kill_switch ? "on" : "off"}"
       puts "  realtime_usage feature flag:  #{organization.feature_flag_enabled?(:realtime_usage) ? "on" : "off"}"
+      puts "  ingestion started at:         #{organization.realtime_usage_ingestion_started_at&.iso8601 || "never"}"
+      puts "  serving starts at:            #{organization.realtime_usage_serving_starts_at&.iso8601 || "not set"}"
       puts "  realtime_usage_recurring_sum: #{RealtimeUsage.recurring_sum_enabled?(organization) ? "on" : "off"}"
 
       subscriptions = organization.subscriptions.active.includes(plan: {charges: :billable_metric}).to_a
@@ -94,9 +96,10 @@ namespace :recipes do
     task compare_usage: :environment do
       Rails.logger.level = Logger::Severity::ERROR
 
-      puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
-      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Both runs read the recurring snapshots, even"
-      puts "when the skip_recurring_aggregation_snapshots flag is on."
+      puts "The realtime usage gate is forced open for the bucket run: the serving date and the"
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. The organization must have the realtime_usage"
+      puts "flag, and only the windows opened an hour or more after its ingestion started are compared."
+      puts "Both runs read the recurring snapshots, even when the skip_recurring_aggregation_snapshots flag is on."
       puts "The stream and the events store collapse duplicates on different keys, so read the"
       puts "duplicate event count of each subscription before concluding on a mismatch."
       puts ""
@@ -181,8 +184,9 @@ namespace :recipes do
     task compare_contract_usage: :environment do
       Rails.logger.level = Logger::Severity::ERROR
 
-      puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
-      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Only the segments the buckets serve are compared."
+      puts "The realtime usage gate is forced open for the bucket run: the serving date and the"
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. The organization must have the realtime_usage"
+      puts "flag. Only the segments the buckets serve, opened an hour or more after its ingestion started, are compared."
       puts ""
 
       organization = TaskPrompt.ask_for_organization
@@ -411,16 +415,17 @@ def realtime_usage_verdict(organization, report, kill_switch)
 
   flag_enabled = organization.feature_flag_enabled?(:realtime_usage)
 
-  next_step = if kill_switch && flag_enabled
-    "Already serving: both switches are on. Re-run recipes:realtime_usage:compare_usage to confirm parity."
+  compare_usage = "run recipes:realtime_usage:compare_usage on windows opened after the ingestion started"
+
+  next_step = if !flag_enabled
+    "Next: enable the realtime_usage flag, which only starts the ingestion, then #{compare_usage}."
+  elsif organization.realtime_usage_serving_starts_at.nil?
+    "Next: the organization only ingests. #{compare_usage.upcase_first}, then set realtime_usage_serving_starts_at."
   elsif kill_switch
-    "Next: run recipes:realtime_usage:compare_usage for this organization, then enable the realtime_usage flag."
-  elsif flag_enabled
+    "Already serving the windows opened since the serving date. Re-run recipes:realtime_usage:compare_usage to confirm parity."
+  else
     "Next: the realtime_usage flag is on but LAGO_REALTIME_USAGE_ENABLED is off, so nothing is served. " \
       "Run recipes:realtime_usage:compare_usage, then turn the kill switch on."
-  else
-    "Next: run recipes:realtime_usage:compare_usage, then enable LAGO_REALTIME_USAGE_ENABLED and the " \
-      "realtime_usage flag."
   end
 
   "Candidate: #{served}. #{next_step}"

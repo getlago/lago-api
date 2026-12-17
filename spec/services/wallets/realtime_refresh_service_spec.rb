@@ -71,10 +71,9 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
 
     before do
       travel_to(Time.utc(2026, 12, 17))
+      [monthly_subscription, other_customer_subscription].each { create(:standard_charge, organization: it.organization, plan: it.plan) }
       organization.update!(realtime_usage_serving_starts_at: Time.utc(2026, 12, 1))
       create(:wallet, customer:, organization:)
-      monthly_subscription
-      other_customer_subscription
       allow(RealtimeUsage::WaitForBucketsService).to receive(:call).and_return(RealtimeUsage::WaitForBucketsService::Result.new)
     end
 
@@ -84,7 +83,7 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
     end
 
     context "when the customer also has a subscription that is not covered" do
-      before { yearly_subscription }
+      before { create(:standard_charge, organization:, plan: yearly_subscription.plan) }
 
       it "leaves the customer to the sweep, without waiting for the buckets" do
         expect(service_result).to be_success
@@ -94,8 +93,20 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
       end
     end
 
+    context "when the subscription that is not covered has no charge" do
+      before { yearly_subscription }
+
+      it "refreshes, as no usage is read for it" do
+        expect(service_result.reason).to be_nil
+        expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
+      end
+    end
+
     context "when the subscription that is not covered is terminated" do
-      before { yearly_subscription.mark_as_terminated! }
+      before do
+        create(:standard_charge, organization:, plan: yearly_subscription.plan)
+        yearly_subscription.mark_as_terminated!
+      end
 
       it "refreshes" do
         expect(service_result.reason).to be_nil

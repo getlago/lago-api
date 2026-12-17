@@ -8,7 +8,7 @@ RSpec.describe RealtimeUsage::CompareUsageService, clickhouse: true do
   include_context "with realtime usage availability"
 
   # The feature flag is off: the comparison has to serve anyway.
-  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true) }
+  let(:organization) { create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage]) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: 2.months.ago) }
@@ -535,6 +535,16 @@ RSpec.describe RealtimeUsage::CompareUsageService, clickhouse: true do
       expect(comparison.served_charges_count).to eq(0)
       expect(comparison.declined_reason).to eq("postgres_events_store")
       expect(comparison.rows).to be_empty
+      expect(Invoices::CustomerUsageService).not_to have_received(:call!)
+    end
+  end
+
+  context "when the window opened within the hour after the ingestion started" do
+    before { organization.update!(realtime_usage_ingestion_started_at: timestamp.beginning_of_month - 59.minutes) }
+
+    it "reports the run as declined without computing any usage" do
+      expect(comparison.served_charges_count).to eq(0)
+      expect(comparison.declined_reason).to eq("not_covered")
       expect(Invoices::CustomerUsageService).not_to have_received(:call!)
     end
   end

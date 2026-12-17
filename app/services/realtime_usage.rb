@@ -40,8 +40,8 @@ module RealtimeUsage
       end
     end
 
-    # Opens the flag and the kill switch for the duration of the block. Reserved for the parity
-    # comparison, which has to exercise the bucket path on an organization the flag is off for;
+    # Opens serving and the kill switch for the duration of the block. Reserved for the parity
+    # comparison, which has to exercise the bucket path on an organization that only ingests;
     # production callers never open it.
     def with_forced_gate
       raise "RealtimeUsage gate already forced" if forced_gate?

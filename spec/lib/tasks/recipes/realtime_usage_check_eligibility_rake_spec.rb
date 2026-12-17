@@ -120,7 +120,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
     end
 
     it "does not recommend enabling a flag that is already on" do
-      expect { invoke }.to output(/Already serving: both switches are on/).to_stdout
+      expect { invoke }.to output(/Already serving the windows opened since the serving date/).to_stdout
     end
   end
 
@@ -146,8 +146,21 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
       create(:subscription, customer:, plan:, organization:)
     end
 
-    it "asks for both switches" do
-      expect { invoke }.to output(/enable LAGO_REALTIME_USAGE_ENABLED and the realtime_usage flag/).to_stdout
+    it "asks for the flag first, as parity needs the ingestion" do
+      expect { invoke }.to output(/enable the realtime_usage flag, which only starts the ingestion/).to_stdout
+    end
+  end
+
+  context "when the flag is enabled but serving is not opened" do
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+
+    before do
+      create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
+      create(:subscription, customer:, plan:, organization:)
+    end
+
+    it "does not report the organization as serving" do
+      expect { invoke }.to output(/the organization only ingests/).to_stdout
     end
   end
 

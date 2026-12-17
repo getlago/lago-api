@@ -7,7 +7,7 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeUsageAlertsService do
 
   let_it_be(:organization) { create(:organization, :serving_realtime_usage) }
   let_it_be(:customer) { create(:customer, organization:) }
-  let_it_be(:subscription) { create(:subscription, organization:, customer:) }
+  let_it_be(:subscription, refind: true) { create(:subscription, organization:, customer:) }
   let_it_be(:billable_metric) { create(:billable_metric, organization:, code: "api_calls") }
 
   let(:codes) { [billable_metric.code] }
@@ -143,9 +143,7 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeUsageAlertsService do
   end
 
   context "when the usage window opened before the buckets cover it" do
-    before do
-      allow(RealtimeUsage).to receive(:covers_current_window?).with(subscription).and_return(false)
-    end
+    before { subscription.organization.update!(realtime_usage_serving_starts_at: Time.current) }
 
     it "leaves the subscription to the sweep, without waiting for the buckets" do
       expect(result.reason).to eq(:not_covered)
