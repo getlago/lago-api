@@ -64,6 +64,8 @@ module Types
 
         if !organization&.accessible_by_session?(**context[:session_claims])
           "forbidden"
+        elsif organization.pending_deletion?
+          "organization_pending_deletion"
         elsif organization.awaiting_payment_method?
           "organization_inactive"
         elsif !membership.permissions_hash[REQUIRED_PERMISSION]

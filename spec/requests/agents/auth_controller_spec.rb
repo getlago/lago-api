@@ -64,4 +64,15 @@ RSpec.describe Agents::AuthController, :premium, cache: :memory do
       expect(json[:code]).to eq("too_many_requests")
     end
   end
+
+  context "when the organization is pending deletion" do
+    let(:organization) { create(:organization, premium_integrations: %w[agent_storefront], deletion_requested_at: Time.current) }
+
+    it "refuses an agent's signup" do
+      request_challenge("signup")
+
+      expect(response).to have_http_status(:forbidden)
+      expect(json[:code]).to eq("organization_pending_deletion")
+    end
+  end
 end

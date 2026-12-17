@@ -48,6 +48,44 @@ RSpec.describe Admin::SlackNotificationService do
         }).to have_been_made.once
       end
 
+      context "when a deletion was requested" do
+        let(:deletion_request) do
+          create(:organization_deletion_request, organization_id: organization.id,
+            purge_at: Time.zone.parse("2027-03-11T10:00:00Z"))
+        end
+        let(:audit_log) do
+          create(:cs_admin_audit_log, organization:, action: :deletion_requested, feature_type: "organization",
+            feature_key: deletion_request.id, actor_email: "admin@lago.com",
+            reason: "The customer asked for the deletion of their data")
+        end
+
+        it "gives the ids of the organization and the request, never its name, and the purge date" do
+          service.call
+
+          expect(a_request(:post, webhook_url).with { |req|
+            JSON.parse(req.body)["blocks"].first["text"]["text"] ==
+              "[🗑️ Deletion requested] organization `#{organization.id}` (request `#{deletion_request.id}`) " \
+              "by admin@lago.com, purge on 2027-03-11, reason: \"The customer asked for the deletion of their data\""
+          }).to have_been_made.once
+        end
+
+        context "with a sandbox" do
+          let(:sandbox) { create(:organization, :sandbox, production_organization: organization, name: "ACME Sandbox") }
+
+          before { sandbox }
+
+          it "gives the id of the sandbox too, never its name" do
+            service.call
+
+            expect(a_request(:post, webhook_url).with { |req|
+              text = JSON.parse(req.body)["blocks"].first["text"]["text"]
+              text.include?("Deletion requested] organization `#{organization.id}` and its sandbox `#{sandbox.id}` (request") &&
+                !text.include?("ACME")
+            }).to have_been_made.once
+          end
+        end
+      end
+
       context "when a sandbox was linked" do
         let(:audit_log) do
           sandbox = create(:organization, :sandbox, production_organization: organization, name: "Test Org")

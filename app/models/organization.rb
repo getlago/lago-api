@@ -241,6 +241,7 @@ class Organization < ApplicationRecord
   # No path deletes an organization today; a future one gets an error instead of the foreign key's exception.
   has_one :sandbox_organization, class_name: "Organization", foreign_key: :production_organization_id,
     inverse_of: :production_organization, dependent: :restrict_with_error
+  has_one :deletion_request, class_name: "OrganizationDeletionRequest", inverse_of: :organization
 
   has_many :invoice_custom_sections
   has_many :manual_invoice_custom_sections, -> { where(section_type: "manual") }, class_name: "InvoiceCustomSection"
@@ -248,6 +249,9 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
+  # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
+  # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
+  scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -432,6 +436,12 @@ class Organization < ApplicationRecord
     effective_activation_status == ACTIVATION_STATUSES[:pending_payment_method]
   end
 
+  # Set on a production and its sandbox by the deletion request, so the REST gate reads it from the API key cache.
+  # The request itself is the organization's `deletion_request`, kept on the production only.
+  def pending_deletion?
+    deletion_requested_at.present?
+  end
+
   private
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
@@ -509,6 +519,7 @@ end
 #  custom_aggregation            :boolean          default(FALSE)
 #  customer_portal_locked_fields :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
 #  default_currency              :string           default("USD"), not null
+#  deletion_requested_at         :datetime
 #  document_locale               :string           default("en"), not null
 #  document_number_prefix        :string
 #  document_numbering            :integer          default("per_customer"), not null

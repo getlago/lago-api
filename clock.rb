@@ -195,6 +195,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:terminate_organizations_billing", at: "*:25") do
+    Clock::TerminateOrganizationsBillingJob
+      .set(sentry: {"slug" => "lago_terminate_organizations_billing", "cron" => "25 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:execute_scheduled_orders", at: "*:45") do
     Clock::ExecuteScheduledOrdersJob
       .set(sentry: {"slug" => "lago_execute_scheduled_orders", "cron" => "45 */1 * * *"})
