@@ -23,8 +23,9 @@ module Fees
         )
       end
 
-      def self.from_billing_segment(billing_segment:, product_filter: nil, event: nil)
-        new(source: Sources::BillingSegment.new(billing_segment:, product_filter:), event:)
+      def self.from_billing_segment(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil,
+        cycle_duration_in_days: nil, event: nil)
+        new(source: Sources::BillingSegment.new(billing_segment:, product_filter:, max_timestamp:, cycle_coverage_window:, cycle_duration_in_days:), event:)
       end
 
       delegate :charge,
@@ -38,6 +39,7 @@ module Fees
         :organization_id,
         :currency,
         :boundaries,
+        :aggregation_boundaries,
         :properties,
         :pricing_structure,
         :elapsed_period_ratio,
@@ -81,19 +83,19 @@ module Fees
         selected_filter&.id
       end
 
+      # Rate changes reset advance state through the segment's aggregation window;
+      # recurring closing balances remain available across those windows.
+      def cached_aggregation_identity
+        if billing_segment
+          {contract_id: contract.id, product_id: invoiceable.id, product_filter_id: product_filter&.id}
+        else
+          {charge_id:, charge_filter_id: charge_filter&.id}
+        end
+      end
+
       # Charge sources resolve the event's matching filter before selecting the bucket.
       def pricing_buckets
         source.pricing_buckets(event:).map { |bucket| with(source: bucket) }
-      end
-
-      # The window an aggregation runs on, also the one the event store provider decides from.
-      def aggregation_boundaries
-        {
-          from_datetime: boundaries.charges_from_datetime,
-          to_datetime: boundaries.charges_to_datetime,
-          charges_duration: boundaries.charges_duration,
-          max_timestamp: boundaries.max_timestamp
-        }
       end
 
       def aggregation_options(current_usage:)
@@ -109,7 +111,8 @@ module Fees
         return {} unless event
 
         event_properties = event.properties || {}
-        grouped_by_values = pricing_group_keys.index_with { |key| event_properties[key] }
+        # Strings, as the grouped reads return them, so cached aggregations and fees match either way
+        grouped_by_values = pricing_group_keys.index_with { |key| event_properties[key]&.to_s.presence }
 
         if charge&.accepts_target_wallet? && grouped_by_values[::Charge::EVENT_TARGET_WALLET_CODE].blank?
           grouped_by_values.delete(::Charge::EVENT_TARGET_WALLET_CODE)
@@ -135,6 +138,7 @@ module Fees
         properties["fixed_charges_from_datetime"] = nil
         properties["fixed_charges_to_datetime"] = nil
         properties["fixed_charges_duration"] = nil
+        properties["product_filter_values"] = product_filter&.to_h if billing_segment
         properties
       end
     end

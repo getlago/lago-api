@@ -3,6 +3,8 @@
 module Types
   module WebhookEndpoints
     class EventTypeEnum < Types::BaseEnum
+      graphql_name "EventTypeEnum"
+
       WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG.each do |key, event_type|
         value key.to_s, value: event_type[:name]
       end

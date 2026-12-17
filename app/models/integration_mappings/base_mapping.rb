@@ -5,21 +5,26 @@ module IntegrationMappings
     include PaperTrailTraceable
     include SettingsStorable
 
+    MAPPABLE_TYPES = %i[AddOn BillableMetric Product Tax].freeze
+
     self.table_name = "integration_mappings"
+
+    settings_accessors :external_id, :external_account_code, :external_name
 
     belongs_to :integration, class_name: "Integrations::BaseIntegration"
     belongs_to :mappable, polymorphic: true
     belongs_to :organization
     belongs_to :billing_entity, optional: true
 
-    MAPPABLE_TYPES = %i[AddOn BillableMetric].freeze
-
-    validates :mappable_type, inclusion: {in: MAPPABLE_TYPES.map(&:to_s)}
+    validates :mappable_type, inclusion: {in: ->(mapping) { mapping.class.supported_mappable_types }}
     validates :mappable_type,
       uniqueness: {scope: [:mappable_id, :integration_id, :organization_id, :billing_entity_id]}
     validate :validate_billing_entity_organization
 
-    settings_accessors :external_id, :external_account_code, :external_name
+    # Taxes can only be mapped on Xero, where `external_id` holds the TaxType.
+    def self.supported_mappable_types
+      (MAPPABLE_TYPES - [:Tax]).map(&:to_s)
+    end
 
     private
 
@@ -49,6 +54,7 @@ end
 #
 # Indexes
 #
+#  index_integration_mappings_on_billing_entity_id                  (billing_entity_id) WHERE (billing_entity_id IS NOT NULL)
 #  index_integration_mappings_on_integration_id                     (integration_id)
 #  index_integration_mappings_on_mappable                           (mappable_type,mappable_id)
 #  index_integration_mappings_on_organization_id                    (organization_id)

@@ -92,6 +92,43 @@ RSpec.describe Customers::ViesCheckJob do
             .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(gated_invoice)
         end
       end
+
+      context "when customer has a credit purchase waiting for the VIES check" do
+        let(:purchase_invoice) do
+          create(:invoice, :credit_purchase, :open, customer:, organization: customer.organization, tax_status: :pending)
+        end
+        let(:closed_purchase_invoice) do
+          create(:invoice, :credit_purchase, customer:, organization: customer.organization, status: :closed, tax_status: :failed)
+        end
+
+        before do
+          purchase_invoice
+          closed_purchase_invoice
+        end
+
+        it "enqueues FinalizePendingViesInvoiceJob for the waiting purchase only" do
+          expect { described_class.perform_now(customer) }
+            .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(purchase_invoice)
+            .and not_have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(closed_purchase_invoice)
+        end
+      end
+    end
+  end
+
+  context "when a customer outside the EU with a tax identification number has a custom tax" do
+    let(:customer) { create(:customer, country: "GB", tax_identification_number: "GB123456789") }
+    let(:vies_response) { false }
+
+    before do
+      create(:tax, organization: customer.organization, code: "lago_eu_tax_exempt", rate: 0.0)
+      custom_tax = create(:tax, organization: customer.organization, code: "uk_vat", rate: 20.0)
+      create(:customer_applied_tax, customer:, tax: custom_tax)
+    end
+
+    it "replaces the custom tax with the EU exemption" do
+      described_class.perform_now(customer)
+
+      expect(customer.reload.taxes.pluck(:code)).to eq(["lago_eu_tax_exempt"])
     end
   end
 

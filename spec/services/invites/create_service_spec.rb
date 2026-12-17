@@ -33,6 +33,18 @@ RSpec.describe Invites::CreateService do
       before { create_service.call }
     end
 
+    context "when the organization is a sandbox" do
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:create_args) { super().merge(current_organization: sandbox, skip_admin_check: true) }
+
+      it "invites to the sandbox only" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(Invite.sole.organization).to eq(sandbox)
+      end
+    end
+
     context "when non-admin invites with admin role" do
       let_it_be(:non_admin_membership) { create(:membership, organization:) }
       let(:create_args) do

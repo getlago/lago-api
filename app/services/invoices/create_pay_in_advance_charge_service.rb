@@ -13,6 +13,14 @@ module Invoices
     end
 
     def call
+      settle_due_grants if billing_context.contract? && billing_context.organization.catalog_wallets_enabled?
+      with_advance_state_lock { create_invoice }
+      result
+    end
+
+    private
+
+    def create_invoice
       fee_result = generate_fees
       fees = fee_result.fees
       return result if fees.none?
@@ -22,6 +30,7 @@ module Invoices
       ApplicationRecord.transaction do
         create_generating_invoice
         fees.each { |f| f.update!(invoice:) }
+        fee_result.cached_aggregations.each(&:save!)
 
         invoice.fees_amount_cents = invoice.fees.sum(:amount_cents)
         invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
@@ -57,7 +66,6 @@ module Invoices
       end
 
       unless invoice.closed?
-        Utils::SegmentTrack.invoice_created(invoice)
         deliver_webhooks
         Utils::ActivityLog.produce(invoice, "invoice.created")
         GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
@@ -80,22 +88,52 @@ module Invoices
       result.fail_with_error!(e)
     end
 
-    private
-
     attr_reader :timestamp, :invoice, :metered_item, :billing_context
 
     delegate :event, to: :metered_item
 
+    # Subscription charges are not serialized yet.
+    def with_advance_state_lock(&)
+      return yield unless metered_item.billing_segment
+
+      Contracts::AdvanceStateLockService.call(
+        contract: metered_item.contract,
+        product: metered_item.invoiceable,
+        product_filter: metered_item.contract_rate_card.rate_card.product_filter,
+        &
+      )
+    end
+
+    def settle_due_grants
+      now = Time.current
+      contract = billing_context.contract
+      catalog_wallets = CatalogWallet.where(
+        organization_id: contract.organization_id,
+        id: contract.billing_cycle_credit_allocations.due_for_grant(now).select(:catalog_wallet_id)
+      ).order(:id)
+
+      catalog_wallets.each do |catalog_wallet|
+        settle_result = CatalogWallets::SettleDueGrantsService.call(catalog_wallet:, timestamp: now)
+        next unless settle_result.failure?
+
+        Sentry.capture_exception(
+          settle_result.error,
+          extra: {organization_id: contract.organization_id, contract_id: contract.id, catalog_wallet_id: catalog_wallet.id}
+        )
+      end
+    end
+
     def create_generating_invoice
       invoice_result = Invoices::CreateGeneratingService.call(
         customer: billing_context.customer,
-        invoice_type: :subscription,
+        invoice_type: billing_context.contract? ? :contract : :subscription,
         currency: metered_item.currency.iso_code,
         datetime: Time.zone.at(timestamp),
         charge_in_advance: true,
         invoice_id: result.invoice_id,
         billing_entity: billing_context.applicable_billing_entity,
-        purchase_order_number: billing_context.purchase_order_number
+        purchase_order_number: billing_context.purchase_order_number,
+        subscription: billing_context.subscription
       ) do |invoice|
         create_invoice_subscription(invoice:) if billing_context.subscription?
       end
@@ -133,14 +171,14 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice:).call
+      credit_result = Credits::CreditNoteService.call(invoice:)
       credit_result.raise_if_error!
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits
     end
 
     def create_applied_prepaid_credit
-      prepaid_credit_result = Credits::AppliedPrepaidCreditsService.call!(invoice:)
+      prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
       refresh_amounts(credit_amount_cents: prepaid_credit_result.prepaid_credit_amount_cents)
     end
 

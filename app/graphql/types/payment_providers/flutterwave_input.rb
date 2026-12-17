@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class FlutterwaveInput < BaseInputObject
+      graphql_name "FlutterwaveInput"
+
       description "Flutterwave input arguments"
 
       argument :code, String, required: true

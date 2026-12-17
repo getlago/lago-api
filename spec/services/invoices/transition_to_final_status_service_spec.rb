@@ -133,6 +133,28 @@ RSpec.describe Invoices::TransitionToFinalStatusService do
     end
   end
 
+  context "when invoice is a credit purchase" do
+    let(:invoice) do
+      create(
+        :invoice,
+        :credit_purchase,
+        organization:,
+        billing_entity:,
+        customer:,
+        status: :open,
+        fees_amount_cents:,
+        total_amount_cents: fees_amount_cents
+      )
+    end
+
+    it "keeps the invoice open with its draft number" do
+      expect { result }.not_to change { invoice.reload.number }
+
+      expect(invoice.status).to eq("open")
+      expect(invoice.reload.status).to eq("open")
+    end
+  end
+
   context "when invoice fees_amount_cents is zero" do
     let(:fees_amount_cents) { 0 }
 

@@ -7,7 +7,7 @@ module Integrations
         organization = Organization.find_by(id: args[:organization_id])
 
         unless organization.xero_enabled?
-          return result.not_allowed_failure!(code: "premium_integration_missing")
+          return result.forbidden_failure!(code: "premium_integration_missing")
         end
 
         integration = Integrations::XeroIntegration.new(
@@ -19,6 +19,9 @@ module Integrations
           sync_invoices: ActiveModel::Type::Boolean.new.cast(args[:sync_invoices]),
           sync_payments: ActiveModel::Type::Boolean.new.cast(args[:sync_payments])
         )
+
+        failure = claim_connection_failure(integration)
+        return failure if failure
 
         integration.save!
 

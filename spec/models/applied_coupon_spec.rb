@@ -19,11 +19,51 @@ RSpec.describe AppliedCoupon do
     it { is_expected.to belong_to(:customer) }
     it { is_expected.to belong_to(:organization) }
     it { is_expected.to have_many(:credits) }
+
+    context "when the customer is deleted" do
+      subject(:applied_coupon) do
+        create(:applied_coupon, customer: create(:customer, :deleted)).reload
+      end
+
+      it { expect(subject.customer).not_to be_nil }
+    end
   end
 
   describe "enums" do
     it { is_expected.to define_enum_for(:status).with_values(%i[active terminated]) }
     it { is_expected.to define_enum_for(:frequency).with_values(%i[once recurring forever]) }
+  end
+
+  describe "Scopes" do
+    describe ".in_application_order" do
+      let(:unlimited) { create(:applied_coupon, customer:, created_at: 4.days.ago) }
+      let(:fee_type_limited) do
+        create(:applied_coupon, customer:, created_at: 3.days.ago, coupon: create(:coupon, allowed_fee_types: ["subscription"]))
+      end
+      let(:plan_limited) do
+        create(:applied_coupon, customer:, created_at: 2.days.ago, coupon: create(:coupon, limited_plans: true))
+      end
+      let(:billable_metric_limited) do
+        create(:applied_coupon, customer:, created_at: 1.day.ago, coupon: create(:coupon, limited_billable_metrics: true))
+      end
+      let(:plan_and_fee_type_limited) do
+        create(:applied_coupon, customer:, created_at: 1.hour.ago, coupon: create(:coupon, limited_plans: true, allowed_fee_types: ["subscription"]))
+      end
+
+      before do
+        unlimited
+        fee_type_limited
+        plan_limited
+        billable_metric_limited
+        plan_and_fee_type_limited
+      end
+
+      it "orders from the most specific to the least specific limitation" do
+        expect(customer.applied_coupons.in_application_order).to eq(
+          [billable_metric_limited, plan_and_fee_type_limited, fee_type_limited, plan_limited, unlimited]
+        )
+      end
+    end
   end
 
   describe "validations" do

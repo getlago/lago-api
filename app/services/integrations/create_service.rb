@@ -20,6 +20,15 @@ module Integrations
 
     private
 
+    # Checks that the Nango connection belongs to the organization. Returns the failed result, or nil on success.
+    # The integration is validated first, so no Nango call is made for an invalid one.
+    def claim_connection_failure(integration)
+      return result.record_validation_failure!(record: integration) unless integration.valid?
+
+      claim = Integrations::Aggregator::ClaimConnectionService.call(integration:)
+      result.fail_with_error!(claim.error) unless claim.success?
+    end
+
     def register_security_log(integration)
       Utils::SecurityLog.produce(
         organization: integration.organization,

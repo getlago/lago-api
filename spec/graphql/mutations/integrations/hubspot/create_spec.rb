@@ -27,7 +27,10 @@ RSpec.describe Mutations::Integrations::Hubspot::Create, :premium do
     GQL
   end
 
-  before { membership.organization.update!(premium_integrations: ["hubspot"]) }
+  before do
+    stub_nango_connections(tags: {"organization_id" => membership.organization.id})
+    membership.organization.update!(premium_integrations: ["hubspot"])
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"

@@ -3,6 +3,8 @@
 module Auth
   module Okta
     class BaseService < BaseService
+      include Auth::SsoIntegrationChecks
+
       private
 
       def check_code
@@ -12,12 +14,10 @@ module Auth
       def check_state
         raise ValidationError, "state_not_found" if state.blank?
 
-        email = Rails.cache.read(state)
-        raise ValidationError, "state_not_found" if email.blank?
-
+        value = Rails.cache.read(state)
         Rails.cache.delete(state)
 
-        result.email = email
+        result.email = sso_state_email(value) || raise(ValidationError, "state_not_found")
       end
 
       def check_okta_integration(email)
@@ -30,6 +30,14 @@ module Auth
         raise ValidationError, "domain_not_configured" if okta_integration.blank?
 
         result.okta_integration = okta_integration
+      end
+
+      def sso_integration
+        result.okta_integration
+      end
+
+      def sso_login_method
+        Organizations::AuthenticationMethods::OKTA
       end
 
       def check_invite(email)
@@ -55,12 +63,13 @@ module Auth
         result.okta_access_token = response["access_token"]
       end
 
+      # NOTE: Okta casing is not guaranteed to match the typed email.
       def check_userinfo(email)
         userinfo_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/userinfo", block_private_addresses: true)
         userinfo_headers = {"Authorization" => "Bearer #{result.okta_access_token}"}
         response = userinfo_client.get(headers: userinfo_headers)
 
-        raise ValidationError, "okta_userinfo_error" if response["email"] != email
+        raise ValidationError, "okta_userinfo_error" unless response["email"]&.casecmp?(email)
 
         result.userinfo = response
       end

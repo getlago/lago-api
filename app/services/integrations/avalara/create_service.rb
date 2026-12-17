@@ -15,7 +15,7 @@ module Integrations
         organization = Organization.find_by(id: params[:organization_id])
 
         unless organization.avalara_enabled?
-          return result.not_allowed_failure!(code: "premium_integration_missing")
+          return result.forbidden_failure!(code: "premium_integration_missing")
         end
 
         integration = Integrations::AvalaraIntegration.new(
@@ -27,6 +27,9 @@ module Integrations
           account_id: params[:account_id],
           license_key: params[:license_key]
         )
+
+        failure = claim_connection_failure(integration)
+        return failure if failure
 
         integration.save!
 

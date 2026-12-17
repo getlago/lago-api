@@ -48,12 +48,14 @@ RSpec.describe "recipes:organizations:terminate" do # rubocop:disable RSpec/Desc
     let(:active_sub) { create(:subscription, customer:, organization:) }
     let(:pending_sub) { create(:subscription, :pending, customer:, organization:) }
     let(:api_key) { create(:api_key, organization:) }
+    let(:scim_token) { create(:scim_token, organization:) }
 
     before do
       webhook_endpoint
       active_sub
       pending_sub
       api_key
+      scim_token
       allow(WebhookEndpoints::DestroyService).to receive(:call).and_call_original
       allow(ApiKeys::DestroyService).to receive(:call).and_call_original
       allow(Subscriptions::TerminateService).to receive(:call) do |subscription:, **|
@@ -95,6 +97,11 @@ RSpec.describe "recipes:organizations:terminate" do # rubocop:disable RSpec/Desc
         ])
       end
 
+      it "revokes SCIM tokens" do
+        task.invoke
+        expect(ScimToken.with_discarded.find(scim_token.id)).to be_discarded
+      end
+
       it "force-expires api keys" do
         task.invoke
         expect(ApiKeys::DestroyService).to have_received(:call).with(api_key, force: true)
@@ -123,6 +130,7 @@ RSpec.describe "recipes:organizations:terminate" do # rubocop:disable RSpec/Desc
         expect { task.invoke }.to raise_error(SystemExit)
         expect(ApiKeys::DestroyService).not_to have_received(:call)
         expect(api_key.reload.expires_at).to be_nil
+        expect(scim_token.reload).not_to be_discarded
       end
     end
 
@@ -135,6 +143,7 @@ RSpec.describe "recipes:organizations:terminate" do # rubocop:disable RSpec/Desc
         expect(active_sub.reload).to be_active
         expect(pending_sub.reload).to be_pending
         expect(api_key.reload.expires_at).to be_nil
+        expect(scim_token.reload).not_to be_discarded
       end
     end
   end

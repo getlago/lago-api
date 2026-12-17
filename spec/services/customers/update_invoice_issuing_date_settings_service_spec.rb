@@ -70,8 +70,48 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
         end
       end
 
-      context "when customer has net_payment_term" do
-        let(:customer) { create(:customer, organization:, net_payment_term: 3) }
+      context "when extending grace for contract drafts with keep_anchor" do
+        let(:params) { {invoice_grace_period: 2} }
+        let(:customer) { create(:customer, organization:, invoice_grace_period: 1) }
+        let(:contract_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+        let(:contract) { create(:contract, customer:, organization:, billing_entity: contract_entity) }
+        let(:billing_at) { Time.utc(2026, 2, 1) }
+        let(:invoice_to_be_finalized) { contract_draft(:periodic_continuation, Date.new(2026, 2, 1)) }
+        let(:invoice_to_not_be_finalized) { contract_draft(:contract_termination, Date.new(2026, 2, 2)) }
+
+        def contract_draft(reason, issuing_date)
+          invoice = create(:invoice, :draft, customer:, organization:, invoice_type: :contract, billing_entity: contract_entity,
+            created_at: billing_at, issuing_date:, expected_finalization_date: Date.new(2026, 2, 2))
+          create(:billing_operation, organization:, customer:, invoice:, billing_at:, reason:,
+            contract_rate_card: create(:contract_rate_card, organization:, contract:))
+          invoice
+        end
+
+        it "moves both finalization dates but only the termination issue and due dates" do
+          queries = travel_to(billing_at) { capture_sql { described_class.call!(customer:, params:) } }
+
+          expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
+          expect(queries.grep(/FROM "invoice_subscriptions"/)).to be_empty
+          expect(invoice_to_be_finalized.reload).to have_attributes(
+            issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1),
+            expected_finalization_date: Date.new(2026, 2, 3)
+          )
+          expect(invoice_to_not_be_finalized.reload).to have_attributes(
+            issuing_date: Date.new(2026, 2, 3), payment_due_date: Date.new(2026, 2, 3),
+            expected_finalization_date: Date.new(2026, 2, 3)
+          )
+        end
+      end
+
+      context "when the draft invoice has a snapshotted payment term" do
+        let(:invoice_to_not_be_finalized) do
+          create(:invoice, status: :draft, customer:,
+            issuing_date: DateTime.parse("21 Jun 2022").to_date,
+            expected_finalization_date: DateTime.parse("21 Jun 2022").to_date,
+            organization:,
+            payment_term: {term_type: "net", days: 3},
+            net_payment_term: 3)
+        end
 
         it "updates issuing_date on draft invoices with payment term" do
           current_date = DateTime.parse("22 Jun 2022")
@@ -81,6 +121,28 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
               .to(DateTime.parse("23 Jun 2022"))
               .and change { invoice_to_not_be_finalized.reload.payment_due_date }
               .to(DateTime.parse("26 Jun 2022"))
+          end
+        end
+      end
+
+      context "when the draft invoice has a non-net snapshotted term" do
+        let(:invoice_to_not_be_finalized) do
+          create(:invoice, status: :draft, customer:,
+            issuing_date: DateTime.parse("21 Jun 2022").to_date,
+            expected_finalization_date: DateTime.parse("21 Jun 2022").to_date,
+            organization:,
+            payment_term: {term_type: "end_of_month"},
+            net_payment_term: nil)
+        end
+
+        it "recomputes the due date from the snapshotted term" do
+          current_date = DateTime.parse("22 Jun 2022")
+
+          travel_to(current_date) do
+            expect { update_service.call }.to change { invoice_to_not_be_finalized.reload.issuing_date }
+              .to(DateTime.parse("23 Jun 2022"))
+              .and change { invoice_to_not_be_finalized.reload.payment_due_date }
+              .to(DateTime.parse("30 Jun 2022"))
           end
         end
       end
@@ -140,6 +202,14 @@ RSpec.describe Customers::UpdateInvoiceIssuingDateSettingsService do
       before do
         create(:invoice_subscription, invoice: invoice_to_be_finalized, organization:, recurring:)
         create(:invoice_subscription, invoice: invoice_to_not_be_finalized, organization:, recurring:)
+      end
+
+      it "loads subscriptions once and reuses the customer across drafts" do
+        queries = capture_sql { described_class.call!(customer:, params:) }
+
+        expect(queries.grep(/FROM "invoice_subscriptions"/).size).to eq(1)
+        expect(queries.grep(/FROM "billing_operations"/)).to be_empty
+        expect(queries.grep(/SELECT "customers".* FROM "customers"/)).to be_empty
       end
 
       context "with current_period_end + keep_anchor" do

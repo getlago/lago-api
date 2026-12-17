@@ -18,11 +18,32 @@ RSpec.describe Roles::CreateService do
     # Create the acting member and its roles outside the Role.count expectations
     before { acting_membership }
 
+    context "when the organization is a sandbox", :premium do
+      let(:organization) { create(:organization, :sandbox, premium_integrations: ["custom_roles"]) }
+
+      it "creates the role in the sandbox only" do
+        expect(result).to be_success
+        expect(organization.roles.sole).to have_attributes(code:, name:, description:, permissions:)
+        expect(organization.production_organization.roles).to be_empty
+      end
+    end
+
     context "with premium license and custom_roles integration", :premium do
       before { organization.update!(premium_integrations: ["custom_roles"]) }
 
       it "creates a new role" do
         expect { result }.to change(Role, :count).by(1)
+      end
+
+      context "when the organization has a sandbox" do
+        let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+
+        before { sandbox }
+
+        it "does not copy the role to the sandbox" do
+          expect(result).to be_success
+          expect(sandbox.roles).to be_empty
+        end
       end
 
       it "returns success" do

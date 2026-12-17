@@ -4,12 +4,6 @@ class AppliedCoupon < ApplicationRecord
   include PaperTrailTraceable
   include Currencies
 
-  belongs_to :coupon, -> { with_discarded }
-  belongs_to :customer
-  belongs_to :organization
-
-  has_many :credits
-
   STATUSES = [
     :active,
     :terminated
@@ -25,6 +19,18 @@ class AppliedCoupon < ApplicationRecord
   enum :frequency, FREQUENCIES
 
   monetize :amount_cents, disable_validation: true, allow_nil: true
+
+  belongs_to :coupon, -> { with_discarded }
+  belongs_to :customer, -> { with_discarded }
+  belongs_to :organization
+
+  has_many :credits
+
+  scope :in_application_order, -> {
+    joins(:coupon).order(
+      Arel.sql("coupons.limited_billable_metrics DESC, cardinality(coupons.allowed_fee_types) > 0 DESC, coupons.limited_plans DESC, applied_coupons.created_at ASC")
+    )
+  }
 
   validates :amount_cents, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
   validates :amount_currency, inclusion: {in: currency_list}, allow_nil: true

@@ -25,7 +25,10 @@ RSpec.describe Mutations::Integrations::Avalara::Create, :premium do
     GQL
   end
 
-  before { membership.organization.update!(premium_integrations: ["avalara"]) }
+  before do
+    stub_nango_connections(tags: {"organization_id" => membership.organization.id})
+    membership.organization.update!(premium_integrations: ["avalara"])
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"

@@ -3,6 +3,7 @@
 require_relative "boot"
 
 require "rails/all"
+require_relative "../lib/lago/structure_load"
 
 Bundler.require(*Rails.groups)
 
@@ -52,6 +53,7 @@ module LagoApi
       "--no-publications",
       "--exclude-table=enriched_events_p*"
     ]
+    ActiveRecord::Tasks::DatabaseTasks.structure_load_flags = Lago::StructureLoad.flags
 
     config.i18n.load_path += Dir[Rails.root.join("config/locales/**/*.{rb,yml}")]
     config.i18n.available_locales = %i[en fr nb de it es sv pt-BR zh-TW]
@@ -64,6 +66,14 @@ module LagoApi
     config.active_support.cache_format_version = 7.1
 
     config.api_key_cache_ttl = 1.hour
+
+    # The Origin header a browser sends from a page at this URL, e.g. "https://app.getlago.com".
+    def self.origin_of(url)
+      uri = URI(url)
+      port = ":#{uri.port}" unless uri.port == uri.default_port
+
+      "#{uri.scheme}://#{uri.host&.downcase}#{port}"
+    end
   end
 end
 

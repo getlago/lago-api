@@ -5,7 +5,8 @@ require_relative "../../task_prompt"
 # rubocop:disable Rails/Output,Rails/Exit
 namespace :recipes do
   namespace :organizations do
-    desc "Terminate a churned organization: destroy webhook endpoints, terminate subscriptions, expire API keys"
+    desc "Terminate a churned organization: destroy webhook endpoints, terminate subscriptions, expire API keys, " \
+      "revoke SCIM tokens"
     task terminate: :environment do
       organization = TaskPrompt.ask_for_organization
 
@@ -13,10 +14,11 @@ namespace :recipes do
       active_sub_count = organization.subscriptions.active.count
       pending_sub_count = organization.subscriptions.pending.count
       api_key_count = organization.api_keys.active.count
+      scim_token_count = organization.scim_tokens.count
 
-      total = webhook_endpoint_count + active_sub_count + pending_sub_count + api_key_count
+      total = webhook_endpoint_count + active_sub_count + pending_sub_count + api_key_count + scim_token_count
       if total.zero?
-        puts "Nothing to do: no webhook endpoints, subscriptions, or active API keys for #{organization.name}."
+        puts "Nothing to do: no webhook endpoints, subscriptions, active API keys, or SCIM tokens for #{organization.name}."
         next
       end
 
@@ -26,8 +28,9 @@ namespace :recipes do
       puts "  - #{active_sub_count} active subscription(s) (terminated synchronously)"
       puts "  - #{pending_sub_count} pending subscription(s) (canceled)"
       puts "  - #{api_key_count} active API key(s) (force-expired, no destroy mailer)"
+      puts "  - #{scim_token_count} SCIM token(s) (revoked)"
       puts ""
-      puts "Order: webhook endpoints → subscriptions → API keys."
+      puts "Order: webhook endpoints → subscriptions → API keys → SCIM tokens."
       puts "This is irreversible. Aborts on the first failure."
       TaskPrompt.confirm!("Continue? (y/n): ")
 
@@ -65,6 +68,11 @@ namespace :recipes do
           abort "#{prefix} Failed to expire #{key.name}: #{result.error}"
         end
         puts "#{prefix} Expired #{key.name} (••••#{key.value.last(4)})"
+      end
+
+      organization.scim_tokens.find_each.with_index(1) do |scim_token, index|
+        scim_token.discard!
+        puts "[SCIM token #{index}/#{scim_token_count}] Revoked #{scim_token.name}"
       end
 
       puts ""

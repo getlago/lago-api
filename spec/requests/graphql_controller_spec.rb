@@ -51,6 +51,33 @@ RSpec.describe GraphqlController do
         expect(json["data"]["loginUser"]["user"]["organizations"].first["id"]).to eq(membership.organization_id)
       end
 
+      context "with a self-serve user who never had an organization" do
+        let(:user) { create(:user, :self_serve) }
+        let(:membership) { nil }
+
+        include_context "with self-serve enabled"
+
+        def post_with_token(query, token, headers = {})
+          post "/graphql", headers: {"Authorization" => "Bearer #{token}"}.merge(headers), params: {query:}
+          JSON.parse(response.body)
+        end
+
+        it "logs in, then reaches the current user only" do
+          # The outer before logged in before self-serve was turned on.
+          post "/graphql", params: {query: mutation, variables: {input: {email: user.email, password: "ILoveLago"}}}
+          token = JSON.parse(response.body)["data"]["loginUser"]["token"]
+
+          current_user = post_with_token("query { currentUser { needsOrganization memberships { id } } }", token)
+          expect(current_user["data"]["currentUser"]).to eq("needsOrganization" => true, "memberships" => [])
+
+          organization = post_with_token("query { organization { id } }", token)
+          expect(organization["errors"].first["extensions"]["code"]).to eq("forbidden")
+
+          other = post_with_token("query { organization { id } }", token, "x-lago-organization" => create(:organization).id)
+          expect(other["errors"].first["extensions"]["code"]).to eq("forbidden")
+        end
+      end
+
       context "when membership is revoked" do
         let(:membership) { create(:membership, :revoked) }
 
@@ -86,7 +113,7 @@ RSpec.describe GraphqlController do
       end
 
       let(:token) do
-        Utils::AuthToken.encode(user:)
+        Utils::AuthToken.encode(user:, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD)
       end
 
       it "retrieves the current user" do
@@ -177,6 +204,211 @@ RSpec.describe GraphqlController do
       end
     end
 
+    context "with an SSO session" do
+      let(:okta) { Organizations::AuthenticationMethods::OKTA }
+      let(:user) { create(:user) }
+      let(:sso_organization) { create(:organization, authentication_methods: [okta]) }
+      let(:other_organization) { create(:organization, authentication_methods: %w[email_password okta]) }
+      let(:sso_integration) { create(:okta_integration, organization: sso_organization, domain: "sso.test", host: "sso.okta.com") }
+      let(:token) { Utils::AuthToken.encode(user:, login_method: okta, sso_organization_id: sso_organization.id, sso_issuer: sso_integration.sso_issuer) }
+      let(:query) do
+        <<~GRAPHQL
+          query {
+            organization { id apiKey accessibleByCurrentSession }
+          }
+        GRAPHQL
+      end
+
+      before do
+        create(:membership, user:, organization: sso_organization, roles: [:admin])
+        create(:membership, user:, organization: other_organization, roles: [:admin])
+      end
+
+      def query_organization(organization)
+        post "/graphql",
+          headers: {"Authorization" => "Bearer #{token}", "x-lago-organization" => organization.id},
+          params: {query:}
+      end
+
+      it "opens the organization whose integration authenticated the user" do
+        query_organization(sso_organization)
+
+        expect(json[:errors]).to be_nil
+        expect(json[:data][:organization][:id]).to eq(sso_organization.id)
+        expect(json[:data][:organization][:accessibleByCurrentSession]).to be(true)
+      end
+
+      it "refuses another organization that allows Okta through another identity provider" do
+        create(:okta_integration, organization: other_organization, domain: "other.test", host: "other.okta.com")
+
+        query_organization(other_organization)
+
+        expect(json[:data][:organization]).to be_nil
+        expect(json[:errors].first[:extensions][:code]).to eq("forbidden")
+        expect(json[:errors].first[:message]).to eq("Login method not allowed for this organization")
+      end
+
+      it "refuses another organization that allows Okta without an Okta integration" do
+        query_organization(other_organization)
+
+        expect(json[:errors].first[:extensions][:code]).to eq("forbidden")
+      end
+
+      context "when the other organization keeps cross-organization SSO sessions" do
+        let(:other_organization) { create(:organization, authentication_methods: %w[email_password okta], feature_flags: ["sso_cross_organization_sessions"]) }
+
+        it "refuses a session from an organization without the flag" do
+          query_organization(other_organization)
+
+          expect(json[:errors].first[:extensions][:code]).to eq("forbidden")
+        end
+
+        context "when the organization whose integration authenticated the user keeps them too" do
+          let(:sso_organization) { create(:organization, authentication_methods: [okta], feature_flags: ["sso_cross_organization_sessions"]) }
+
+          it "opens it without an Okta integration" do
+            query_organization(other_organization)
+
+            expect(json[:errors]).to be_nil
+            expect(json[:data][:organization][:id]).to eq(other_organization.id)
+            expect(json[:data][:organization][:accessibleByCurrentSession]).to be(true)
+          end
+        end
+      end
+
+      it "opens another organization whose integration uses the same identity provider" do
+        create(:okta_integration, organization: other_organization, domain: "other.test", host: "SSO.okta.com")
+
+        query_organization(other_organization)
+
+        expect(json[:errors]).to be_nil
+        expect(json[:data][:organization][:id]).to eq(other_organization.id)
+      end
+
+      context "when the token has no SSO claims" do
+        let(:token) { Utils::AuthToken.encode(user:, login_method: okta) }
+
+        it "treats the session as unauthenticated" do
+          post "/graphql",
+            headers: {"Authorization" => "Bearer #{token}"},
+            params: {query: "query { currentUser { id } }"}
+
+          expect(json[:errors].first[:extensions][:code]).to eq("unauthorized")
+        end
+      end
+    end
+
+    context "with a session whose login method the organization does not allow" do
+      let(:membership) { create(:membership, roles: [:admin], organization: create(:organization, authentication_methods: %w[email_password])) }
+      let(:token) { Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::GOOGLE_OAUTH) }
+
+      it "refuses the organization" do
+        post "/graphql",
+          headers: {"Authorization" => "Bearer #{token}", "x-lago-organization" => membership.organization_id},
+          params: {query: "query { organization { id } }"}
+
+        expect(json[:errors].first[:extensions][:code]).to eq("forbidden")
+        expect(json[:errors].first[:message]).to eq("Login method not allowed for this organization")
+      end
+    end
+
+    context "with an admin of a sandbox organization" do
+      let(:production) { create(:organization) }
+      let(:sandbox) { create(:organization, :sandbox, production_organization: production) }
+      let(:membership) { create(:membership, organization: sandbox, roles: %i[admin]) }
+      let(:headers) do
+        {
+          "Authorization" => "Bearer #{Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD)}",
+          "x-lago-organization" => sandbox.id
+        }
+      end
+
+      # Create the member and its admin role outside the count expectations
+      before { membership }
+
+      it "reports its own members, roles and login methods as held" do
+        query = <<~GQL
+          query {
+            currentUser {
+              memberships {
+                permissions {
+                  organizationMembersCreate organizationMembersUpdate organizationMembersDelete
+                  rolesCreate rolesUpdate rolesDelete authenticationMethodsUpdate
+                  customersView organizationIntegrationsCreate
+                }
+              }
+            }
+          }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:data][:currentUser][:memberships].sole[:permissions]).to eq(
+          organizationMembersCreate: true,
+          organizationMembersUpdate: true,
+          organizationMembersDelete: true,
+          rolesCreate: true,
+          rolesUpdate: true,
+          rolesDelete: true,
+          authenticationMethodsUpdate: true,
+          customersView: true,
+          organizationIntegrationsCreate: true
+        )
+      end
+
+      it "invites a member to the sandbox" do
+        query = <<~GQL
+          mutation { createInvite(input: {email: "new.member@example.com", roles: ["admin"]}) { id } }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:errors]).to be_nil
+        expect(Invite.sole).to have_attributes(organization_id: sandbox.id, email: "new.member@example.com")
+      end
+
+      context "with custom roles", :premium do
+        let(:sandbox) do
+          create(:organization, :sandbox, production_organization: production, premium_integrations: %w[custom_roles])
+        end
+
+        it "creates a role in the sandbox" do
+          query = <<~GQL
+            mutation { createRole(input: {code: "custom", name: "Custom", permissions: [customers_view]}) { id } }
+          GQL
+
+          post "/graphql", headers:, params: {query:}
+
+          expect(json[:errors]).to be_nil
+          expect(sandbox.roles.pluck(:code)).to eq(%w[custom])
+          expect(production.roles).to be_empty
+        end
+      end
+
+      it "refuses to create an Okta integration" do
+        query = <<~GQL
+          mutation {
+            createOktaIntegration(input: {clientId: "id", clientSecret: "secret", domain: "sso.test", organizationName: "sso"}) { id }
+          }
+        GQL
+
+        expect { post "/graphql", headers:, params: {query:} }.not_to change(Integrations::OktaIntegration, :count)
+        expect(json[:errors].sole[:extensions]).to include(code: "sandbox_managed_by_production")
+      end
+
+      it "sets the sandbox's own login methods" do
+        query = <<~GQL
+          mutation { updateOrganization(input: {authenticationMethods: [email_password]}) { authenticationMethods } }
+        GQL
+
+        post "/graphql", headers:, params: {query:}
+
+        expect(json[:errors]).to be_nil
+        expect(json[:data][:updateOrganization][:authenticationMethods]).to eq(%w[email_password])
+        expect(production.reload.authentication_methods).to eq(%w[email_password google_oauth])
+      end
+    end
+
     context "with customer portal token" do
       let(:customer) { create(:customer) }
       let(:query) do
@@ -208,9 +440,47 @@ RSpec.describe GraphqlController do
       end
     end
 
+    context "with a customer portal token and merchant credentials of another organization" do
+      let(:membership) { create(:membership, roles: [:admin]) }
+      let(:customer) { create(:customer) }
+      let(:invoice) { create(:invoice, customer:, organization: customer.organization) }
+      let(:portal_token) do
+        ActiveSupport::MessageVerifier.new(ENV["SECRET_KEY_BASE"]).generate(customer.id, expires_in: 12.hours)
+      end
+      let(:query) do
+        <<~GQL
+          query {
+            customerPortalInvoices(limit: 5) {
+              collection {
+                id
+                activityLogs { activityId }
+                metadata { key value }
+              }
+            }
+          }
+        GQL
+      end
+
+      before { create(:invoice_metadata, invoice:) }
+
+      it "does not grant the merchant permissions on the portal data" do
+        post "/graphql",
+          headers: {
+            "customer-portal-token" => portal_token,
+            "Authorization" => "Bearer #{Utils::AuthToken.encode(user: membership.user)}",
+            "x-lago-organization" => membership.organization_id
+          },
+          params: {query:}
+
+        expect(membership.organization_id).not_to eq(customer.organization_id)
+        expect(json[:errors]).to be_nil
+        expect(json[:data][:customerPortalInvoices][:collection]).to eq([{id: invoice.id, activityLogs: nil, metadata: nil}])
+      end
+    end
+
     context "with null bytes in the variables" do
       let(:membership) { create(:membership, roles: [:admin]) }
-      let(:token) { Utils::AuthToken.encode(user: membership.user) }
+      let(:token) { Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD) }
       let(:query) do
         <<~GRAPHQL
           query($searchTerm: String) {
@@ -238,7 +508,7 @@ RSpec.describe GraphqlController do
 
     context "with a null byte escape in an inline string literal" do
       let(:membership) { create(:membership, roles: [:admin]) }
-      let(:token) { Utils::AuthToken.encode(user: membership.user) }
+      let(:token) { Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD) }
 
       before { create(:customer, organization: membership.organization, name: "ab") }
 
@@ -270,7 +540,7 @@ RSpec.describe GraphqlController do
 
     context "with a null byte escape inside an inline JSON argument", :premium do
       let(:membership) { create(:membership, roles: [:admin]) }
-      let(:token) { Utils::AuthToken.encode(user: membership.user) }
+      let(:token) { Utils::AuthToken.encode(user: membership.user, login_method: Organizations::AuthenticationMethods::EMAIL_PASSWORD) }
       let(:customer) { create(:customer, organization: membership.organization) }
       let(:add_on) { create(:add_on, organization: membership.organization) }
 

@@ -3,15 +3,19 @@
 module ChargeFilters
   class DestroyService < BaseService
     include ChargeFilters::FilterCascadable
+    include Plans::NotifiesPlanUpdate
 
     Result = BaseResult[:charge_filter]
 
-    def initialize(charge_filter:, cascade_updates: false)
+    def initialize(charge_filter:, cascade_updates: false, notify_plan_update: false)
       @charge_filter = charge_filter
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { charge_filter&.charge&.plan })
 
     def call
       return result.not_found_failure!(resource: "charge_filter") unless charge_filter
@@ -21,10 +25,12 @@ module ChargeFilters
       filter_values = charge_filter.to_h_with_discarded
 
       ActiveRecord::Base.transaction do
-        charge_filter.values.update_all(deleted_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        deleted_at = Time.current
+        charge_filter.values.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
         charge_filter.discard!
 
         result.charge_filter = charge_filter
+        notify_plan_update!(charge.plan)
       end
 
       trigger_filter_cascade(action: "destroy", filter_values:, code: charge_filter.code)
@@ -36,7 +42,7 @@ module ChargeFilters
 
     private
 
-    attr_reader :charge_filter, :cascade_updates
+    attr_reader :charge_filter, :cascade_updates, :notify_plan_update
 
     delegate :charge, to: :charge_filter
   end

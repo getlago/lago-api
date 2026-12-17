@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class EmailSettingsEnum < Types::BaseEnum
+      graphql_name "EmailSettingsEnum"
+
       description "Organization Email Settings Values"
 
       Organization::EMAIL_SETTINGS.each do |value|

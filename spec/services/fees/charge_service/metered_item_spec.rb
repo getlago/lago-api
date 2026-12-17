@@ -59,12 +59,82 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         rate_card_rate:,
         currency: "USD",
         rate_properties: {"amount" => "24"},
-        proration_ratio: 0.5,
+        proration_ratio: 1.0,
         billing_at: Time.zone.parse("2026-10-01"),
         cycle_started_at: Time.zone.parse("2026-09-01"),
         started_at: Time.zone.parse("2026-09-01"),
         ended_at: Time.zone.parse("2026-09-30").end_of_day
       )
+    end
+    let(:max_timestamp) { Time.zone.parse("2026-09-15 12:34:56") }
+
+    context "with a weighted sum and a coverage window" do
+      subject(:bucket) do
+        described_class.from_billing_segment(billing_segment:, cycle_coverage_window:, max_timestamp:, cycle_duration_in_days:).pricing_buckets.sole
+      end
+
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+      let(:billable_metric) { build(:weighted_sum_billable_metric, organization:) }
+      let(:rate_card) { build(:rate_card, organization:, product:, billing_timing: :arrears) }
+      let(:cycle_coverage_window) { Time.utc(2027, 1, 1)...Time.utc(2027, 2, 1) }
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract_rate_card.contract.customer, contract_rate_card:, rate_card_rate:,
+          started_at: Time.utc(2027, 1, 16), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
+      end
+      let(:max_timestamp) { Time.utc(2027, 1, 17) }
+      let(:cycle_duration_in_days) { nil }
+
+      it "weights elapsed segment usage against the full cycle while retaining the fee's coverage" do
+        expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at, to_datetime: max_timestamp,
+          charges_duration: 31, max_timestamp:)
+        expect(bucket.boundaries).to have_attributes(charges_duration: 16, charges_to_datetime: billing_segment.ended_at)
+      end
+
+      context "when the customer's timezone differs from the card's" do
+        let(:customer) { build(:customer, organization:, timezone: "Africa/Johannesburg") }
+        let(:contract) { build(:contract, organization:, customer:) }
+        let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "Europe/Paris") }
+        let(:cycle_coverage_window) { Time.utc(2027, 2, 28, 23)...Time.utc(2027, 3, 31, 22) }
+        let(:billing_segment) do
+          build(:billing_segment, organization:, customer:, contract_rate_card:, rate_card_rate:,
+            started_at: Time.utc(2027, 3, 15, 23), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
+        end
+        let(:max_timestamp) { Time.utc(2027, 3, 17) }
+
+        it "counts the 31 Paris midnights in March even though Johannesburg counts 30" do
+          expect(bucket.aggregation_boundaries.fetch(:charges_duration)).to eq(31)
+        end
+      end
+
+      context "when the weighted sum is recurring" do
+        let(:billable_metric) { build(:weighted_sum_billable_metric, :recurring, organization:) }
+
+        it "projects the current balance to the segment end while capping event timestamps" do
+          expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at,
+            to_datetime: billing_segment.ended_at, charges_duration: 31, max_timestamp:)
+        end
+
+        context "with a saved full-cycle duration and segment scope" do
+          let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
+          let(:cycle_duration_in_days) { 31 }
+          let(:cycle_coverage_window) { Time.utc(2027, 1, 16)...Time.utc(2027, 2, 1) }
+
+          it "weights by the saved cycle duration without extending the fee or reading future events" do
+            expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at,
+              to_datetime: billing_segment.ended_at, charges_duration: 31, max_timestamp:)
+            expect(bucket.boundaries).to have_attributes(charges_duration: 16, charges_to_datetime: billing_segment.ended_at)
+          end
+        end
+      end
+
+      context "when the card bills per segment" do
+        let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
+
+        it "keeps the segment denominator and ordinary event cutoff" do
+          expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at, to_datetime: billing_segment.ended_at,
+            charges_duration: 16, max_timestamp:)
+        end
+      end
     end
 
     describe "#filtered_for_charge_boundaries" do
@@ -99,6 +169,13 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         charges_duration: 30,
         timestamp: billing_segment.billing_at
       )
+    end
+
+    it "passes the optional max timestamp to the billing segment source" do
+      metered_item = described_class.from_billing_segment(billing_segment:, max_timestamp:)
+
+      expect(metered_item.source.max_timestamp).to eq(max_timestamp)
+      expect(metered_item.boundaries.max_timestamp).to eq(max_timestamp)
     end
 
     it "defaults absent attributes without masking segment references" do
@@ -192,6 +269,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         let(:rate_model) { "graduated" }
 
         it "resets nonrecurring advance aggregation at the rate segment" do
+          expect(metered_item).to be_graduated
           expect(boundaries.charges_from_datetime).to eq(billing_segment.started_at)
           expect(metered_item.aggregation_boundaries[:from_datetime]).to eq(billing_segment.started_at)
           expect(boundaries.from_datetime).to eq(billing_segment.started_at)
@@ -221,6 +299,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
 
         it "keeps aggregation within the rate segment" do
           expect(metered_item).to be_graduated_percentage
+          expect(metered_item).not_to be_graduated
           expect(boundaries.charges_from_datetime).to eq(billing_segment.started_at)
         end
       end
@@ -239,6 +318,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         let(:rate_override) { build(:rate_override, organization:, rate_model: "graduated") }
 
         it "keeps the segment start with a graduated override" do
+          expect(metered_item).to be_graduated
           expect(boundaries.charges_from_datetime).to eq(billing_segment.started_at)
         end
       end
@@ -248,6 +328,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         let(:rate_override) { build(:rate_override, organization:, rate_model: "standard") }
 
         it "keeps the segment start for the effective standard model" do
+          expect(metered_item).not_to be_graduated
           expect(boundaries.charges_from_datetime).to eq(billing_segment.started_at)
         end
       end
@@ -359,6 +440,18 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         event_properties.delete("region")
 
         expect(metered_item.grouped_by_values).to eq("cloud" => "aws", "region" => nil)
+      end
+
+      it "stores a blank event property as nil" do
+        event_properties["region"] = ""
+
+        expect(metered_item.grouped_by_values).to eq("cloud" => "aws", "region" => nil)
+      end
+
+      it "stores non-string event properties as text, as the grouped reads return them" do
+        event_properties.merge!("cloud" => false, "region" => 1)
+
+        expect(metered_item.grouped_by_values).to eq("cloud" => "false", "region" => "1")
       end
     end
 

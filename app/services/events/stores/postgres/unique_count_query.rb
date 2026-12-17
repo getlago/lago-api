@@ -239,7 +239,7 @@ module Events
 
         attr_reader :store
 
-        delegate :events, :charges_duration, :sanitized_property_name, :operation_type_sql, to: :store
+        delegate :events, :charges_duration, :sanitized_property_name, :sanitized_group_name, :operation_type_sql, to: :store
 
         def events_cte_sql
           # NOTE: Common table expression returning event's timestamp, property name and operation type.
@@ -257,7 +257,7 @@ module Events
 
         def grouped_events_cte_sql
           groups = store.grouped_by.map.with_index do |group, index|
-            "#{sanitized_property_name(group)} AS g_#{index}"
+            "#{sanitized_group_name(group)} AS g_#{index}"
           end
 
           <<-SQL
@@ -329,19 +329,24 @@ module Events
         end
 
         def grouped_period_ratio_sql
+          next_timestamp = "LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)"
+          # Preserve legacy subscription invoices: a December 20 removal still counts one January day.
+          # Contracts exclude that historical interval and count zero days.
+          contract_billing = store.billing_context.contract?
+          overlap_condition = " AND #{next_timestamp} >= :from_datetime" if contract_billing
+          end_timestamp = if contract_billing
+            next_timestamp
+          else
+            "CASE WHEN (#{next_timestamp}) < :from_datetime THEN :from_datetime ELSE #{next_timestamp} END"
+          end
+
           <<-SQL
-            CASE WHEN operation_type = 'add'
+            CASE WHEN operation_type = 'add'#{overlap_condition}
             THEN
               -- NOTE: duration in seconds between current event and next one - using end of period as final boundaries
               (
                 (
-                  DATE((
-                    -- NOTE: if following event is older than the start of the period, we use the start of the period as the reference
-                    CASE WHEN (LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)) < :from_datetime
-                    THEN :from_datetime
-                    ELSE LEAD(timestamp, 1, :to_datetime) OVER (PARTITION BY #{group_names.join(", ")}, property ORDER BY timestamp)
-                    END
-                  )::timestamptz AT TIME ZONE :timezone)
+                  DATE((#{end_timestamp})::timestamptz AT TIME ZONE :timezone)
                   - DATE((
                     -- NOTE: if events is older than the start of the period, we use the start of the period as the reference
                     CASE WHEN timestamp < :from_datetime THEN :from_datetime ELSE timestamp END
@@ -425,7 +430,7 @@ module Events
                 1
               FROM events_data next_event
               WHERE next_event.property = e.property
-                AND #{group_names.map { |name| "next_event.#{name} = e.#{name}" }.join(" AND ")}
+                AND #{group_names.map { |name| "next_event.#{name} IS NOT DISTINCT FROM e.#{name}" }.join(" AND ")}
                 AND DATE((next_event.timestamp)::timestamptz AT TIME ZONE :timezone) = DATE((e.timestamp)::timestamptz AT TIME ZONE :timezone)
                 AND next_event.operation_type <> e.operation_type
                 AND next_event.timestamp > e.timestamp

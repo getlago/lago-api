@@ -3,6 +3,10 @@
 RSpec.describe Plan::AppliedTax do
   subject(:plan_applied_tax) { create(:plan_applied_tax) }
 
+  it "uses the plans_taxes table" do
+    expect(described_class.table_name).to eq("plans_taxes")
+  end
+
   describe "associations" do
     it do
       expect(plan_applied_tax).to belong_to(:tax)

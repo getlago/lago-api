@@ -4,12 +4,14 @@ module Api
   module V1
     module Subscriptions
       module Entitlements
-        class PrivilegesController < Api::BaseController
+        class PrivilegesController < Api::V1::BaseController
+          include Api::ForbidsLegacyBilling
+
           before_action :find_subscription
 
           def destroy
             result = ::Entitlement::SubscriptionFeaturePrivilegeRemoveService.call(
-              subscription:,
+              owner: subscription,
               feature_code: params[:entitlement_code],
               privilege_code: params[:code]
             )

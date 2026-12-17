@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
-RSpec.shared_examples "an event store" do |with_event_duplication: true, excluding_features: []|
+# product_events: the organization is on the product events pipeline, so a store that tells the
+# pipelines apart reads the product events table.
+RSpec.shared_examples "an event store" do |with_event_duplication: true, excluding_features: [], product_events: false|
   subject(:event_store) do
     described_class.new(
       code:,
-      billing_context: Billing::Context.from(subscription:),
+      billing_context:,
       boundaries:,
       filters: {
         grouped_by:,
@@ -17,13 +19,21 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
     )
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization) do
+    create_default(:organization, feature_flags: product_events ? ["product_catalog"] : [])
+  end
+
+  if product_events
+    before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+  end
   let_it_be(:billable_metric) { create_default(:sum_billable_metric, field_name: "value", code: "bm:code") }
   let(:charge) { create(:standard_charge, organization:, billable_metric:) }
   let(:charge_filter) { nil }
 
   let_it_be(:customer) { create_default(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:, started_at:) }
+  let(:billing_context) { Billing::Context.from(subscription:) }
 
   let(:started_at) { DateTime.parse("2023-03-15") }
   let(:code) { billable_metric.code }
@@ -143,6 +153,38 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         expect(retrieved_events).to match_array(events)
         # we need to check value because the duplicate has the same id so array equality is not sufficiant
         expect(retrieved_events.map { |e| e.properties[billable_metric.field_name].to_s }).to match_array(["1", "2", "3", "4", "5"])
+      end
+
+      context "with a nil grouped_by_values value" do
+        let(:grouped_by_values) { {"region" => nil} }
+
+        before do
+          create_event(timestamp: subscription_started_at + 6.days, value: 6, properties: {"region" => ""})
+          create_event(timestamp: subscription_started_at + 7.days, value: 7, properties: {"region" => " \t\n\u00A0\u3000"})
+          create_event(timestamp: subscription_started_at + 8.days, value: 8, properties: {"region" => " eu "})
+        end
+
+        it "returns the events with a missing, blank or whitespace-only value" do
+          values = event_store.events.map { |e| e.properties[billable_metric.field_name].to_s }
+
+          expect(values).to match_array(["2", "4", "6", "7"])
+        end
+      end
+
+      context "with events storing the group value as a number" do
+        let(:grouped_by_values) { {"region" => "1"} }
+
+        before do
+          create_event(timestamp: subscription_started_at + 6.days, value: 6, properties: {"region" => 1})
+          create_event(timestamp: subscription_started_at + 7.days, value: 7, properties: {"region" => "1"})
+          create_event(timestamp: subscription_started_at + 8.days, value: 8, properties: {"region" => 10})
+        end
+
+        it "returns the events whose value reads as the same text, as the grouped reads do" do
+          values = event_store.events.map { |e| e.properties[billable_metric.field_name].to_s }
+
+          expect(values).to match_array(["6", "7"])
+        end
       end
 
       context "when ordered is true" do
@@ -345,6 +387,17 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           it "returns the number of unique events" do
             expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 2, events_count: 2))
           end
+
+          context "with blank and whitespace-only values" do
+            before do
+              create_event(timestamp: subscription_started_at + 6.days, value: 6, properties: {"region" => ""})
+              create_event(timestamp: subscription_started_at + 7.days, value: 7, properties: {"region" => " \t\u00A0\u3000"})
+            end
+
+            it "counts them with the missing values, as the grouped reads do" do
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 4, events_count: 4))
+            end
+          end
         end
       end
 
@@ -403,6 +456,42 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
               expect do
                 event_store.count
               end.not_to raise_error
+            end
+          end
+        end
+
+        context "when an ignored filter applies only during parts of the window" do
+          let(:windows) { [[subscription_started_at + 10.days, nil]] }
+          let(:ignored_filters) do
+            [
+              {"city" => ["caen"]},
+              {
+                "city" => ["cambridge", "london"], "country" => ["united kingdom"],
+                Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => windows
+              }
+            ]
+          end
+
+          it "keeps the events it matches before them" do
+            # The london event of day 5 is counted, the united kingdom cambridge one of day 10, at the part's start, is not
+            expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+          end
+
+          context "with a part ending inside the window" do
+            let(:windows) { [[subscription_started_at + 1.day, subscription_started_at + 5.days], [subscription_started_at + 9.days, nil]] }
+
+            it "keeps the events it matches outside the parts" do
+              # The london event of day 5 is counted, as the first part ends then, the cambridge one of day 10 is not
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 5, events_count: 5))
+            end
+          end
+
+          context "with a part ending before the last event it matches" do
+            let(:windows) { [[subscription_started_at + 6.days, subscription_started_at + 10.days]] }
+
+            it "keeps the events it matches from the part's end" do
+              # The london event of day 5 and the united kingdom cambridge one of day 10, at the part's end, are both counted
+              expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 6, events_count: 6))
             end
           end
         end
@@ -633,6 +722,31 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           expect(event_store).not_to be_active_unique_property(event_three)
         end
 
+        context "when the event stores the property as a number" do
+          let(:event_one) do
+            create_event(
+              timestamp: same_timestamp,
+              value: 1,
+              properties: {user_id: "1"},
+              transaction_id: "numeric_unique_property_e1",
+              created_at: Time.zone.parse("2026-10-06T15:18:14.156149Z")
+            )
+          end
+          let(:event_two) do
+            create_event(
+              timestamp: same_timestamp,
+              value: 1,
+              properties: {user_id: 1},
+              transaction_id: "numeric_unique_property_e2",
+              created_at: Time.zone.parse("2026-10-06T15:18:14.444518Z")
+            )
+          end
+
+          it "matches the property as text" do
+            expect(event_store).to be_active_unique_property(event_two)
+          end
+        end
+
         it "does not let a future tied receipt affect an earlier lookup" do
           expect(event_store).not_to be_active_unique_property(event_one)
         end
@@ -717,7 +831,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with colons in the quoted values" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
         let(:code) { "bm:1" }
         let(:matching_filters) { {"region" => ["eu:west"]} }
         let(:events) do
@@ -806,7 +920,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the number of unique active event properties" do
           expect(event_store.prorated_unique_count.value.round(3)).to eq(2.258) # 16/31 + 15/31 + 14/31 + 13/31 + 12/31
@@ -966,6 +1080,120 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         expect((result - [null_group]).map { |r| r.value.round(3) }).to contain_exactly(0.032, 0.968)
       end
 
+      context "when events omit the group or send it blank" do
+        before do
+          day = boundaries[:from_datetime] + 1.day
+
+          create_event(timestamp: day, properties: {"agent_name" => ""}, value: "3")
+          create_event(timestamp: day + 1.hour, properties: {"agent_name" => "", "operation_type" => "remove"}, value: "3")
+          create_event(timestamp: day + 2.hours, properties: {"agent_name" => ""}, value: "3")
+        end
+
+        it "prorates them in a single group, ignoring a remove cancelled the same day" do
+          result = event_store.grouped_prorated_unique_count
+
+          null_group = result.select { it.groups["agent_name"].nil? }.sole
+          expect(null_group.value.round(3)).to eq(1.903) # 29/31 + 30/31
+        end
+      end
+
+      context "with historical recurring identifiers on a contract" do
+        let(:started_at) { Time.zone.parse("2027-01-01") }
+        let(:contract) { create(:contract, customer:, started_at:, external_id: subscription.external_id) }
+        let(:billing_context) { Billing::Context.from(contract:) }
+        let(:boundaries) do
+          {from_datetime: started_at + 15.days, to_datetime: started_at.end_of_month.end_of_day, charges_duration: 31}
+        end
+        let(:added_at) { started_at + 1.hour }
+        let(:removed_at) { started_at + 9.days }
+        let(:group_properties) { {"agent_name" => "frodo", "other" => "west"} }
+        let(:expected_group) { {"agent_name" => "frodo", "other" => "west"} }
+        let(:expected_days) { 0 }
+        let(:expected_results) { [[expected_group, (expected_days.to_d / 31).round(8)]] }
+        let(:events) do
+          [
+            create_event(timestamp: added_at, properties: group_properties, value: "2"),
+            create_event(timestamp: removed_at, properties: group_properties.merge("operation_type" => "remove"), value: "2")
+          ]
+        end
+
+        before { event_store.use_from_boundary = false }
+
+        shared_examples "prorates only overlapping coverage" do
+          it "counts active calendar days within the window over the full billing period" do
+            result = event_store.grouped_prorated_unique_count
+
+            expect(result.map { [it.groups, it.value.round(8)] }).to match_array(expected_results)
+          end
+        end
+
+        include_examples "prorates only overlapping coverage"
+
+        context "when removal is immediately before the window" do
+          let(:removed_at) { boundaries[:from_datetime] - Rational(1, 1000) }
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when removal is exactly at the window start" do
+          let(:removed_at) { boundaries[:from_datetime] }
+          let(:expected_days) { 1 }
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when removal occurs inside the window" do
+          let(:removed_at) { boundaries[:from_datetime] + 4.days }
+          let(:expected_days) { 5 } # January 16–20, including removal day.
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when the identifier remains active" do
+          let(:events) { [create_event(timestamp: added_at, properties: group_properties, value: "2")] }
+          let(:expected_days) { 16 } # January 16–31.
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when both operations occur inside the window" do
+          let(:added_at) { boundaries[:from_datetime] + 4.days }
+          let(:removed_at) { boundaries[:from_datetime] + 6.days }
+          let(:expected_days) { 3 } # January 20–22, including removal day.
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when the same identifier remains active in another group" do
+          let(:events) do
+            super() + [create_event(timestamp: added_at + 1.hour, properties: {"agent_name" => "aragorn", "other" => "west"}, value: "2")]
+          end
+          let(:expected_results) do
+            [[expected_group, 0], [{"agent_name" => "aragorn", "other" => "west"}, (16.to_d / 31).round(8)]]
+          end
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "when only the second group key differs" do
+          let(:events) do
+            super() + [create_event(timestamp: added_at + 1.hour, properties: {"agent_name" => "frodo", "other" => "east"}, value: "2")]
+          end
+          let(:expected_results) do
+            [[expected_group, 0], [{"agent_name" => "frodo", "other" => "east"}, (16.to_d / 31).round(8)]]
+          end
+
+          include_examples "prorates only overlapping coverage"
+        end
+
+        context "with null group keys" do
+          let(:group_properties) { {} }
+          let(:expected_group) { {"agent_name" => nil, "other" => nil} }
+
+          include_examples "prorates only overlapping coverage"
+        end
+      end
+
       context "with no events" do
         let(:events) { [] }
 
@@ -1079,6 +1307,73 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           # - europe, france, cambridge -> -2
           # - europe, united kingdom, manchester -> -1
           expect(event_store.events_values).to eq([1, 3, -1, -2])
+        end
+      end
+    end
+  end
+
+  if include_feature?(:weighted_events_values)
+    describe "#weighted_events_values" do
+      let(:boundaries) do
+        {
+          from_datetime: subscription_started_at,
+          to_datetime: subscription_started_at + 7.999.seconds,
+          max_timestamp: subscription_started_at + 4.seconds,
+          charges_duration: 1
+        }
+      end
+
+      let(:events) do
+        [
+          create_event(timestamp: subscription_started_at - 1.second, value: 86_400),
+          create_event(timestamp: format_timestamp("2023-03-15 00:00:01.250"), value: 43_200,
+            properties: {"region" => "europe", "country" => "france", "city" => "paris"}),
+          create_event(timestamp: subscription_started_at + 2.seconds, value: -86_400,
+            properties: {"region" => "europe", "country" => "france", "city" => "caen"}),
+          create_event(timestamp: subscription_started_at + 3.seconds, value: 0,
+            properties: {"region" => "europe", "country" => "germany"}),
+          create_event(timestamp: subscription_started_at + 4.seconds, value: 43_200,
+            properties: {"region" => "america", "country" => "france"}),
+          create_event(timestamp: subscription_started_at + 5.seconds, value: 86_400)
+        ]
+      end
+
+      # ClickHouse weights whole seconds; PostgreSQL also accounts for fractional seconds.
+      let(:first_event_value) { (described_class == Events::Stores::ClickhouseStore) ? BigDecimal("3.5") : BigDecimal("3.375") }
+
+      before do
+        event_store.aggregation_property = billable_metric.field_name
+        event_store.numeric_property = true
+        event_store.use_from_boundary = false
+      end
+
+      it "weights each local delta from its timestamp to the segment end, reading only observed events" do
+        # 43,200 * 6.75 (PG) or 7 (CH) / 86,400, then -86,400 * 6 / 86,400, 0, and 43,200 * 4 / 86,400.
+        expect(event_store.weighted_events_values).to eq([first_event_value, -6, 0, 2])
+      end
+
+      context "with a pricing group and matching and ignored filters" do
+        let(:grouped_by_values) { {"region" => "europe"} }
+        let(:matching_filters) { {"country" => ["france"]} }
+        let(:ignored_filters) { [{"city" => ["caen"]}] }
+
+        it "only weights events that belong to the group and pass the filters" do
+          expect(event_store.weighted_events_values).to eq([first_event_value])
+        end
+      end
+
+      context "with a fractionally started window without local events" do
+        let(:events) { [] }
+        let(:boundaries) do
+          super().merge(from_datetime: subscription_started_at + Rational(123_987, 1_000_000))
+        end
+
+        it "weights the opening balance to the segment end at the store's native precision" do
+          # 86,400 units * (8 - 0.123) PG seconds or 8 CH seconds / 86,400; the 4s observation cap does not shorten it.
+          expected = with_event_duplication ? 8 : BigDecimal("7.877")
+          expect(event_store.weighted_opening_units(initial_value: 86_400)).to eq(expected)
+          expect(event_store.weighted_sum(initial_value: 86_400).value).to eq(expected)
+          expect(event_store.weighted_opening_units(initial_value: nil)).to eq(0)
         end
       end
     end
@@ -1560,6 +1855,20 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
         expect(result.events_count).to eq(5)
       end
 
+      context "with events storing the group value as a number" do
+        let(:grouped_by_values) { {"region" => "1"} }
+
+        before do
+          create_event(timestamp: subscription_started_at + 6.days, value: 6, properties: {"region" => 1})
+          create_event(timestamp: subscription_started_at + 7.days, value: 7, properties: {"region" => "1"})
+          create_event(timestamp: subscription_started_at + 8.days, value: 8, properties: {"region" => 10})
+        end
+
+        it "sums the events whose value reads as the same text" do
+          expect(event_store.sum).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 13, events_count: 2))
+        end
+      end
+
       if with_event_duplication
         context "with only duplicated transaction_id" do
           before do
@@ -1744,6 +2053,205 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
             Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"country" => "france", "region" => "europe"}, value: 2, events_count: 3)
           ])
         end
+      end
+    end
+  end
+
+  if include_feature?(:recurring_sum)
+    describe "#recurring_sum" do
+      subject(:result) { event_store.recurring_sum(watermark:, period:) }
+
+      let(:watermark) { Time.current + 1.minute }
+      let(:period) { nil }
+
+      before do
+        event_store.aggregation_property = billable_metric.field_name
+        event_store.numeric_property = true
+        event_store.use_from_boundary = false
+
+        create_event(timestamp: subscription_started_at - 1.day, value: 100)
+        create_event(timestamp: subscription_started_at + 2.days, value: 1000, created_at: Time.current + 1.hour)
+      end
+
+      it "sums the full history and bounds the snapshot value and count by the watermark" do
+        expect(result).to eq(
+          Events::Stores::BaseStore::RecurringAggregationResult.new(value: 1115, snapshot_value: 115, events_count: 7, snapshot_events_count: 6)
+        )
+      end
+
+      context "with events ingested at the watermark" do
+        let(:watermark) { (Time.current + 1.minute).floor(3) }
+
+        before do
+          create_event(timestamp: subscription_started_at + 3.days, value: 10_000, created_at: watermark)
+          create_event(timestamp: subscription_started_at + 3.days, value: 100_000, created_at: watermark + 0.001)
+        end
+
+        it "keeps the event ingested at the watermark in the snapshot value and count" do
+          expect(result).to eq(
+            Events::Stores::BaseStore::RecurringAggregationResult.new(value: 111_115, snapshot_value: 10_115, events_count: 9, snapshot_events_count: 7)
+          )
+        end
+      end
+
+      context "with an event dated after to_datetime and ingested before the watermark" do
+        before do
+          create_event(timestamp: boundaries[:to_datetime] + 1.second, value: 10_000, created_at: Time.current - 1.hour)
+        end
+
+        it "leaves the event out of the value and the snapshot value" do
+          expect(result).to eq(
+            Events::Stores::BaseStore::RecurringAggregationResult.new(value: 1115, snapshot_value: 115, events_count: 7, snapshot_events_count: 6)
+          )
+        end
+      end
+
+      context "with the period of the latest snapshots" do
+        let(:period) do
+          RecurringAggregationSnapshots::FetchService::Period.new(
+            to_datetime: subscription_started_at + 3.days,
+            watermark: period_watermark
+          )
+        end
+        let(:period_watermark) { (Time.current + 1.minute).floor(3) }
+        let(:watermark) { Time.current + 2.hours }
+
+        it "sums the events dated after the period and the late events" do
+          expect(result).to eq(
+            Events::Stores::BaseStore::RecurringAggregationResult.new(value: 1009, snapshot_value: 1009, events_count: 3, snapshot_events_count: 3)
+          )
+        end
+
+        context "with late events ingested at the period watermark" do
+          before do
+            create_event(timestamp: subscription_started_at + 2.days, value: 10_000, created_at: period_watermark)
+            create_event(timestamp: subscription_started_at + 2.days, value: 100_000, created_at: period_watermark + 0.001)
+          end
+
+          it "leaves the event ingested at the period watermark to the snapshots" do
+            expect(result).to eq(
+              Events::Stores::BaseStore::RecurringAggregationResult.new(value: 101_009, snapshot_value: 101_009, events_count: 4, snapshot_events_count: 4)
+            )
+          end
+        end
+
+        context "with an event dated at the end of the period and ingested before its watermark" do
+          before do
+            create_event(timestamp: period.to_datetime, value: 10_000, created_at: Time.current - 1.hour)
+          end
+
+          it "leaves the event to the snapshots" do
+            expect(result).to eq(
+              Events::Stores::BaseStore::RecurringAggregationResult.new(value: 1009, snapshot_value: 1009, events_count: 3, snapshot_events_count: 3)
+            )
+          end
+        end
+
+        context "with an event dated after the period and ingested before its watermark" do
+          before do
+            create_event(timestamp: period.to_datetime + 1.second, value: 10_000, created_at: Time.current - 1.hour)
+          end
+
+          it "counts the event once" do
+            expect(result).to eq(
+              Events::Stores::BaseStore::RecurringAggregationResult.new(value: 11_009, snapshot_value: 11_009, events_count: 4, snapshot_events_count: 4)
+            )
+          end
+        end
+
+        context "when the late event is ingested after the watermark" do
+          let(:watermark) { Time.current + 30.minutes }
+
+          it "excludes it from the snapshot value" do
+            expect(result).to eq(
+              Events::Stores::BaseStore::RecurringAggregationResult.new(value: 1009, snapshot_value: 9, events_count: 3, snapshot_events_count: 2)
+            )
+          end
+        end
+      end
+    end
+
+    describe "#grouped_recurring_sum" do
+      subject(:result) { event_store.grouped_recurring_sum(watermark:, period:) }
+
+      let(:grouped_by) { %w[region] }
+      let(:watermark) { Time.current + 30.minutes }
+      let(:period) do
+        RecurringAggregationSnapshots::FetchService::Period.new(
+          to_datetime: subscription_started_at + 3.days,
+          watermark: Time.current + 1.minute
+        )
+      end
+
+      before do
+        event_store.aggregation_property = billable_metric.field_name
+        event_store.numeric_property = true
+        event_store.use_from_boundary = false
+
+        create_event(timestamp: subscription_started_at + 2.days, value: 1000, properties: {"region" => "europe"}, created_at: Time.current + 1.hour)
+      end
+
+      it "sums the events dated after the period and the late events per group" do
+        expect(result).to match_array([
+          Events::Stores::BaseStore::GroupedRecurringAggregationResult.new(groups: {"region" => nil}, value: 4, snapshot_value: 4, events_count: 1, snapshot_events_count: 1),
+          Events::Stores::BaseStore::GroupedRecurringAggregationResult.new(groups: {"region" => "europe"}, value: 1005, snapshot_value: 5, events_count: 2, snapshot_events_count: 1)
+        ])
+      end
+
+      context "without a period" do
+        let(:period) { nil }
+
+        it "sums the full history per group" do
+          expect(result).to match_array([
+            Events::Stores::BaseStore::GroupedRecurringAggregationResult.new(groups: {"region" => nil}, value: 6, snapshot_value: 6, events_count: 2, snapshot_events_count: 2),
+            Events::Stores::BaseStore::GroupedRecurringAggregationResult.new(groups: {"region" => "europe"}, value: 1009, snapshot_value: 9, events_count: 4, snapshot_events_count: 3)
+          ])
+        end
+      end
+    end
+
+    describe "#late_ingestion?" do
+      subject(:late_ingestion) { event_store.late_ingestion?(period) }
+
+      let(:period) do
+        RecurringAggregationSnapshots::FetchService::Period.new(
+          to_datetime: subscription_started_at + 3.days,
+          watermark: (Time.current + 1.minute).floor(3)
+        )
+      end
+
+      before { event_store.use_from_boundary = false }
+
+      it { is_expected.to be(false) }
+
+      context "with an event dated in the period and ingested after its watermark" do
+        before do
+          create_event(timestamp: subscription_started_at + 2.days, value: 1000, created_at: period.watermark + 0.001)
+        end
+
+        it { is_expected.to be(true) }
+
+        context "when the filters leave it out" do
+          let(:matching_filters) { {"region" => ["europe"]} }
+
+          it { is_expected.to be(false) }
+        end
+      end
+
+      context "with an event dated in the period and ingested at its watermark" do
+        before do
+          create_event(timestamp: subscription_started_at + 2.days, value: 1000, created_at: period.watermark)
+        end
+
+        it { is_expected.to be(false) }
+      end
+
+      context "with an event dated after the period and ingested after its watermark" do
+        before do
+          create_event(timestamp: period.to_datetime + 1.second, value: 1000, created_at: period.watermark + 1.hour)
+        end
+
+        it { is_expected.to be(false) }
       end
     end
   end
@@ -2392,7 +2900,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the weighted sum of event properties" do
           result = event_store.weighted_sum
@@ -3014,6 +3522,103 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
           expect(result.map { |row| row[0..1] }).to eq([[code, {"region" => "apac", "provider" => "azure"}]])
           expect(result.map(&:last)).to all(be_present)
         end
+      end
+    end
+  end
+
+  describe "grouped reads with a missing, a blank and a whitespace-only group value" do
+    let(:grouped_by) { %w[region] }
+    let(:expected_groups) { [{"region" => nil}, {"region" => "europe"}, {"region" => " eu "}] }
+    let(:numeric_property) { true }
+
+    before do
+      event_store.aggregation_property = billable_metric.field_name
+      event_store.numeric_property = numeric_property
+
+      create_event(timestamp: subscription_started_at + 6.days, value: 7, properties: {"region" => ""})
+      create_event(timestamp: subscription_started_at + 7.days, value: 5, properties: {"region" => Events::Stores::BaseStore::BLANK_VALUE_CHARS.join})
+      create_event(timestamp: subscription_started_at + 8.days, value: 4, properties: {"region" => " eu "})
+    end
+
+    def groups_of(results)
+      results.map { it.respond_to?(:groups) ? it.groups : it[:groups] }
+    end
+
+    if include_feature?(:grouped_sum)
+      it "returns a single group from #grouped_sum" do
+        expect(event_store.grouped_sum).to match_array([
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => nil}, value: 18, events_count: 4),
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => "europe"}, value: 9, events_count: 3),
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => " eu "}, value: 4, events_count: 1)
+        ])
+      end
+    end
+
+    if include_feature?(:grouped_count)
+      it "returns a single group from #grouped_count" do
+        expect(event_store.grouped_count).to match_array([
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => nil}, value: 4, events_count: 4),
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => "europe"}, value: 3, events_count: 3),
+          Events::Stores::BaseStore::GroupedAggregationResult.new(groups: {"region" => " eu "}, value: 1, events_count: 1)
+        ])
+      end
+    end
+
+    if include_feature?(:grouped_sum_precise_total_amount_cents)
+      it "returns a single group from #grouped_sum_precise_total_amount_cents" do
+        expect(groups_of(event_store.grouped_sum_precise_total_amount_cents)).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_max)
+      it "returns a single group from #grouped_max" do
+        expect(groups_of(event_store.grouped_max)).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_last)
+      it "returns a single group from #grouped_last" do
+        expect(groups_of(event_store.grouped_last)).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_last_event)
+      it "returns a single group from #grouped_last_event" do
+        expect(groups_of(event_store.grouped_last_event)).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_unique_count)
+      context "with a unique count" do
+        let(:numeric_property) { false }
+
+        it "returns a single group from #grouped_unique_count" do
+          expect(groups_of(event_store.grouped_unique_count)).to match_array(expected_groups)
+        end
+
+        if include_feature?(:grouped_prorated_unique_count)
+          it "returns a single group from #grouped_prorated_unique_count" do
+            expect(groups_of(event_store.grouped_prorated_unique_count)).to match_array(expected_groups)
+          end
+        end
+      end
+    end
+
+    if include_feature?(:recurring_sum)
+      it "returns a single group from #grouped_recurring_sum" do
+        expect(groups_of(event_store.grouped_recurring_sum(watermark: Time.current + 1.hour))).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_prorated_sum)
+      it "returns a single group from #grouped_prorated_sum" do
+        expect(groups_of(event_store.grouped_prorated_sum(period_duration: 31))).to match_array(expected_groups)
+      end
+    end
+
+    if include_feature?(:grouped_weighted_sum)
+      it "returns a single group from #grouped_weighted_sum" do
+        expect(groups_of(event_store.grouped_weighted_sum)).to match_array(expected_groups)
       end
     end
   end

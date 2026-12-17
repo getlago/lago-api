@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: true} do
+RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: true do
   subject(:result) do
     execute_graphql(
       current_user: membership.user,
@@ -36,21 +36,21 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     <<~GQL
       query(
         $subscriptionId: ID!, $groupBy: String!, $filters: [AttributedUsageFilterInput!], $basis: AttributedUsageBasisEnum,
-        $chargeIds: [ID!], $splitChargeId: ID, $fromDatetime: ISO8601DateTime, $toDatetime: ISO8601DateTime,
-        $page: Int, $limit: Int, $searchTerm: String
+        $chargeIds: [ID!], $splitChargeId: ID, $splitFiltersOffset: Int, $fromDatetime: ISO8601DateTime,
+        $toDatetime: ISO8601DateTime, $page: Int, $limit: Int, $searchTerm: String
       ) {
         attributedUsage(
           subscriptionId: $subscriptionId, groupBy: $groupBy, filters: $filters, basis: $basis,
-          chargeIds: $chargeIds, splitChargeId: $splitChargeId, fromDatetime: $fromDatetime, toDatetime: $toDatetime,
-          page: $page, limit: $limit, searchTerm: $searchTerm
+          chargeIds: $chargeIds, splitChargeId: $splitChargeId, splitFiltersOffset: $splitFiltersOffset,
+          fromDatetime: $fromDatetime, toDatetime: $toDatetime, page: $page, limit: $limit, searchTerm: $searchTerm
         ) {
-          subscriptionId externalSubscriptionId groupBy basis currency fromDatetime toDatetime
+          subscriptionId externalSubscriptionId groupBy basis currency fromDatetime toDatetime splitFiltersCount splitFiltersLimit
           rows {
-            value rank amountCents preciseAmountCents eventsCount
+            value rank amountCents preciseAmountCents eventsCount splitChargeUnits
             chargesUsage { charge { id } chargeFilter { id values } units amountCents preciseAmountCents eventsCount }
           }
-          unattributed { amountCents eventsCount }
-          totals { amountCents eventsCount }
+          unattributed { amountCents eventsCount splitChargeUnits }
+          totals { amountCents eventsCount splitChargeUnits }
           metadata { currentPage limitValue totalCount totalPages }
         }
       }
@@ -69,8 +69,8 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     ]
   end
 
-  def create_event(code:, value:, labels:, properties: {})
-    Clickhouse::EventsEnriched.create!(
+  def event_attributes(code:, value:, labels:, properties: {})
+    {
       organization_id: organization.id,
       external_subscription_id: subscription.external_id,
       code:,
@@ -80,7 +80,7 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
       attribution_labels: labels,
       value: value.to_s,
       decimal_value: value
-    )
+    }
   end
 
   def rows_summary
@@ -92,7 +92,8 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     create(:flat_usage_attribution_type, organization:, code: "model")
     tokens_charge
     requests_charge
-    events.each { create_event(**it) }
+    rows = events.map { event_attributes(**it) }
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   it_behaves_like "requires current user"
@@ -111,18 +112,18 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     )
     expect(rows_summary).to eq(
       [
-        {"value" => "eng", "rank" => 1, "eventsCount" => 3, "amountCents" => nil},
-        {"value" => "data", "rank" => 2, "eventsCount" => 1, "amountCents" => nil}
+        {"value" => "data", "rank" => 1, "eventsCount" => 1, "amountCents" => nil},
+        {"value" => "eng", "rank" => 2, "eventsCount" => 3, "amountCents" => nil}
       ]
     )
-    expect(attributed_usage["rows"].first["chargesUsage"]).to match_array(
+    expect(attributed_usage["rows"].find { it["value"] == "eng" }["chargesUsage"]).to match_array(
       [
         {"charge" => {"id" => tokens_charge.id}, "chargeFilter" => nil, "units" => 1500.0, "amountCents" => nil, "preciseAmountCents" => nil, "eventsCount" => 2},
         {"charge" => {"id" => requests_charge.id}, "chargeFilter" => nil, "units" => 1.0, "amountCents" => nil, "preciseAmountCents" => nil, "eventsCount" => 1}
       ]
     )
-    expect(attributed_usage["unattributed"]).to eq("amountCents" => nil, "eventsCount" => 1)
-    expect(attributed_usage["totals"]).to eq("amountCents" => nil, "eventsCount" => 5)
+    expect(attributed_usage["unattributed"]).to eq("amountCents" => nil, "eventsCount" => 1, "splitChargeUnits" => nil)
+    expect(attributed_usage["totals"]).to eq("amountCents" => nil, "eventsCount" => 5, "splitChargeUnits" => nil)
     expect(attributed_usage["metadata"]).to eq("currentPage" => 1, "limitValue" => 50, "totalCount" => 2, "totalPages" => 1)
   end
 
@@ -137,7 +138,7 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
         ]
       )
       expect(attributed_usage["rows"].flat_map { it["chargesUsage"] }.map { it["charge"]["id"] }.uniq).to eq([tokens_charge.id])
-      expect(attributed_usage["totals"]).to eq("amountCents" => "180000", "eventsCount" => 4)
+      expect(attributed_usage["totals"]).to eq("amountCents" => "180000", "eventsCount" => 4, "splitChargeUnits" => nil)
     end
   end
 
@@ -159,6 +160,39 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
           [nil, 500.0]
         ]
       )
+      expect(attributed_usage["splitFiltersCount"]).to eq(1)
+      expect(attributed_usage["splitFiltersLimit"]).to eq(10)
+    end
+
+    it "returns the units of the whole split charge" do
+      expect(attributed_usage["rows"].map { [it["value"], it["splitChargeUnits"]] }).to eq([["data", 2000.0], ["eng", 1500.0]])
+      expect(attributed_usage["unattributed"]["splitChargeUnits"]).to eq(100.0)
+      expect(attributed_usage["totals"]["splitChargeUnits"]).to eq(2000.0 + 1500.0 + 100.0) # data + eng + unattributed
+    end
+
+    context "with an offset past the last filter" do
+      let(:variables) do
+        {subscriptionId: subscription.id, groupBy: "team", chargeIds: [tokens_charge.id], splitChargeId: tokens_charge.id, splitFiltersOffset: 1}
+      end
+
+      it "returns the default price only" do
+        cells = attributed_usage["rows"].find { it["value"] == "eng" }["chargesUsage"]
+
+        expect(cells.map { [it["chargeFilter"], it["units"]] }).to eq([[nil, 500.0]])
+        expect(attributed_usage["rows"].find { it["value"] == "eng" }["splitChargeUnits"]).to eq(1500.0) # opus 1000 + default 500
+      end
+    end
+
+    context "with an explicit null offset" do
+      let(:variables) do
+        {subscriptionId: subscription.id, groupBy: "team", chargeIds: [tokens_charge.id], splitChargeId: tokens_charge.id, splitFiltersOffset: nil}
+      end
+
+      it "returns the first filters" do
+        cells = attributed_usage["rows"].find { it["value"] == "eng" }["chargesUsage"]
+
+        expect(cells.map { [it["chargeFilter"]&.dig("id"), it["units"]] }).to eq([[charge_filter.id, 1000.0], [nil, 500.0]])
+      end
     end
   end
 
@@ -189,8 +223,17 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     let(:variables) { {subscriptionId: subscription.id, groupBy: "team", page: 2, limit: 1} }
 
     it "returns the requested page" do
-      expect(rows_summary.map { it.slice("value", "rank") }).to eq([{"value" => "data", "rank" => 2}])
+      expect(rows_summary.map { it.slice("value", "rank") }).to eq([{"value" => "eng", "rank" => 2}])
       expect(attributed_usage["metadata"]).to eq("currentPage" => 2, "limitValue" => 1, "totalCount" => 2, "totalPages" => 2)
+    end
+  end
+
+  context "with a search" do
+    let(:variables) { {subscriptionId: subscription.id, groupBy: "team", searchTerm: "e", limit: 1} }
+
+    it "pages through the matching values" do
+      expect(rows_summary.map { it.slice("value", "rank") }).to eq([{"value" => "eng", "rank" => 2}])
+      expect(attributed_usage["metadata"]).to eq("currentPage" => 1, "limitValue" => 1, "totalCount" => 1, "totalPages" => 1)
     end
   end
 

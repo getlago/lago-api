@@ -2,6 +2,7 @@
 
 class OrderForm < ApplicationRecord
   include Sequenced
+  include ExpiringDocumentUrl
 
   STATUSES = {
     generated: "generated",
@@ -19,7 +20,19 @@ class OrderForm < ApplicationRecord
   SIGNED_DOCUMENT_CONTENT_TYPES = %w[application/pdf image/jpeg image/png].freeze
   SIGNED_DOCUMENT_MAX_SIZE = 10.megabytes
 
-  before_save :ensure_number
+  enum :status, STATUSES,
+    default: :generated,
+    validate: true
+  enum :void_reason, VOID_REASONS,
+    instance_methods: false,
+    validate: {allow_nil: true}
+
+  expiring_document_urls :signed_document
+
+  sequenced(
+    scope: ->(order_form) { order_form.organization.order_forms },
+    lock_key: ->(order_form) { order_form.organization_id }
+  )
 
   belongs_to :organization
   belongs_to :customer
@@ -34,18 +47,6 @@ class OrderForm < ApplicationRecord
 
   has_one_attached :signed_document
 
-  enum :status, STATUSES,
-    default: :generated,
-    validate: true
-  enum :void_reason, VOID_REASONS,
-    instance_methods: false,
-    validate: {allow_nil: true}
-
-  validates :void_reason, presence: true, if: :voided?
-  validates :signed_document,
-    content_type: SIGNED_DOCUMENT_CONTENT_TYPES,
-    size: {less_than: SIGNED_DOCUMENT_MAX_SIZE}
-
   scope :expirable, -> do
     at_time_zone = Utils::Timezone.at_time_zone_sql
 
@@ -55,23 +56,22 @@ class OrderForm < ApplicationRecord
       .where("DATE(order_forms.expires_at#{at_time_zone}) <= DATE(?#{at_time_zone})", Time.current)
   end
 
-  sequenced(
-    scope: ->(order_form) { order_form.organization.order_forms },
-    lock_key: ->(order_form) { order_form.organization_id }
-  )
+  validates :void_reason, presence: true, if: :voided?
+  validates :signed_document,
+    content_type: SIGNED_DOCUMENT_CONTENT_TYPES,
+    size: {less_than: SIGNED_DOCUMENT_MAX_SIZE}
+
+  before_save :ensure_number
 
   def self.ransackable_attributes(_ = nil)
     %w[number]
   end
 
-  def signed_document_url
-    return if signed_document.blank?
-    return unless signed_document.blob.persisted?
-
-    Rails.application.routes.url_helpers.rails_blob_url(signed_document, host: ENV["LAGO_API_URL"])
-  end
-
   private
+
+  def document_url_anchor_date
+    signed_at&.to_date || created_at&.to_date
+  end
 
   def ensure_number
     return if number.present?

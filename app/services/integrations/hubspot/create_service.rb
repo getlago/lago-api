@@ -15,7 +15,7 @@ module Integrations
         organization = Organization.find_by(id: params[:organization_id])
 
         unless organization.hubspot_enabled?
-          return result.not_allowed_failure!(code: "premium_integration_missing")
+          return result.forbidden_failure!(code: "premium_integration_missing")
         end
 
         integration = Integrations::HubspotIntegration.new(
@@ -27,6 +27,9 @@ module Integrations
           sync_invoices: ActiveModel::Type::Boolean.new.cast(params[:sync_invoices]),
           sync_subscriptions: ActiveModel::Type::Boolean.new.cast(params[:sync_subscriptions])
         )
+
+        failure = claim_connection_failure(integration)
+        return failure if failure
 
         integration.save!
 

@@ -3,6 +3,8 @@
 module Types
   module Charges
     class PresentationGroupKeyOptionsInput < Types::BaseInputObject
+      graphql_name "PresentationGroupKeyOptionsInput"
+
       argument :display_in_invoice, Boolean, required: false
     end
   end

@@ -8,7 +8,31 @@ class Subscription < ApplicationRecord
   include Terminatable
   include ConnectionResolvable
 
+  STATUSES = [
+    :pending,
+    :active,
+    :terminated,
+    :canceled,
+    :incomplete
+  ].freeze
+
+  CANCELLATION_REASONS = {payment_failed: "payment_failed", timeout: "timeout", manual: "manual"}.freeze
+
+  BILLING_TIME = %i[
+    calendar
+    anniversary
+  ].freeze
+
+  ON_TERMINATION_CREDIT_NOTES = {credit: "credit", skip: "skip", refund: "refund", offset: "offset"}.freeze
+  ON_TERMINATION_INVOICES = {generate: "generate", skip: "skip"}.freeze
+
   self.ignored_columns += %w[incompleted_at cancelation_reason]
+
+  enum :status, STATUSES
+  enum :billing_time, BILLING_TIME
+  enum :on_termination_credit_note, ON_TERMINATION_CREDIT_NOTES, prefix: true
+  enum :on_termination_invoice, ON_TERMINATION_INVOICES, prefix: true
+  enum :cancellation_reason, CANCELLATION_REASONS
 
   belongs_to :customer, -> { with_discarded }
   belongs_to :plan, -> { with_discarded }
@@ -52,36 +76,6 @@ class Subscription < ApplicationRecord
 
   delegate :amount_currency, to: :plan, prefix: true
 
-  validates :external_id, :billing_time, presence: true
-  validate :validate_external_id, on: [:create, :update], if: -> { status_changed? }
-
-  STATUSES = [
-    :pending,
-    :active,
-    :terminated,
-    :canceled,
-    :incomplete
-  ].freeze
-
-  CANCELLATION_REASONS = {payment_failed: "payment_failed", timeout: "timeout", manual: "manual"}.freeze
-
-  BILLING_TIME = %i[
-    calendar
-    anniversary
-  ].freeze
-
-  ON_TERMINATION_CREDIT_NOTES = {credit: "credit", skip: "skip", refund: "refund", offset: "offset"}.freeze
-  ON_TERMINATION_INVOICES = {generate: "generate", skip: "skip"}.freeze
-
-  enum :status, STATUSES
-  enum :billing_time, BILLING_TIME
-  enum :on_termination_credit_note, ON_TERMINATION_CREDIT_NOTES, prefix: true
-  enum :on_termination_invoice, ON_TERMINATION_INVOICES, prefix: true
-  enum :cancellation_reason, CANCELLATION_REASONS
-
-  validates :on_termination_credit_note, absence: true, if: -> { plan&.pay_in_arrears? }
-  validates :started_at, presence: true, if: -> { incomplete? }
-
   scope :starting_in_the_future, -> { pending.where(previous_subscription: nil) }
   scope :expirable, -> { incomplete.joins(:activation_rules).merge(Subscription::ActivationRule.expirable) }
   scope :without_fixed_charge_units_override_for, ->(fixed_charge) {
@@ -90,6 +84,12 @@ class Subscription < ApplicationRecord
       .where("subscription_fixed_charge_units_overrides.subscription_id = subscriptions.id")
     where.not(overrides.arel.exists)
   }
+
+  validates :external_id, :billing_time, presence: true
+  validate :validate_external_id, on: [:create, :update], if: -> { status_changed? }
+
+  validates :on_termination_credit_note, absence: true, if: -> { plan&.pay_in_arrears? }
+  validates :started_at, presence: true, if: -> { incomplete? }
 
   # NOTE: SQL query to get subscription_at into customer timezone
   def self.subscription_at_in_timezone_sql
@@ -170,6 +170,17 @@ class Subscription < ApplicationRecord
     plan.yearly_amount_cents > next_subscription.plan.yearly_amount_cents
   end
 
+  # Memoized on the instance, which every charge of one usage or invoice computation shares.
+  # A stale copy only misses a newer previous period: the delta is read from the bounds of the snapshot it returns.
+  def previous_recurring_aggregation_snapshots
+    @previous_recurring_aggregation_snapshots ||= RecurringAggregationSnapshots::PreviousSubscriptionSnapshots.new(self)
+  end
+
+  def reload(...)
+    @previous_recurring_aggregation_snapshots = nil
+    super
+  end
+
   # The anchor a rate card inherits when it is created without one: the
   # subscription's explicit anchor, else the day the subscription started.
   def effective_billing_anchor_date
@@ -214,6 +225,11 @@ class Subscription < ApplicationRecord
 
   def next_subscription
     next_subscriptions.reject(&:canceled?).max_by(&:created_at)
+  end
+
+  # Terminated without an upgrade or a downgrade to follow it
+  def ended_without_next_subscription?
+    terminated? && next_subscription.nil?
   end
 
   def already_billed?
@@ -331,6 +347,7 @@ end
 #  on_termination_credit_note   :enum
 #  on_termination_invoice       :enum             default("generate"), not null
 #  payment_method_type          :enum             default("provider"), not null
+#  payment_term                 :jsonb
 #  progressive_billing_disabled :boolean          default(FALSE), not null
 #  purchase_order_number        :string
 #  skip_daily_usage             :boolean          default(FALSE), not null

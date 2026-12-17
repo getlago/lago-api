@@ -6,9 +6,17 @@ module Utils
 
     include ActiveSupport::NumberHelper
 
-    def initialize(template:, context:)
+    SANDBOX_NOTICES = {
+      "Invoice" => "invoice",
+      "CreditNote" => "credit_note",
+      "PaymentReceipt" => "payment_receipt"
+    }.freeze
+
+    def initialize(template:, context:, footer: "documents/footer", margin_bottom: "0.6")
       @template = template
       @context = context
+      @footer = footer
+      @margin_bottom = margin_bottom
 
       super(nil)
     end
@@ -19,12 +27,19 @@ module Utils
     end
 
     def render_html
-      Slim::Template.new(template_file).render(context)
+      html = Slim::Template.new(template_file).render(context)
+
+      if sandbox?
+        body_end = html.rindex("</body>") || html.length
+        html.dup.insert(body_end, render_sandbox_watermark)
+      else
+        html
+      end
     end
 
     private
 
-    attr_reader :template, :context
+    attr_reader :template, :context, :footer, :margin_bottom
 
     def template_file
       Rails.root.join("app/views/templates/#{template}.slim")
@@ -47,7 +62,7 @@ module Utils
         file3: prepare_http_files(render_footer, "text/html", "footer.html"),
         scale: "1.28",
         marginTop: "0.42",
-        marginBottom: "0.6",
+        marginBottom: margin_bottom,
         marginLeft: "0.42",
         marginRight: "0.42"
       )
@@ -55,8 +70,22 @@ module Utils
       response.body.force_encoding("UTF-8")
     end
 
+    # The watermark follows the organization of the document when the PDF is rendered, for every template.
+    # A document without one fails rather than risk a sandbox PDF without its watermark.
+    def sandbox?
+      organization = context.organization || raise(ArgumentError, "PDF context has no organization")
+      organization.sandbox?
+    end
+
+    def render_sandbox_watermark
+      notice_key = SANDBOX_NOTICES.fetch(context.class.name, "document")
+      notice = I18n.t("document.sandbox_watermark.not_valid.#{notice_key}")
+
+      SlimHelper.render("templates/_sandbox_watermark", context, notice:)
+    end
+
     def render_footer
-      SlimHelper.render("templates/documents/footer", context)
+      SlimHelper.render("templates/#{footer}", context)
     end
 
     def prepare_http_files(content, type, name)

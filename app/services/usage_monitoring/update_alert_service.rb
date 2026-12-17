@@ -19,24 +19,24 @@ module UsageMonitoring
         return result.single_validation_failure!(field: :thresholds, error_code: "too_many_thresholds")
       end
 
-      if params[:thresholds].present?
-        if duplicate_threshold_values?(params[:thresholds])
+      if thresholds_params.present?
+        if duplicate_threshold_values?(thresholds_params)
           return result.single_validation_failure!(field: :thresholds, error_code: "duplicate_threshold_values")
         end
 
-        if !all_threshold_values_present?(params[:thresholds])
+        if !all_threshold_values_present?(thresholds_params)
           return result.single_validation_failure!(field: "thresholds:value", error_code: "value_is_mandatory")
         end
 
-        if !all_threshold_values_numeric?(params[:thresholds])
+        if !all_threshold_values_numeric?(thresholds_params)
           return result.single_validation_failure!(field: "thresholds:value", error_code: "value_is_invalid")
         end
 
-        if !all_recurring_threshold_values_positive?(params[:thresholds])
+        if !all_recurring_threshold_values_positive?(thresholds_params)
           return result.single_validation_failure!(field: "thresholds:value", error_code: "recurring_value_is_negative")
         end
 
-        validate_notify_on!(params[:thresholds])
+        validate_notify_on!(thresholds_params)
         return result unless result.success?
       end
 
@@ -55,10 +55,7 @@ module UsageMonitoring
         alert.billable_metric = billable_metric if billable_metric
         alert.save!
 
-        if params[:thresholds].present?
-          alert.thresholds.delete_all
-          alert.thresholds.create!(prepare_thresholds(params[:thresholds], alert.organization_id))
-        end
+        replace_thresholds(alert, alertable, thresholds_params) if thresholds_params.present?
       end
 
       track_subscription_activity if alert.subscription_external_id?
@@ -81,10 +78,30 @@ module UsageMonitoring
     attr_reader :alert, :params
     delegate :organization, to: :alert
 
+    def thresholds_params
+      return @thresholds_params if defined?(@thresholds_params)
+
+      @thresholds_params = if params[:thresholds].blank?
+        params[:thresholds]
+      else
+        keep_previous_notify_on(alert, params[:thresholds])
+      end
+    end
+
+    def alertable
+      if alert.wallet_id?
+        alert.wallet
+      else
+        active_subscription
+      end
+    end
+
+    def active_subscription
+      @active_subscription ||= organization.subscriptions.active.find_by(external_id: alert.subscription_external_id)
+    end
+
     def track_subscription_activity
       return unless alert.subscription_external_id?
-      active_subscription = organization.subscriptions.active
-        .find_by(external_id: alert.subscription_external_id)
       return unless active_subscription
       return unless License.premium?
 

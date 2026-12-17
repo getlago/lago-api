@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": ["config:recommended", "github>getlago/lago-packages//renovate/lago-bases"],
   "enabledManagers": ["bundler", "dockerfile", "custom.regex"],
   "rangeStrategy": "update-lockfile",
   "minimumReleaseAge": "7 days",
@@ -57,6 +57,11 @@
       "description": "Sidekiq Pro/Enterprise live on the private contribsys gem source; needs a Renovate host rule + token to look up. Disabled until credentials are configured to avoid failing lookups.",
       "matchPackageNames": ["sidekiq-pro", "sidekiq-ent"],
       "enabled": false
+    },
+    {
+      "description": "email_data releases data only, often; one PR a week is enough for the self-serve signup domain lists",
+      "matchPackageNames": ["email_data"],
+      "schedule": ["before 5am on monday"]
     },
     {
       "description": "Commit prefixes by update type (mirrors lago-front conventions)",

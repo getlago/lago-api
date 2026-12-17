@@ -2,7 +2,7 @@
 
 module UsageMonitoring
   class TriggeredAlert < ApplicationRecord
-    KINDS = {triggered: "triggered", resolved: "resolved", seeded: "seeded"}.freeze
+    include TriggeredAlertRecord
 
     belongs_to :organization
     belongs_to :subscription, optional: true
@@ -12,7 +12,13 @@ module UsageMonitoring
       foreign_key: "usage_monitoring_alert_id",
       class_name: "UsageMonitoring::Alert"
 
-    enum :kind, KINDS, validate: true
+    def alertable=(alertable)
+      case alertable
+      when Subscription then self.subscription = alertable
+      when Wallet then self.wallet = alertable
+      else raise ArgumentError, "unsupported alertable: #{alertable.class}"
+      end
+    end
   end
 end
 
@@ -28,6 +34,7 @@ end
 #  in_alarm_thresholds       :jsonb
 #  kind                      :enum             default("triggered"), not null
 #  previous_value            :decimal(30, 5)   not null
+#  resolution_reason         :enum
 #  triggered_at              :datetime         not null
 #  created_at                :datetime         not null
 #  updated_at                :datetime         not null
@@ -41,6 +48,7 @@ end
 #  idx_on_usage_monitoring_alert_id_4290c95dec                 (usage_monitoring_alert_id)
 #  index_usage_monitoring_triggered_alerts_on_organization_id  (organization_id)
 #  index_usage_monitoring_triggered_alerts_on_subscription_id  (subscription_id)
+#  index_usage_monitoring_triggered_alerts_on_triggered_at     (triggered_at)
 #  index_usage_monitoring_triggered_alerts_on_wallet_id        (wallet_id)
 #
 # Foreign Keys

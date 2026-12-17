@@ -264,6 +264,24 @@ RSpec.describe Mutations::Wallets::Update, :premium do
         {"key" => "region", "value" => "us-east"}
       )
     end
+
+    context "when metadata is null" do
+      before { create(:item_metadata, owner: wallet, organization:, value: {"env" => "staging"}) }
+
+      it "deletes the metadata" do
+        result = execute_graphql(
+          current_organization: organization,
+          current_user: membership.user,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {id: wallet.id, priority: wallet.priority, metadata: nil}}
+        )
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["updateCustomerWallet"]["metadata"]).to be_nil
+        expect(Metadata::ItemMetadata.where(owner: wallet)).not_to exist
+      end
+    end
   end
 
   context "when updating code" do
@@ -310,6 +328,30 @@ RSpec.describe Mutations::Wallets::Update, :premium do
       )
 
       expect_unprocessable_entity(result, details: {code: ["value_already_exist"]})
+    end
+  end
+
+  context "when fee types contain add_on" do
+    let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[charge]) }
+
+    it "returns an error and keeps the wallet limitations" do
+      result = execute_graphql(
+        current_organization: organization,
+        current_user: membership.user,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            id: wallet.id,
+            priority: 22,
+            appliesTo: {feeTypes: %w[add_on]}
+          }
+        }
+      )
+
+      expect(result["errors"].first["extensions"]["status"]).to eq(422)
+      expect_unprocessable_entity(result, details: {allowedFeeTypes: ["invalid_fee_types"]})
+      expect(wallet.reload.allowed_fee_types).to eq(%w[charge])
     end
   end
 
@@ -415,6 +457,46 @@ RSpec.describe Mutations::Wallets::Update, :premium do
       result = update_wallet(connections: {payment: {code: "stripe_us"}})
 
       expect(result["errors"].first["extensions"]["code"]).to eq("feature_unavailable")
+    end
+  end
+
+  context "with payment_term" do
+    let(:wallet) { create(:wallet, customer:, payment_term: {"term_type" => "net", "days" => 30}) }
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerWalletInput!) {
+          updateCustomerWallet(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    def update_wallet(payment_term)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: payment_term_mutation,
+        variables: {input: {id: wallet.id, priority: wallet.priority, paymentTerm: payment_term}}
+      )
+    end
+
+    it "updates the term" do
+      response = update_wallet({termType: "end_of_month"})
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomerWallet", "paymentTerm")).to eq("termType" => "end_of_month", "days" => nil, "dayOfMonth" => nil, "monthOffset" => nil)
+      expect(wallet.reload.payment_term).to eq("term_type" => "end_of_month")
+    end
+
+    it "clears the term when null is sent" do
+      response = update_wallet(nil)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomerWallet", "paymentTerm")).to be_nil
+      expect(wallet.reload.payment_term).to be_nil
     end
   end
 end

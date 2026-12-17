@@ -5,15 +5,20 @@ require "rails_helper"
 RSpec.describe IntegrationCustomers::BaseCustomer do
   subject(:integration_customer) { described_class.new(integration:, customer:, type:, external_customer_id:, organization:) }
 
+  before_all { create_default(:organization) }
+
+  let_it_be(:customer, refind: true) { create(:customer) }
+  let(:organization) { customer.organization }
   let(:integration) { create(:netsuite_integration) }
   let(:type) { "IntegrationCustomers::NetsuiteCustomer" }
-  let(:customer) { create(:customer) }
-  let(:organization) { customer.organization }
   let(:external_customer_id) { "123" }
 
-  it { is_expected.to belong_to(:integration) }
+  it { is_expected.to belong_to(:integration).class_name("Integrations::BaseIntegration") }
   it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:organization) }
+  it { is_expected.to have_many(:billing_object_connections).with_foreign_key(:integration_customer_id).dependent(:destroy) }
+
+  it { expect(described_class.table_name).to eq("integration_customers") }
 
   describe "enums" do
     it do
@@ -30,6 +35,13 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       integration_customer.valid?
 
       expect(integration_customer.category).to eq("accounting")
+    end
+
+    it "derives the accounting category of a QuickBooks link" do
+      quickbooks_customer = build(:quickbooks_customer, category: nil)
+      quickbooks_customer.valid?
+
+      expect(quickbooks_customer.category).to eq("accounting")
     end
 
     it "derives the code from the integration when absent" do
@@ -54,6 +66,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       expect(described_class.category_for("IntegrationCustomers::AvalaraCustomer")).to eq("tax")
       expect(described_class.category_for("IntegrationCustomers::NetsuiteCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::XeroCustomer")).to eq("accounting")
+      expect(described_class.category_for("IntegrationCustomers::QuickbooksCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::HubspotCustomer")).to eq("crm")
       expect(described_class.category_for("IntegrationCustomers::SalesforceCustomer")).to eq("crm")
       expect(described_class.category_for("IntegrationCustomers::OktaCustomer")).to be_nil
@@ -61,20 +74,40 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   end
 
   describe ".accounting_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
+    let_it_be(:netsuite_customer) { create(:netsuite_customer) }
+    let_it_be(:xero_customer) { create(:xero_customer) }
+    let_it_be(:quickbooks_customer) { create(:quickbooks_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      anrok_customer
-      hubspot_customer
+    before_all do
+      create(:anrok_customer)
+      create(:avalara_customer)
+      create(:salesforce_customer)
     end
 
     it "returns only accounting kind customers" do
-      expect(described_class.accounting_kind).to contain_exactly(netsuite_customer, xero_customer)
+      expect(described_class.accounting_kind).to contain_exactly(netsuite_customer, xero_customer, quickbooks_customer)
+    end
+
+    it "filters on the accounting types of CATEGORY_BY_TYPE" do
+      accounting_types = described_class::CATEGORY_BY_TYPE.select { |_, category| category == "accounting" }.keys
+
+      expect(described_class.accounting_kind.where_values_hash["type"]).to match_array(accounting_types)
+    end
+
+    context "when CATEGORY_BY_TYPE maps another type to accounting" do
+      before do
+        stub_const(
+          "#{described_class}::CATEGORY_BY_TYPE",
+          described_class::CATEGORY_BY_TYPE.merge("IntegrationCustomers::HubspotCustomer" => "accounting")
+        )
+      end
+
+      it "includes links of that type" do
+        expect(described_class.accounting_kind).to contain_exactly(
+          netsuite_customer, xero_customer, quickbooks_customer, hubspot_customer
+        )
+      end
     end
   end
 
@@ -97,18 +130,13 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   end
 
   describe ".hubspot_kind and .salesforce_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
-    let(:salesforce_customer) { create(:salesforce_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
+    let_it_be(:salesforce_customer) { create(:salesforce_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      anrok_customer
-      hubspot_customer
-      salesforce_customer
+    before_all do
+      create(:netsuite_customer)
+      create(:xero_customer)
+      create(:anrok_customer)
     end
 
     it "returns only hubspot kind customers" do
@@ -153,6 +181,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     context "when type is xero" do
       let(:type) { "xero" }
       let(:customer_type) { "IntegrationCustomers::XeroCustomer" }
+
+      it "returns customer type" do
+        expect(subject).to eq(customer_type)
+      end
+    end
+
+    context "when type is quickbooks" do
+      let(:type) { "quickbooks" }
+      let(:customer_type) { "IntegrationCustomers::QuickbooksCustomer" }
 
       it "returns customer type" do
         expect(subject).to eq(customer_type)
@@ -282,7 +319,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       end
 
       context "when a tax integration already exists for the customer" do
-        let(:integration) { create(:anrok_integration) }
+        let(:integration) { create(:anrok_integration, code: "another_anrok") }
         let(:type) { "IntegrationCustomers::AnrokCustomer" }
 
         context "with existing anrok integration" do

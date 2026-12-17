@@ -41,7 +41,12 @@ module DailyUsages
       # once per organization, instead of three times (once per leg) if it lived in base_scope.
       ids.subtract(already_computed_subscription_ids(organization))
 
-      enqueue(ids)
+      enqueue(Subscription, DailyUsages::ComputeJob, ids)
+
+      contract_ids = metered_contracts(organization).pluck("contracts.id").to_set
+      contract_ids.subtract(already_computed_contract_ids(organization))
+
+      enqueue(Contract, DailyUsages::ComputeContractJob, contract_ids)
     end
 
     def report_failure(organization, error)
@@ -123,32 +128,77 @@ module DailyUsages
         .select("charges.plan_id")
     end
 
-    # Load the matched subscriptions by primary key (cheap, indexed) and enqueue, in bounded slices
+    # Contracts have no last received event to select on: every active contract with a metered
+    # card is computed once a day, in the window one of its cards enters a new day in its billing
+    # timezone. A contract terminated since the previous run is kept for its last day, which
+    # ComputeContractService skips when the termination came before it.
+    def metered_contracts(organization)
+      Contract.where(organization_id: organization.id)
+        .where(
+          "contracts.status = :active OR (contracts.status = :terminated AND contracts.terminated_at >= :since)",
+          active: Contract::STATUSES[:active], terminated: Contract::STATUSES[:terminated], since: timestamp - 2.days
+        )
+        .where(id: metered_cards_entering_a_day(organization).select(:contract_id))
+    end
+
+    # Returned as a relation so it composes as a subquery.
+    def metered_cards_entering_a_day(organization)
+      ContractRateCard.where(organization_id: organization.id)
+        .priced
+        .joins(rate_card: :product)
+        .where(products: {product_type: Product::PRODUCT_TYPES[:metered]})
+        .joins(contract: {customer: :billing_entity})
+        .where("DATE_PART('hour', (:timestamp#{card_at_time_zone})) IN (0, 1, 2)", timestamp:)
+    end
+
+    def card_at_time_zone
+      "::timestamptz AT TIME ZONE #{Utils::Timezone.billing_timezone_sql}"
+    end
+
+    # Load the matched records by primary key (cheap, indexed) and enqueue, in bounded slices
     # so we never hold more than ENQUEUE_BATCH_SIZE records in memory at once.
-    def enqueue(ids)
+    def enqueue(model, job, ids)
       ids.each_slice(ENQUEUE_BATCH_SIZE) do |batch|
         # rubocop:disable Rails/FindEach -- each_slice already bounds the batch to ENQUEUE_BATCH_SIZE;
         # find_each would add redundant keyset batching on top of an already-small `id IN (...)` query.
-        Subscription.where(id: batch).each do |subscription|
-          schedule_daily_usage(subscription)
+        model.where(id: batch).each do |record|
+          job.set(wait: job_wait_time).perform_later(record, timestamp:)
         end
         # rubocop:enable Rails/FindEach
       end
     end
 
-    # Subscriptions that already have a daily usage for yesterday (in the customer's timezone).
+    def already_computed_subscription_ids(organization)
+      computed_yesterday(organization).where.not(subscription_id: nil).pluck(:subscription_id)
+    end
+
+    # A contract is computed for the run once each of its cards entering a day has that day
+    # recorded: the day before the card's local date, which can be two UTC days back for a
+    # timezone ahead of UTC. The raw usage_date range lets the card's index serve the lookup.
+    def already_computed_contract_ids(organization)
+      utc_date = timestamp.in_time_zone("UTC").to_date
+      recorded_day = <<~SQL.squish
+        SELECT 1 FROM daily_usages
+        WHERE daily_usages.contract_rate_card_id = contract_rate_cards.id
+          AND daily_usages.contract_id IS NOT NULL
+          AND daily_usages.usage_date BETWEEN :from AND :to
+          AND daily_usages.usage_date = DATE(:timestamp#{card_at_time_zone}) - 1
+      SQL
+
+      metered_cards_entering_a_day(organization)
+        .group(:contract_id)
+        .having(["BOOL_AND(EXISTS (#{recorded_day}))", {from: utc_date - 2.days, to: utc_date, timestamp:}])
+        .pluck(:contract_id)
+    end
+
+    # Daily usages already computed for yesterday (in the customer's timezone).
     # Pre-filters on the indexed raw usage_date before the timezone-aware match, to avoid scanning
     # the org's whole history.
-    def already_computed_subscription_ids(organization)
+    def computed_yesterday(organization)
       DailyUsage
         .usage_date_in_timezone(timestamp.to_date - 1.day)
         .where(organization_id: organization.id)
         .where(usage_date: (timestamp.to_date - 2.days)..timestamp.to_date)
-        .pluck(:subscription_id)
-    end
-
-    def schedule_daily_usage(subscription)
-      DailyUsages::ComputeJob.set(wait: job_wait_time).perform_later(subscription, timestamp:)
     end
 
     def yesterday

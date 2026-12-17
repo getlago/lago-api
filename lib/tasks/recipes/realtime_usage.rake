@@ -23,6 +23,21 @@ REALTIME_USAGE_CSV_HEADERS = %w[
   duplicate_events
 ].freeze
 
+CONTRACT_USAGE_CSV_HEADERS = %w[
+  contract_id
+  external_contract_id
+  contract_rate_card_id
+  segment_started_at
+  product_filter_id
+  grouped_by
+  bucket_units
+  events_units
+  bucket_amount_cents
+  events_amount_cents
+  bucket_events_count
+  events_events_count
+].freeze
+
 namespace :recipes do
   namespace :realtime_usage do
     desc "Report whether an organization can be served current usage from the ClickHouse usage buckets"
@@ -42,6 +57,7 @@ namespace :recipes do
       kill_switch = ActiveModel::Type::Boolean.new.cast(ENV["LAGO_REALTIME_USAGE_ENABLED"])
       puts "  LAGO_REALTIME_USAGE_ENABLED: #{kill_switch ? "on" : "off"}"
       puts "  realtime_usage feature flag:  #{organization.feature_flag_enabled?(:realtime_usage) ? "on" : "off"}"
+      puts "  realtime_usage_recurring_sum: #{RealtimeUsage.recurring_sum_enabled?(organization) ? "on" : "off"}"
 
       subscriptions = organization.subscriptions.active.includes(plan: {charges: :billable_metric}).to_a
       if subscriptions.empty?
@@ -79,7 +95,8 @@ namespace :recipes do
       Rails.logger.level = Logger::Severity::ERROR
 
       puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
-      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed."
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Both runs read the recurring snapshots, even"
+      puts "when the skip_recurring_aggregation_snapshots flag is on."
       puts "The stream and the events store collapse duplicates on different keys, so read the"
       puts "duplicate event count of each subscription before concluding on a mismatch."
       puts ""
@@ -90,7 +107,7 @@ namespace :recipes do
       abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
       abort "The organization still reads the Postgres events store, the buckets cannot be compared." unless organization.clickhouse_events_store?
 
-      subscriptions = realtime_usage_subscriptions(organization)
+      subscriptions = TaskPrompt.ask_for_sampled_subscriptions(organization)
       abort "No subscription to compare." if subscriptions.empty?
 
       default_path = Rails.root.join("tmp", "realtime_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
@@ -108,6 +125,9 @@ namespace :recipes do
       with_cutover_risk = 0
       eligible_charges = 0
       served_charges = 0
+      recurring_eligible_charges = 0
+      recurring_served_charges = 0
+      recurring_fallback_reasons = Hash.new(0)
 
       subscriptions.each do |subscription|
         comparison = RealtimeUsage::CompareUsageService.call(subscription:)
@@ -121,6 +141,9 @@ namespace :recipes do
         compared += 1
         eligible_charges += comparison.eligible_charges_count
         served_charges += comparison.served_charges_count
+        recurring_eligible_charges += comparison.recurring_eligible_charges_count
+        recurring_served_charges += comparison.recurring_served_charges_count
+        comparison.recurring_fallback_reasons.each { |reason, count| recurring_fallback_reasons[reason] += count }
         declined += 1 if comparison.served_charges_count.zero?
         mismatching += 1 if comparison.differences.any?
         with_cutover_risk += 1 if comparison.cutover_risks.any?
@@ -138,6 +161,8 @@ namespace :recipes do
       puts "Summary"
       puts "  subscriptions compared:      #{compared} (#{failed} failed)"
       puts "  charges served from buckets: #{served_charges}/#{eligible_charges} comparable"
+      puts "  recurring charges served:    #{recurring_served_charges}/#{recurring_eligible_charges} comparable"
+      puts "  recurring charges falling back to events: #{realtime_usage_format_reasons(recurring_fallback_reasons)}"
       puts "  subscriptions declined:      #{declined} (nothing was served, nothing was compared)"
       puts "  subscriptions mismatching:   #{mismatching}"
       puts "  of which a re-sent transaction id may explain: #{with_cutover_risk}"
@@ -151,23 +176,77 @@ namespace :recipes do
         "Mismatches detected, investigate before enabling the organization."
       end)
     end
+
+    desc "Compare the contract current usage served from the product usage buckets with the one computed from the product events"
+    task compare_contract_usage: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      puts "The realtime usage gate is forced open for the bucket run: the feature flag and the"
+      puts "LAGO_REALTIME_USAGE_ENABLED kill switch are bypassed. Only the segments the buckets serve are compared."
+      puts ""
+
+      organization = TaskPrompt.ask_for_organization
+
+      abort "A premium license is required to read the usage buckets." unless License.premium?
+      abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
+      abort "The organization still reads the Postgres events store, the buckets cannot be compared." unless organization.clickhouse_events_store?
+      abort "The organization is not on the product events pipeline, it has no product buckets." unless organization.product_events_pipeline?
+
+      # A terminated contract has usage only until it ends: it is compared when named.
+      ids = TaskPrompt.ask_for_ids("Contract IDs (blank to sample the active contracts): ")
+      scope = ids.any? ? organization.contracts : organization.contracts.active
+      contracts = TaskPrompt.ask_for_sampled_contracts(scope, contract_ids: ids, label: "contracts")
+      abort "No contract to compare." if contracts.empty?
+
+      default_path = Rails.root.join("tmp", "contract_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
+      csv_path = TaskPrompt.ask("CSV output path [#{default_path}]: ")
+      csv_path = default_path if csv_path.empty?
+
+      puts ""
+      puts "Comparing #{contracts.size} contract(s)"
+
+      compared = failed = mismatching = eligible_segments = served_segments = 0
+      CSV.open(csv_path, "w") do |csv|
+        csv << CONTRACT_USAGE_CSV_HEADERS
+        contracts.each do |contract|
+          comparison = RealtimeUsage::CompareContractUsageService.call(contract:)
+          unless comparison.success?
+            failed += 1
+            puts "  Contract #{contract.id}: FAILED (#{comparison.error})"
+            next
+          end
+
+          compared += 1
+          eligible_segments += comparison.eligible_segments_count
+          served_segments += comparison.served_segments_count
+          mismatching += 1 if comparison.differences.any?
+          comparison.rows.each { csv << contract_usage_csv_row(contract, it) }
+
+          status = if comparison.served_segments_count.zero? then "NOTHING SERVED"
+          elsif comparison.differences.any? then "DIFF (#{comparison.differences.size} row(s))"
+          else "OK"
+          end
+          puts "  Contract #{contract.id} (#{contract.external_id}): #{status}, " \
+            "#{comparison.served_segments_count}/#{comparison.eligible_segments_count} segments served"
+        end
+      end
+
+      puts ""
+      puts "Summary"
+      puts "  contracts compared:           #{compared} (#{failed} failed)"
+      puts "  segments served from buckets: #{served_segments}/#{eligible_segments} comparable"
+      puts "  contracts mismatching:        #{mismatching}"
+      puts "  per-row CSV: #{csv_path}"
+      puts ""
+      puts(if served_segments.zero?
+        "Nothing was served from the buckets: this run says nothing about parity."
+      elsif mismatching.zero?
+        "No mismatch over the segments actually served."
+      else
+        "Mismatches detected, investigate before enabling the organization."
+      end)
+    end
   end
-end
-
-def realtime_usage_subscriptions(organization)
-  subscription_ids = TaskPrompt.ask_for_subscription_ids
-  return Subscription.where(organization_id: organization.id, id: subscription_ids).to_a if subscription_ids.any?
-
-  active_count = Subscription.active.where(organization_id: organization.id).count
-  puts "Organization has #{active_count} active subscription(s)."
-  sample_size = TaskPrompt.ask("Number of active subscriptions to sample [50]: ")
-  sample_size = sample_size.empty? ? 50 : sample_size.to_i
-
-  Subscription.active
-    .where(organization_id: organization.id)
-    .order(Arel.sql("RANDOM()"))
-    .limit(sample_size)
-    .to_a
 end
 
 # Rolled up to charge level: the leaf detail of every charge is in the CSV.
@@ -185,6 +264,10 @@ def realtime_usage_print_comparison(subscription, comparison)
        "#{comparison.served_charges_count}/#{comparison.eligible_charges_count} charges served, " \
        "#{comparison.duplicate_events_count} duplicate event(s), " \
        "#{comparison.differences.size} mismatching leaf/leaves [#{status}]#{recheck}"
+
+  if comparison.recurring_fallback_reasons.any?
+    puts "      recurring charges falling back to events: #{realtime_usage_format_reasons(comparison.recurring_fallback_reasons)}"
+  end
 
   comparison.differences.select(&:mismatch?).group_by(&:charge_id).each do |charge_id, rows|
     puts "      charge #{rows.first.billable_metric_code} (#{charge_id}): #{rows.size} mismatching leaf/leaves, see the CSV"
@@ -219,6 +302,14 @@ def realtime_usage_csv_rows(subscription, comparison)
   end
 end
 
+def realtime_usage_format_reasons(reasons)
+  if reasons.empty?
+    "none"
+  else
+    reasons.sort.map { |reason, count| "#{reason} #{count}" }.join(", ")
+  end
+end
+
 def realtime_usage_print_gate(label, ok)
   puts "  [#{ok ? "x" : " "}] #{label}"
 end
@@ -243,9 +334,10 @@ def realtime_usage_eligibility_report(subscriptions)
     end
 
     served = 0
+    charges_from = realtime_usage_charges_from(subscription) if charges.any?(&:accepts_target_wallet)
     charges.each do |charge|
       charge_ids << charge.id
-      reason = realtime_usage_charge_blocker(charge)
+      reason = realtime_usage_charge_blocker(charge, charges_from)
 
       if reason.nil?
         served += 1
@@ -280,11 +372,18 @@ end
 # The presentation breakdown is not in RealtimeUsage.unsupported_reason because it depends on the
 # caller: one that suppresses the breakdown, like the wallet refresh, still serves the charge.
 # Ordinary current usage asks for it, so the rollout decision has to count it as delegated.
-def realtime_usage_charge_blocker(charge)
+def realtime_usage_charge_blocker(charge, charges_from)
   reason = RealtimeUsage.unsupported_reason(charge)
   return reason if reason
+  return "presentation_breakdown" if charge.presentation_group_keys_values.present?
 
-  "presentation_breakdown" if charge.presentation_group_keys_values.present?
+  if charges_from && RealtimeUsage.wallet_charge_changed_since?(charge, charges_from)
+    "wallet_charge_edited_in_period"
+  end
+end
+
+def realtime_usage_charges_from(subscription)
+  Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true).charges_from_datetime
 end
 
 def realtime_usage_charge_label(charge)
@@ -325,4 +424,21 @@ def realtime_usage_verdict(organization, report, kill_switch)
   end
 
   "Candidate: #{served}. #{next_step}"
+end
+
+def contract_usage_csv_row(contract, row)
+  [
+    contract.id,
+    contract.external_id,
+    row.contract_rate_card_id,
+    row.segment_started_at.iso8601,
+    row.product_filter_id,
+    row.grouped_by.to_json,
+    row.bucket_units.to_s("F"),
+    row.events_units.to_s("F"),
+    row.bucket_amount_cents,
+    row.events_amount_cents,
+    row.bucket_events_count,
+    row.events_events_count
+  ]
 end

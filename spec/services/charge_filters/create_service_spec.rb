@@ -254,5 +254,93 @@ RSpec.describe ChargeFilters::CreateService do
         expect(charge_filter.properties).not_to have_key("presentation_group_keys")
       end
     end
+
+    context "with notify_plan_update" do
+      subject(:service) { described_class.call(charge:, params:, notify_plan_update:) }
+
+      let(:notify_plan_update) { true }
+      let(:organization) { charge.plan.organization }
+      let(:notified_plan) { charge.plan }
+      let(:params) do
+        {
+          invoice_display_name: "Domestic",
+          properties: {amount: "50"},
+          values: {card_location_filter.key => ["domestic"]}
+        }
+      end
+
+      it "sends the plan.updated webhook after commit, logs the activity and flags the plan's draft invoices" do
+        expect { service }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", charge.plan)
+
+        expect(service).to be_success
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(charge.plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(notified_plan.id)
+      end
+
+      context "when notify_plan_update is not given" do
+        subject(:service) { described_class.call(charge:, params:) }
+
+        it "notifies nothing" do
+          expect { service }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(service).to be_success
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is a child plan" do
+        let(:parent_charge) { create(:standard_charge) }
+        let(:charge) do
+          create(
+            :standard_charge,
+            plan: create(:plan, organization: parent_charge.organization, parent: parent_charge.plan),
+            organization: parent_charge.organization,
+            billable_metric: parent_charge.billable_metric,
+            parent: parent_charge
+          )
+        end
+
+        it "notifies nothing" do
+          expect { service }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(service).to be_success
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the charge is not found" do
+        let(:organization) { create(:organization) }
+        let(:notified_plan) { create(:plan, organization:) }
+        let(:charge) { nil }
+        let(:params) { {values: {"card_location" => ["domestic"]}} }
+
+        it "notifies nothing and does not raise" do
+          expect { service }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(service.error.error_code).to eq("charge_not_found")
+          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the values are missing" do
+        let(:params) { {invoice_display_name: "Domestic", properties: {amount: "50"}} }
+
+        before do
+          allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+          allow(Utils::KafkaProducer).to receive(:produce_async)
+        end
+
+        it "notifies nothing" do
+          expect { service }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(service.error.messages[:values]).to eq(["value_is_mandatory"])
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+    end
   end
 end

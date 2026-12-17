@@ -5,7 +5,19 @@ class Plan < ApplicationRecord
   include Currencies
   include Discard::Model
 
+  INTERVALS = %i[
+    weekly
+    monthly
+    yearly
+    quarterly
+    semiannual
+  ].freeze
+
   self.discard_column = :deleted_at
+
+  enum :interval, INTERVALS, validate: {allow_nil: true}
+
+  monetize :amount_cents, allow_nil: true
 
   belongs_to :organization
   belongs_to :parent, class_name: "Plan", optional: true
@@ -39,17 +51,8 @@ class Plan < ApplicationRecord
     class_name: "Clickhouse::ActivityLog",
     as: :resource
 
-  INTERVALS = %i[
-    weekly
-    monthly
-    yearly
-    quarterly
-    semiannual
-  ].freeze
-
-  enum :interval, INTERVALS, validate: {allow_nil: true}
-
-  monetize :amount_cents, allow_nil: true
+  default_scope -> { kept }
+  scope :parents, -> { where(parent_id: nil) }
 
   validates :name, :code, presence: true
   validates :amount_currency, inclusion: {in: currency_list}
@@ -59,9 +62,6 @@ class Plan < ApplicationRecord
   validates :amount_cents, presence: true
   validates :pay_in_advance, inclusion: {in: [true, false]}
   validate :validate_code_unique
-
-  default_scope -> { kept }
-  scope :parents, -> { where(parent_id: nil) }
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[name code]
@@ -87,6 +87,10 @@ class Plan < ApplicationRecord
   # their own table and freeze on contracts (CatalogPlan#attached_to_contracts?).
   def attached_to_subscriptions?
     subscriptions.exists?
+  end
+
+  def sold_by_agent_storefront?
+    parent_id.nil? && organization.agent_storefront_integrations.with_plan_code(code).exists?
   end
 
   def has_trial?
@@ -119,31 +123,6 @@ class Plan < ApplicationRecord
     return amount_cents * 2 if semiannual?
 
     amount_cents * 52
-  end
-
-  def active_subscriptions_count
-    count = subscriptions.active.count
-    active_count_per_child = Subscription.active
-      .where(Subscription.arel_table[:plan_id].eq(Plan.arel_table[:id]))
-      .select("COUNT(*)")
-
-    # Count through the (plan_id, status) index for each override instead of
-    # joining all active subscriptions before filtering by the parent plan.
-    count + children.sum(Arel::Nodes::Grouping.new(active_count_per_child.arel)).to_i
-  end
-
-  def customers_count
-    count = subscriptions.active.select(:customer_id).distinct.count
-    return count unless children
-
-    count + children.joins(:subscriptions).merge(Subscription.active).select(:customer_id).distinct.count
-  end
-
-  def draft_invoices_count
-    draft_invoices = Invoice.draft.where(organization_id:)
-    count = subscriptions.joins(:invoices).merge(draft_invoices).select(:invoice_id).distinct.count
-
-    count + children.joins(subscriptions: :invoices).merge(draft_invoices).select(:invoice_id).distinct.count
   end
 
   private

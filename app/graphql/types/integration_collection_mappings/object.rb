@@ -14,18 +14,24 @@ module Types
       field :external_id, String, null: true
       field :external_name, String, null: true
 
-      field :tax_code, String, null: true
-      field :tax_nexus, String, null: true
-      field :tax_type, String, null: true
+      field :tax_code, String, null: true, fallback_value: nil
+      field :tax_nexus, String, null: true, fallback_value: nil
+      field :tax_type, String, null: true, fallback_value: nil
 
       field :currencies, [Types::IntegrationCollectionMappings::CurrencyMappingItem], null: true
 
-      def currencies
-        return nil if object.currencies.nil?
+      field :tax_code_error, String, null: true
 
-        object.currencies.map do |currency_code, currency_external_code|
+      # Only NetSuite mappings define currencies and tax settings: other providers answer null.
+      def currencies
+        object.try(:currencies)&.map do |currency_code, currency_external_code|
           {currency_code:, currency_external_code:}
         end
+      end
+
+      # Only QuickBooks `tax` mappings check their tax code: other mappings answer null.
+      def tax_code_error
+        object.try(:tax_code_error)
       end
     end
   end

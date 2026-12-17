@@ -24,6 +24,12 @@ RSpec.describe InvoiceSettlement do
     end
   end
 
+  describe "#amount" do
+    subject(:invoice_settlement) { build(:invoice_settlement, amount_cents: 1500, amount_currency: "USD") }
+
+    it { expect(invoice_settlement.amount).to eq(Money.new(1500, "USD")) }
+  end
+
   describe "validations" do
     it do
       expect(subject).to validate_numericality_of(:amount_cents).is_greater_than(0)

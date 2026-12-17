@@ -157,6 +157,37 @@ RSpec.describe Api::V1::ApiLogsController, clickhouse: true do
           expect(json[:api_logs].first[:request_id]).to eq(bm_api_log.request_id)
           expect(json[:api_logs].first[:request_path]).to eq(bm_api_log.request_path)
         end
+
+        context "with several paths" do
+          let(:params) { {request_paths: ["/v1/customers/", "*billable_metrics*"]} }
+          let(:customer_api_log) { create(:clickhouse_api_log, organization:, request_path: "/v1/customers/") }
+
+          before { customer_api_log }
+
+          it "returns the api logs of each path" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:api_logs].map { |l| l[:request_id] }).to match_array([bm_api_log.request_id, customer_api_log.request_id])
+          end
+        end
+      end
+
+      context "when a list filter is not a list" do
+        %i[http_methods http_statuses request_paths clients].each do |filter|
+          {"a single value" => "unknown", "a hash" => {a: "unknown"}, "a list of hashes" => [{a: "unknown"}]}.each do |shape, value|
+            context "with #{shape} for #{filter}" do
+              let(:params) { {filter => value} }
+
+              it "ignores the filter" do
+                subject
+
+                expect(response).to have_http_status(:success)
+                expect(json[:api_logs].map { |l| l[:request_id] }).to eq([api_log.request_id])
+              end
+            end
+          end
+        end
       end
 
       context "with pagination" do
@@ -206,6 +237,17 @@ RSpec.describe Api::V1::ApiLogsController, clickhouse: true do
           http_method: api_log.http_method,
           logged_at: api_log.logged_at.iso8601
         )
+      end
+
+      context "when API logs are not available" do
+        before { allow(Utils::ApiLog).to receive(:available?).and_return(false) }
+
+        it "returns a forbidden error, as the list does" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json).to eq(status: 403, error: "Forbidden", code: "feature_unavailable")
+        end
       end
     end
   end

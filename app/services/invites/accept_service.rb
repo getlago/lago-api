@@ -7,7 +7,7 @@ module Invites
     def call(**args)
       invite = args[:invite] || Invite.find_by(token: args[:token], status: :pending)
       return result.not_found_failure!(resource: "invite") unless invite
-      unless invite.login_method_allowed?(args[:login_method])
+      unless invite.organization.accessible_by_session?(login_method: args[:login_method], **args.fetch(:token_claims, {}))
         return result.single_validation_failure!(error_code: "login_method_not_authorized", field: args[:login_method])
       end
 
@@ -31,12 +31,13 @@ module Invites
           args[:password],
           login_method: args[:login_method]
         )
-        return result.fail_with_error!(registration_result.error) unless registration_result.success?
+        # Raising rolls back the user written in this transaction.
+        registration_result.raise_if_error!
 
         result.user = registration_result.user
         result.organization = registration_result.organization
         result.membership = registration_result.membership
-        result.token = generate_token(result.user, login_method: args[:login_method])
+        result.token = generate_token(result.user, login_method: args[:login_method], **args.fetch(:token_claims, {}))
         invite.recipient = result.membership
         invite.mark_as_accepted!
         result
@@ -45,6 +46,8 @@ module Invites
       # Skip log for new users: invite acceptance covers this event
       UserDevices::RegisterService.call!(user: result.user, skip_log: result.user&.previously_new_record?)
       result
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     def join_as_existing_user(invite, user, args)
@@ -57,7 +60,7 @@ module Invites
       result.user = user
       result.membership = join_result.membership
       result.organization = invite.organization
-      result.token = generate_token(user, login_method: args[:login_method])
+      result.token = generate_token(user, login_method: args[:login_method], **args.fetch(:token_claims, {}))
       return result unless result.success?
 
       UserDevices::RegisterService.call!(user:, skip_log: false)

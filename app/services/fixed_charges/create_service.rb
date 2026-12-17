@@ -2,19 +2,27 @@
 
 module FixedCharges
   class CreateService < BaseService
+    include Plans::NotifiesPlanUpdate
+
     Result = BaseResult[:fixed_charge]
 
-    def initialize(plan:, params:, timestamp: Time.current.to_i, cascade_updates: false)
+    def initialize(plan:, params:, timestamp: Time.current.to_i, cascade_updates: false, notify_plan_update: false)
       @plan = plan
       @params = params
       @timestamp = timestamp.to_i
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
 
+    notifies_plan_update(plan: -> { plan })
+
     def call
       return result.not_found_failure!(resource: "plan") unless plan
+      if params[:add_on_id].blank? && params[:add_on_code].blank?
+        return result.single_validation_failure!(field: :add_on_id, error_code: "value_is_mandatory")
+      end
 
       ActiveRecord::Base.transaction do
         fixed_charge = plan.fixed_charges.new(
@@ -48,7 +56,10 @@ module FixedCharges
           timestamp:
         )
 
+        Plans::AgentStorefrontGuardService.call(plan:).raise_if_error!
+
         result.fixed_charge = fixed_charge
+        notify_plan_update!(plan)
       end
 
       if cascade_updates && result.success? && plan.children.exists?
@@ -68,17 +79,15 @@ module FixedCharges
 
     private
 
-    attr_reader :plan, :params, :timestamp, :cascade_updates
+    attr_reader :plan, :params, :timestamp, :cascade_updates, :notify_plan_update
 
     delegate :organization, to: :plan
 
     def add_on
       @add_on ||= if params[:add_on_id].present?
         organization.add_ons.find(params[:add_on_id])
-      elsif params[:add_on_code].present?
-        organization.add_ons.find_by!(code: params[:add_on_code])
       else
-        raise ArgumentError, "Either add_on_id or add_on_code must be provided"
+        organization.add_ons.find_by!(code: params[:add_on_code])
       end
     end
   end

@@ -1,11 +1,6 @@
 # frozen_string_literal: true
 
 namespace :customers do
-  desc "Generate Slug for Customers"
-  task generate_slug: :environment do
-    Customer.unscoped.order(:created_at).find_each(&:save)
-  end
-
   # WARNING! Potentially dangerous task
   desc "Migrate customer to a new billing entity. This version is actual on August 2025, please, check before running if anything needs to be updated"
   task :migrate_to_new_entity, [:organization_id, :customer_external_id, :billing_entity_code] => :environment do |_task, args|
@@ -125,7 +120,8 @@ namespace :customers do
         result = Customers::EuAutoTaxesService.call(
           customer: customer,
           new_record: false,
-          tax_attributes_changed: true
+          tax_attributes_changed: true,
+          tax_codes: customer.taxes.where.not("code ILIKE 'lago_eu%'").pluck(:code)
         )
         raise ActiveRecord::Rollback
       end
@@ -134,7 +130,7 @@ namespace :customers do
 
       if result.success?
         counters[:reapply] += 1
-        puts "  [DRY RUN] customer=#{customer.id} country=#{customer.country} current_eu=#{current_eu_codes.inspect} -> target=#{result.tax_code} (would re-apply)"
+        puts "  [DRY RUN] customer=#{customer.id} country=#{customer.country} current_eu=#{current_eu_codes.inspect} -> target=#{result.tax_codes.join(",")} (would re-apply)"
       elsif result.error.is_a?(BaseService::ServiceFailure) && result.error.code == "vies_check_pending"
         counters[:vies_pending] += 1
         puts "  [DRY RUN] customer=#{customer.id} country=#{customer.country} current_eu=#{current_eu_codes.inspect} would schedule VIES check"
@@ -172,17 +168,16 @@ namespace :customers do
         break if customer_ids.empty?
 
         Customer.where(id: customer_ids).find_each do |customer|
+          preserved_codes = customer.taxes.where.not("code ILIKE 'lago_eu%'").pluck(:code)
           result = Customers::EuAutoTaxesService.call(
             customer: customer,
             new_record: false,
-            tax_attributes_changed: true
+            tax_attributes_changed: true,
+            tax_codes: preserved_codes
           )
           next unless result.success?
 
-          preserved_codes = customer.taxes.where.not("code ILIKE 'lago_eu%'").pluck(:code)
-          tax_codes = (preserved_codes + [result.tax_code]).uniq
-
-          Customers::ApplyTaxesService.call!(customer: customer, tax_codes: tax_codes)
+          Customers::ApplyTaxesService.call!(customer: customer, tax_codes: result.tax_codes)
         end
 
         total_processed += customer_ids.size
@@ -199,4 +194,3 @@ namespace :customers do
     end
   end
 end
-

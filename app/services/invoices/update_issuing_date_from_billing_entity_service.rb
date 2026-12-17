@@ -14,11 +14,18 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.draft?
 
-      invoice.issuing_date = invoice.issuing_date + issuing_date_adjustment.days
-      invoice.expected_finalization_date = invoice.expected_finalization_date + grace_period_adjustment
-      invoice.applied_grace_period = invoice.customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity)
-      invoice.payment_due_date = invoice.issuing_date + invoice.customer.applicable_net_payment_term.days
-      invoice.save!
+      invoice.with_lock do
+        next unless invoice.draft?
+
+        customer_settings = invoice.customer
+        recurring = invoice.recurring?
+        previous = IssuingDateService.new(customer_settings:, billing_entity_settings: previous_issuing_date_settings, recurring:)
+        current = IssuingDateService.new(customer_settings:, billing_entity_settings: invoice.billing_entity, recurring:)
+
+        current.apply_to_draft(invoice, previous:)
+        invoice.applied_grace_period = current.grace_period
+        invoice.save!
+      end
 
       result
     end
@@ -26,39 +33,5 @@ module Invoices
     private
 
     attr_reader :invoice, :previous_issuing_date_settings
-
-    def issuing_date_adjustment
-      new_issuing_date_adjustment = new_issuing_date_service.issuing_date_adjustment
-      old_issuing_date_adjustment = old_issuing_date_service.issuing_date_adjustment
-
-      new_issuing_date_adjustment - old_issuing_date_adjustment
-    end
-
-    def grace_period_adjustment
-      new_grace_period = new_issuing_date_service.grace_period
-      old_grace_period = old_issuing_date_service.grace_period
-
-      new_grace_period - old_grace_period
-    end
-
-    def old_issuing_date_service
-      Invoices::IssuingDateService.new(
-        customer_settings: invoice.customer,
-        billing_entity_settings: previous_issuing_date_settings,
-        recurring:
-      )
-    end
-
-    def new_issuing_date_service
-      Invoices::IssuingDateService.new(
-        customer_settings: invoice.customer,
-        billing_entity_settings: invoice.billing_entity,
-        recurring:
-      )
-    end
-
-    def recurring
-      invoice.invoice_subscriptions.first&.recurring?
-    end
   end
 end

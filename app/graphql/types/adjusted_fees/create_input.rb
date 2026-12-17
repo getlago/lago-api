@@ -3,6 +3,8 @@
 module Types
   module AdjustedFees
     class CreateInput < Types::BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Adjusted Fee Input"
 
       argument :invoice_id, ID, required: true

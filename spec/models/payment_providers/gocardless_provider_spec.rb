@@ -9,6 +9,7 @@ RSpec.describe PaymentProviders::GocardlessProvider do
 
   it { is_expected.to validate_length_of(:success_redirect_url).is_at_most(1024).allow_nil }
   it { is_expected.to validate_presence_of(:name) }
+  it { is_expected.to validate_presence_of(:access_token) }
 
   describe "validations" do
     let(:errors) { provider.errors }
@@ -96,6 +97,32 @@ RSpec.describe PaymentProviders::GocardlessProvider do
 
     it "returns the url" do
       expect(gocardless_provider.success_redirect_url).to eq success_redirect_url
+    end
+  end
+
+  describe "#test_mode_credentials?" do
+    it "is true outside production, where the API calls reach the GoCardless sandbox" do
+      expect(build(:gocardless_provider, access_token: "live_123")).to be_test_mode_credentials
+    end
+
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "is false, as the API calls reach live GoCardless whatever the token" do
+        expect(build(:gocardless_provider, access_token: "sandbox_123")).not_to be_test_mode_credentials
+      end
+    end
+  end
+
+  describe "#environment" do
+    it "is the environment of the class" do
+      expect(gocardless_provider.environment).to eq(:sandbox)
+    end
+
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it { expect(gocardless_provider.environment).to eq(:live) }
     end
   end
 end

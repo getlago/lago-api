@@ -3,6 +3,8 @@
 module Types
   module RatePhases
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Insert a phase into a plan rate card's sequence"
 
       argument :plan_applied_rate_card_id, ID, required: true

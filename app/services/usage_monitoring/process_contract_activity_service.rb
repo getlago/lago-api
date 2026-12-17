@@ -1,0 +1,61 @@
+# frozen_string_literal: true
+
+module UsageMonitoring
+  class ProcessContractActivityService < BaseService
+    Result = BaseResult
+
+    def initialize(contract_activity:)
+      @contract_activity = contract_activity
+      super
+    end
+
+    def call
+      # A terminated or canceled contract is no longer evaluated; its alerts stay readable
+      return delete_activity unless contract.active?
+
+      alerts = contract.contract_alerts.load
+      return delete_activity if alerts.empty?
+
+      # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
+      # Bucket-served segments may trail it by the pipeline lag; the contract's next activity catches up.
+      measured_at = Time.current
+      begin
+        usage = Contracts::CurrentUsageService.call!(
+          contract:,
+          timestamp: measured_at,
+          apply_taxes: false, # Never use taxes for alerting
+          use_usage_buckets: true,
+          latency_caller: "alerts"
+        )
+      rescue
+        # As for subscriptions, a usage that failed to build is not retried: the next activity evaluates the contract again
+        delete_activity
+        raise
+      end
+
+      exception_to_raise = nil
+
+      alerts.each do |alert|
+        ProcessAlertService.call!(alert:, alertable: contract, current_metrics: usage, measured_at:)
+      rescue => e
+        exception_to_raise ||= e
+      end
+
+      delete_activity
+      raise exception_to_raise if exception_to_raise
+
+      result
+    end
+
+    private
+
+    attr_reader :contract_activity
+
+    delegate :contract, to: :contract_activity
+
+    def delete_activity
+      contract_activity.delete
+      result
+    end
+  end
+end

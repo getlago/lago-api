@@ -20,12 +20,11 @@ module Customers
 
       ActiveRecord::Base.transaction do
         if customer.changed? && customer.save!
-          # NOTE: Update issuing_date on draft invoices.
-          customer.invoices.draft.find_each do |invoice|
-            invoice.issuing_date = invoice.issuing_date + issuing_date_adjustment(invoice)
-            invoice.expected_finalization_date = invoice.expected_finalization_date + grace_period_adjustment(invoice)
-            invoice.payment_due_date = grace_period_payment_due_date(invoice)
-            invoice.save!
+          customer.invoices.draft.preload(:billing_entity).find_in_batches do |drafts|
+            contracts, subscriptions = drafts.partition(&:contract?)
+            ActiveRecord::Associations::Preloader.new(records: contracts, associations: :billing_operations).call
+            ActiveRecord::Associations::Preloader.new(records: subscriptions, associations: :invoice_subscriptions).call
+            drafts.each { |invoice| update_draft_dates(invoice) }
           end
 
           customer.invoices.ready_to_be_finalized.find_each do |invoice|
@@ -62,42 +61,15 @@ module Customers
       end
     end
 
-    def issuing_date_adjustment(invoice)
-      new_issuing_date_adjustment = new_issuing_date_service(invoice).issuing_date_adjustment
-      old_issuing_date_adjustment = old_issuing_date_service(invoice).issuing_date_adjustment
+    def update_draft_dates(invoice)
+      invoice.customer = customer
+      billing_entity_settings = invoice.issuing_date_billing_entity
+      recurring = invoice.recurring?
+      previous = Invoices::IssuingDateService.new(customer_settings: previous_issuing_date_settings, billing_entity_settings:, recurring:)
+      current = Invoices::IssuingDateService.new(customer_settings: customer, billing_entity_settings:, recurring:)
 
-      new_issuing_date_adjustment - old_issuing_date_adjustment
-    end
-
-    def grace_period_adjustment(invoice)
-      new_grace_period = new_issuing_date_service(invoice).grace_period
-      old_grace_period = old_issuing_date_service(invoice).grace_period
-
-      new_grace_period - old_grace_period
-    end
-
-    def old_issuing_date_service(invoice)
-      Invoices::IssuingDateService.new(
-        customer_settings: previous_issuing_date_settings,
-        billing_entity_settings: customer.billing_entity,
-        recurring: recurring(invoice)
-      )
-    end
-
-    def new_issuing_date_service(invoice)
-      Invoices::IssuingDateService.new(
-        customer_settings: customer,
-        billing_entity_settings: customer.billing_entity,
-        recurring: recurring(invoice)
-      )
-    end
-
-    def recurring(invoice)
-      invoice.invoice_subscriptions.first&.recurring?
-    end
-
-    def grace_period_payment_due_date(invoice)
-      invoice.issuing_date + customer.applicable_net_payment_term.days
+      current.apply_to_draft(invoice, previous:)
+      invoice.save!
     end
   end
 end

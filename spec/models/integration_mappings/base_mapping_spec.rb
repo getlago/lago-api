@@ -15,7 +15,16 @@ RSpec.describe IntegrationMappings::BaseMapping do
   end
 
   describe "validations" do
-    it { is_expected.to validate_inclusion_of(:mappable_type).in_array(%w[AddOn BillableMetric]) }
+    it { is_expected.to validate_inclusion_of(:mappable_type).in_array(%w[AddOn BillableMetric Product]) }
+
+    context "when a tax is mapped outside of Xero" do
+      let(:mapping) { build(:netsuite_mapping, settings: {}, mappable_type: "Tax") }
+
+      it "adds an error" do
+        expect(mapping).not_to be_valid
+        expect(mapping.errors.where(:mappable_type, :inclusion)).to be_present
+      end
+    end
 
     describe "uniqueness validations" do
       let(:mapping) do

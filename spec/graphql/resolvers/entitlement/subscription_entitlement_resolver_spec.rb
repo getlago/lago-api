@@ -78,6 +78,17 @@ RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementResolver, :premium
       })
     end
 
+    context "when the feature has no name" do
+      let(:feature) { create(:feature, code: "seats", name: nil, organization:) }
+
+      it "returns the entitlement with a null name" do
+        result = subject
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["subscriptionEntitlement"]["name"]).to be_nil
+      end
+    end
+
     context "when privilege is boolean" do
       let(:enabled) { create(:privilege, feature:, code: "enabled", value_type: "boolean") }
       let(:beta) { create(:privilege, feature:, code: "beta", value_type: "boolean") }
@@ -85,8 +96,8 @@ RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementResolver, :premium
       let(:beta_value) { create(:entitlement_value, entitlement:, privilege: beta, value: false) }
 
       it "casts boolean values to strings" do
-        expect(enabled_value.value).to eq("t")
-        expect(beta_value.value).to eq("f")
+        expect(enabled_value.read_attribute(:value)).to eq("t")
+        expect(beta_value.read_attribute(:value)).to eq("f")
 
         result = subject
         data = result["data"]["subscriptionEntitlement"]

@@ -70,6 +70,14 @@ RSpec.describe Events::PayInAdvanceService do
       end
     end
 
+    context "when the sum_agg value is not a number" do
+      let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+      it "does not enqueue a job to perform the pay_in_advance aggregation" do
+        expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+      end
+    end
+
     context "when charge is invoiceable" do
       before { charge.update!(invoiceable: true) }
 
@@ -132,6 +140,15 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
 
+      context "when value for sum_agg is not a number" do
+        let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+        it "does not enqueue a job" do
+          expect { in_advance_service.call }
+            .not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+        end
+      end
+
       context "when event field name does not batch the BM one" do
         let(:event_properties) { {"wrong_field_name" => "-5"} }
 
@@ -149,6 +166,7 @@ RSpec.describe Events::PayInAdvanceService do
       let(:product) { create(:product, :metered, organization:, billable_metric:) }
       let(:rate_card) { create(:rate_card, :advance, organization:, product:, display_on_invoice:) }
       let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+      let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
       let(:display_on_invoice) { false }
 
       before do
@@ -158,9 +176,9 @@ RSpec.describe Events::PayInAdvanceService do
           customer:,
           contract:,
           contract_rate_card:,
+          rate_card_rate:,
           started_at: timestamp.beginning_of_day,
-          ended_at: timestamp.end_of_day,
-          status: :processing
+          ended_at: timestamp.end_of_day
         )
       end
 
@@ -168,6 +186,41 @@ RSpec.describe Events::PayInAdvanceService do
         expect do
           expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
         end.not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+      end
+
+      context "with a product event consumed from Kafka" do
+        let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: [:product_catalog]) }
+
+        # What ProductEventsChargedInAdvanceConsumer enqueues: the product enriched event, with
+        # its contract as external_subscription_id and no id.
+        let(:event) do
+          {
+            "organization_id" => organization.id,
+            "external_subscription_id" => contract.external_id,
+            "transaction_id" => "tx_1",
+            "code" => billable_metric.code,
+            "aggregation_type" => "sum",
+            "properties" => event_properties,
+            "precise_total_amount_cents" => "0.0",
+            "source" => "http_ruby",
+            "value" => "12",
+            "timestamp" => timestamp.to_f
+          }
+        end
+
+        around do |example|
+          previous = ENV.to_h.slice("LAGO_KAFKA_BOOTSTRAP_SERVERS", "LAGO_KAFKA_RAW_EVENTS_TOPIC")
+          ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"] = "kafka:9092"
+          ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"] = "raw_events"
+          example.run
+        ensure
+          %w[LAGO_KAFKA_BOOTSTRAP_SERVERS LAGO_KAFKA_RAW_EVENTS_TOPIC].each { ENV[it] = previous[it] }
+        end
+
+        it "enqueues the fee job for the contract rate card" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+            .with(metered_item: have_attributes(contract_rate_card:))
+        end
       end
 
       context "when another product shares the billable metric" do
@@ -245,6 +298,7 @@ RSpec.describe Events::PayInAdvanceService do
             invoice: fee_invoice,
             contract:,
             contract_rate_card:,
+            rate_card_rate:,
             invoiceable: product,
             fee_type: :product,
             pay_in_advance: true,
@@ -277,6 +331,7 @@ RSpec.describe Events::PayInAdvanceService do
         let(:other_product) { create(:product, :metered, organization:, billable_metric:) }
         let(:other_rate_card) { create(:rate_card, :advance, organization:, product: other_product, display_on_invoice: false) }
         let(:other_contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card) }
+        let(:other_rate_card_rate) { create(:rate_card_rate, organization:, rate_card: other_rate_card) }
         let(:other_segment) do
           create(
             :billing_segment,
@@ -284,9 +339,9 @@ RSpec.describe Events::PayInAdvanceService do
             customer:,
             contract:,
             contract_rate_card: other_contract_rate_card,
+            rate_card_rate: other_rate_card_rate,
             started_at: timestamp.beginning_of_day,
-            ended_at: timestamp.end_of_day,
-            status: :processing
+            ended_at: timestamp.end_of_day
           )
         end
 
@@ -309,6 +364,7 @@ RSpec.describe Events::PayInAdvanceService do
               invoice: nil,
               contract:,
               contract_rate_card: other_contract_rate_card,
+              rate_card_rate: other_rate_card_rate,
               invoiceable: other_product,
               fee_type: :product,
               pay_in_advance: true,
@@ -329,6 +385,7 @@ RSpec.describe Events::PayInAdvanceService do
                 invoice: nil,
                 contract:,
                 contract_rate_card:,
+                rate_card_rate:,
                 invoiceable: product,
                 fee_type: :product,
                 pay_in_advance: true,

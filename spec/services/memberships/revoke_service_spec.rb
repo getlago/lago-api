@@ -26,6 +26,7 @@ RSpec.describe Memberships::RevokeService do
         result = revoke_service.call
 
         expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
         expect(result.error.code).to eq("cannot_revoke_own_membership")
       end
 
@@ -63,8 +64,62 @@ RSpec.describe Memberships::RevokeService do
         end
       end
 
+      it "expires the keys the AI agent holds for the member" do
+        api_key = ApiKeys::CreateMemberKeyService.call!(membership:).api_key
+
+        revoke_service.call
+
+        expect(ApiKey.unscoped.find(api_key.id)).to be_expired
+      end
+
       it_behaves_like "produces a security log", "user.deleted" do
         before { revoke_service.call }
+      end
+    end
+
+    context "when another request revoked the membership after it was loaded" do
+      before do
+        create(:membership_role, membership: other_membership, role: admin_role)
+        Membership.find(membership.id).mark_as_revoked!
+      end
+
+      it "succeeds without revoking or logging it again" do
+        result = revoke_service.call
+
+        expect(result).to be_success
+        expect(result.membership).to be_revoked
+        expect(security_logger).not_to have_received(:produce)
+      end
+    end
+
+    context "when the organization has a sandbox" do
+      let(:organization) { create(:organization, :with_sandbox) }
+      let(:membership) { create(:membership, organization:, roles: %i[finance]) }
+      let(:sandbox) { organization.sandbox_organization }
+
+      before do
+        create(:membership, user:, organization:, roles: %i[admin])
+        create(:membership, user: membership.user, organization: sandbox, roles: %i[finance])
+      end
+
+      it "keeps the sandbox membership" do
+        expect(revoke_service.call).to be_success
+        expect(membership.reload).to be_revoked
+        expect(sandbox.memberships.active.where(user: membership.user)).to exist
+      end
+    end
+
+    context "when the membership belongs to a sandbox" do
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:membership) { create(:membership, organization: sandbox) }
+
+      before { create(:membership, user:, organization: sandbox, roles: %i[admin]) }
+
+      it "revokes it" do
+        result = revoke_service.call
+
+        expect(result).to be_success
+        expect(membership.reload).to be_revoked
       end
     end
 

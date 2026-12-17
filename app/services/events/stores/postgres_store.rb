@@ -94,13 +94,20 @@ module Events
         events(ordered: true).pluck(Arel.sql("(#{sanitized_property_name})::numeric * (#{ratio_sql})::numeric"))
       end
 
+      def weighted_events_values
+        seconds = sanitize_sql_for_conditions(["EXTRACT(EPOCH FROM CAST(? AS timestamp) - events.timestamp)", to_datetime.ceil])
+        scope = events(force_from: true, ordered: true).order(:created_at, :id)
+
+        scope.pluck(Arel.sql("(#{sanitized_property_name})::numeric * #{seconds} / #{charges_duration.days.to_i}"))
+      end
+
       def count
         build_aggregation_result_from_value(events.count)
       end
 
       def grouped_count(columns = grouped_by)
         results = events
-          .group(columns.map { sanitized_property_name(it) })
+          .group(columns.map { sanitized_group_name(it) })
           .count
           .map { |group, value| [group, value].flatten }
 
@@ -111,7 +118,9 @@ module Events
       #       unique property
       def active_unique_property?(event)
         previous_events = events.where.not(id: event.id)
-          .where("events.properties @> ?", {aggregation_property => event.properties[aggregation_property]}.to_json)
+          .where(
+            sanitize_sql_for_conditions(["events.properties->>? = ?", aggregation_property, event.properties[aggregation_property]&.to_s])
+          )
 
         if event.persisted? && event.id.present? && event.created_at.present?
           previous_events = previous_events.where(
@@ -167,7 +176,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -184,7 +193,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -215,7 +224,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -230,7 +239,7 @@ module Events
       end
 
       def grouped_max(columns = grouped_by, with_count: true)
-        groups = columns.map { sanitized_property_name(it) }
+        groups = columns.map { sanitized_group_name(it) }
 
         results = events
           .group(groups)
@@ -254,8 +263,8 @@ module Events
       end
 
       def grouped_last(columns = grouped_by, with_count: true)
-        sanitized_columns = columns.map { sanitized_property_name(it) }
-        distinct_on_columns = grouped_by.present? ? grouped_by.map { sanitized_property_name(it) } : []
+        sanitized_columns = columns.map { sanitized_group_name(it) }
+        distinct_on_columns = grouped_by.present? ? sanitized_grouped_by : []
 
         sql = if distinct_on_columns.empty?
           count_select = with_count ? "COUNT(*) OVER ()" : "NULL"
@@ -298,7 +307,7 @@ module Events
       end
 
       def grouped_sum(columns = grouped_by, with_count: true)
-        groups = columns.map { sanitized_property_name(it) }
+        groups = columns.map { sanitized_group_name(it) }
 
         results = events
           .group(groups)
@@ -312,6 +321,36 @@ module Events
           )
 
         prepare_grouped_aggregated_values(results, columns: columns)
+      end
+
+      def recurring_sum(watermark:, period: nil)
+        sql = recurring_events(period)
+          .select(recurring_sum_sql(watermark))
+          .to_sql
+
+        build_recurring_aggregation_result(select_one(sql))
+      end
+
+      def late_ingestion?(period)
+        events.where(
+          "events.timestamp <= :to_datetime AND events.created_at > :watermark",
+          to_datetime: period.to_datetime,
+          watermark: period.watermark
+        ).exists?
+      end
+
+      # The unique index on the transaction_id rejects a re-sent event
+      def resent_after_watermark?(period)
+        false
+      end
+
+      def grouped_recurring_sum(watermark:, period: nil)
+        sql = recurring_events(period)
+          .group(sanitized_grouped_by)
+          .select("#{sanitized_grouped_by.join(", ")}, #{recurring_sum_sql(watermark)}")
+          .to_sql
+
+        prepare_grouped_recurring_values(select_all(sql).rows)
       end
 
       def prorated_sum(period_duration:, persisted_duration: nil)
@@ -353,7 +392,7 @@ module Events
       end
 
       def sum_date_breakdown
-        date_field = ::Utils::Timezone.date_in_customer_timezone_sql(customer, "events.timestamp")
+        date_field = ::Utils::Timezone.date_in_timezone_sql(timezone, "events.timestamp")
 
         events.group(Arel.sql("DATE(#{date_field})"))
           .order(Arel.sql("DATE(#{date_field}) ASC"))
@@ -474,6 +513,27 @@ module Events
         end
       end
 
+      def recurring_events(period)
+        return events if period.nil?
+
+        events.where(
+          "events.timestamp > :to_datetime OR events.created_at > :watermark",
+          to_datetime: period.to_datetime,
+          watermark: period.watermark
+        )
+      end
+
+      def recurring_sum_sql(watermark)
+        ingested_before_watermark = sanitize_sql_for_conditions(["events.created_at <= ?", watermark])
+
+        <<~SQL.squish
+          SUM((#{sanitized_property_name})::numeric) AS value,
+          SUM((#{sanitized_property_name})::numeric) FILTER (WHERE #{ingested_before_watermark}) AS snapshot_value,
+          COUNT(*) AS events_count,
+          COUNT(*) FILTER (WHERE #{ingested_before_watermark}) AS snapshot_events_count
+        SQL
+      end
+
       def filters_scope(scope)
         matching_filters.each do |key, values|
           scope = scope.where(
@@ -484,16 +544,27 @@ module Events
         end
 
         conditions = ignored_filters.filter_map do |filters|
-          next if filters.empty?
+          properties, windows = BillingPeriodFilters::IgnoredFilter.split(filters)
 
-          clause = filters.filter_map do |key, values|
+          clause = properties.filter_map do |key, values|
             next if values.empty?
 
             sanitize_sql_for_conditions(
               ["(coalesce(events.properties ->> ?, '') IN (?))", key.to_s, values.map(&:to_s)]
             )
-          end.join(" AND ")
-          clause.presence
+          end
+          next if clause.empty?
+
+          if windows
+            clause << windows.map do |from, to|
+              if to
+                sanitize_sql_for_conditions(["(events.timestamp >= ? AND events.timestamp < ?)", from, to])
+              else
+                sanitize_sql_for_conditions(["(events.timestamp >= ?)", from])
+              end
+            end.join(" OR ").then { "(#{it})" }
+          end
+          clause.join(" AND ")
         end
         sql = conditions.map { "(#{it})" }.join(" OR ")
         scope = scope.where.not(sql) if sql.present?
@@ -504,10 +575,11 @@ module Events
       def apply_grouped_by_values(scope)
         grouped_by_values.each do |grouped_by, grouped_by_value|
           scope = if grouped_by_value.present?
-            scope.where("events.properties @> ?", {grouped_by.to_s => grouped_by_value.to_s}.to_json)
+            # Text comparison, so a numeric value matches as it does in the grouped reads
+            scope.where(sanitize_sql_for_conditions(["events.properties->>? = ?", grouped_by.to_s, grouped_by_value.to_s]))
           else
             scope.where(
-              sanitize_sql_for_conditions(["COALESCE(events.properties->>?, '') = ''", grouped_by])
+              sanitize_sql_for_conditions(["COALESCE(events.properties->>?, '') ~ ?", grouped_by, BLANK_VALUE_PATTERN])
             )
           end
         end
@@ -533,7 +605,13 @@ module Events
       end
 
       def sanitized_grouped_by
-        grouped_by.map { sanitized_property_name(it) }
+        grouped_by.map { sanitized_group_name(it) }
+      end
+
+      # A missing, blank or whitespace-only value is one group, as the single group filter reads them
+      def sanitized_group_name(property)
+        name = sanitized_property_name(property)
+        "CASE WHEN #{name} ~ #{connection.quote(BLANK_VALUE_PATTERN)} THEN NULL ELSE #{name} END"
       end
 
       delegate :connection, to: :Event
@@ -544,10 +622,10 @@ module Events
       delegate :sanitize_sql_for_conditions, to: :"ActiveRecord::Base"
 
       # NOTE: Compute pro-rata of the duration in days between the datetimes over the duration of the billing period
-      #       Dates are in customer timezone to make sure the duration is good
+      #       Dates are in the billing context timezone to make sure the duration is good
       def duration_ratio_sql(from, to, duration)
-        from_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, from)
-        to_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, to)
+        from_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, from)
+        to_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, to)
 
         "((DATE(#{to_in_timezone}) - DATE(#{from_in_timezone}))::numeric + 1) / #{duration}::numeric"
       end

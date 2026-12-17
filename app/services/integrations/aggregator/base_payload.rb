@@ -30,6 +30,10 @@ module Integrations
         lookup_mapping("AddOn", fee.fixed_charge_add_on.id)
       end
 
+      def product_item(fee)
+        lookup_mapping("Product", fee.invoiceable_id)
+      end
+
       def account_item
         lookup_collection_mapping(:account)
       end
@@ -62,6 +66,15 @@ module Integrations
         currency = resource.total_amount.currency
 
         amount_cents.round.fdiv(currency.subunit_to_unit)
+      end
+
+      # The Xero connector divides the tax amounts by 100 whatever the currency,
+      # so they are sent in hundredths of the currency unit (JPY has no subunit, KWD has 1000).
+      def with_taxes_in_hundredths(lines, resource:)
+        subunit_to_unit = resource.total_amount.currency.subunit_to_unit
+        return lines if subunit_to_unit == 100
+
+        lines.map { |line| line.merge("taxes_amount_cents" => (line["taxes_amount_cents"] * 100).fdiv(subunit_to_unit)) }
       end
 
       private

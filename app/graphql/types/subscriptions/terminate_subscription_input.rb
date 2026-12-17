@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class TerminateSubscriptionInput < Types::BaseInputObject
+      graphql_name "TerminateSubscriptionInput"
+
       description "Input for terminating a subscription"
 
       argument :id, ID, required: true

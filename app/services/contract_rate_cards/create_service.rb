@@ -8,6 +8,11 @@ module ContractRateCards
   class CreateService < BaseService
     Result = BaseResult[:contract_rate_card]
 
+    activity_loggable(
+      action: "contract_rate_card.created",
+      record: -> { result.contract_rate_card }
+    )
+
     def initialize(contract:, params:)
       @contract = contract
       @params = params.to_h.with_indifferent_access
@@ -52,9 +57,10 @@ module ContractRateCards
         contract_rate_card = contract.applied_rate_cards.create!(
           organization:,
           rate_card:,
-          units: params[:units],
-          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+          **params.slice(:billing_scope).compact,
+          **contract.rate_card_creation_attributes(billing_anchor_date: params[:billing_anchor_date].presence)
         )
+        contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
         # Phases can be authored atomically with the card: a provided sequence
         # goes through the same validations as the single-phase ops (an
@@ -62,16 +68,15 @@ module ContractRateCards
         # create back. Omitted or null, the card starts on a single default
         # terminal phase.
         if params.key?(:rate_phases) && !params[:rate_phases].nil?
-          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases])
+          RatePhases::ReplaceService.call!(contract_rate_card:, phases_params: params[:rate_phases], emit_events: false)
         else
-          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1})
+          RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false)
         end
-        ContractRateCards::SeedLifecycleService.call!(
-          contract_rate_card:,
-          billing_anchor_date: params[:billing_anchor_date].presence
-        )
+        ContractRateCards::ResetBillingClockService.call!(contract_rate_card:)
 
         result.contract_rate_card = contract_rate_card
+        contract_rate_card.association(:rate_phases).reset
+        SendWebhookJob.perform_after_commit("contract_rate_card.created", contract_rate_card)
       end
 
       result
@@ -94,12 +99,7 @@ module ContractRateCards
     end
 
     def slice_already_priced?(rate_card)
-      contract.applied_rate_cards.joins(:rate_card).exists?(
-        rate_cards: {
-          product_id: rate_card.product_id,
-          product_filter_id: rate_card.product_filter_id
-        }
-      )
+      contract.applied_rate_cards.for_slice(rate_card.product_id, rate_card.product_filter_id).exists?
     end
 
     def organization

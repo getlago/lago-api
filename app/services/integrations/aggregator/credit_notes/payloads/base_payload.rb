@@ -6,7 +6,7 @@ module Integrations
       module Payloads
         class BasePayload < Integrations::Aggregator::BasePayload
           def initialize(integration_customer:, credit_note:)
-            super(integration: integration_customer.integration, billing_entity: credit_note.customer.billing_entity)
+            super(integration: integration_customer.integration, billing_entity: credit_note.billing_entity)
 
             @credit_note = credit_note
             @integration_customer = integration_customer
@@ -85,12 +85,12 @@ module Integrations
               "units" => (precise_unit_amount > 0) ? 1 : 0,
               "precise_unit_amount" => amount(precise_unit_amount, resource: credit_note_item.credit_note),
               "account_code" => mapped_item.external_account_code,
-              "taxes_amount_cents" => amount(taxes_amount_cents(credit_note_item), resource: credit_note_item.credit_note)
+              "taxes_amount_cents" => taxes_amount_cents(credit_note_item)
             }
           end
 
           def taxes_amount_cents(credit_note_item)
-            credit_note_item.amount_cents * credit_note_item.credit_note.taxes_rate
+            (credit_note_item.amount_cents * credit_note_item.credit_note.taxes_rate / 100).round
           end
 
           def coupons

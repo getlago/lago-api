@@ -65,6 +65,67 @@ RSpec.describe Mutations::IntegrationMappings::Create do
     )
   end
 
+  context "with a Product" do
+    let(:integration) { create(:anrok_integration, organization:) }
+    let(:mappable) { create(:product, organization:) }
+    let(:input) { super().merge(mappableType: "Product") }
+
+    it "creates a Product integration mapping" do
+      result = create_integration_mapping(input:)
+
+      expect(result).to include(
+        "integrationId" => integration.id,
+        "mappableId" => mappable.id,
+        "mappableType" => "Product"
+      )
+    end
+
+    context "when the Product belongs to another organization" do
+      let(:other_organization) { create(:organization) }
+      let(:mappable) { create(:product, organization: other_organization) }
+
+      it "returns an error" do
+        result = create_integration_mapping(input:, raw: true)
+
+        expect_graphql_error(result:, message: "Resource not found")
+      end
+    end
+  end
+
+  context "with a QuickBooks integration" do
+    let(:integration) { create(:quickbooks_integration, organization:) }
+
+    it "creates a QuickBooks integration mapping" do
+      result = create_integration_mapping(input:)
+
+      expect(result).to include(
+        "integrationId" => integration.id,
+        "mappableId" => mappable.id,
+        "mappableType" => "AddOn",
+        "billingEntityId" => nil,
+        "externalAccountCode" => external_account_code,
+        "externalId" => external_id,
+        "externalName" => external_name
+      )
+      expect(IntegrationMappings::QuickbooksMapping.find(result["id"])).to have_attributes(
+        external_account_code:,
+        external_id:,
+        external_name:
+      )
+    end
+  end
+
+  context "when the integration belongs to another organization" do
+    let(:other_organization) { create(:organization) }
+    let(:integration) { create(:netsuite_integration, organization: other_organization) }
+
+    it "returns an error" do
+      result = create_integration_mapping(input:, raw: true)
+
+      expect_graphql_error(result:, message: "Resource not found")
+    end
+  end
+
   context "with billing entity" do
     let(:billing_entity) { create(:billing_entity, organization: organization) }
     let(:billing_entity_id) { billing_entity.id }

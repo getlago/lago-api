@@ -13,8 +13,8 @@ module Api
             .parents
             .includes(:billable_metric, :taxes, :applied_pricing_unit, :pricing_unit, filters: :billable_metric_filters)
             .order(created_at: :desc)
-            .page(params[:page])
-            .per(params[:per_page] || PER_PAGE)
+            .page(page_number)
+            .per(page_size)
 
           render(
             json: ::CollectionSerializer.new(
@@ -39,7 +39,10 @@ module Api
 
         def create
           result = ::Charges::CreateService.call(
-            plan:, params: input_params.to_h.deep_symbolize_keys, cascade_updates: cascade_updates?
+            plan:,
+            params: input_params.to_h.deep_symbolize_keys,
+            cascade_updates: cascade_updates?,
+            notify_plan_update: true
           )
 
           if result.success?
@@ -59,7 +62,8 @@ module Api
           result = ::Charges::UpdateService.call(
             charge:,
             params: input_params.to_h.deep_symbolize_keys,
-            cascade_updates: cascade_updates?
+            cascade_updates: cascade_updates?,
+            notify_plan_update: true
           )
 
           if result.success?
@@ -76,7 +80,7 @@ module Api
         end
 
         def destroy
-          result = ::Charges::DestroyService.call(charge:, cascade_updates: cascade_updates?)
+          result = ::Charges::DestroyService.call(charge:, cascade_updates: cascade_updates?, notify_plan_update: true)
 
           if result.success?
             render(

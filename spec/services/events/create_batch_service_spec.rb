@@ -386,11 +386,23 @@ RSpec.describe Events::CreateBatchService do
               expect(payload["code"]).to eq(code)
               expect(payload["precise_total_amount_cents"]).to eq(precise_total_amount_cents)
               expect(payload["properties"]).to eq(expected_params[:properties].stringify_keys)
-              expect(payload["timestamp"]).to eq(timestamp.to_s)
+              expect(payload["timestamp"]).to eq("1704070923.123") # 01:02:03.123456 kept to the millisecond
               expect(payload["ingested_at"]).to eq(Time.zone.now.iso8601(3)[...-1])
               expect(payload["source"]).to eq("http_ruby")
               expect(payload["source_metadata"]).to eq({"api_post_processed" => true})
             end
+          end
+        end
+      end
+
+      context "with a timestamp a float cannot hold exactly" do
+        let(:timestamp) { "1796246128.874" }
+
+        it "sends the millisecond of the event" do
+          create_batch_service.call
+
+          expect(karafka_producer).to have_received(:produce_many_async) do |messages|
+            expect(messages.map { JSON.parse(it[:payload])["timestamp"] }).to eq(%w[1796246128.874 1796246128.874])
           end
         end
       end

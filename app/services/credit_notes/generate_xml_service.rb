@@ -46,8 +46,9 @@ module CreditNotes
     end
 
     def attach_xml_to_credit_note(xml_file)
-      credit_note.xml_file.attach(
-        io: File.open(xml_file.path),
+      Utils::DocumentAttachment.attach(
+        credit_note.xml_file,
+        path: xml_file.path,
         filename: "#{credit_note.number}.xml",
         content_type: "application/xml"
       )
@@ -58,6 +59,8 @@ module CreditNotes
     end
 
     def should_generate_xml?
+      # The admin context skips the e-invoicing eligibility check, which refuses sandboxes
+      return false if credit_note.organization.sandbox?
       return true if context == "admin"
 
       credit_note.xml_file.blank? && e_invoicing_enabled?

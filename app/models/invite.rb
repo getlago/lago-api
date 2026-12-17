@@ -3,9 +3,6 @@
 class Invite < ApplicationRecord
   include PaperTrailTraceable
 
-  belongs_to :organization
-  belongs_to :recipient, class_name: "Membership", foreign_key: :membership_id, optional: true
-
   INVITE_STATUS = %i[
     pending
     accepted
@@ -14,22 +11,21 @@ class Invite < ApplicationRecord
 
   enum :status, INVITE_STATUS
 
+  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
+
+  belongs_to :organization
+  belongs_to :recipient, class_name: "Membership", foreign_key: :membership_id, optional: true
+
   validates :email, email: true
   validates :token, uniqueness: true
 
-  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
-
-  # NOTE: Emails are saved with the case the user typed, so this lookup ignores case.
+  # NOTE: Emails are saved with the case the user typed, so this lookup ignores case, as login does.
   def existing_user
-    User.find_by("lower(email) = ?", email.to_s.downcase)
+    User.lookup_by_email(email)
   end
 
   def existing_user?
     existing_user.present?
-  end
-
-  def login_method_allowed?(login_method)
-    organization.authentication_methods.include?(login_method)
   end
 
   def mark_as_revoked!(timestamp = Time.current)

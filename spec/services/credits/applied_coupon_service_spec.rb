@@ -416,6 +416,16 @@ RSpec.describe Credits::AppliedCouponService do
           expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
         end
 
+        it "refreshes the invoice fees already loaded by the caller" do
+          invoice.fees.reload.to_a
+
+          credit_service.call
+
+          # the whole fixed 12 cents coupon goes to the only plan fee
+          expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(12)
+          expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(0)
+        end
+
         context "when plan limitation does not applies" do
           let(:subscription) { create(:subscription, customer:) }
 
@@ -494,6 +504,17 @@ RSpec.describe Credits::AppliedCouponService do
             expect(fee2.reload.precise_coupons_amount_cents).to eq(54)
             expect(fee3.reload.precise_coupons_amount_cents).to eq(0)
           end
+
+          it "refreshes the invoice fees already loaded by the caller" do
+            invoice.fees.reload.to_a
+
+            credit_service.call
+
+            # 12 cents weighted on what is left of each metric fee: (50 - 15) and (150 - 45), out of 140
+            expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(15 + 12 * 35 / 140) # 18
+            expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(45 + 12 * 105 / 140) # 54
+            expect(invoice.fees.find { it.id == fee3.id }.precise_coupons_amount_cents).to eq(0)
+          end
         end
 
         context "when plan limitation does not applies" do
@@ -504,6 +525,151 @@ RSpec.describe Credits::AppliedCouponService do
 
             expect(result).to be_success
             expect(result.credit).to be_nil
+          end
+        end
+      end
+
+      context "when coupon has fee type limitations" do
+        let(:coupon) { create(:coupon, coupon_type: "fixed_amount", allowed_fee_types: ["subscription"]) }
+        let(:subscription) { create(:subscription, customer:) }
+
+        let(:fee1) { create(:fee, amount_cents: 200, invoice:, subscription:) }
+        let(:fee2) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+        it "applies the credit to the targeted fee types only" do
+          result = credit_service.call
+
+          expect(result).to be_success
+          expect(result.credit.amount_cents).to eq(12)
+          expect(fee1.reload.precise_coupons_amount_cents).to eq(12)
+          expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+        end
+
+        it "refreshes the invoice fees already loaded by the caller" do
+          invoice.fees.reload.to_a
+
+          credit_service.call
+
+          expect(invoice.fees.find { it.id == fee1.id }.precise_coupons_amount_cents).to eq(12)
+          expect(invoice.fees.find { it.id == fee2.id }.precise_coupons_amount_cents).to eq(0)
+        end
+
+        context "when coupon is percentage" do
+          let(:coupon) { create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, allowed_fee_types: ["subscription"]) }
+          let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 100.00) }
+
+          it "computes the credit from the targeted fees only" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(200) # 100% of the subscription fee, not of the 300 invoice subtotal
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(200)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+          end
+        end
+
+        context "when coupon is also limited to a plan" do
+          let(:plan) { create(:plan, organization:) }
+          let(:subscription) { create(:subscription, plan:, customer:) }
+          let(:other_subscription) { create(:subscription, customer:) }
+          let(:fee3) { create(:fee, amount_cents: 150, invoice:, subscription: other_subscription) }
+
+          let(:coupon) do
+            create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, limited_plans: true, allowed_fee_types: ["subscription"])
+          end
+          let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 100.00) }
+
+          before do
+            create(:coupon_plan, coupon:, plan:)
+            fee3
+          end
+
+          it "applies the credit to the plan's targeted fee types only" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(200) # 100% of the plan's subscription fee only
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(200)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee3.reload.precise_coupons_amount_cents).to eq(0)
+          end
+        end
+
+        context "when no fee matches the targeted fee types" do
+          let(:coupon) do
+            create(:coupon, coupon_type: "fixed_amount", frequency: "recurring", frequency_duration: 3, allowed_fee_types: ["subscription"])
+          end
+          let(:applied_coupon) do
+            create(
+              :applied_coupon,
+              coupon:,
+              customer:,
+              amount_cents: 12,
+              frequency: "recurring",
+              frequency_duration: 3,
+              frequency_duration_remaining: 3
+            )
+          end
+
+          let(:fee1) { create(:charge_fee, amount_cents: 200, invoice:, subscription:) }
+          let(:fee2) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+          it "does not create a credit and keeps the remaining frequency" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit).to be_nil
+            expect(invoice.credits.count).to eq(0)
+            expect(applied_coupon.reload.frequency_duration_remaining).to eq(3)
+            expect(applied_coupon.reload).not_to be_terminated
+          end
+        end
+
+        context "when the only matching fee has a zero amount" do
+          let(:coupon) do
+            create(:coupon, coupon_type: "fixed_amount", frequency: "recurring", frequency_duration: 3, allowed_fee_types: ["charge"])
+          end
+          let(:applied_coupon) do
+            create(
+              :applied_coupon,
+              coupon:,
+              customer:,
+              amount_cents: 12,
+              frequency: "recurring",
+              frequency_duration: 3,
+              frequency_duration_remaining: 3
+            )
+          end
+
+          let(:fee1) { create(:fee, amount_cents: 300, invoice:, subscription:) }
+          let(:fee2) { create(:charge_fee, amount_cents: 0, invoice:, subscription:) }
+
+          it "creates a zero credit and still consumes a recurring period" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(0)
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
+            expect(applied_coupon.reload.frequency_duration_remaining).to eq(2)
+            expect(applied_coupon.reload).not_to be_terminated
+          end
+        end
+
+        context "when coupon targets fixed charge fees" do
+          let(:coupon) { create(:coupon, coupon_type: "percentage", percentage_rate: 50.00, allowed_fee_types: ["fixed_charge"]) }
+          let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 50.00) }
+
+          let(:fee1) { create(:minimum_commitment_fee, amount_cents: 200, invoice:, subscription:) }
+          let(:fee2) { create(:fixed_charge_fee, amount_cents: 100, invoice:, subscription:) }
+
+          it "computes the credit from the fixed charge fee only" do
+            result = credit_service.call
+
+            expect(result).to be_success
+            expect(result.credit.amount_cents).to eq(50) # 50% of the 100 fixed charge fee
+            expect(fee1.reload.precise_coupons_amount_cents).to eq(0)
+            expect(fee2.reload.precise_coupons_amount_cents).to eq(50)
           end
         end
       end

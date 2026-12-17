@@ -17,6 +17,12 @@ RSpec.describe AddOns::DestroyService do
         .and change { add_on.reload.deleted_at }.from(nil)
     end
 
+    it "enqueues an add_on.deleted webhook" do
+      result = destroy_service.call
+
+      expect(SendWebhookJob).to have_been_enqueued.with("add_on.deleted", result.add_on)
+    end
+
     context "when there are fixed charges associated with the add-on" do
       let(:fixed_charges) { create_list(:fixed_charge, 2, add_on:) }
 
@@ -27,6 +33,7 @@ RSpec.describe AddOns::DestroyService do
           .and change { add_on.reload.deleted_at }.from(nil)
           .and change(FixedCharge, :count).by(-2)
           .and change { fixed_charges.map(&:reload).map(&:deleted_at) }.from([nil, nil]).to(all(be_present))
+        expect(fixed_charges.map(&:updated_at)).to eq(fixed_charges.map(&:deleted_at))
       end
 
       context "when failed to discard fixed charges" do

@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class MoneyhashInput < BaseInputObject
+      graphql_name "MoneyhashInput"
+
       description "Moneyhash input arguments"
 
       argument :api_key, String, required: true

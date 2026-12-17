@@ -3,8 +3,8 @@
 module Fees
   class ChargeService
     module Sources
-      BillingSegment = Data.define(:billing_segment, :product_filter) do
-        def initialize(billing_segment:, product_filter: nil)
+      BillingSegment = Data.define(:billing_segment, :product_filter, :max_timestamp, :cycle_coverage_window, :cycle_duration_in_days) do
+        def initialize(billing_segment:, product_filter: nil, max_timestamp: nil, cycle_coverage_window: nil, cycle_duration_in_days: nil)
           unless billing_segment.is_a?(::BillingSegment)
             raise ArgumentError, "billing_segment must be a BillingSegment"
           end
@@ -48,7 +48,11 @@ module Fees
         end
 
         def pricing_buckets(event: nil)
-          return [with_filter(rate_card.product_filter)] unless event
+          unless event
+            return [] if rate_card.product_filter && rate_card.product_filter.to_h_with_all_values.empty?
+
+            return [with_filter(rate_card.product_filter)]
+          end
 
           matching_filter = Events::BillingPeriodFilters::EventMatchingService.call(
             target_filter: Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment:),
@@ -69,19 +73,33 @@ module Fees
         end
 
         def with_filter(filter)
-          self.class.new(billing_segment:, product_filter: filter)
+          with(product_filter: filter)
         end
 
         def boundaries
-          # Each rate segment starts a fresh aggregation window, even within the same cycle.
+          # Fee coverage and billable usage stay segment-local, including when tiers use earlier usage.
           BillingPeriodBoundaries.new(
             from_datetime: billing_segment.started_at,
             to_datetime: billing_segment.ended_at,
             charges_from_datetime: billing_segment.started_at,
             charges_to_datetime: billing_segment.ended_at,
             charges_duration: duration_in_days,
-            timestamp: billing_segment.billing_at
+            timestamp: billing_segment.billing_at,
+            max_timestamp:
           )
+        end
+
+        def aggregation_boundaries
+          window = boundaries.aggregation_boundaries
+          if cycle_duration_in_days && billable_metric.weighted_sum_agg? && billable_metric.recurring? && rate_card.arrears?
+            return window.merge(charges_duration: cycle_duration_in_days)
+          end
+          return window unless cycle_weighted_sum?
+
+          cutoff = [max_timestamp, billing_segment.ended_at].min if max_timestamp
+          # Recurring usage projects the current level to the segment end, but never reads future events.
+          ends_at = billable_metric.recurring? ? billing_segment.ended_at : cutoff || billing_segment.ended_at
+          window.merge(charges_duration: cycle_coverage_days, to_datetime: ends_at, max_timestamp: cutoff)
         end
 
         def properties
@@ -98,7 +116,7 @@ module Fees
 
         # NOTE: Product-catalog pricing groups will move to product/plan data once that feature is supported.
         def pricing_group_keys
-          properties["pricing_group_keys"]&.dup || []
+          properties["pricing_group_keys"]&.uniq || []
         end
 
         # NOTE: Product-catalog presentation groups will move to product/plan data once that feature is supported.
@@ -130,10 +148,8 @@ module Fees
         def applied_pricing_unit
           return nil unless pricing_unit
 
-          AppliedPricingUnit.new(
-            organization_id: organization_id,
+          Fees::AmountsService::AppliedPricingUnit.from_pricing_unit(
             pricing_unit:,
-            pricing_unitable: billing_segment,
             conversion_rate: billing_segment.pricing_unit_conversion_rate
           )
         end
@@ -148,8 +164,24 @@ module Fees
           billing_segment.contract_rate_card.rate_card
         end
 
+        def cycle_weighted_sum?
+          return false unless cycle_coverage_window
+
+          billable_metric.weighted_sum_agg? && rate_card.arrears? && contract_rate_card.billing_scope_cycle?
+        end
+
+        def cycle_coverage_days
+          Billing::Days.between(cycle_coverage_window.begin, cycle_coverage_window.end, timezone: billing_segment.billing_timezone)
+        end
+
         def duration_in_days
-          billing_segment.duration_in_days
+          segment_duration = billing_segment.duration_in_days
+          return segment_duration unless rate_card.proration? && billable_metric.recurring?
+
+          proration_ratio = billing_segment.proration_ratio.to_f
+          return segment_duration unless proration_ratio.positive?
+
+          (segment_duration / proration_ratio).round
         end
       end
     end

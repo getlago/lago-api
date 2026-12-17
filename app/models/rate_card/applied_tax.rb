@@ -1,13 +1,17 @@
 # frozen_string_literal: true
 
 class RateCard::AppliedTax < ApplicationRecord
-  self.table_name = "rate_cards_taxes"
-
   include PaperTrailTraceable
+
+  self.table_name = "rate_cards_taxes"
 
   belongs_to :rate_card
   belongs_to :tax
   belongs_to :organization
+
+  # The links of kept taxes, in the order of the v2 lists. It selects the columns of
+  # `rate_cards_taxes` only, and the join adds no duplicates since a link points at a single tax.
+  scope :listed, -> { joins(:tax).merge(Tax.kept).order(::CursorPagination::DEFAULT_SORT) }
 end
 
 # == Schema Information

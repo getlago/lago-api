@@ -7,8 +7,6 @@ class RateCard < ApplicationRecord
   include CatalogAttachable
   include CatalogCodeFormat
 
-  self.discard_column = :deleted_at
-
   BILLING_TIMINGS = {
     arrears: "arrears",
     advance: "advance"
@@ -20,20 +18,24 @@ class RateCard < ApplicationRecord
     invoice: "invoice"
   }.freeze
 
-  belongs_to :organization
-  belongs_to :product
-  belongs_to :product_filter, optional: true
-
-  has_many :rates, class_name: "RateCardRate"
-  has_many :plan_applied_rate_cards, class_name: "PlanRateCard"
-  has_many :contract_applied_rate_cards, class_name: "ContractRateCard"
-  has_many :applied_taxes, class_name: "RateCard::AppliedTax", dependent: :destroy
-  has_many :taxes, through: :applied_taxes
+  self.discard_column = :deleted_at
 
   enum :billing_timing, BILLING_TIMINGS, validate: true
   # nil is a valid value (fee stays standalone); prefix keeps the predicate
   # explicit (regroup_paid_fees_invoice?).
   enum :regroup_paid_fees, REGROUP_PAID_FEES, validate: {allow_nil: true}, prefix: true
+
+  belongs_to :organization
+  belongs_to :product, -> { with_discarded }
+  belongs_to :product_filter, -> { with_discarded }, optional: true
+
+  has_many :rates, class_name: "RateCardRate", inverse_of: :rate_card
+  has_many :plan_applied_rate_cards, class_name: "PlanRateCard"
+  has_many :contract_applied_rate_cards, class_name: "ContractRateCard"
+  has_many :applied_taxes, class_name: "RateCard::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
+
+  default_scope -> { kept }
 
   validates :name, presence: true
   validates :code,
@@ -47,7 +49,9 @@ class RateCard < ApplicationRecord
   validate :validate_proration
   validate :validate_regroup_paid_fees
 
-  default_scope -> { kept }
+  def self.ransackable_attributes(_auth_object = nil)
+    %w[name code]
+  end
 
   # A card scoped to a filter must price a slice of its own item.
   def validate_filter_belongs_to_item
@@ -94,17 +98,13 @@ class RateCard < ApplicationRecord
     errors.add(:regroup_paid_fees, :not_allowed_with_display_on_invoice) if display_on_invoice?
   end
 
-  def self.ransackable_attributes(_auth_object = nil)
-    %w[name code]
-  end
-
   # The card bills someone once it belongs to a catalog plan that has contracts
-  # or is attached directly to a contract. From that point the billed timeline
+  # or is attached directly to a contract, canceled ones aside. From that point the billed timeline
   # freezes — card fields, active and past rates — and price changes go
   # through appended rates.
   def attached_to_subscriptions?
-    contract_applied_rate_cards.exists? ||
-      Contract.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
+    contract_applied_rate_cards.joins(:contract).merge(Contract.not_canceled).exists? ||
+      Contract.not_canceled.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
   end
 
   def ordered_rates
@@ -115,6 +115,14 @@ class RateCard < ApplicationRecord
   # earlier ones have been superseded (terminated).
   def active_rate
     rates.effective.order(effective_from: :desc).first
+  end
+
+  def in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
+    if product_filter_id.present?
+      self.product_filter_id == product_filter_id && (product_id.nil? || self.product_id == product_id)
+    else
+      self.product_id == product_id && (with_product_filters || self.product_filter_id.nil?)
+    end
   end
 end
 

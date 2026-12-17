@@ -44,6 +44,12 @@ module Invoices
           create_fixed_charge_fees(subscription, boundaries) if should_create_fixed_charge_fees?(subscription, boundaries)
           create_recurring_non_invoiceable_fees(subscription, boundaries) if should_create_recurring_non_invoiceable_fees?(subscription)
           create_minimum_commitment_true_up_fee(invoice_subscription) if should_create_minimum_commitment_true_up_fee?(invoice_subscription)
+
+          # Read by the fees above, then by nothing: only the subscription and the one following it read them.
+          # A draft keeps them for its refreshes, which would scan the whole history without them.
+          if finalizing_invoice? && subscription.ended_without_next_subscription?
+            RecurringAggregationSnapshots::DeleteService.call!(subscription:)
+          end
         end
 
         invoice.fees_amount_cents = invoice.fees.sum(:amount_cents)
@@ -377,7 +383,7 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice:).call
+      credit_result = Credits::CreditNoteService.call(invoice:)
       credit_result.raise_if_error!
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits
@@ -397,12 +403,15 @@ module Invoices
       !finalizing_invoice?
     end
 
+    # NOTE: Evaluated at the billing timestamp, not the current time, so a draft refreshed
+    #       after the trial ended does not bill the fee already billed by the trial end.
     def in_trial_period_not_ending_today?(subscription, timestamp)
-      return false unless subscription.in_trial_period?
+      trial_end = subscription.trial_ended_at || subscription.trial_end_datetime
+      return false if trial_end.nil? || timestamp >= trial_end
 
       tz = subscription.customer.applicable_timezone
 
-      timestamp.in_time_zone(tz).to_date != subscription.trial_end_datetime.in_time_zone(tz).to_date
+      timestamp.in_time_zone(tz).to_date != trial_end.in_time_zone(tz).to_date
     end
 
     def billing_advance_fixed_charges_on_first_invoice?(subscription)

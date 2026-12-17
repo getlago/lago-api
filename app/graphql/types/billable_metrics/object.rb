@@ -26,12 +26,13 @@ module Types
       field :has_active_subscriptions, Boolean, null: false
       field :has_draft_invoices, Boolean, null: false
       field :has_plans, Boolean, null: false, method: :attached_to_plan?
+      field :has_products, Boolean, null: false, method: :attached_to_product?
       field :has_subscriptions, Boolean, null: false
 
       field :rounding_function, Types::BillableMetrics::RoundingFunctionEnum, null: true
       field :rounding_precision, Integer, null: true
 
-      field :activity_logs, [Types::ActivityLogs::Object], null: true
+      field :activity_logs, [Types::ActivityLogs::Object], null: true, permission: "audit_logs:view"
 
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
       field :deleted_at, GraphQL::Types::ISO8601DateTime, null: true

@@ -602,6 +602,20 @@ RSpec.describe Plans::CreateService do
           expect(result.error.messages[:interval]).to eq(["value_is_invalid"])
         end
       end
+
+      [5, true, 1].each do |invalid_interval|
+        context "with interval #{invalid_interval.inspect}" do
+          let(:interval) { invalid_interval }
+
+          it "returns an error and creates no plan" do
+            expect { result }.not_to change(Plan, :count)
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages[:interval]).to eq(["value_is_invalid"])
+          end
+        end
+      end
     end
 
     context "with metrics from other organization" do
@@ -642,6 +656,25 @@ RSpec.describe Plans::CreateService do
       it "returns an error" do
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("add_ons_not_found")
+      end
+    end
+
+    context "with a fixed charge without add-on" do
+      let(:fixed_charges_args) do
+        [
+          {
+            charge_model: "standard",
+            properties: {amount: "100"}
+          }
+        ]
+      end
+
+      it "returns a validation error and creates nothing" do
+        expect { result }.to not_change(Plan, :count).and not_change(FixedCharge, :count)
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({add_on_id: ["value_is_mandatory"]})
       end
     end
   end

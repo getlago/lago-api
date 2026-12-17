@@ -2,7 +2,7 @@
 
 module Api
   module V1
-    class ActivityLogsController < Api::BaseController
+    class ActivityLogsController < Api::V1::BaseController
       include PremiumFeatureOnly
 
       skip_audit_logs!
@@ -11,8 +11,8 @@ module Api
         result = ActivityLogsQuery.call(
           organization: current_organization,
           pagination: {
-            page: params[:page],
-            limit: params[:per_page] || PER_PAGE
+            page: page_number,
+            limit: page_size
           },
           filters: index_filters
         )
@@ -32,6 +32,9 @@ module Api
       end
 
       def show
+        # As in index, whose query checks it: the logs live in ClickHouse.
+        return forbidden_error(code: "feature_unavailable") unless Utils::ActivityLog.available?
+
         activity_log = current_organization.activity_logs.find_by(
           activity_id: params[:activity_id]
         )
@@ -53,17 +56,17 @@ module Api
       end
 
       def index_filters
-        {
-          from_date: params[:from_date],
-          to_date: params[:to_date],
-          activity_types: params[:activity_types],
-          activity_sources: params[:activity_sources],
-          user_emails: params[:user_emails],
-          external_customer_id: params[:external_customer_id],
-          external_subscription_id: params[:external_subscription_id],
-          resource_ids: params[:resource_ids],
-          resource_types: params[:resource_types]
-        }
+        params.permit(
+          :from_date,
+          :to_date,
+          :external_customer_id,
+          :external_subscription_id,
+          activity_types: [],
+          activity_sources: [],
+          user_emails: [],
+          resource_ids: [],
+          resource_types: []
+        )
       end
     end
   end

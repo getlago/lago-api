@@ -35,6 +35,7 @@ jobs:
         ci_node_index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     env:
+      PDFCPU_VERSION: v0.16.1
       RAILS_ENV: test
       DATABASE_URL: "postgres://lago:lago@localhost:5432/lago"
       LAGO_REDIS_CACHE_URL: "redis://localhost:6379"
@@ -56,11 +57,15 @@ jobs:
       LAGO_KAFKA_API_LOGS_TOPIC: api_logs
       LAGO_KAFKA_EVENTS_CHARGED_IN_ADVANCE_TOPIC: events_charged_in_advance
       LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC: realtime_usage_triggers
+      LAGO_KAFKA_REALTIME_CONTRACT_USAGE_TRIGGERS_TOPIC: realtime_contract_usage_triggers
+      # Draws the usage alerts consumer group, which only exists where the lane is on.
+      LAGO_REALTIME_USAGE_ALERTS_ENABLED: true
       LAGO_KAFKA_SECURITY_LOGS_TOPIC: security_logs
       KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC: ${{ secrets.KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC }}
       KNAPSACK_PRO_CI_NODE_TOTAL: ${{ matrix.ci_node_total }}
       KNAPSACK_PRO_CI_NODE_INDEX: ${{ matrix.ci_node_index }}
       KNAPSACK_PRO_FIXED_QUEUE_SPLIT: true
+      KNAPSACK_PRO_TEST_FILE_EXCLUDE_PATTERN: "spec/integration/**/*_integration_spec.rb"
       KNAPSACK_PRO_LOG_LEVEL: info
       MISTRAL_API_KEY: ""
       MISTRAL_AGENT_ID: ""
@@ -71,7 +76,7 @@ jobs:
       - name: Install Ruby and gems
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0.6"
+          ruby-version: "4.0.10"
           bundler-cache: true
       - name: Start Clickhouse database
         run: |
@@ -84,23 +89,48 @@ jobs:
         run: bin/rails db:schema:load:primary
       - name: Set up Clickhouse database schema
         run: bin/rails db:migrate:clickhouse
+      - name: Cache pdfcpu
+        id: pdfcpu
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/pdfcpu-bin/pdfcpu
+          key: pdfcpu-${{ runner.os }}-${{ runner.arch }}-${{ env.PDFCPU_VERSION }}
       - name: Set up Go
+        if: steps.pdfcpu.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
       - name: Install pdfcpu
-        run: |
-          go install github.com/pdfcpu/pdfcpu/cmd/pdfcpu@v0.16.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        if: steps.pdfcpu.outputs.cache-hit != 'true'
+        run: GOBIN="$RUNNER_TEMP/pdfcpu-bin" go install "github.com/pdfcpu/pdfcpu/cmd/pdfcpu@$PDFCPU_VERSION"
+      - name: Add pdfcpu to PATH
+        run: echo "$RUNNER_TEMP/pdfcpu-bin" >> "$GITHUB_PATH"
       - name: Run tests
+        id: specs
         run: |
+          # Queue mode resets spec_helper's filters between batches. Only example failures may retry.
+          options="--tag ~billing_scale --failure-exit-code 42 --error-exit-code 2"
+          status=0
           if [[ -z "$KNAPSACK_PRO_TEST_SUITE_TOKEN_RSPEC" ]]; then
             echo "::warning::This is a community PR. We'll default to running the test using 'parallel_tests'."
-            bundle exec parallel_rspec --only-group "${KNAPSACK_PRO_CI_NODE_INDEX}" -n "${KNAPSACK_PRO_CI_NODE_TOTAL}" --exclude-pattern "spec/integration/.*_integration_spec.rb"
+            bundle exec parallel_rspec --only-group "$((KNAPSACK_PRO_CI_NODE_INDEX + 1))" -n "$KNAPSACK_PRO_CI_NODE_TOTAL" \
+              --exclude-pattern "spec/integration/.*_integration_spec.rb" --highest-exit-status --test-options "$options" || status=$?
           else
-            bundle exec rake knapsack_pro:queue:rspec
+            bundle exec rake "knapsack_pro:queue:rspec[$options]" || status=$?
           fi
-        continue-on-error: true
-      - name: retry failed tests
-        run: bundle exec rspec --only-failures
+          if [[ "$status" != 42 ]]; then
+            exit "$status"
+          fi
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+      - name: Retry failed examples
+        if: steps.specs.outputs.retry == 'true'
+        run: |
+          awk '$3 == "failed" { print $1 }' tmp/rspec_examples.txt > tmp/failed-examples.txt
+          test -s tmp/failed-examples.txt
+          bundle exec rspec --only-failures
+          # An empty or partial rerun can exit successfully. Require every original failure to pass.
+          awk 'NR == FNR { failed[$1] = 1; next }
+               $3 == "passed" { delete failed[$1] }
+               END { for (id in failed) print "Not passed on retry:", id; exit (length(failed) != 0) }' \
+            tmp/failed-examples.txt tmp/rspec_examples.txt

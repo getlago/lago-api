@@ -3,6 +3,8 @@
 module Mutations
   module Integrations
     class FetchDraftInvoiceTaxes < BaseMutation
+      graphql_name "FetchDraftInvoiceTaxes"
+
       include AuthenticableApiUser
       include RequiredOrganization
 
@@ -17,12 +19,20 @@ module Mutations
       def resolve(**args)
         customer = current_organization.customers.find_by(id: args[:customer_id])
 
-        result = ::Integrations::Aggregator::Taxes::Invoices::CreateDraftService.new(
+        result = ::Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
           invoice: invoice(customer, args),
           fees: fees(args)
-        ).call
+        )
 
         result.success? ? result.fees : validation_error(messages: {tax_error: [result.error.code]})
+      rescue *::Integrations::Aggregator::Taxes::ProviderFailures.errors => error
+        failure = ::Integrations::Aggregator::Taxes::ProviderFailures.fail!(
+          result: BaseService::Result.new,
+          error:,
+          provider: customer.tax_customer.integration.provider_key,
+          request_limit: :third_party
+        )
+        result_error(failure)
       end
 
       private
@@ -32,6 +42,8 @@ module Mutations
       # They fail loudly if tax reporting starts reading an attribute we did not anticipate.
       DraftInvoice = Data.define(:issuing_date, :currency, :customer) do
         def voided? = false
+
+        def credit_purchase? = false
       end
 
       DraftFee = Data.define(:add_on_id, :item_id, :sub_total_excluding_taxes_amount_cents) do
@@ -46,6 +58,10 @@ module Mutations
         def amount_cents = nil
 
         def charge? = false
+
+        def product? = false
+
+        def credit_purchase? = false
 
         def fixed_charge? = false
 

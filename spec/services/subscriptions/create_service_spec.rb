@@ -55,6 +55,20 @@ RSpec.describe Subscriptions::CreateService do
       expect(subscription.payment_method_type).to eq("provider")
     end
 
+    context "when the organization is pending deletion" do
+      let(:organization) { create(:organization, deletion_requested_at: Time.current) }
+      let(:plan) { create(:plan, amount_cents: 100, organization:, amount_currency: "EUR") }
+      let(:customer) { create(:customer, organization:, currency: "EUR") }
+
+      it "refuses the subscription" do
+        result = create_service.call
+
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_pending_deletion")
+        expect(customer.subscriptions).to be_empty
+      end
+    end
+
     context "when payment method is attached" do
       let(:payment_method) { create(:payment_method, organization:, customer:) }
       let(:params) do
@@ -208,6 +222,60 @@ RSpec.describe Subscriptions::CreateService do
 
         expect(result).to be_success
         expect(result.subscription.progressive_billing_disabled).to be(true)
+      end
+    end
+
+    context "when payment_term is passed" do
+      let(:params) do
+        {
+          external_customer_id:,
+          plan_code:,
+          name:,
+          external_id:,
+          billing_time:,
+          subscription_at:,
+          subscription_id:,
+          payment_term: {term_type: "day_of_month", day_of_month: 15}
+        }
+      end
+
+      it "creates a subscription with the normalized payment_term" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.subscription.payment_term)
+          .to eq({"term_type" => "day_of_month", "day_of_month" => 15, "month_offset" => 1})
+      end
+
+      context "when the payment_term is invalid" do
+        let(:params) do
+          {
+            external_customer_id:,
+            plan_code:,
+            name:,
+            external_id:,
+            billing_time:,
+            subscription_at:,
+            subscription_id:,
+            payment_term: {term_type: "unknown"}
+          }
+        end
+
+        it "fails with a validation error" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_term]).to eq(["invalid_term_type"])
+        end
+      end
+    end
+
+    context "when payment_term is not passed" do
+      it "leaves the payment_term nil" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.subscription.payment_term).to be_nil
       end
     end
 

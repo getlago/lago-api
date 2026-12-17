@@ -3,17 +3,22 @@
 require "rails_helper"
 
 RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
-  let(:organization) { activity_log.organization }
+  let(:organization) { create_default(:organization) }
+  let(:membership) { create(:membership, organization:) }
+  let(:api_key_id) { organization.api_keys.sole.id }
   let(:params) { {} }
 
   describe "GET /api/v1/activity_logs" do
     subject { get_with_token(organization, "/api/v1/activity_logs", params) }
 
-    let(:activity_log) { create(:clickhouse_activity_log) }
+    let(:activity_log) { build(:clickhouse_activity_log, membership:, api_key_id:, activity_id: SecureRandom.uuid, created_at: Time.current) }
     let(:invoice_activity_log) do
-      create(
+      build(
         :clickhouse_activity_log,
-        organization_id: organization.id,
+        membership: create(:membership, organization:),
+        api_key_id: nil,
+        activity_id: SecureRandom.uuid,
+        created_at: Time.current,
         external_customer_id: "ext_123",
         external_subscription_id: "ext_456",
         resource: invoice,
@@ -25,8 +30,7 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
     let(:invoice) { create(:invoice, organization:) }
 
     before do
-      activity_log
-      invoice_activity_log
+      Clickhouse::ActivityLog.insert_all([activity_log.attributes, invoice_activity_log.attributes]) # rubocop:disable Rails/SkipsModelValidations
     end
 
     context "with free organization" do
@@ -126,6 +130,34 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
           expect(json[:activity_logs].first[:activity_id]).to eq(activity_log.activity_id)
           expect(json[:activity_logs].first[:activity_type]).to eq(activity_log.activity_type)
         end
+
+        context "with several activity types" do
+          let(:params) { {activity_types: [activity_log.activity_type, invoice_activity_log.activity_type]} }
+
+          it "returns the activity logs of each activity type" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:activity_logs].map { |l| l[:activity_id] }).to match_array([activity_log.activity_id, invoice_activity_log.activity_id])
+          end
+        end
+      end
+
+      context "when a list filter is not a list" do
+        %i[activity_types activity_sources user_emails resource_ids resource_types].each do |filter|
+          {"a single value" => "unknown", "a hash" => {a: "unknown"}, "a list of hashes" => [{a: "unknown"}]}.each do |shape, value|
+            context "with #{shape} for #{filter}" do
+              let(:params) { {filter => value} }
+
+              it "ignores the filter" do
+                subject
+
+                expect(response).to have_http_status(:success)
+                expect(json[:activity_logs].map { |l| l[:activity_id] }).to match_array([activity_log.activity_id, invoice_activity_log.activity_id])
+              end
+            end
+          end
+        end
       end
 
       context "when filtering by activity_source" do
@@ -167,6 +199,39 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
         end
       end
 
+      context "with an invalid from_date" do
+        let(:params) { {from_date: "nope", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
+      context "with an invalid to_date" do
+        let(:params) { {from_date: activity_log.logged_at.iso8601, to_date: "nope"} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(to_date: ["invalid_date"])
+        end
+      end
+
+      context "with an empty from_date" do
+        let(:params) { {from_date: "", to_date: activity_log.logged_at.iso8601} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(from_date: ["invalid_date"])
+        end
+      end
+
       context "with pagination" do
         let(:params) { {page: 1, per_page: 1} }
 
@@ -188,7 +253,7 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
   describe "GET /api/v1/activity_logs/:activity_id" do
     subject { get_with_token(organization, "/api/v1/activity_logs/#{activity_log.activity_id}", params) }
 
-    let(:activity_log) { create(:clickhouse_activity_log) }
+    let(:activity_log) { create(:clickhouse_activity_log, membership:, api_key_id:) }
 
     context "with free organization" do
       it "returns a forbidden error" do
@@ -212,6 +277,17 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
           activity_source: activity_log.activity_source,
           logged_at: activity_log.logged_at.iso8601
         )
+      end
+
+      context "when activity logs are not available" do
+        before { allow(Utils::ActivityLog).to receive(:available?).and_return(false) }
+
+        it "returns a forbidden error, as the list does" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json).to eq(status: 403, error: "Forbidden", code: "feature_unavailable")
+        end
       end
     end
   end
