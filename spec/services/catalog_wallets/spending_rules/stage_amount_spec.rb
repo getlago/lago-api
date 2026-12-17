@@ -407,6 +407,88 @@ describe CatalogWallets::SpendingRules::StageAmount do
     end
   end
 
+  context "with what the before-tax stage left" do
+    subject(:amounts) { described_class.call(inputs, tax_application:, coverage_by_fee:, tax_by_fee:) }
+
+    let(:invoice_taxes) { 20 }
+    let(:rows) { {"Support" => {code: "support", amount: 100, tax: 20}} }
+    let(:coverage_by_fee) { {fees.fetch("Support") => 40}.compare_by_identity }
+    let(:tax_by_fee) { {fees.fetch("Support") => 12}.compare_by_identity }
+
+    it "takes the sub total less the coverage, plus the tax on what is left" do
+      expect(labelled_amounts).to eq([["Support", 100 - 40 + 12]]) # 40 paid before tax, 20% of the 60 left
+    end
+
+    context "with a fee of the open window" do
+      let(:rows) { {"Support" => {code: "support", amount: 100, tax: 20, invoice: nil}} }
+
+      it "takes the sub total less the coverage, plus the tax on what is left" do
+        expect(labelled_amounts).to eq([["Support", 100 - 40 + 12]])
+      end
+    end
+
+    context "with a credited fee" do
+      let(:rows) { {"Support" => {code: "support", amount: 100, tax: 20, credit_notes: 10, invoice: nil}} }
+
+      it "subtracts its credit notes" do
+        expect(labelled_amounts).to eq([["Support", 100 - 40 + 12 - 10]])
+      end
+    end
+
+    context "with a credit note on the invoice" do
+      let(:invoice_total) { (2 * 1_003) + 401 - 1_000 }
+      let(:invoice_taxes) { 401 } # 20% of 2,006, rounded once, while each fee's own tax rounds to 201
+      let(:invoice_credit_notes) { 1_000 }
+      let(:rows) do
+        # As Credits::CreditNoteService spreads it: 1,000 over each fee with its own tax, divided by the invoice's 2,407
+        share = BigDecimal(1_000 * (1_003 + 201)) / 2_407
+        {
+          "Support" => {code: "support", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.65"), credit_notes: share},
+          "Data exports" => {code: "data_exports", amount: 1_003, tax: 201, exact_tax: BigDecimal("200.55"), credit_notes: share}
+        }
+      end
+      let(:coverage_by_fee) { {fees.fetch("Support") => 400}.compare_by_identity }
+      let(:tax_by_fee) { {fees.fetch("Support") => BigDecimal("120.6")}.compare_by_identity } # 20% of the 603 left
+
+      it "takes the coverage, the tax on what is left and the scaled share of the credit" do
+        # Data exports, uncovered: 1,003 + the 200 booked for it - 500. Support: 1,003 - 400 + 120.6 - 500 = 223.6,
+        # which the running total of 926.6 rounds up
+        expect(labelled_amounts).to eq([["Data exports", 703], ["Support", 224]])
+      end
+    end
+
+    context "without the tax on what is left" do
+      let(:tax_by_fee) { {}.compare_by_identity }
+
+      it "keeps the tax the invoice booked for the fee" do
+        expect(labelled_amounts).to eq([["Support", 100 - 40 + 20]])
+      end
+    end
+
+    context "with the before-tax stage" do
+      let(:tax_application) { "tax_on_purchase" }
+
+      it "ignores the coverage and the tax" do
+        expect(labelled_amounts).to eq([["Support", 100]])
+      end
+    end
+
+    context "with a fee fully covered" do
+      let(:rows) do
+        {
+          "Support" => {code: "support", amount: 100, tax: 20},
+          "Data exports" => {code: "data_exports", amount: 50}
+        }
+      end
+      let(:coverage_by_fee) { {fees.fetch("Support") => 100}.compare_by_identity }
+      let(:tax_by_fee) { {fees.fetch("Support") => 0}.compare_by_identity }
+
+      it "leaves the fee out" do
+        expect(labelled_amounts).to eq([["Data exports", 50]]) # Support: 100 - 100 + 0
+      end
+    end
+  end
+
   context "with an unknown tax application" do
     let(:tax_application) { "tax_on_purchse" }
 

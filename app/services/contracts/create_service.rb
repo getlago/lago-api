@@ -9,6 +9,7 @@ module Contracts
   class CreateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     Result = BaseResult[:contract, :payment_method]
 
@@ -60,6 +61,9 @@ module Contracts
 
       ActiveRecord::Base.transaction do
         Customers::LockService.call!(customer:, scope: :billing_schedule) do
+          # Waits for a deletion of the plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+          lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if catalog_plan
+
           # One live agreement per external id. Replacement flows (upgrade,
           # downgrade, renewal) will create their pending sibling explicitly when
           # they exist; a blind second create is a mistake, not a replacement.

@@ -4,6 +4,7 @@ module Invoices
   module ProviderTaxes
     class PullTaxesAndApplyService < BaseService
       Result = BaseResult[:invoice]
+      IssuingDateChanged = Class.new(StandardError)
 
       def initialize(invoice:)
         @invoice = invoice
@@ -49,6 +50,13 @@ module Invoices
         end
 
         result
+      rescue IssuingDateChanged
+        # Both providers adjust the transaction keyed by invoice ID. Retry outside the transaction.
+        raise if @corrected
+
+        @corrected = true
+        invoice.reload
+        retry
       rescue Integrations::Fonoa::Taxes::Error => e
         # The transaction rolled back, but the in-memory invoice still holds the recomputed amounts.
         invoice.reload
@@ -70,7 +78,14 @@ module Invoices
 
       # Returns true when the taxes were applied and the side effects of the new status must run.
       def calculate_and_apply(settles_at_finalization)
-        taxes_result = fetch_taxes
+        # The provider gets the date the invoice is saved with below.
+        issuing_date = invoice.issuing_date_on_finalization unless invoice.draft?
+        # Keep the projection on failure, and save the date sent to the provider on success.
+        if invoice.contract? && !draft_calculation?
+          requested_on = Time.current.in_time_zone(customer.applicable_timezone).to_date
+          contract_issuing_date = issuing_date
+        end
+        taxes_result = fetch_taxes(issuing_date)
 
         unless taxes_result.success?
           fail_taxes(code: failure_code(taxes_result.error), message: taxes_result.error.error_message)
@@ -79,15 +94,16 @@ module Invoices
 
         provider_taxes = taxes_result.fees
 
-        ActiveRecord::Base.transaction do
+        ActiveRecord::Base.transaction(requires_new: contract_issuing_date.present?) do
           invoice.reload
           return false if invoice.finalized? || invoice.voided? || invoice.closed?
 
+          check_tax_date!(requested_on, contract_issuing_date) if contract_issuing_date
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
             invoice.issuing_date = issuing_date
-            invoice.payment_due_date = payment_due_date
+            invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(issuing_date)
           end
 
           Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
@@ -104,12 +120,16 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
+          check_tax_date!(requested_on, contract_issuing_date) if contract_issuing_date && invoice.finalized?
           store_fonoa_calculation(taxes_result)
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
           Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
-          customer.flag_wallets_for_refresh if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+          if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
+            customer.flag_wallets_for_refresh
+            Invoices::FlagContractWalletsForRefreshService.call(invoice:)
+          end
           invoice.reload
 
           result.invoice = invoice
@@ -118,21 +138,34 @@ module Invoices
         true
       end
 
-      def fetch_taxes
+      def fetch_taxes(issuing_date)
         if fonoa_customer?
           # Fonoa stores the transaction date: it is the issuing date the invoice gets below, not the one from its creation.
           Integrations::Fonoa::Taxes::CalculateService.call(
             invoice:,
             fees: invoice.fees,
             finalized: fonoa_finalize?,
-            issuing_date: (issuing_date unless invoice.draft?)
+            issuing_date:
           )
-        # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-        elsif invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
+        elsif draft_calculation?
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
-          Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+          invoice.with(issuing_date: invoice.contract? ? issuing_date : invoice.issuing_date) do
+            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+          end
         end
+      end
+
+      # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
+      def draft_calculation?
+        invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
+      end
+
+      def check_tax_date!(requested_on, sent_date)
+        finalized_on = (invoice.finalized_at || Time.current).in_time_zone(customer.applicable_timezone).to_date
+        return if finalized_on == requested_on
+
+        raise IssuingDateChanged if invoice.issuing_date_on_finalization != sent_date
       end
 
       # The Fonoa client answers third party failures, which name their code error_code.
@@ -179,8 +212,7 @@ module Invoices
 
       # The credit purchase takes the draft calculation: its taxes are recomputed when it settles.
       def fonoa_finalize?
-        fonoa_customer? &&
-          !(invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges? || invoice.credit_purchase?)
+        fonoa_customer? && !draft_calculation? && !invoice.credit_purchase?
       end
 
       def check_fonoa_taxes!(provider_taxes)
@@ -254,24 +286,6 @@ module Invoices
       def create_applied_prepaid_credit
         prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
         invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
-      end
-
-      def issuing_date
-        @issuing_date ||=
-          if issuing_date_keep_anchor?
-            invoice.issuing_date
-          else
-            Time.current.in_time_zone(customer.applicable_timezone).to_date
-          end
-      end
-
-      def issuing_date_keep_anchor?
-        invoice.invoice_subscriptions.first&.recurring? &&
-          customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-      end
-
-      def payment_due_date
-        @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
       end
 
       def customer

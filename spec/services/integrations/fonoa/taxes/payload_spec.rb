@@ -36,6 +36,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
         supplier: {id: "mistral_fr", taxable: true, country: "fr"},
         customer: {taxable: false, country: "fr"},
         transaction: {
+          currency: "EUR",
           price_includes_tax: false,
           date: "2026-12-15T00:00:00+01:00",
           description: "lago_invoice:#{invoice.id}",
@@ -48,7 +49,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       }
     end
 
-    it "builds the draft body without transaction id and currency" do
+    it "builds the draft body without transaction id" do
       expect(body).to eq(expected_body)
     end
 
@@ -243,8 +244,9 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
           create(:invoice, organization:, billing_entity:, customer:, issuing_date:, number: "LAGO-001", currency: "JPY")
         end
 
-        it "builds the body" do
+        it "builds the body with the currency" do
           expect(payload.body[:transaction][:items].size).to eq(3)
+          expect(payload.body[:transaction][:currency]).to eq("JPY")
         end
       end
 

@@ -129,27 +129,30 @@ module DailyUsages
     end
 
     # Contracts have no last received event to select on: every active contract with a metered
-    # card is computed once a day, in the window its customer enters a new day. A contract
-    # terminated since the previous run is kept for its last day, which ComputeContractService
-    # skips when the termination came before it.
+    # card is computed once a day, in the window one of its cards enters a new day in its billing
+    # timezone. A contract terminated since the previous run is kept for its last day, which
+    # ComputeContractService skips when the termination came before it.
     def metered_contracts(organization)
       Contract.where(organization_id: organization.id)
         .where(
           "contracts.status = :active OR (contracts.status = :terminated AND contracts.terminated_at >= :since)",
           active: Contract::STATUSES[:active], terminated: Contract::STATUSES[:terminated], since: timestamp - 2.days
         )
-        .where(id: metered_contract_ids(organization))
-        .joins(customer: :billing_entity)
-        .where(timezone_window_sql, timestamp:)
+        .where(id: metered_cards_entering_a_day(organization).select(:contract_id))
     end
 
     # Returned as a relation so it composes as a subquery.
-    def metered_contract_ids(organization)
+    def metered_cards_entering_a_day(organization)
       ContractRateCard.where(organization_id: organization.id)
         .priced
         .joins(rate_card: :product)
         .where(products: {product_type: Product::PRODUCT_TYPES[:metered]})
-        .select(:contract_id)
+        .joins(contract: {customer: :billing_entity})
+        .where("DATE_PART('hour', (:timestamp#{card_at_time_zone})) IN (0, 1, 2)", timestamp:)
+    end
+
+    def card_at_time_zone
+      "::timestamptz AT TIME ZONE #{Utils::Timezone.billing_timezone_sql}"
     end
 
     # Load the matched records by primary key (cheap, indexed) and enqueue, in bounded slices
@@ -169,17 +172,22 @@ module DailyUsages
       computed_yesterday(organization).where.not(subscription_id: nil).pluck(:subscription_id)
     end
 
-    # A contract's usage_date is the day before the customer's current local date, which
-    # can be two UTC days back for customers ahead of UTC.
+    # A contract is computed for the run once each of its cards entering a day has that day
+    # recorded: the day before the card's local date, which can be two UTC days back for a
+    # timezone ahead of UTC. The raw usage_date range lets the card's index serve the lookup.
     def already_computed_contract_ids(organization)
-      DailyUsage
-        .where(organization_id: organization.id)
-        .where.not(contract_id: nil)
-        .where(usage_date: (timestamp.to_date - 2.days)..timestamp.to_date)
-        .joins("INNER JOIN customers ON daily_usages.customer_id = customers.id")
-        .joins("INNER JOIN billing_entities ON customers.billing_entity_id = billing_entities.id")
-        .where("daily_usages.usage_date = DATE(:timestamp#{at_time_zone}) - 1", timestamp:)
-        .distinct
+      utc_date = timestamp.in_time_zone("UTC").to_date
+      recorded_day = <<~SQL.squish
+        SELECT 1 FROM daily_usages
+        WHERE daily_usages.contract_rate_card_id = contract_rate_cards.id
+          AND daily_usages.contract_id IS NOT NULL
+          AND daily_usages.usage_date BETWEEN :from AND :to
+          AND daily_usages.usage_date = DATE(:timestamp#{card_at_time_zone}) - 1
+      SQL
+
+      metered_cards_entering_a_day(organization)
+        .group(:contract_id)
+        .having(["BOOL_AND(EXISTS (#{recorded_day}))", {from: utc_date - 2.days, to: utc_date, timestamp:}])
         .pluck(:contract_id)
     end
 

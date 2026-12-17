@@ -171,7 +171,7 @@ module Fees
         end
 
         def cycle_coverage_days
-          Billing::Days.between(cycle_coverage_window.begin, cycle_coverage_window.end, timezone: billing_segment.customer.applicable_timezone)
+          Billing::Days.between(cycle_coverage_window.begin, cycle_coverage_window.end, timezone: billing_segment.billing_timezone)
         end
 
         def duration_in_days

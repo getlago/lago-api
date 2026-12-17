@@ -274,6 +274,8 @@ module Types
     field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
     field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
+    field :create_nango_connect_session, mutation: Mutations::Integrations::Nango::CreateConnectSession
+
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
 

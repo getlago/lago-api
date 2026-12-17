@@ -49,6 +49,8 @@ module Integrations
             customer: customer_party,
             transaction: {
               id: (invoice.id if finalized),
+              # Fonoa rounds taxes to the currency's decimals only when it gets the currency here.
+              currency:,
               price_includes_tax: false,
               date:,
               description:,
