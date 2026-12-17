@@ -13,8 +13,8 @@ Read the matching file in `docs/agents/` before working on its topic:
 | Writing or changing specs | `specs.md` |
 | Migrations, backfills, one-off data fixes, ClickHouse DDL | `migrations.md` |
 | Native v2 controllers and serializers, V2 webhook bodies, error codes and validation `meta` | `rest-api-v2.md` |
-| Contracts, rate cards, billing operations and segments, contract wallets | `contract-billing.md` |
-| Sandbox organizations, self-serve signup and activation, members, roles, login methods, payment providers, PDFs, customer emails | `sandbox-and-self-serve.md` |
+| Contracts, rate cards, billing operations and segments, contract wallets, prepaid credit applied to any invoice | `contract-billing.md` |
+| Sandbox organizations, self-serve signup and activation, members, roles, login methods, premium integrations, feature flags, payment providers, PDFs, customer emails | `sandbox-and-self-serve.md` |
 | Running commands from a git worktree or without Docker | `worktrees.md` |
 
 ## Commands
