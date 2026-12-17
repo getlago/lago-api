@@ -53,6 +53,13 @@ module ConnectionResolvable
     end
   end
 
+  def connection_snapshot
+    CATEGORIES.values.index_with do |category|
+      override = billing_object_connection(category, cache: true)
+      routing_connection(override, category)
+    end
+  end
+
   def effective_connection(category, cache: false)
     override = billing_object_connection(category, cache:)
 
