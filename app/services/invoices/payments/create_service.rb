@@ -222,10 +222,21 @@ module Invoices
         if payment_status.to_s == "succeeded"
           update_invoice_payment_status(payment_status:)
         else
-          invoice.with_lock do
-            update_invoice_payment_status(payment_status:) unless invoice.payment_succeeded?
+          invoice.with_lock("FOR NO KEY UPDATE") do
+            if invoice.payment_succeeded?
+              cancel_open_charge
+            else
+              update_invoice_payment_status(payment_status:)
+            end
           end
         end
+      end
+
+      # Settling the invoice asks for this cancellation too, but often before the charge has its provider id.
+      def cancel_open_charge
+        return unless %w[pending processing].include?(result.payment.payable_payment_status.to_s)
+
+        PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
       end
 
       def update_invoice_payment_status(payment_status:)
