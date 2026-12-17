@@ -449,6 +449,199 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
     end
   end
 
+  describe "#connection_snapshot" do
+    let!(:default_connection) do
+      create(:stripe_customer, customer: resolution_customer, organization:, is_default: true, code: "stripe_default")
+    end
+
+    let(:snapshot) { resolvable.connection_snapshot }
+
+    it "reports every category" do
+      expect(snapshot.keys).to match_array(%w[payment tax accounting crm])
+    end
+
+    context "when the category is inherited from the customer" do
+      it "returns the default connection" do
+        expect(snapshot["payment"]).to eq(default_connection)
+      end
+    end
+
+    context "when the object pins a specific connection" do
+      let(:override_connection) do
+        create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu")
+      end
+
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: override_connection)
+      end
+
+      it "reports the pinned connection" do
+        expect(snapshot["payment"]).to eq(override_connection)
+      end
+    end
+
+    context "when the object pins a payment connection with a deleted payment_provider_customer" do
+      let(:override_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: override_connection)
+
+        override_connection.update(deleted_at: Time.zone.now)
+      end
+
+      it "returns the default connection" do
+        expect(snapshot["payment"]).to eq(default_connection)
+      end
+    end
+
+    context "when the object skips the category" do
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment, behavior: :skip)
+      end
+
+      it "returns nil" do
+        expect(snapshot["payment"]).to be_nil
+      end
+    end
+
+    context "when nothing resolves" do
+      before { default_connection.delete }
+
+      it "returns nil for every category" do
+        expect(snapshot).to match("payment" => nil, "tax" => nil, "accounting" => nil, "crm" => nil)
+      end
+    end
+
+    if fallback
+      context "when fallback_connection is defined to pin a specific connection" do
+        let(:fallback_connection) do
+          create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu")
+        end
+
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+        end
+
+        it "returns the fallback connection" do
+          expect(snapshot["payment"]).to eq(fallback_connection)
+        end
+      end
+
+      context "when the object pins a connection with a deleted payment_provider_customer" do
+        let(:override_connection) { create(:moneyhash_customer, customer: resolution_customer, organization:, code: "moneyhash_eu") }
+        let(:fallback_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+        before do
+          create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: override_connection)
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+
+          override_connection.update(deleted_at: Time.zone.now)
+        end
+
+        it "returns the fallback connection" do
+          expect(snapshot["payment"]).to eq(fallback_connection)
+        end
+      end
+
+      context "when fallback_connection pins a connection with a deleted payment_provider_customer" do
+        let(:fallback_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+
+          fallback_connection.update(deleted_at: Time.zone.now)
+        end
+
+        it "returns the default connection" do
+          expect(snapshot["payment"]).to eq(default_connection)
+        end
+      end
+
+      context "when fallback_connection is defined as skip" do
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment, behavior: :skip)
+        end
+
+        it "returns nil" do
+          expect(snapshot["payment"]).to be_nil
+        end
+      end
+    end
+  end
+
+  describe "#connection_snapshot" do
+    let(:default_stripe) { create(:stripe_customer, customer: resolution_customer, organization:, is_default: true) }
+    let(:default_anrok) { create(:anrok_customer, customer: resolution_customer, organization:, is_default: true) }
+    let(:default_netsuite) { create(:netsuite_customer, customer: resolution_customer, organization:, is_default: true) }
+    let(:gocardless) { create(:gocardless_customer, customer: resolution_customer, organization:) }
+
+    before do
+      default_stripe
+      default_anrok
+      default_netsuite
+    end
+
+    it "returns the customer default connection of every category without override" do
+      expect(resolvable.connection_snapshot).to eq(
+        "payment" => default_stripe,
+        "tax" => default_anrok,
+        "accounting" => default_netsuite,
+        "crm" => nil
+      )
+    end
+
+    context "with overrides" do
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: resolvable, organization:, category: :tax, behavior: :skip)
+      end
+
+      it "returns the specific connection, nil for a skipped category and the default otherwise" do
+        expect(resolvable.connection_snapshot).to eq(
+          "payment" => gocardless,
+          "tax" => nil,
+          "accounting" => default_netsuite,
+          "crm" => nil
+        )
+      end
+
+      context "when the specific payment connection is soft deleted" do
+        before { gocardless.update(deleted_at: Time.zone.now) }
+
+        it "falls back to the customer default payment connection" do
+          expect(resolvable.connection_snapshot["payment"]).to eq(default_stripe)
+        end
+      end
+    end
+
+    if fallback
+      context "with overrides on the fallback record" do
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: gocardless)
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :tax, behavior: :skip)
+          create(:billing_object_connection, owner: resolvable, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "resolves the categories it does not override through the fallback record" do
+          expect(resolvable.connection_snapshot).to eq(
+            "payment" => gocardless,
+            "tax" => nil,
+            "accounting" => nil,
+            "crm" => nil
+          )
+        end
+      end
+    end
+  end
+
   describe "before the connection backfill" do
     context "when the customer's only connection is not flagged as default" do
       let!(:only_connection) do
