@@ -3,17 +3,22 @@
 require "rails_helper"
 
 RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
-  let(:organization) { activity_log.organization }
+  let(:organization) { create_default(:organization) }
+  let(:membership) { create(:membership, organization:) }
+  let(:api_key_id) { organization.api_keys.sole.id }
   let(:params) { {} }
 
   describe "GET /api/v1/activity_logs" do
     subject { get_with_token(organization, "/api/v1/activity_logs", params) }
 
-    let(:activity_log) { create(:clickhouse_activity_log) }
+    let(:activity_log) { build(:clickhouse_activity_log, membership:, api_key_id:, activity_id: SecureRandom.uuid, created_at: Time.current) }
     let(:invoice_activity_log) do
-      create(
+      build(
         :clickhouse_activity_log,
-        organization_id: organization.id,
+        membership: create(:membership, organization:),
+        api_key_id: nil,
+        activity_id: SecureRandom.uuid,
+        created_at: Time.current,
         external_customer_id: "ext_123",
         external_subscription_id: "ext_456",
         resource: invoice,
@@ -25,8 +30,7 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
     let(:invoice) { create(:invoice, organization:) }
 
     before do
-      activity_log
-      invoice_activity_log
+      Clickhouse::ActivityLog.insert_all([activity_log.attributes, invoice_activity_log.attributes]) # rubocop:disable Rails/SkipsModelValidations
     end
 
     context "with free organization" do
@@ -249,7 +253,7 @@ RSpec.describe Api::V1::ActivityLogsController, clickhouse: true do
   describe "GET /api/v1/activity_logs/:activity_id" do
     subject { get_with_token(organization, "/api/v1/activity_logs/#{activity_log.activity_id}", params) }
 
-    let(:activity_log) { create(:clickhouse_activity_log) }
+    let(:activity_log) { create(:clickhouse_activity_log, membership:, api_key_id:) }
 
     context "with free organization" do
       it "returns a forbidden error" do

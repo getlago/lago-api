@@ -831,7 +831,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with colons in the quoted values" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
         let(:code) { "bm:1" }
         let(:matching_filters) { {"region" => ["eu:west"]} }
         let(:events) do
@@ -920,7 +920,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the number of unique active event properties" do
           expect(event_store.prorated_unique_count.value.round(3)).to eq(2.258) # 16/31 + 15/31 + 14/31 + 13/31 + 12/31
@@ -2900,7 +2900,7 @@ RSpec.shared_examples "an event store" do |with_event_duplication: true, excludi
       end
 
       context "with a colon in the subscription external id" do
-        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:main") }
+        let(:subscription) { create(:subscription, customer:, started_at:, external_id: "workspace:#{SecureRandom.uuid}") }
 
         it "returns the weighted sum of event properties" do
           result = event_store.weighted_sum
