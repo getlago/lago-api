@@ -49,10 +49,8 @@ class Organization < ApplicationRecord
     sandbox: "sandbox"
   }.freeze
 
-  # A self-serve production organization can wait for a payment method before it opens, and CS can deactivate any
-  # production organization; every other one is active. The API key cache keeps the organization's attributes, so a
-  # change of status calls `ApiKeys::CacheService.expire_all_cache(organization)` in an `after_commit` block, or REST
-  # reads the old one.
+  # The API key cache keeps the organization's attributes, so a change of status expires it in an `after_commit` block,
+  # or REST reads the old one.
   ACTIVATION_STATUSES = {
     pending_payment_method: "pending_payment_method",
     active: "active",
@@ -322,6 +320,10 @@ class Organization < ApplicationRecord
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
 
+  def self.deactivation_locks_sandbox?(reason)
+    SANDBOX_LOCKING_DEACTIVATION_REASONS.include?(reason.to_s)
+  end
+
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
   def self.document_number_prefix_for(name, id)
@@ -330,10 +332,6 @@ class Organization < ApplicationRecord
 
   # Product catalog (billing v2) is a rollout feature flag, not a license-gated
   # premium integration: it is available to any organization, premium or not.
-  def self.deactivation_locks_sandbox?(reason)
-    SANDBOX_LOCKING_DEACTIVATION_REASONS.include?(reason.to_s)
-  end
-
   def product_catalog_enabled?
     feature_flag_enabled?(:product_catalog)
   end
@@ -481,8 +479,7 @@ class Organization < ApplicationRecord
     production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
   end
 
-  # The one test of whether the organization can be used: not waiting for a payment method, not deactivated, and not
-  # a sandbox locked with its production. Always true with self-serve off.
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The gates switch to it in a follow-up.
   def open?
     !awaiting_payment_method? && !deactivated? && !sandbox_locked?
   end

@@ -50,6 +50,7 @@ RSpec.describe Organization do
     it do
       expect(subject).to belong_to(:production_organization).class_name("Organization").optional
         .inverse_of(:sandbox_organization)
+      expect(subject).to belong_to(:deactivated_by_user).class_name("User").optional
       expect(subject).to have_one(:sandbox_organization).class_name("Organization")
         .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
       expect(subject).to have_one(:deletion_request).class_name("OrganizationDeletionRequest").inverse_of(:organization)

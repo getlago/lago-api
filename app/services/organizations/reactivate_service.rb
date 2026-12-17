@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Reactivates an organization that CS deactivated, and records it in the CS admin audit log. It always opens as
-  # active, whatever its status before: CS decides whether it should first wait for a payment method. The reason and
-  # note are cleared; the audit log keeps them.
+  # Reopens an organization CS deactivated, always as active: CS decides on a payment method, and the audit log keeps
+  # the earlier status and reason.
   class ReactivateService < BaseService
     Result = BaseResult[:organization, :audit_log]
 
@@ -15,6 +14,7 @@ module Organizations
     end
 
     def call
+      return result.forbidden_failure!(code: "self_serve_disabled") unless Lago::SelfServe.enabled?
       return result.not_found_failure!(resource: "organization") unless organization
       if note.present? && note.length > Organization::DEACTIVATION_NOTE_MAX_LENGTH
         return result.validation_failure!(errors: {note: ["value_is_too_long"]})
@@ -42,8 +42,7 @@ module Organizations
     def reactivate!
       reason = organization.deactivation_reason
 
-      # Skips the other validations, so a row that a later release made invalid still reopens, as in ActivateService,
-      # but keeps the callbacks that record the change in the audit trail.
+      # Skips the other validations so a row a later release made invalid still reopens; callbacks still run.
       organization.assign_attributes(
         activation_status: Organization::ACTIVATION_STATUSES[:active],
         deactivation_reason: nil,

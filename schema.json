@@ -2574,7 +2574,7 @@
             },
             {
               "name": "rollbackable",
-              "description": "False for a rollback, an entry already rolled back, an organization creation, or an entry of a sandbox, whose settings follow its production",
+              "description": "False for a rollback, an entry already rolled back, an organization creation, a deactivation or reactivation, or an entry of a sandbox, whose settings follow its production",
               "args": [],
               "type": {
                 "kind": "NON_NULL",
@@ -29514,7 +29514,7 @@
             },
             {
               "name": "activationStatus",
-              "description": "Always active when reachable: an organization waiting for a payment method is refused with organization_inactive. Clients read the waiting status from currentUser.",
+              "description": "Active, or deactivated by Lago: an organization waiting for a payment method is refused with organization_inactive. Clients read the waiting status from currentUser.",
               "args": [],
               "type": {
                 "kind": "NON_NULL",

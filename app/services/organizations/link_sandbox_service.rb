@@ -97,6 +97,9 @@ module Organizations
         "sandbox_has_sandbox"
       elsif target.self_serve?
         "sandbox_is_self_serve"
+      elsif target.activation_status_deactivated?
+        # A sandbox is never deactivated itself: CS reactivates the target first.
+        "sandbox_is_deactivated"
       elsif target.payment_providers.any? { !it.test_mode_credentials? }
         # A sandbox only connects test-mode payment providers, so it never charges a real card.
         "sandbox_has_live_payment_provider"

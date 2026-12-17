@@ -894,7 +894,8 @@ type AdminAuditLog {
 
   """
   False for a rollback, an entry already rolled back, an organization creation,
-  or an entry of a sandbox, whose settings follow its production
+  a deactivation or reactivation, or an entry of a sandbox, whose settings
+  follow its production
   """
   rollbackable: Boolean!
   rolledBack: Boolean!
@@ -6320,8 +6321,8 @@ type CurrentOrganization {
   accessibleByCurrentSession: Boolean!
 
   """
-  Always active when reachable: an organization waiting for a payment method is
-  refused with organization_inactive. Clients read the waiting status from currentUser.
+  Active, or deactivated by Lago: an organization waiting for a payment method
+  is refused with organization_inactive. Clients read the waiting status from currentUser.
   """
   activationStatus: OrganizationActivationStatusEnum!
   addressLine1: String

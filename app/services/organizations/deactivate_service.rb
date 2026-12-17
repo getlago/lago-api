@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Deactivates a production organization for a CS admin, with a reason from `Organization::DEACTIVATION_REASONS`, and
-  # records it in the CS admin audit log. A sandbox is never deactivated: it follows its production through
-  # `Organization#sandbox_locked?`.
+  # CS deactivates a production organization and the audit log keeps why. A sandbox is never deactivated: it is locked
+  # with its production through `Organization#sandbox_locked?`.
   class DeactivateService < BaseService
     Result = BaseResult[:organization, :audit_log]
 
@@ -16,6 +15,8 @@ module Organizations
     end
 
     def call
+      # With self-serve off every organization reads active, so a stored deactivation would change nothing.
+      return result.forbidden_failure!(code: "self_serve_disabled") unless Lago::SelfServe.enabled?
       return result.not_found_failure!(resource: "organization") unless organization
       return result.validation_failure!(errors: {reason: ["value_is_invalid"]}) unless valid_reason?
       return result.validation_failure!(errors: {note: ["value_is_mandatory"]}) if reason == "other" && note.blank?
@@ -52,6 +53,7 @@ module Organizations
     end
 
     def deactivate!
+      was_open = organization.activation_status_active?
       organization.assign_attributes(
         activation_status: Organization::ACTIVATION_STATUSES[:deactivated],
         deactivation_reason: reason,
@@ -59,9 +61,7 @@ module Organizations
         deactivated_at: Time.current,
         deactivated_by_user: actor
       )
-      # The inputs are checked above and the row's check constraints back them. The other validations are skipped, so
-      # a row that a later release made invalid can still be shut at once (fraud cannot wait for a cleanup), while the
-      # callbacks still record the change in the audit trail.
+      # Skips the other validations so a row a later release made invalid still shuts at once; callbacks still run.
       organization.save!(validate: false)
 
       result.audit_log = CsAdminAuditLog.create!(
@@ -71,9 +71,9 @@ module Organizations
         organization:,
         feature_type: :organization,
         feature_key: reason,
-        before_value: true,
+        before_value: was_open,
         after_value: false,
-        reason: ["Deactivated (#{reason.humanize(capitalize: false)})", note].compact.join(": ")
+        reason: [deactivation_text(was_open), note].compact.join(": ")
       )
       result.organization = organization
 
@@ -83,6 +83,12 @@ module Organizations
         expire_sandbox_cache(reason)
         Rails.logger.info("Organization #{organization.id} deactivated for #{reason}")
       end
+    end
+
+    # Names the earlier status when it was not open, since reactivation always reopens as active.
+    def deactivation_text(was_open)
+      text = "Deactivated (#{reason.humanize(capitalize: false)})"
+      was_open ? text : "#{text}, was waiting for a payment method"
     end
 
     # Its sandbox is locked or unlocked with it for some reasons, and its gate reads the sandbox's cache too.
