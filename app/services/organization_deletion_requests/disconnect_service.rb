@@ -8,15 +8,6 @@ module OrganizationDeletionRequests
   class DisconnectService < BaseService
     Result = BaseResult
 
-    NANGO_INTEGRATION_TYPES = %w[
-      Integrations::AnrokIntegration
-      Integrations::AvalaraIntegration
-      Integrations::HubspotIntegration
-      Integrations::NetsuiteIntegration
-      Integrations::QuickbooksIntegration
-      Integrations::XeroIntegration
-    ].freeze
-
     def initialize(organizations:)
       @organizations = organizations
       super
@@ -29,7 +20,7 @@ module OrganizationDeletionRequests
         PaymentProviders::Stripe::UnregisterWebhookService.call!(it)
       end
 
-      Integrations::BaseIntegration.where(organization_id: organization_ids, type: NANGO_INTEGRATION_TYPES).find_each do
+      Integrations::BaseIntegration.where(organization_id: organization_ids, type: Integrations::Aggregator::BaseService::NANGO_INTEGRATION_TYPES.values).find_each do
         Integrations::Aggregator::DeleteConnectionService.call!(
           integration: it,
           excluded_organization_ids: organization_ids,

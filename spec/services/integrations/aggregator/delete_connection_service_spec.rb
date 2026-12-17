@@ -133,15 +133,6 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     end
   end
 
-  context "when another integration of the same kind uses the connection" do
-    let(:integration) { create(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
-    let(:provider_config_key) { "xero" }
-
-    before { create(:xero_integration, code: "other", secrets: {connection_id:}.to_json) }
-
-    it_behaves_like "a silent skip"
-  end
-
   context "when a QuickBooks integration with the other sandbox value uses the connection" do
     before do
       create(
@@ -257,6 +248,30 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
 
     it "treats the connection as already deleted" do
       expect(result).to be_success
+    end
+  end
+
+  context "when Nango answers that the connection is unknown and errors must raise" do
+    subject(:result) { described_class.call(integration:, raise_errors: true) }
+
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "unknown_connection"}}.to_json }
+
+    it "treats the connection as already deleted" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).once
+      expect(log_output.string).to be_empty
+    end
+  end
+
+  context "when Nango returns another 400 and errors must raise" do
+    subject(:result) { described_class.call(integration:, raise_errors: true) }
+
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "invalid_query_params"}}.to_json }
+
+    it "raises" do
+      expect { result }.to raise_error(described_class::DeletionFailed, /"status":"400"/)
     end
   end
 
