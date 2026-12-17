@@ -12,15 +12,14 @@ Read the matching file in `docs/agents/` before working on its topic:
 |---|---|
 | Writing or changing specs | `specs.md` |
 | Migrations, backfills, one-off data fixes, ClickHouse DDL | `migrations.md` |
-| Native v2 controllers and serializers, V2 webhook bodies, validation `meta` | `rest-api-v2.md` |
+| Native v2 controllers and serializers, V2 webhook bodies, error codes and validation `meta` | `rest-api-v2.md` |
 | Contracts, rate cards, billing operations and segments, contract wallets | `contract-billing.md` |
 | Sandbox organizations, self-serve signup and activation, members, roles, login methods, payment providers, PDFs, customer emails | `sandbox-and-self-serve.md` |
-| Reviewing a PR | `code-review.md` |
 | Running commands from a git worktree or without Docker | `worktrees.md` |
 
 ## Commands
 
-The app runs with Docker Compose from [getlago/lago](https://github.com/getlago/lago), where `lago` is an alias for `docker compose -f docker-compose.dev.yml`. Run commands in the `api` service: only it sets `DATABASE_TEST_URL` to `lago_test`.
+The app runs with Docker Compose from [getlago/lago](https://github.com/getlago/lago), where `lago` is an alias for `docker compose -f docker-compose.dev.yml`. Run commands in the `api` service: only it sets `DATABASE_TEST_URL` to `lago_test`. In a worker container the test environment falls back to the development database `lago`, and the suite empties it.
 
 | Task | Command |
 |---|---|
@@ -34,7 +33,7 @@ The app runs with Docker Compose from [getlago/lago](https://github.com/getlago/
 
 Before finishing a change:
 
-- The specs that cover it pass, and only those run. CI runs the full suite, lints the changed `.rb` files and runs `bin/rails zeitwerk:check`.
+- The specs that cover it pass, and only those run. A run counts only when its summary shows the expected number of examples and no "errors occurred outside of examples". CI runs the full suite, lints the changed `.rb` files and runs `bin/rails zeitwerk:check`.
 - `rubocop -a` passes on the changed files. RuboCop includes the custom cops in `dev/cops`, so this file does not repeat what they check.
 - The generated files are regenerated and committed: `db/structure.sql` and the model annotations after a migration (`db:migrate` updates both), `schema.graphql` and `schema.json` after any GraphQL change (a new permission, enum value or webhook type included), and hand-edited `config/locales/**/*.yml` after `i18n-tasks normalize`. Never edit the schema files or annotations by hand, and revert changes that do not come from your change, such as annotation churn or a `db/structure.sql` dumped from a local or test database.
 - A convention the change adds, or a rule it makes wrong, is updated in this file or its topic file in the same PR.
@@ -43,7 +42,7 @@ Before finishing a change:
 
 - **Tenancy.** Load tenant data through its organization: `current_organization.customers.find_by(...)` or `Model.where(organization:)`. Every new table has a `NOT NULL` `organization_id` with a foreign key, not an organization reached `through:` another table. The one exception is `organization_deletion_requests`, which has no foreign key so that it outlives the organization it purges. `spec/organization_id_column_spec.rb` only checks that the column exists; its skip list holds authentication data written before any organization exists and tables older than the rule, nothing else, each with a comment saying why.
 - **Money.** Amounts are integer `*_amount_cents` columns next to a currency. Keep unrounded values as `BigDecimal` (`precise_*_amount_cents`) and round once, at the end. Never use `Float` for money.
-- **Dates.** Billing dates follow the customer timezone (`customer.applicable_timezone`, `*_in_customer_timezone` helpers), not `Time.zone`, UTC or a bare `.to_date`. Subscription billing periods come from `Subscriptions::DatesService`. Contract rate cards follow their own timezone snapshot (`docs/agents/contract-billing.md`).
+- **Dates.** Billing dates follow the customer timezone (`customer.applicable_timezone`, `*_in_customer_timezone` helpers), not `Time.zone`, UTC or a bare `.to_date`. Subscription billing periods come from `Subscriptions::DatesService`. Contract rate cards follow their own timezone snapshot, and shared catalog rate dates are stored in UTC (`docs/agents/contract-billing.md`).
 - **Compatibility.** SDKs, lago-front and customers rely on the REST API, the webhook payloads and the GraphQL schema. Add optional fields and parameters; do not rename or remove existing ones.
 - **Breaking changes.** Before rejecting input that the API accepts today (a new validation, a tighter limit, a stricter format), check how production requests and data use it. When the input is in use, keep accepting it or put the change behind a setting, and say in the PR what was checked.
 - **Rolling deploys.** Jobs enqueued by the previous version run on the new one, so a renamed job class or a changed `perform` signature keeps accepting old jobs for one release. A new validation accepts existing rows (`validates :email, ..., if: :email_changed?`).
@@ -58,7 +57,7 @@ Business logic, and every create, update or delete of a model, lives in a servic
 
 - `<Namespace>::<Action>Service` inherits `BaseService`, stores its keyword arguments in instance variables with private `attr_reader`s, calls `super`, declares `Result = BaseResult[:customer]` (or `BaseResult`), and has one public method, `call`, which returns `result`.
 - Callers use `Service.call(...)`, or `Service.call!(...)` to raise `BaseService::FailedResult` on failure.
-- Fail early with `return result.not_found_failure!(resource: "customer")`. User errors use `single_validation_failure!(field:, error_code:)`, `validation_failure!(errors:)`, `record_validation_failure!(record:)`, or `forbidden_failure!(code:)` when the license, the plan, the caller's rights or a record's state refuse the action. New code does not use `not_allowed_failure!`. `gone_failure!` (410) and `conflict_failure!` (409) render in v1 only: v2 and GraphQL raise on them. Error codes are snake_case tokens (`value_is_invalid`), not sentences.
+- Fail early with `return result.not_found_failure!(resource: "customer")`. User errors use `single_validation_failure!(field:, error_code:)`, `validation_failure!(errors:)`, `record_validation_failure!(record:)`, or `forbidden_failure!(code:)` when the license, the plan, the caller's rights or a record's state refuse the action. New code does not use `not_allowed_failure!`. `gone_failure!` (410) and `conflict_failure!` (409) render in v1 only: v2 and GraphQL raise on them. Error codes are snake_case tokens (`value_is_invalid`), not sentences. `forbidden_failure!` defaults to `feature_unavailable`. A service whose codes are already sentences, and validation `meta`, follow `docs/agents/rest-api-v2.md`.
 - `service_failure!` and unknown failures become a 500: keep them for real server errors.
 - Never drop the failure of an inner service: pass it on with `result.fail_with_error!(inner_result.error)`, or use `call!`.
 - Inside a transaction, enqueue jobs with `SomeJob.perform_after_commit(...)` or an `after_commit {}` block, also in methods called from the transaction. Roll back by raising: `ActiveRecord::Rollback` is ignored when an outer transaction exists.
@@ -80,27 +79,50 @@ Business logic, and every create, update or delete of a model, lives in a servic
 - Look records up with `find_by` and answer `not_found_error(resource: "alert")`.
 - Render failures with `render_error_response(result)`, records with `::V1::<Model>Serializer`, and lists with `::CollectionSerializer` and `pagination_metadata`. `create` returns 200.
 - Shared routes go in `config/routes/shared_api.rb`, also served under `/api/v2` as beta.
-- Mask secret parameters in API logs with `filter_audit_log_params!` and secrets in the response body with `filter_audit_log_response!`.
-- The admin namespace (`app/controllers/admin`, `ADMIN_API_KEY`) is drawn only in local environments, except one self-serve route. `ADMIN_API_KEY` can add any user to any organization: never hand it to another service.
+- Mask secret parameters in API logs with `filter_audit_log_params!` and secrets in the response body with `filter_audit_log_response!` (exact key name, any depth).
+- The admin namespace (`app/controllers/admin`, `X-Admin-API-Key` against `ADMIN_API_KEY`) is drawn only in local environments, except one self-serve route. `ADMIN_API_KEY` can add any user to any organization: never hand it to another service.
 
 ## GraphQL
 
 - Mutations are `Mutations::<Resources>::<Action>`, resolvers `Resolvers::<Resource>Resolver` or `<Resources>Resolver`, types `Types::<Resources>::Object`, `CreateInput` and `UpdateInput`, registered in `app/graphql/types/mutation_type.rb` or `query_type.rb`. See `app/graphql/mutations/usage_attribution_types/create.rb`.
 - They include `AuthenticableApiUser` and `RequiredOrganization` and declare `REQUIRED_PERMISSION` from `config/permissions.yml`. Older resolvers without a permission are not a model. The customer portal and admin ones use their own modules.
-- A public mutation or query (no session) that checks a credential or a token counts its attempts with `ThrottlesAuthAttempts` before any other work. The `invite` and `passwordReset` queries and the Google, Okta and Entra ID mutations do not yet: do not copy them.
+- A public mutation or query (no session) that checks a credential or a token counts its attempts with `Auth::AttemptsThrottle` (`ThrottlesAuthAttempts`) before any other work. The `invite` and `passwordReset` queries and the Google, Okta and Entra ID mutations do not yet: do not copy them.
 - Return `result.success? ? result.record : result_error(result)`. Query logic lives in a query object.
 - Use `dataload_association` in types. Field nullability matches the model, except fields of the shared `Organization` type hidden from non-members, which are nullable.
-- A secret field (`WebhookEndpoint.signingKeys`, `ApiKey.value`) is exposed only on the single-record query and on the mutations that create, update or rotate it, never on a list (`SanitizedApiKey`). A type that other fields also reach uses an allow-list: those resolvers call `context.scoped_set!(:expose_<name>, true)`, and the field returns `nil` without it. `destroyApiKey` returning the value is not a model.
+- A secret field (`WebhookEndpoint.signingKeys`, `ApiKey.value`) is exposed only on the single-record query and on the mutations that create, update or rotate it, never on a list (`SanitizedApiKey`). `rotateApiKey` must return the new value. A type that other fields also reach uses an allow-list: those resolvers call `context.scoped_set!(:expose_<name>, true)`, and the field returns `nil` without it. Never hide it with a deny-list. `destroyApiKey` returning the value is not a model.
 
 ## Models and queries
 
 - Read the model annotations and `db/structure.sql` before adding an index or writing a query: avoid duplicate indexes, and a composite index only serves its leftmost columns.
 - `rubocop -A` reorders model macros unsafely: check the moved lines. The cops skip the `included do` blocks of concerns.
-- Enums: values in a constant, then `enum :status, STATUSES, validate: true` (`validate: {allow_nil: true}` for a nullable column). New enums are PostgreSQL enums with string values (`{draft: "draft"}`).
+- Enums: values in a constant, then `enum :status, STATUSES, validate: true` (`validate: {allow_nil: true}` for a nullable column). New enums are PostgreSQL enums with string values (`{draft: "draft"}`); older ones use arrays on integer columns.
 - Soft-deletable models use `Discard::Model` with `discard_column = :deleted_at` and `default_scope -> { kept }`, and are never hard deleted. Discarding does not discard children: the service does it. Associations to a discardable parent use `-> { with_discarded }`.
 - A bulk `update_all` that does not change the record as clients see it (a derived backfill, `search_terms`, a refresh flag) disables `Lago/UpdateAllUpdatedAt` inline with the reason. On `charges` and `charge_filters`, `updated_at` is a change signal (`RealtimeUsage.wallet_charge_changed_since?`, `RecurringAggregationSnapshots::FetchService`), so set it only for a real edit.
 - Every list query has a deterministic order. `.first` and `.last` order by the UUID `id`, and `find_by` and `take` have no order. `find_each` raises in tests when the relation has an order.
 - Query objects live in `app/queries` (`< BaseQuery`, `Filters = BaseFilters[...]`, `paginate` last). See `app/queries/contracts_query.rb`. Ransack attributes are listed in `ransackable_attributes`.
+
+## Code Review Rules
+
+Read the PR description first, then check the code against it, against the rules of this file and against the topic files of what it touches.
+
+- **Important** means it breaks behaviour, leaks data or blocks a rollback: a query not scoped to the organization, money as `Float` or rounded too early, a breaking change to the REST API, webhooks or GraphQL schema, a migration that locks a large table, a changed job signature. Naming and refactoring are nits at most.
+- Do not report what CI enforces: RuboCop, `db/structure.sql`, `schema.graphql`, `schema.json`, model annotations.
+- A claim about behaviour cites the `file:line` that shows it, not a guess from a method name.
+- On a later review of the same PR, report only important findings on the new commits.
+
+Also check:
+
+- **Callers outside the diff.** Every caller of a changed method still gets what it expects: the return value, the default, the raised error.
+- **Existing data.** The first run of the new code on rows written before it (defaults, `NULL`s, old enum values) works, or the PR adds a backfill or a guard.
+- **Concurrency.** The same request sent twice, two writers on one record, a job running during the change. A uniqueness or ordering guarantee rests on a lock or a unique index, not on a check before the write.
+- **Announced state.** For state that was sent outside (a webhook, a triggered alert, a balance shown), every event that changes its inputs has a path, both into and out of the state: configuration edits, deletion of the parent, time boundaries.
+- **Errors.** A rescue catches the narrowest exception the code raises, and a spec covers it.
+- **Tests.** Every new public method and branch has a spec, and the specs follow `docs/agents/specs.md`.
+- **Cache keys.** When a cached value changes shape or meaning, its cache key changes in the same PR, and the PR says the cache is rebuilt once.
+- **Large data.** A new or changed query on a table that grows with usage (events, fees, invoices, wallet transactions) has an index that serves it. Check the plan on a large dataset when unsure.
+- **Sign-in and permissions.** A change to sign-in, tokens or permissions covers every sign-in path (password, Google, Okta, Entra ID) and both the REST and GraphQL APIs, and logs no email, token or request body.
+- **Rules of this file.** A new violation of a rule of this file or a topic file is a finding, and so is a change that makes one wrong without updating it.
+- **Self-contained diff.** The code does not reference a class, constant or column that neither the diff nor `main` has.
 
 ## Code style
 
