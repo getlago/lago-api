@@ -114,8 +114,7 @@ module ContractRateCards
       boundary = schedule.next_segment_start(after_date: effective_date)
       return result.single_validation_failure!(field: :contract, error_code: "contract_locked") unless boundary
 
-      history = ContractRateCardUnitsHistoryQuery.call!(organization: contract_rate_card.organization,
-        contract_rate_cards: [contract_rate_card]).histories.fetch(contract_rate_card.id)
+      history = ContractRateCards::UnitsHistory.for(contract_rate_card, from: timestamp)
       term = contract_rate_card.terms.build(organization: contract_rate_card.organization, units: params[:units],
         effective_date:, application_timing: :next_billing_cycle, reconcile_at: contract_rate_card.needs_reconciliation? ? boundary : nil)
       term.save!
