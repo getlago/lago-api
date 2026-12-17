@@ -32,11 +32,30 @@ module UsageMonitoring
         entry = read_scope
         return result unless result.success?
 
+        window_type = read_window_type
+        return result unless result.success?
+
+        if window_type == "lifetime" && !organization.feature_flag_enabled?(:contract_lifetime_alerts)
+          return result.forbidden_failure!(code: "feature_unavailable")
+        end
+
         thresholds_result = UsageMonitoring::Thresholds::ValidateService.call(thresholds: params[:thresholds])
         return result.fail_with_error!(thresholds_result.error) unless thresholds_result.success?
 
         product = find_product(entry)
         return result unless result.success?
+
+        if window_type == "lifetime" && params[:alert_type].to_s == "usage_units"
+          metric = product.billable_metric
+
+          if metric.custom_agg? || (metric.unique_count_agg? && !metric.recurring?)
+            return result.single_validation_failure!(
+              field: :"window.type",
+              error_code: "value_is_invalid",
+              meta: {allowed_values: ["contract_interval"]}
+            )
+          end
+        end
 
         product_filter = find_product_filter(product, entry&.dig(:product_filter_codes)&.first)
         return result unless result.success?
@@ -50,7 +69,8 @@ module UsageMonitoring
             name: params[:name],
             product:,
             product_filter:,
-            with_product_filters: entry&.dig(:with_product_filters) == true
+            with_product_filters: entry&.dig(:with_product_filters) == true,
+            window_type:
           )
           alert.thresholds.create!(prepare_thresholds(params[:thresholds], organization.id))
           seed_alarms_already_past(alert, contract)
@@ -65,7 +85,7 @@ module UsageMonitoring
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ActiveRecord::RecordNotUnique => e
-        if violated_unique_index(e) == "idx_contract_alerts_scope_with_filters_unique"
+        if violated_unique_index(e) == "idx_contract_alerts_scope_window_unique"
           result.single_validation_failure!(field: :base, error_code: "alert_already_exists")
         else
           unique_index_failure!(e, "idx_contract_alerts_code_unique" => :code)
@@ -103,6 +123,22 @@ module UsageMonitoring
         end
 
         entry
+      end
+
+      def read_window_type
+        window = params[:window]
+        return "contract_interval" if window.nil?
+        return validation_error(:window, "value_is_invalid") unless window.is_a?(Hash)
+
+        unknown = window.keys - %w[type]
+        return validation_error(:"window.#{unknown.first}", "value_is_invalid") if unknown.any?
+
+        type = window[:type].to_s
+        if ContractAlert::WINDOW_TYPES.value?(type)
+          type
+        else
+          validation_error(:"window.type", "value_is_invalid", allowed_values: ContractAlert::WINDOW_TYPES.values)
+        end
       end
 
       def scope_field(name)
