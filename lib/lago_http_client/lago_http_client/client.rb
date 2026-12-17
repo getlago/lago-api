@@ -87,6 +87,17 @@ module LagoHttpClient
       request(req)
     end
 
+    def patch_with_response(body, headers)
+      req = Net::HTTP::Patch.new(uri.request_uri, "Content-Type" => "application/json")
+
+      headers.keys.each do |key|
+        req[key] = headers[key]
+      end
+
+      req.body = body.to_json
+      request(req)
+    end
+
     def post_multipart_file(params = {})
       req = Net::HTTP::Post::Multipart.new(
         uri.path,

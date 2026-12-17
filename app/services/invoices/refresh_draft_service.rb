@@ -6,23 +6,7 @@ module Invoices
 
     def initialize(invoice:, context: :refresh)
       @invoice = invoice
-      @subscription_ids = invoice.subscriptions.pluck(:id)
       @context = context
-      @invoice_subscriptions = invoice.invoice_subscriptions
-
-      # NOTE: Recurring status (meaning billed automatically from the recurring billing process)
-      #       should be kept to prevent double billing on billing day
-      @recurring = invoice_subscriptions.first&.recurring || false
-
-      # NOTE: upgrading is used as a not persisted reasong as it means
-      #       one subscription starting and a second one terminating
-      @invoicing_reason = if @recurring
-        :subscription_periodic
-      elsif invoice_subscriptions.count == 1
-        invoice_subscriptions.first&.invoicing_reason&.to_sym || :upgrading
-      else
-        :upgrading
-      end
 
       super
     end
@@ -54,6 +38,8 @@ module Invoices
           flag_lifetime_usage_for_refresh unless product_catalog_invoice
           invoice.customer.flag_wallets_for_refresh
         end
+        # Whatever the total: the same total can be split differently between the contract's wallets.
+        Invoices::FlagContractWalletsForRefreshService.call(invoice:) if product_catalog_invoice
 
         preserve_subscription_fee_creation_date unless product_catalog_invoice
 
@@ -121,6 +107,18 @@ module Invoices
     end
 
     def build_subscription_refresh_data
+      @subscription_ids = invoice.subscriptions.pluck(:id)
+      @invoice_subscriptions = invoice.invoice_subscriptions
+      # Preserve periodic billing on refresh to prevent double billing on the billing day.
+      @recurring = invoice.recurring?
+      @invoicing_reason = if recurring
+        :subscription_periodic
+      elsif invoice_subscriptions.count == 1
+        invoice_subscriptions.first&.invoicing_reason&.to_sym || :upgrading
+      else
+        :upgrading
+      end
+
       {
         old_fee_values: invoice_credit_note_items.map do |item|
           {credit_note_item_id: item.id, fee_amount_cents: item.fee&.amount_cents}
@@ -158,6 +156,7 @@ module Invoices
 
       result.not_allowed_failure!(code: "missing_billing_operations").raise_if_error! if operations.empty?
 
+      invoice.association(:billing_operations).target = operations.to_a if context == :finalize
       pricing_units = pricing_units_by_code(operations.map(&:contract_rate_card))
       operations.index_with do |operation|
         BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments

@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe ContractRateCards::UpdateService do
   subject(:result) { described_class.call(contract_rate_card:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, :pending, organization:, customer:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5, billing_scope: "segment") }
   let(:params) { {units: "20"} }
@@ -137,6 +137,31 @@ RSpec.describe ContractRateCards::UpdateService do
     it "updates the anchor" do
       expect(result).to be_success
       expect(result.contract_rate_card.reload.billing_anchor_date).to eq(Date.new(2026, 5, 1))
+    end
+  end
+
+  context "when the anchor moves after the customer changed timezone" do
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:contract) { create(:contract, :pending, organization:, customer:, started_at: Time.zone.parse("2026-03-01T00:00:00Z")) }
+    let(:contract_rate_card) do
+      create(
+        :contract_rate_card,
+        organization:,
+        contract:,
+        billing_timezone: "UTC",
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 1)
+      )
+    end
+    let(:params) { {billing_anchor_date: "2026-03-15"} }
+
+    it "keeps the card's timezone and start day" do
+      expect(result).to be_success
+      expect(contract_rate_card.reload).to have_attributes(
+        billing_timezone: "UTC",
+        effective_date: Date.new(2026, 3, 1),
+        billing_anchor_date: Date.new(2026, 3, 15)
+      )
     end
   end
 

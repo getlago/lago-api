@@ -415,6 +415,64 @@ RSpec.describe Fees::ApplyTaxesService do
             expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
           end
         end
+
+        context "when the fee belongs to a contract" do
+          let(:catalog_plan) { create(:catalog_plan, organization:) }
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+          let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+          let(:fee) do
+            create(
+              :product_fee,
+              invoice:,
+              subscription: nil,
+              contract:,
+              contract_rate_card:,
+              rate_card_rate:,
+              amount_cents: 1000,
+              precise_amount_cents: 1000.0
+            )
+          end
+
+          before { create(:customer_applied_tax, customer:, tax: tax1) }
+
+          it "uses the customer taxes when the contract plan has none" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+          end
+
+          context "when the contract plan has taxes" do
+            before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) }
+
+            it "uses the contract plan taxes before the customer taxes" do
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([tax2.code])
+              expect(fee).to have_attributes(taxes_amount_cents: 120, taxes_rate: 12) # 12% of 1000 cents
+            end
+
+            it "uses the rate card taxes before the contract plan taxes" do
+              create(:rate_card_applied_tax, rate_card:, tax: rate_card_tax, organization:)
+
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([rate_card_tax.code])
+            end
+
+            it "uses the taxes of a passed plan before the contract plan's" do
+              passed_plan = create(:catalog_plan, organization:)
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan: passed_plan, tax: tax3)
+
+              result = described_class.call(fee:, plan: passed_plan)
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([tax3.code])
+            end
+          end
+        end
       end
 
       context "when the subscription uses another billing entity" do

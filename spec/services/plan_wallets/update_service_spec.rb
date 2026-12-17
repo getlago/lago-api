@@ -226,4 +226,40 @@ describe PlanWallets::UpdateService do
       end
     end
   end
+
+  context "when the activity log is sent", :capture_kafka_messages, transaction: false do
+    let(:organization) { create(:organization) }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:params) { {name: "Credits"} }
+    let(:logged_changes) { JSON.parse(kafka_messages.sole.fetch(:payload)).fetch("activity_object_changes") }
+
+    before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
+
+    it "carries the changed fields only" do
+      expect(result).to be_success
+      expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+    end
+
+    context "when another request changed the wallet after it was loaded" do
+      before do
+        plan_wallet
+        PlanWallet.find(plan_wallet.id).update!(priority: 20)
+      end
+
+      it "leaves out the change of the other request" do
+        expect(result).to be_success
+        expect(plan_wallet.reload.priority).to eq(20)
+        expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+      end
+    end
+
+    context "when the update is refused" do
+      let(:params) { {priority: 51} }
+
+      it "sends nothing" do
+        expect(result).not_to be_success
+        expect(kafka_messages).to be_empty
+      end
+    end
+  end
 end

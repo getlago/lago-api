@@ -12,6 +12,14 @@ class CatalogWalletCreditAllocation < ApplicationRecord
 
   scope :due_for_grant, ->(timestamp) { billing_cycle.where(next_grant_at: ..timestamp) }
 
+  scope :with_granted_billing_cycles, -> {
+    grants = CatalogWalletTransaction.counted_grants
+      .where(CatalogWalletTransaction.arel_table[:credit_allocation_id].eq(arel_table[:id]))
+      .select(Arel.star.count)
+
+    select(arel_table[Arel.star], Arel::Nodes::Grouping.new(grants.arel).as("granted_billing_cycles"))
+  }
+
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
 end
 

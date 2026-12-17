@@ -13,22 +13,35 @@ module Billing
       :terminated?,
       :active?,
       :terminated_at?,
-      :date_diff_with_timezone,
       :calendar?,
       :anniversary?,
       :fees,
       to: :record
 
-    def self.from(subscription: nil, contract: nil)
-      new(subscription:, contract:)
+    def self.from(subscription: nil, contract: nil, timezone: nil)
+      new(subscription:, contract:, timezone:)
     end
 
-    def initialize(subscription: nil, contract: nil)
-      if [subscription, contract].compact.one?
-        @record = subscription || contract
-      else
-        raise ArgumentError, "exactly one of subscription or contract is required"
-      end
+    def self.for_contract_rate_card(card)
+      from(contract: card.contract, timezone: card.applicable_billing_timezone)
+    end
+
+    # A contract context can run on a calendar other than its customer's (a rate card's billing timezone).
+    # Subscriptions always bill on their customer's timezone.
+    def initialize(subscription: nil, contract: nil, timezone: nil)
+      raise ArgumentError, "exactly one of subscription or contract is required" unless [subscription, contract].compact.one?
+      raise ArgumentError, "a timezone can only be given for a contract" if subscription && timezone
+
+      @record = subscription || contract
+      @timezone = timezone
+    end
+
+    def timezone
+      @timezone || customer.applicable_timezone
+    end
+
+    def date_diff_with_timezone(from_datetime, to_datetime)
+      record.date_diff_with_timezone(from_datetime, to_datetime, timezone:)
     end
 
     def subscription_id

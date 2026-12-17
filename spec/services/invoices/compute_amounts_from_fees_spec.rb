@@ -258,6 +258,25 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     expect { compute_amounts.call }.to change(invoice, :total_amount_cents).from(0).to(559)
   end
 
+  context "when a fee already has its applied taxes" do
+    let(:fee1) { create(:fee, invoice:, amount_cents: 151, taxes_amount_cents: 15, taxes_rate: 10) }
+
+    before do
+      create(:fee_applied_tax, fee: fee1, tax: tax1, amount_cents: 15)
+      invoice.fees.each { allow(it).to receive(:save!).and_call_original }
+    end
+
+    it "saves only the fees whose taxes it applies" do
+      compute_amounts.call
+
+      fees = invoice.fees.index_by(&:id)
+      expect(fees[fee1.id]).not_to have_received(:save!)
+      expect(fees[fee2.id]).to have_received(:save!).once
+      expect(fee1.reload).to have_attributes(taxes_rate: 10, taxes_amount_cents: 15)
+      expect(fee2.reload).to have_attributes(taxes_rate: 30, taxes_amount_cents: 84) # (379 - 100) * (10 + 20) / 100
+    end
+  end
+
   context "when invoice is not persisted and has no persisted fees" do
     subject { described_class.new(invoice: draft_invoice) }
 

@@ -124,6 +124,46 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with a fee type limited coupon" do
+      let(:coupon) do
+        create(:coupon, organization:, coupon_type: :percentage, percentage_rate: 100, allowed_fee_types: ["subscription"])
+      end
+
+      before do
+        tax
+        create(:applied_coupon, coupon:, customer:, percentage_rate: 100)
+      end
+
+      it "reapplies the coupon to the targeted fee types" do
+        invoice = regenerate_result.invoice
+
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 50_500,
+          coupons_amount_cents: 50_500,
+          sub_total_excluding_taxes_amount_cents: 0,
+          total_amount_cents: 0
+        )
+      end
+
+      context "when no fee matches the targeted fee types" do
+        let(:coupon) do
+          create(:coupon, organization:, coupon_type: :percentage, percentage_rate: 100, allowed_fee_types: ["charge"])
+        end
+
+        it "does not discount the regenerated invoice" do
+          invoice = regenerate_result.invoice
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 50_500,
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 50_500,
+            taxes_amount_cents: 10_100, # 50_500 x 20%
+            total_amount_cents: 60_600
+          )
+        end
+      end
+    end
+
     context "with the payment term" do
       it "inherits the voided invoice's snapshotted term instead of the live customer term" do
         voided_invoice.update!(payment_term: {term_type: "net", days: 60}, net_payment_term: 60)

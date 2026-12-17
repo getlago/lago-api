@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe IntegrationMappings::XeroMapping do
   subject(:mapping) { build(:xero_mapping) }
 
+  it { is_expected.to validate_inclusion_of(:mappable_type).in_array(%w[AddOn BillableMetric Product Tax]) }
+
   describe "#external_id" do
     let(:external_id) { SecureRandom.uuid }
 
