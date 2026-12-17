@@ -1915,6 +1915,42 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
       end
 
+      context "with a contract invoice of Product fees" do
+        let(:invoice) do
+          create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract, currency: "EUR",
+            tax_status: :pending, issuing_date: Date.new(2026, 12, 10), expected_finalization_date: Date.new(2026, 12, 10),
+            payment_term: {term_type: "net", days: 30}, net_payment_term: 30, payment_due_date: Date.new(2027, 1, 9))
+        end
+        let(:product) { create(:product, organization:) }
+        let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card: create(:rate_card, organization:, product:)) }
+        let(:fee_subscription) do
+          create(:product_fee, invoice:, subscription:, rate_card_rate:, amount_cents: 2_000, precise_amount_cents: 2_000)
+        end
+        let(:fee_charge) do
+          create(:product_fee, invoice:, subscription:, rate_card_rate:, amount_cents: 1_000, precise_amount_cents: 1_000)
+        end
+
+        around { |example| travel_to(Time.utc(2026, 12, 8, 12)) { example.run } }
+
+        before do
+          create(:fonoa_mapping, integration: fonoa_integration, mappable: product,
+            settings: {external_id: "fs_0102010000", external_name: "Product"})
+        end
+
+        it "taxes the lines with the Product tax code and commits the calculation" do
+          expect { described_class.call!(invoice:) }
+            .to have_enqueued_job_after_commit(Integrations::Fonoa::Taxes::CommitJob).with(invoice)
+
+          expect(invoice.reload).to have_attributes(
+            status: "finalized", taxes_amount_cents: 600,
+            issuing_date: Date.new(2026, 12, 8), payment_due_date: Date.new(2027, 1, 7) # Dec 8 + net 30
+          )
+          expect(request_bodies.sole.dig("transaction", "date")).to eq("2026-12-08T00:00:00+01:00")
+          expect(request_bodies.sole.dig("transaction", "items").pluck("tax_category_code")).to eq(%w[fs_0102010000 fs_0102010000])
+          expect(IntegrationResource.where(syncable: invoice).sole).to have_attributes(external_id: "calc_1", resource_type: "invoice")
+        end
+      end
+
       context "when the taxes of the invoice do not match the Fonoa line taxes" do
         before do
           allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_wrap_original do |original, **args|
