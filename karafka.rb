@@ -130,12 +130,12 @@ class KarafkaApp < Karafka::App
   # Reopens the usage alerts group, so the worker that runs it takes both topics. Same switch, for the same reason.
   # Its own subscription group, hence its own connection: on a shared one, a slow contract batch or a missing topic
   # would hold back the subscription alerts.
-  if ENV["LAGO_KAFKA_CONTRACT_USAGE_TRIGGERS_TOPIC"].present? &&
+  if ENV["LAGO_KAFKA_REALTIME_CONTRACT_USAGE_TRIGGERS_TOPIC"].present? &&
       ActiveModel::Type::Boolean.new.cast(ENV["LAGO_REALTIME_USAGE_ALERTS_ENABLED"])
     routes.draw do
       consumer_group :lago_usage_alerts_consumer do
         subscription_group :contract_usage_alerts do
-          topic ENV["LAGO_KAFKA_CONTRACT_USAGE_TRIGGERS_TOPIC"] do
+          topic ENV["LAGO_KAFKA_REALTIME_CONTRACT_USAGE_TRIGGERS_TOPIC"] do
             consumer ContractUsageAlertsConsumer
 
             # Same settings as the subscription topic, for the same reasons.

@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe ContractUsageAlertsConsumer do
-  subject(:consumer) { karafka.consumer_for(ENV["LAGO_KAFKA_CONTRACT_USAGE_TRIGGERS_TOPIC"], :lago_usage_alerts_consumer) }
+  subject(:consumer) { karafka.consumer_for(ENV["LAGO_KAFKA_REALTIME_CONTRACT_USAGE_TRIGGERS_TOPIC"], :lago_usage_alerts_consumer) }
 
   include_context "with realtime usage availability"
 
