@@ -451,6 +451,22 @@ describe Invoices::CreateCreditPurchaseService do
 
     it_behaves_like "a purchase finalized in a job", 8_000
 
+    context "when the entry already has its open invoice" do
+      let(:first_result) { described_class.call(wallet_transaction: CatalogWalletTransaction.find(wallet_transaction.id)) }
+
+      before { first_result }
+
+      it "returns the same invoice without a second finalization" do
+        expect { result }
+          .to not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
+          .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+
+        expect(result).to be_success
+        expect(result.invoice).to eq(first_result.invoice)
+        expect(result.invoice.reload.status).to eq("open")
+      end
+    end
+
     context "when the caller already holds a transaction" do
       subject(:result) { ActiveRecord::Base.transaction { described_class.call(wallet_transaction:) } }
 

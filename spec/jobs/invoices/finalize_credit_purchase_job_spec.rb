@@ -70,6 +70,7 @@ describe Invoices::FinalizeCreditPurchaseJob do
     [
       [BaseLockService::FailedToAcquireLock.new("customer-1-catalog_wallet"), 25],
       [ActiveRecord::StaleObjectError.new("Attempted to update a stale object: Invoice."), 25],
+      [ActiveRecord::Deadlocked.new("deadlock detected"), 25],
       [Sequenced::SequenceError.new("Sequenced::SequenceError"), 15]
     ].each do |error, attempts|
       context "when a #{error.class} error is raised" do
