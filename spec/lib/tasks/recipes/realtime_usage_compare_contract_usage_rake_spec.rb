@@ -69,6 +69,15 @@ RSpec.describe "recipes:realtime_usage:compare_contract_usage", :premium do # ru
     )
   end
 
+  context "when the organization does not ingest" do
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog]) }
+
+    it "aborts, as its buckets hold nothing to compare" do
+      expect { task.invoke }.to raise_error(SystemExit).and output(/add the realtime_usage flag first/).to_stderr.and output.to_stdout
+      expect(RealtimeUsage::CompareContractUsageService).not_to have_received(:call)
+    end
+  end
+
   context "when a row mismatches" do
     let(:bucket_units) { BigDecimal(12) }
 

@@ -65,6 +65,23 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
     it "reports on the sample only" do
       expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
     end
+
+    {
+      "before every id" => "00000000-0000-0000-0000-000000000000",
+      "after every id" => "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    }.each do |position, pivot|
+      it "samples as many subscriptions when the random id falls #{position}" do
+        allow(SecureRandom).to receive(:uuid).and_return(pivot)
+
+        expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
+      end
+    end
+
+    it "wraps around without exceeding the sample when the random id is the last one" do
+      allow(SecureRandom).to receive(:uuid).and_return(organization.subscriptions.order(:id).last.id)
+
+      expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
+    end
   end
 
   context "when no charge on the plan is servable" do

@@ -261,6 +261,14 @@ RSpec.describe "recipes:realtime_usage serving tasks", :premium, clickhouse: {cl
       ).to_stdout
     end
 
+    context "when a yearly plan bills its charges monthly" do
+      let(:yearly_plan) { create(:plan, organization:, interval: "yearly", bill_charges_monthly: true) }
+
+      it "reports it apart from the yearly windows" do
+        expect { invoke }.to output(/  yearly, charges billed monthly: 0\/1/).to_stdout
+      end
+    end
+
     context "when serving is not open" do
       let(:serving_starts_at) { nil }
 
