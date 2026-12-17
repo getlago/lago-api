@@ -27,8 +27,8 @@ module Contracts
     # organization has them, as Invoices::CustomerUsageService does for a subscription.
     # `latency_caller` times the usage computation under that caller's name, taxes excluded: a tax
     # provider round trip would hide the difference between the events and the buckets.
-    # `report_bucket_served_segments` lists the segments it served, which only the parity
-    # comparison reads: finding them may cost a bucket read no fee needed.
+    # `report_bucket_served_segments` lists the segments it served, which only the parity comparison
+    # and the realtime alerts read: finding them may cost a bucket read no fee needed.
     # `contract_rate_card_ids` is an internal pricing target, not a filter on candidate versions.
     # `rescue_tax_provider_errors` answers the tax provider's transient errors as a failure, for a
     # request; a caller that retries them (a job) passes false, as with Invoices::CustomerUsageService.

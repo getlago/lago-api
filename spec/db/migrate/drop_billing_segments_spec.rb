@@ -2,7 +2,7 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20260904132835_create_billing_segments")
-require Rails.root.join("db/migrate/20261202104928_drop_billing_segments")
+require Rails.root.join("db/migrate/20261217152740_drop_billing_segments")
 
 RSpec.describe DropBillingSegments do
   subject(:migrate) { ActiveRecord::Migration.suppress_messages { described_class.new.migrate(:up) } }

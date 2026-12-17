@@ -50,7 +50,7 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
 
       lines = log_output.string.lines
       expect(lines.size).to eq(1)
-      expect(lines.first).to include("QuickBooks connection deletion failed")
+      expect(lines.first).to include("Nango connection deletion failed")
       expect(lines.first).to include(organization.id)
       expect(lines.first).to include('"provider_config_key":"quickbooks"')
       expect(lines.first).to include(%("error":"#{error_class}"))
@@ -162,6 +162,22 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     end
   end
 
+  context "with a Xero integration" do
+    let(:integration) { create(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
+    let(:provider_config_key) { "xero" }
+
+    it "deletes the connection with the Xero provider config key" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).with(headers: request_headers).once
+    end
+
+    context "when a Xero integration of another organization uses the connection" do
+      before { create(:xero_integration, secrets: {connection_id:}.to_json) }
+
+      it_behaves_like "a silent skip"
+    end
+  end
+
   context "when Nango returns a 404" do
     let(:response_status) { 404 }
     let(:response_body) { {"error" => "fake-access-token not found"}.to_json }
@@ -171,6 +187,24 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
       expect(WebMock).to have_requested(:delete, connection_url).once
       expect(log_output.string).to be_empty
     end
+  end
+
+  context "when Nango returns a 400 for an unknown connection" do
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "unknown_connection"}}.to_json }
+
+    it "treats the connection as already deleted and logs nothing" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).once
+      expect(log_output.string).to be_empty
+    end
+  end
+
+  context "when Nango returns another 400" do
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "invalid_query_params"}}.to_json }
+
+    it_behaves_like "a logged failure", "LagoHttpClient::HttpError", "400"
   end
 
   context "when Nango returns a 500" do
