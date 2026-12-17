@@ -59,9 +59,9 @@ RSpec.describe Resolvers::ContractWalletConsumptionsResolver do
   let(:filters) { {} }
   let(:query) do
     <<~GQL
-      query($contractWalletId: ID!, $walletTransactionId: ID, $invoiceId: ID, $page: Int, $limit: Int) {
+      query($contractWalletId: ID!, $walletTransactionId: ID, $page: Int, $limit: Int) {
         contractWalletConsumptions(
-          contractWalletId: $contractWalletId, walletTransactionId: $walletTransactionId, invoiceId: $invoiceId, page: $page, limit: $limit
+          contractWalletId: $contractWalletId, walletTransactionId: $walletTransactionId, page: $page, limit: $limit
         ) {
           collection {
             id walletId inboundTransaction { id } outboundTransaction { id } feeId invoiceId currency
@@ -198,14 +198,6 @@ RSpec.describe Resolvers::ContractWalletConsumptionsResolver do
 
     it "returns what funded the entry" do
       expect(collection_ids).to eq([fee_paid.id, second_funding.id])
-    end
-  end
-
-  context "with the invoiceId filter" do
-    let(:filters) { {invoiceId: other_invoice_application.invoice_id} }
-
-    it "returns the consumptions that paid the invoice" do
-      expect(collection_ids).to eq([other_invoice_paid.id])
     end
   end
 
