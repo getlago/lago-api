@@ -144,10 +144,14 @@ RSpec.describe Resolvers::Entitlement::CatalogPlanEntitlementsResolver do
       removed_feature.discard!
     end
 
-    it "returns the entitlements newest first, each with its privileges newest first", :bullet do
-      tied_json = [[sso_entitlement, sso_json], [storage_entitlement, storage_json]].sort_by { it.first.id }.map(&:last)
+    # In a context of its own: the :bullet hook registers on the group of the example, so it would reach
+    # the paging examples, whose pages can leave the values preload unused.
+    context "with N+1 query detection" do
+      it "returns the entitlements newest first, each with its privileges newest first", :bullet do
+        tied_json = [[sso_entitlement, sso_json], [storage_entitlement, storage_json]].sort_by { it.first.id }.map(&:last)
 
-      expect(result.dig("data", "catalogPlanEntitlements", "collection")).to eq(tied_json + [seats_json])
+        expect(result.dig("data", "catalogPlanEntitlements", "collection")).to eq(tied_json + [seats_json])
+      end
     end
 
     context "when the query asks for the collection metadata" do

@@ -13,7 +13,11 @@ module Entitlement
       return result.not_found_failure!(resource: "contract") unless contract
 
       granting_ids = SubscriptionEntitlement.for_contract(contract, without_privileges: true).map(&:granting_entitlement_id)
-      entitlements = Entitlement.where(organization:, id: granting_ids).newest_first
+      # The plan and contract filters let the planner read their indexes instead of every entitlement of the organization.
+      entitlements = Entitlement
+        .where(catalog_plan_id: contract.catalog_plan_id).or(Entitlement.where(contract_id: contract.id))
+        .where(organization:, id: granting_ids)
+        .newest_first
 
       result.entitlements = paginate(entitlements)
       result
