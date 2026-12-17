@@ -12,7 +12,9 @@ html lang=I18n.locale
 
       - single_event_fee = catalog.single_event_fee?
       .document-section
-        - if single_event_fee
+        - if credit_purchase?
+          == SlimHelper.render('templates/invoices/product_catalog/_details_table', self, section: nil, rows: ProductCatalogInvoiceHelper.credit_purchase_rows(self), spaced: false)
+        - elsif single_event_fee
           - catalog.contract_blocks.flat_map(&:sections).each do |section|
             == SlimHelper.render('templates/invoices/product_catalog/_details_table', self, section:, spaced: false)
         - else

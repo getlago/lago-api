@@ -5,15 +5,18 @@ module UsageMonitoring
     include Discard::Model
     include ThresholdEvaluation
 
-    self.discard_column = :deleted_at
-    self.inheritance_column = :alert_type
-
     STI_MAPPING = {
       "usage_amount" => "UsageMonitoring::ContractUsageAmountAlert",
       "usage_units" => "UsageMonitoring::ContractUsageUnitsAlert"
     }.freeze
 
-    default_scope -> { kept }
+    WINDOW_TYPES = {contract_interval: "contract_interval", lifetime: "lifetime"}.freeze
+
+    self.discard_column = :deleted_at
+    self.inheritance_column = :alert_type
+
+    enum :direction, Alert::DIRECTIONS, validate: true
+    enum :window_type, WINDOW_TYPES, prefix: :window, validate: true
 
     belongs_to :organization
     belongs_to :product, -> { with_discarded }, optional: true
@@ -32,7 +35,7 @@ module UsageMonitoring
       class_name: "UsageMonitoring::ContractTriggeredAlert",
       inverse_of: :alert
 
-    enum :direction, Alert::DIRECTIONS, validate: true
+    default_scope -> { kept }
 
     validates :alert_type, presence: true, inclusion: {in: STI_MAPPING.keys}
     validates :code, presence: true
@@ -55,10 +58,8 @@ module UsageMonitoring
 
         if product_id.nil?
           rate_card.product.metered?
-        elsif product_filter_id.nil?
-          rate_card.product_id == product_id && (with_product_filters || rate_card.product_filter_id.nil?)
         else
-          rate_card.product_id == product_id && rate_card.product_filter_id == product_filter_id
+          rate_card.in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
         end
       end
     end
@@ -70,15 +71,16 @@ module UsageMonitoring
 
     # Each card in scope, with the start of the window it measures and its value, in the shape previous_windows
     # stores them. Keyed by product and filter, as a new version of a card or the card of a replacement contract
-    # reads the same events. The start is in the customer's local time, which a change of timezone keeps, and a
-    # recurring metric carries its usage over renewals, so its card has no window.
+    # reads the same events. The start is in the card's billing timezone, which a change of the customer's timezone
+    # does not move, and a recurring metric carries its usage over renewals, so its card has no window.
     def windows_in_scope(usage)
-      timezone = usage.contract.customer.applicable_timezone
-
       cards_in_scope(usage).to_h do |card_usage|
-        rate_card = card_usage.contract_rate_card.rate_card
+        contract_rate_card = card_usage.contract_rate_card
+        rate_card = contract_rate_card.rate_card
         unless recurring_card?(card_usage)
-          started_at = card_usage.started_at.in_time_zone(timezone).strftime("%Y-%m-%dT%H:%M:%S.%6N")
+          started_at = card_usage.started_at
+            .in_time_zone(contract_rate_card.applicable_billing_timezone)
+            .strftime("%Y-%m-%dT%H:%M:%S.%6N")
         end
 
         [
@@ -135,6 +137,7 @@ end
 #  name                 :string
 #  previous_value       :decimal(30, 5)   default(0.0), not null
 #  previous_windows     :jsonb            not null
+#  window_type          :enum             default("contract_interval"), not null
 #  with_product_filters :boolean          default(FALSE), not null
 #  created_at           :datetime         not null
 #  updated_at           :datetime         not null

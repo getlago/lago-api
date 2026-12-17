@@ -50,9 +50,10 @@ zh-TW:
         due_date: 應付總額 %{date}
         invoice_from: 來自 %{billing_entity_name} 的發票
         invoice_number: 發票號碼
-        issue_date: 開立日期
-        issued_on: 於 %{date} 開立
+        invoice_total: 發票總額（含稅）
+        issued: 於 %{date} 開立
         subject: '您來自 %{billing_entity_name} 的發票 #%{invoice_number}'
+        taxes: 稅金
     organization:
       authentication_methods_updated:
         changes: 使用者 %{user_email} 對登入驗證方式進行了以下變更。
@@ -79,3 +80,6 @@ zh-TW:
         total_amount_due: 應付總金額為 %{amount}。
     powered_by: 技術提供
     questions: 有任何問題嗎？請透過以下方式聯絡我們：
+    sandbox:
+      redirected_notice: 這封電子郵件原本會寄送給 %{recipients}
+      redirected_notice_with_copy: 這封電子郵件原本會寄送給 %{recipients}，並副本給 %{copies}

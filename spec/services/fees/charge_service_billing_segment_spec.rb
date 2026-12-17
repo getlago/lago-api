@@ -51,6 +51,38 @@ RSpec.describe Fees::ChargeService do
     expect(result.fees.sole.properties).to eq(metered_item.filtered_for_charge_boundaries.as_json)
   end
 
+  it "saves the fee with the context's organization and billing entity instead of loading them again" do
+    expect(result.fees.sole.association(:organization).target).to equal(billing_context.organization)
+    expect(result.fees.sole.association(:billing_entity).target).to equal(billing_context.applicable_billing_entity)
+  end
+
+  context "when the context's billing entity is not the fee's" do
+    let(:other_billing_entity) { create(:billing_entity, organization:) }
+
+    before { allow(billing_context).to receive(:applicable_billing_entity).and_return(other_billing_entity) }
+
+    it "lets the fee load its own" do
+      fee = result.fees.sole
+
+      expect(fee.association(:billing_entity).target).not_to equal(other_billing_entity)
+      expect(fee.reload.billing_entity_id).to eq(contract.applicable_billing_entity_id)
+    end
+  end
+
+  [:current_usage, :invoice_preview, :snapshot_backfill].each do |options_context|
+    context "with #{options_context}, which saves no fee" do
+      let(:options) { described_class::Options.new(context: options_context) }
+      let(:billing_context) { Billing::Context.from(contract: Contract.find(contract.id)) }
+
+      it "does not load the billing entity" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.fees.sole).to be_new_record
+        expect(queries.grep(/FROM "billing_entities"/)).to eq([])
+      end
+    end
+  end
+
   context "with an advance rate card shown on the invoice" do
     let(:rate_card) { create(:rate_card, :advance, organization:, product:, product_filter:, currency: "USD") }
 
@@ -609,8 +641,8 @@ RSpec.describe Fees::ChargeService do
       expect(RecurringAggregationSnapshot.count).to eq(0)
     end
 
-    context "without the recurring_aggregation_snapshots feature flag" do
-      let(:organization) { create(:organization) }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
       it "bills the units without persisting snapshots" do
         expect(result.fees.sole.units).to eq(10)
@@ -655,7 +687,7 @@ RSpec.describe Fees::ChargeService do
       context "with another priced filter of the product" do
         before do
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1),
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, currency: "USD"))
         end
 
         it "stores every priced filter of the product" do
@@ -737,6 +769,46 @@ RSpec.describe Fees::ChargeService do
       end
     end
 
+    context "with a weighted sum cached aggregation closing an earlier period, snapshots off" do
+      let(:organization) { create(:organization) }
+      let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
+
+      def close_month(card, month_start)
+        coverage_ended_at = month_start + 1.month
+        create(:billing_operation, organization:, contract_rate_card: card, action_type: "close_metered_arrears",
+          reason: :periodic_continuation, billing_at: coverage_ended_at, target_cycle_started_at: month_start,
+          coverage_ended_at:, processed_at: coverage_ended_at)
+      end
+
+      # The card's June close wrote the cached row; July ended but is not billed yet
+      before do
+        close_month(contract_rate_card, Time.utc(2026, 6, 1))
+        create(:cached_aggregation, organization:, charge: nil, contract:, product:, external_subscription_id: contract.external_id,
+          current_aggregation: 100, timestamp: BillingSegment.inclusive_end(Time.utc(2026, 7, 1)), created_at: Time.utc(2026, 7, 1, 1))
+      end
+
+      it "adds the events of the unbilled July to the cached level" do
+        # 100 + 4 from July for the 11 days before the August event, 104 + 6 for the 20 days after it, over 31 days
+        expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+      end
+
+      context "when the card's July close was processed" do
+        before { close_month(contract_rate_card, Time.utc(2026, 7, 1)) }
+
+        it "starts from the cached level alone" do
+          expect(result.fees.sole.units.round(5)).to eq(BigDecimal("103.87097")) # (100 * 11 + 106 * 20) / 31
+        end
+      end
+
+      context "when only another card of the contract closed July" do
+        before { close_month(create(:contract_rate_card, organization:, contract:), Time.utc(2026, 7, 1)) }
+
+        it "still adds the events of the unbilled July" do
+          expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+        end
+      end
+    end
+
     context "with a snapshot of the previous segment" do
       let(:organization) { create(:organization, feature_flags: %w[recurring_aggregation_snapshots persisted_recurring_values]) }
       let(:previous_watermark) { watermark - 30.seconds } # after both events were ingested
@@ -768,8 +840,8 @@ RSpec.describe Fees::ChargeService do
         end
       end
 
-      context "without the persisted_recurring_values feature flag" do
-        let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
+      context "with the skip_recurring_aggregation_snapshots feature flag" do
+        let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
         it "reads the full history" do
           expect(result.fees.sole.units).to eq(4 + 6)
@@ -819,7 +891,7 @@ RSpec.describe Fees::ChargeService do
               created_at: previous_watermark - 1.day, updated_at: previous_watermark - 1.day)
           end
           create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 8, 1), created_at: previous_watermark - 1.day,
-            rate_card: create(:rate_card, organization:, product:, product_filter: us_filter, currency: "USD"))
+            rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: us_filter, currency: "USD"))
         end
 
         it "reads the snapshot of the filter's bucket" do
@@ -846,9 +918,22 @@ RSpec.describe Fees::ChargeService do
         context "when the snapshot closes an older period" do
           let(:previous_to_datetime) { BillingSegment.inclusive_end(Time.utc(2026, 7, 1)) }
 
-          it "reads the full history" do
-            # 4 from the July event for the 11 days before the August event, 4 + 6 for the 20 days after it, over 31 days
-            expect(result.fees.sole.units.round(5)).to eq(BigDecimal("7.87097")) # (4 * 11 + 10 * 20) / 31
+          it "starts from the snapshot plus the events of the unbilled period after it" do
+            # 100 + 4 from the July event for the 11 days before the August event, 104 + 6 for the 20 days after it, over 31 days
+            expect(result.fees.sole.units.round(5)).to eq(BigDecimal("107.87097")) # (104 * 11 + 110 * 20) / 31
+          end
+
+          context "when a close was processed since the snapshot" do
+            before do
+              create(:billing_operation, organization:, contract_rate_card:, action_type: "close_metered_arrears",
+                reason: :periodic_continuation, billing_at: Time.utc(2026, 8, 1), target_cycle_started_at: Time.utc(2026, 7, 1),
+                coverage_ended_at: Time.utc(2026, 8, 1), processed_at: Time.utc(2026, 8, 1))
+            end
+
+            it "reads the full history" do
+              # 4 from the July event for the 11 days before the August event, 4 + 6 for the 20 days after it, over 31 days
+              expect(result.fees.sole.units.round(5)).to eq(BigDecimal("7.87097")) # (4 * 11 + 10 * 20) / 31
+            end
           end
         end
       end

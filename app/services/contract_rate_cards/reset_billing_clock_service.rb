@@ -40,7 +40,7 @@ module ContractRateCards
 
     def planning
       previous_operation = contract_rate_card.latest_completed_periodic_operation
-      previous_operation ? {previous_operation:} : {at: contract_rate_card.effective_date_in_customer_timezone}
+      previous_operation ? {previous_operation:} : {at: contract_rate_card.effective_date_in_billing_timezone}
     end
   end
 end

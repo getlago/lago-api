@@ -60,6 +60,36 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect(regenerated_fee.amount_cents).to eq 10 * 5050
     end
 
+    context "when a unit amount does not fit the bigint columns" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 1, unit_amount_cents: "1#{"0" * 15}"}]
+      end
+
+      it "returns a validation failure without regenerating the invoice" do
+        result = nil
+        expect { result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+          .not_to change(Invoice, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({unit_amount_cents: ["value_is_out_of_range"]})
+      end
+    end
+
+    context "when a units-only adjustment gives an amount that does not fit the bigint columns" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: "1#{"0" * 21}"}]
+      end
+
+      it "returns a validation failure without regenerating the invoice" do
+        result = nil
+        expect { result = Invoices::RegenerateFromVoidedService.call(voided_invoice:, fees_params:) }
+          .not_to change(Invoice, :count)
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+      end
+    end
+
     context "with billing entity resolution" do
       it "carries the voided invoice's billing_entity to the regenerated invoice" do
         other_billing_entity = create(:billing_entity, organization:)
@@ -91,6 +121,46 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           total_amount_cents: 0,
           payment_status: "succeeded"
         )
+      end
+    end
+
+    context "with a fee type limited coupon" do
+      let(:coupon) do
+        create(:coupon, organization:, coupon_type: :percentage, percentage_rate: 100, allowed_fee_types: ["subscription"])
+      end
+
+      before do
+        tax
+        create(:applied_coupon, coupon:, customer:, percentage_rate: 100)
+      end
+
+      it "reapplies the coupon to the targeted fee types" do
+        invoice = regenerate_result.invoice
+
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 50_500,
+          coupons_amount_cents: 50_500,
+          sub_total_excluding_taxes_amount_cents: 0,
+          total_amount_cents: 0
+        )
+      end
+
+      context "when no fee matches the targeted fee types" do
+        let(:coupon) do
+          create(:coupon, organization:, coupon_type: :percentage, percentage_rate: 100, allowed_fee_types: ["charge"])
+        end
+
+        it "does not discount the regenerated invoice" do
+          invoice = regenerate_result.invoice
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 50_500,
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 50_500,
+            taxes_amount_cents: 10_100, # 50_500 x 20%
+            total_amount_cents: 60_600
+          )
+        end
       end
     end
 
@@ -213,6 +283,72 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(regenerated_fee.pay_in_advance_event_transaction_id).to eq("txn_123")
         expect(regenerated_fee.original_fee_id).to eq(original_fee.id)
         expect(original_fee.reload.pay_in_advance_event_transaction_id).to eq("txn_123")
+      end
+    end
+
+    context "when the voided fee carries a progressive billing credit" do
+      let(:charge) { create(:standard_charge, plan:, organization:) }
+      let(:original_invoice) do
+        create(:invoice, :subscription, :voided, customer:, organization:, currency: "EUR", subscriptions: [subscription]).tap do |invoice|
+          invoice.invoice_subscriptions.sole.update!(
+            charges_from_datetime: DateTime.new(2023, 2, 1),
+            charges_to_datetime: DateTime.new(2023, 3, 1),
+            timestamp: DateTime.new(2023, 3, 1)
+          )
+        end
+      end
+      let(:original_fee) do
+        create(
+          :charge_fee,
+          invoice: original_invoice,
+          subscription:,
+          charge:,
+          units: 10,
+          amount_cents: 1000,
+          unit_amount_cents: 100,
+          precise_coupons_amount_cents: 200,
+          progressive_billing_credit_amount_cents: 200
+        )
+      end
+      let(:progressive_billing_invoice) do
+        create(
+          :invoice,
+          :progressive_billing_invoice,
+          customer:,
+          organization:,
+          currency: "EUR",
+          status: :finalized,
+          fees_amount_cents: 300,
+          issuing_date: Date.new(2023, 2, 15),
+          subscriptions: [subscription]
+        ).tap do |invoice|
+          invoice.invoice_subscriptions.sole.update!(
+            charges_from_datetime: DateTime.new(2023, 2, 1),
+            charges_to_datetime: DateTime.new(2023, 3, 1),
+            timestamp: DateTime.new(2023, 2, 15)
+          )
+        end
+      end
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 100}]
+      end
+
+      before do
+        create(:charge_fee, invoice: progressive_billing_invoice, subscription:, charge:, amount_cents: 300)
+      end
+
+      it "stores only the recomputed progressive billing credit on the regenerated fee" do
+        regenerated_invoice = regenerate_result.invoice
+        regenerated_fee = regenerated_invoice.fees.sole
+
+        # min(300 to invoice from the progressive billing invoice, 300 creditable on its fee, 1000 fee amount),
+        # not 200 copied from the voided fee, nor 200 copied + 300 recomputed
+        expect(regenerated_fee.progressive_billing_credit_amount_cents).to eq(300)
+        expect(regenerated_fee.precise_coupons_amount_cents).to eq(300)
+        expect(regenerated_invoice.progressive_billing_credit_amount_cents).to eq(300)
+        expect(regenerated_invoice.fees.sum(:progressive_billing_credit_amount_cents))
+          .to eq(regenerated_invoice.progressive_billing_credit_amount_cents)
+        expect(original_fee.reload.progressive_billing_credit_amount_cents).to eq(200)
       end
     end
 
@@ -635,6 +771,30 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(regenerated_fee.units).to eq 3
         expect(regenerated_fee.unit_amount_cents).to eq original_fee.unit_amount_cents
         expect(regenerated_fee.amount_cents).to eq 3 * original_fee.unit_amount_cents
+      end
+    end
+
+    context "with updated units on a plan amount with no exact Float representation" do
+      let(:plan) { create(:plan, organization:, amount_cents: 9032, pay_in_advance: true) }
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: 3
+          }
+        ]
+      end
+
+      it "regenerates the fee with the exact unit amount" do
+        regenerated_fee = regenerate_result.invoice.fees.first
+
+        expect(regenerated_fee.reload).to have_attributes(
+          units: 3,
+          amount_cents: 27_096, # 3 units * 9032 cents
+          unit_amount_cents: 9032,
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
       end
     end
 

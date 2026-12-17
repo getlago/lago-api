@@ -145,6 +145,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       "docNumber" => invoice.number,
       "currencyRef" => {"value" => currency},
       "privateNote" => "Lago Invoice: #{invoice.id}",
+      "requestId" => invoice.id,
       "line" => lines,
       "txnTaxDetail" => {"txnTaxCodeRef" => {"value" => tax_code_id}, "totalTax" => total_tax}
     }
@@ -812,6 +813,134 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
   describe "#private_note" do
     it "names the Lago invoice" do
       expect(payload.private_note).to eq("Lago Invoice: #{invoice.id}")
+    end
+  end
+
+  describe "credit note credits applied from credit memos" do
+    let(:fees_amount_cents) { 10_000 }
+    let(:progressive_billing_credit_amount_cents) { 0 }
+    let(:coupons_amount_cents) { 0 }
+    let(:taxes_amount_cents) { 0 }
+    let(:credit_notes_amount_cents) { 1_500 }
+    let(:prepaid_credit_amount_cents) { 0 }
+    let(:fees) { [subscription_fee] }
+    let(:integration_customer) { create(:quickbooks_customer, customer:, integration:, created_at: 1.day.ago) }
+    let(:credit_note_created_at) { 1.hour.ago }
+    let(:credit_note) do
+      create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:, created_at: credit_note_created_at)
+    end
+    let!(:credit) do
+      create(:credit_note_credit, invoice:, credit_note:, amount_cents: 1_500, amount_currency: currency, organization:)
+    end
+
+    before { integration.update!(sync_credit_notes: true) }
+
+    context "when the credit note has its credit memo" do
+      before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376") }
+
+      it "sends no credit notes line, expects the total before the credit and applies it from the memo" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line])
+        expect(payload.credits_to_apply).to eq([[credit, "2376"]])
+        expect(payload.credit_memos_pending?).to be(false)
+      end
+
+      it "builds a zero-amount payment applying the memo to the invoice" do
+        expect(payload.credit_application_body(credit:, invoice_id: "145", credit_memo_id: "2376")).to eq(
+          "CustomerRef" => {"value" => integration_customer.external_customer_id},
+          "TotalAmt" => 0,
+          "TxnDate" => "2026-11-01",
+          "PrivateNote" => "Lago Credit Applied: #{credit.id}",
+          "Line" => [
+            {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "145", "TxnType" => "Invoice"}]},
+            {"Amount" => 15, "LinkedTxn" => [{"TxnId" => "2376", "TxnType" => "CreditMemo"}]}
+          ]
+        )
+      end
+    end
+
+    context "when the credit memo is not synced yet" do
+      it "waits for it" do
+        expect(payload.credits_to_apply).to eq([[credit, nil]])
+        expect(payload.credit_memos_pending?).to be(true)
+      end
+    end
+
+    context "when the credit note was created before the customer was linked to QuickBooks" do
+      let(:credit_note_created_at) { 2.days.ago }
+
+      it "keeps the credit on the credit notes line, since its sync never ran" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+      end
+
+      context "when its credit memo was synced since" do
+        before { create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376") }
+
+        it "applies it from the memo" do
+          expect(payload.credits_to_apply).to eq([[credit, "2376"]])
+        end
+      end
+    end
+
+    context "when the credit note sync stopped retrying without a memo" do
+      let(:credit_note_created_at) { (described_class::CREDIT_MEMO_WAIT + 1.minute).ago }
+
+      it "keeps the credit on the credit notes line, since its sync failed for good" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+        expect(payload.credit_memos_pending?).to be(false)
+      end
+    end
+
+    context "when an earlier invoice in QuickBooks used a credit of the credit note on its line" do
+      before do
+        earlier_invoice = create(:invoice, customer:, organization:)
+        create(:credit_note_credit, invoice: earlier_invoice, credit_note:, organization:)
+        create(:integration_resource, integration:, syncable: earlier_invoice, resource_type: :invoice)
+      end
+
+      it "keeps this credit on the credit notes line too, since the credit note gets no memo" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credit_memos_pending?).to be(false)
+      end
+    end
+
+    context "when only another integration has a memo for the credit note" do
+      before do
+        other = create(:quickbooks_integration, organization: create(:organization))
+        create(:integration_resource, integration: other, syncable: credit_note, resource_type: :credit_note, external_id: "999")
+      end
+
+      it "does not use it" do
+        expect(payload.credit_memos_pending?).to be(true)
+      end
+    end
+
+    context "when the integration does not sync credit notes" do
+      before { integration.update!(sync_credit_notes: false) }
+
+      it "keeps the credit on the credit notes line, since no memo will come" do
+        expect(sent(payload.body)["line"]).to eq([subscription_line, qb_line("QB-CN", "Credit notes", 1, -15, -15, tax_code: "NON")])
+        expect(payload.credits_to_apply).to be_empty
+      end
+    end
+
+    context "with credits of several credit notes and of another invoice" do
+      let(:later_credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:), organization:) }
+      let(:credit_notes_amount_cents) { 2_000 }
+      let!(:later_credit) do
+        create(:credit_note_credit, invoice:, credit_note: later_credit_note, amount_cents: 500, amount_currency: currency, organization:, created_at: 1.minute.from_now)
+      end
+
+      before do
+        create(:credit_note_credit, invoice: create(:invoice, customer:, organization:), credit_note:, amount_cents: 100, amount_currency: currency, organization:)
+        create(:integration_resource, integration:, syncable: credit_note, resource_type: :credit_note, external_id: "2376")
+        create(:integration_resource, integration:, syncable: later_credit_note, resource_type: :credit_note, external_id: "2377")
+      end
+
+      it "applies only this invoice's credits, oldest first" do
+        expect(payload.credits_to_apply).to eq([[credit, "2376"], [later_credit, "2377"]])
+      end
     end
   end
 end

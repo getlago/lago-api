@@ -598,6 +598,45 @@ RSpec.describe Mutations::Plans::Create, :premium do
     end
   end
 
+  context "when a feature has no name" do
+    let(:feature) { create(:feature, code: "seats", name: nil, organization:) }
+    let(:mutation) do
+      <<~GQL
+        mutation($input: CreatePlanInput!) {
+          createPlan(input: $input) {
+            entitlements { code name }
+          }
+        }
+      GQL
+    end
+
+    it "returns the entitlement with a null name" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            name: "Plan with a nameless feature",
+            code: "plan_nameless_feature",
+            interval: "monthly",
+            payInAdvance: false,
+            amountCents: 100,
+            amountCurrency: "USD",
+            charges: [],
+            entitlements: [
+              {featureCode: feature.code, privileges: [{privilegeCode: privilege.code, value: "22"}]}
+            ]
+          }
+        }
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["createPlan"]["entitlements"]).to eq([{"code" => "seats", "name" => nil}])
+    end
+  end
+
   context "when the entitlements are refused" do
     let(:entitlements) { [{featureCode: feature.code, privileges: [{privilegeCode: privilege.code, value: "abc"}]}] }
     let(:input) do
@@ -694,6 +733,31 @@ RSpec.describe Mutations::Plans::Create, :premium do
         {"key" => "foo", "value" => "bar"},
         {"key" => "baz", "value" => "qux"}
       ])
+    end
+
+    it "creates plan without metadata when null" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            name: "Plan with null metadata",
+            code: "plan_with_null_metadata",
+            interval: "monthly",
+            payInAdvance: false,
+            amountCents: 100,
+            amountCurrency: "USD",
+            charges: [],
+            metadata: nil
+          }
+        }
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["createPlan"]["metadata"]).to be_nil
+      expect(Metadata::ItemMetadata.where(owner_id: result["data"]["createPlan"]["id"])).not_to exist
     end
   end
 end

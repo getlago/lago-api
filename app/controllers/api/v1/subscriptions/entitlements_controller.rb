@@ -4,6 +4,8 @@ module Api
   module V1
     module Subscriptions
       class EntitlementsController < Api::V1::BaseController
+        include Api::ForbidsLegacyBilling
+
         # Shall we update BaseController to include hae active subscriptions only?
         before_action :find_subscription
 

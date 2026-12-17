@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class PaymentRequestMailer < ApplicationMailer
+  include CustomerFacingMailer
+
   before_action :ensure_invoices_pdf
 
   def requested
@@ -32,6 +34,10 @@ class PaymentRequestMailer < ApplicationMailer
   end
 
   private
+
+  def email_organization
+    @payment_request.organization
+  end
 
   def ensure_invoices_pdf
     params[:payment_request].invoices.each do |invoice|

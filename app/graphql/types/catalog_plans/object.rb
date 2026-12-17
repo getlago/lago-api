@@ -14,6 +14,7 @@ module Types
       field :code, String, null: false
       field :description, String, null: true
       field :invoice_display_name, String, null: true
+      field :metadata, [Types::Metadata::Object], null: true
       field :name, String, null: false
 
       field :currency, Types::CurrencyEnum, null: false
@@ -41,6 +42,10 @@ module Types
       # Every contract but a canceled one, which never took effect, as CatalogPlan#attached_to_contracts?.
       def attached_to_contracts
         dataloader.with(Sources::CountByForeignKey, Contract, :catalog_plan_id, :not_canceled).load(object.id).positive?
+      end
+
+      def metadata
+        dataloader.with(Sources::ActiveRecordAssociation, :metadata).load(object)&.value
       end
     end
   end

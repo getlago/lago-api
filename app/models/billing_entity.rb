@@ -158,6 +158,9 @@ class BillingEntity < ApplicationRecord
   end
 
   def eligible_for_einvoicing?
+    # A sandbox gets no e-invoice XML, so nothing it produces can pass for production
+    return false if organization.sandbox?
+
     einvoicing && EINVOICING_COUNTRIES.include?(country.try(:upcase))
   end
 
@@ -178,7 +181,10 @@ class BillingEntity < ApplicationRecord
   def validate_einvoicing
     return unless einvoicing
 
-    if country.nil?
+    # A sandbox gets no e-invoice XML, so the setting would only offer a download that fails
+    if einvoicing_changed? && organization&.sandbox?
+      errors.add(:einvoicing, :unavailable_in_sandbox)
+    elsif country.nil?
       errors.add(:einvoicing, :country_must_be_present)
     elsif EINVOICING_COUNTRIES.exclude?(country.upcase)
       errors.add(:einvoicing, :country_not_supported)

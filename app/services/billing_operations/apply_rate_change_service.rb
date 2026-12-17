@@ -24,6 +24,7 @@ module BillingOperations
           sources = reconciliation_sources(cards, rate)
           cards.each { apply_rate_change(it, rate, sources.fetch(it.id, [])) }
         end
+        recompute_terminated_credit_allocations(rate) if customer.organization.catalog_wallets_enabled?
       end
       result
     rescue ActiveRecord::RecordInvalid => error
@@ -52,6 +53,22 @@ module BillingOperations
     def apply_rate_change(contract_rate_card, rate, sources)
       schedule = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:).schedule
       record_reconciliation(contract_rate_card, rate, schedule, sources) if schedule && contract_rate_card.needs_reconciliation?
+      recompute_credit_allocations(contract_rate_card, rate) if customer.organization.catalog_wallets_enabled?
+    end
+
+    # Termination recomputes from the stored date, so a rate it ran before can still price a cycle before the end.
+    def recompute_terminated_credit_allocations(rate)
+      ContractRateCard.starting_before_contract_end.where(organization_id: customer.organization_id, rate_card_id: rate.rate_card_id)
+        .where(contracts: {customer_id: customer.id, status: :terminated, terminated_at: rate.updated_at..})
+        .preload(:rate_card, :contract)
+        .find_each { recompute_credit_allocations(it, rate) }
+    end
+
+    def recompute_credit_allocations(contract_rate_card, rate)
+      credit_allocations = contract_rate_card.contract.billing_cycle_credit_allocations.naming_slice_of(contract_rate_card.rate_card)
+      credit_allocations.order(:next_grant_at, :id).each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, floor: rate.updated_at)
+      end
     end
 
     def record_reconciliation(contract_rate_card, rate, schedule, sources)

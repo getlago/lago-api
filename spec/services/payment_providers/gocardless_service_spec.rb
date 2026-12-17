@@ -139,5 +139,49 @@ RSpec.describe PaymentProviders::GocardlessService do
         expect(result.error.messages[:access_token]).to eq(["value_is_mandatory"])
       end
     end
+
+    context "with a sandbox organization" do
+      subject(:result) { gocardless_service.create_or_update(organization: sandbox, access_code:, code:, name:) }
+
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+
+      it "connects it outside production, where GoCardless runs in its sandbox" do
+        expect(result).to be_success
+      end
+
+      it "exchanges the code outside the transaction that locks the organization" do
+        outer_transactions = ApplicationRecord.connection.open_transactions
+        transactions_during_exchange = nil
+        allow(auth_code_strategy).to receive(:get_token) do
+          transactions_during_exchange = ApplicationRecord.connection.open_transactions
+          access_token
+        end
+
+        expect(result).to be_success
+        expect(transactions_during_exchange).to eq(outer_transactions)
+      end
+
+      context "when Lago runs in production" do
+        before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+        it "refuses it before exchanging the code for a live token" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("payment_provider_unavailable_in_sandbox")
+          expect(sandbox.payment_providers).to be_empty
+          expect(auth_code_strategy).not_to have_received(:get_token)
+        end
+      end
+    end
+
+    context "with a live access token in production" do
+      let(:token) { "live_123" }
+
+      it "connects it" do
+        result = gocardless_service.create_or_update(organization:, access_code:, code:, name:)
+
+        expect(result).to be_success
+        expect(result.gocardless_provider.access_token).to eq("live_123")
+      end
+    end
   end
 end

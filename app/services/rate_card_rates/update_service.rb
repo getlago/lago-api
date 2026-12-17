@@ -14,6 +14,9 @@ module RateCardRates
     # sending one on an active rate is an error even with an unchanged value.
     FROZEN_ON_ACTIVE = %i[effective_from rate_model min_amount_cents billing_interval_count billing_interval_unit].freeze
 
+    # Persisted changes that do not revise billing: replanning on them would record a duplicate snapshot.
+    BILLING_IRRELEVANT_ATTRIBUTES = %w[code updated_at].freeze
+
     def initialize(rate_card_rate:, params:)
       @rate_card_rate = rate_card_rate
       @params = params.to_h.with_indifferent_access
@@ -61,7 +64,10 @@ module RateCardRates
         assign_attributes
         rate_card_rate.save!
 
-        RateCardRates::ApplyRateChangeJob.perform_after_commit(rate_card_rate.id)
+        # Code edits and no-op saves are not billing revisions.
+        if (rate_card_rate.saved_changes.keys - BILLING_IRRELEVANT_ATTRIBUTES).any?
+          RateCardRates::ApplyRateChangeJob.perform_after_commit(rate_card_rate.id)
+        end
         SendWebhookJob.perform_after_commit("rate_card_rate.updated", rate_card_rate)
       end
 

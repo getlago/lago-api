@@ -165,6 +165,22 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
           segments[2].target_key => {nil => second_event.created_at}
         )
       end
+
+      it "matches each event combination once per product" do
+        indexes = []
+        allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_wrap_original do |original, *args|
+          original.call(*args).tap do |index|
+            allow(index).to receive(:matching_filters).and_call_original
+            indexes << index
+          end
+        end
+
+        filter_targets
+
+        # first product: 2 cards, 1 combination; second product: 1 card, 1 combination
+        expect(indexes.size).to eq(2)
+        expect(indexes).to all(have_received(:matching_filters).once)
+      end
     end
 
     context "when matching a product filter priced by a rate card" do
@@ -177,20 +193,20 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
       end
       let(:target_filter) { Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment:) }
       let(:matching) { Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:) }
-      let(:priced_rate_card) { create(:rate_card, organization:, product:, product_filter: priced_filter) }
+      let(:priced_rate_card) { create(:rate_card, :with_rate, organization:, product:, product_filter: priced_filter) }
 
       before do
         create(:product_filter_value, organization:, product_filter: priced_filter, billable_metric_filter: region_filter, value: "eu")
         create(:product_filter_value, organization:, product_filter: priced_filter, billable_metric_filter: region_filter, value: "us")
         create(:product_filter_value, organization:, product_filter: specific_filter, billable_metric_filter: region_filter, value: "us")
-        contract_rate_card.update!(rate_card: priced_rate_card, effective_date: effective_date)
+        create(:contract_rate_card, organization:, contract:, rate_card: priced_rate_card, effective_date:)
       end
 
       context "when the applied card is effective before the segment" do
         let(:effective_date) { Date.new(2026, 8, 31) }
 
-        it "does not give the out-of-window card pricing precedence" do
-          expect(matching.filter).to eq(specific_filter)
+        it "gives the card pricing precedence, as it still prices the segment" do
+          expect(matching.filter).to eq(priced_filter)
         end
       end
 
@@ -297,6 +313,15 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
 
         expect(targets).to eq(billing_segment.target_key => {nil => historical_event.created_at})
         expect(unsaved_recurring_segment).not_to respond_to(:persisted?)
+      end
+
+      it "matches the history once for several segments of the product" do
+        allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
+
+        targets = described_class.new(billing_segments: [unsaved_recurring_segment, billing_segment.dup]).filter_targets
+
+        expect(targets).to eq(billing_segment.target_key => {nil => historical_event.created_at})
+        expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
       end
     end
 

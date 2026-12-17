@@ -8,12 +8,12 @@ module PaymentProviderCustomers
 
     EXCLUSIVE_PAYMENT_METHODS = %w[customer_balance shared_payment_token].freeze
 
+    settings_accessors :payment_method_id
+
     validates :provider_payment_methods, presence: true
     validate :validate_allowed_provider_payment_methods
     validate :validate_link_payment_method_can_exist_only_with_card
     validate :validate_exclusive_payment_methods_cannot_be_combined
-
-    settings_accessors :payment_method_id
 
     def provider_payment_methods
       get_from_settings("provider_payment_methods")
@@ -22,6 +22,11 @@ module PaymentProviderCustomers
     def shared_payment_token_only?
       provider_payment_methods == ["shared_payment_token"]
     end
+
+    def customer_balance? = Array(provider_payment_methods).include?("customer_balance")
+
+    # Stripe only returns bank transfer details for a customer it knows, paying by customer_balance.
+    def funding_instructions_syncable? = provider_customer_id? && customer_balance?
 
     def provider_payment_methods_with_setup
       provider_payment_methods & PAYMENT_METHODS_WITH_SETUP

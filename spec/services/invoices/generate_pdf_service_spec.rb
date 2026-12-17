@@ -238,6 +238,18 @@ RSpec.describe Invoices::GeneratePdfService do
       context "with FR country" do
         let(:country) { "FR" }
 
+        context "when the organization is a sandbox" do
+          let(:organization) { create(:organization, :sandbox, name: "LAGO") }
+
+          it "does not attach the CII XML" do
+            result = described_class.call(invoice:, context:)
+
+            expect(EInvoices::Invoices::Cii::CreateService).not_to have_received(:call)
+            expect(Utils::PdfAttachmentService).not_to have_received(:call!)
+            expect(result.invoice.file).to be_present
+          end
+        end
+
         it "generates the invoice with attached cii xml synchronously" do
           result = described_class.call(invoice:, context:)
 
@@ -297,6 +309,62 @@ RSpec.describe Invoices::GeneratePdfService do
 
     it "renders in the customer document locale" do
       expect(html).to eq("fr")
+    end
+
+    context "when the invoice is a credit purchase" do
+      subject(:rendered_text) do
+        document = Nokogiri::HTML(described_class.new(invoice:).render_html)
+        document.css("style").remove
+        document.xpath("//body//text()").map(&:text).join(" ").squish
+      end
+
+      let(:customer) { create(:customer, organization:, document_locale: "en") }
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, name: "Main credits", invoice_display_name: "API credits") }
+      let(:entry) do
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, credit_amount_cents: 10_000)
+      end
+      let(:invoice) do
+        create(
+          :invoice,
+          :credit_purchase,
+          organization:,
+          customer:,
+          status: :finalized,
+          currency: "EUR",
+          fees_amount_cents: 8_000,
+          sub_total_excluding_taxes_amount_cents: 8_000,
+          taxes_amount_cents: 1_600,
+          sub_total_including_taxes_amount_cents: 9_600,
+          total_amount_cents: 9_600
+        )
+      end
+
+      before do
+        allow(Utils::PdfGenerator).to receive(:new).and_call_original
+        create(
+          :credit_purchase_fee,
+          organization:,
+          invoice:,
+          wallet_transaction: entry,
+          invoice_display_name: nil,
+          amount_cents: 8_000,
+          precise_amount_cents: 8_000,
+          amount_currency: "EUR",
+          units: 100,
+          precise_unit_amount: 0.8,
+          unit_amount_cents: 80
+        )
+        # 8000 * 20 / 100 = 1600
+        create(:invoice_applied_tax, invoice:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600, fees_amount_cents: 8_000, taxable_base_amount_cents: 8_000)
+      end
+
+      it "titles the advance invoice and prints the purchase line with its totals" do
+        expect(rendered_text).to include("Advance invoice")
+        expect(rendered_text).to include("Prepaid credits - API credits 100 €0.80 €80.00")
+        expect(rendered_text).to include("Subtotal (excl. tax) €80.00 VAT (20.0% on €80.00) €16.00")
+        expect(rendered_text).to include("Total €96.00")
+        expect(rendered_text).not_to include(I18n.t("invoice.details_title", locale: :en))
+      end
     end
   end
 end

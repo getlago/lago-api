@@ -205,7 +205,7 @@ module Invoices
         customer:,
         billing_entity: invoice_billing_entity,
         invoice_type: :subscription,
-        invoicing_reason:,
+        recurring:,
         currency:,
         datetime: Time.zone.at(timestamp),
         skip_charges:,

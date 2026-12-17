@@ -109,6 +109,38 @@ describe "Aggregation - Sum Scenarios", transaction: false do
         end
       end
 
+      context "with a prorated charge and a subscription starting inside a millisecond" do
+        let(:charge) do
+          create(:standard_charge, billable_metric:, plan:, prorated: true, properties: {amount: "1"})
+        end
+
+        it "counts an event of the start millisecond once" do
+          travel_to(Time.zone.parse("2024-03-01 00:00:00.977438"), with_usec: true) do
+            create_subscription(
+              {
+                external_customer_id: customer.external_id,
+                external_id: customer.external_id,
+                plan_code: plan.code
+              }
+            )
+          end
+
+          travel_to(DateTime.new(2024, 3, 10)) do
+            create_event(
+              {
+                code: billable_metric.code,
+                external_subscription_id: customer.external_id,
+                timestamp: BigDecimal("1709251200.977"), # 2024-03-01 00:00:00.977, before started_at in the same millisecond
+                properties: {"item_id" => 10}
+              }
+            )
+
+            fetch_current_usage(customer:)
+            expect(json[:customer_usage][:charges_usage].first[:units]).to eq("10.0")
+          end
+        end
+      end
+
       context "with multiple subscriptions attached to the same plan" do
         let(:charge) do
           create(

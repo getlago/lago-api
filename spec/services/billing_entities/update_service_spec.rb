@@ -306,6 +306,22 @@ RSpec.describe BillingEntities::UpdateService do
         end
       end
 
+      context "when the organization is a sandbox" do
+        let(:billing_entity) { create(:billing_entity, organization: create(:organization, :sandbox)) }
+        let(:country) { "DE" }
+
+        before { billing_entity.update_columns(einvoicing: false) } # rubocop:disable Rails/SkipsModelValidations
+
+        it "returns an error" do
+          result = update_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:einvoicing]).to eq(["unavailable_in_sandbox"])
+          expect(billing_entity.reload.einvoicing).to be(false)
+        end
+      end
+
       context "when country is supported" do
         let(:country) { "DE" }
 

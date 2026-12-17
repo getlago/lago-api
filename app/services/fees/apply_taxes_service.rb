@@ -80,12 +80,12 @@ module Fees
     end
 
     def product_taxes
-      rate_card_taxes = fee.rate_card_rate.rate_card.taxes
+      rate_card_taxes = fee.rate_card_rate.rate_card.taxes.to_a
 
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan)
+        catalog_fallback_taxes(plan || fee.contract&.catalog_plan)
       end
     end
 
@@ -106,7 +106,16 @@ module Fees
       if customer.taxes.any?
         customer.taxes
       else
-        billing_entity_taxes(fee.billing_entity_id)
+        (preloaded_product_entity_taxes if fee.product?) || billing_entity_taxes(fee.billing_entity_id)
+      end
+    end
+
+    def preloaded_product_entity_taxes
+      return unless fee.association(:billing_entity).loaded?
+
+      entity = fee.billing_entity
+      if entity && entity.id == fee.billing_entity_id && entity.association(:taxes).loaded?
+        entity.taxes
       end
     end
 

@@ -6,8 +6,11 @@ module Events
       # `incremental_charge_cache` lets the single scan keep the rows of past events between
       # computations (see ChargeFiltersScan::IncrementalCache). Only current usage asks for it:
       # an invoice reads its events once.
+      # `billing_segments` are the metered segments of a contract's current usage, which the product
+      # buckets answer in one read.
       def initialize(organization:, billing_context:, serve_current_usage_from_buckets: false,
-        boundaries: nil, usage_filters: UsageFilters::NONE, charges: [], incremental_charge_cache: false)
+        boundaries: nil, usage_filters: UsageFilters::NONE, charges: [], incremental_charge_cache: false,
+        billing_segments: [])
         @organization = organization
         @billing_context = billing_context
         @serve_current_usage_from_buckets = serve_current_usage_from_buckets
@@ -15,20 +18,33 @@ module Events
         @usage_filters = usage_filters
         @charges = charges
         @incremental_charge_cache = incremental_charge_cache
+        @billing_segments = billing_segments
+        @served_product_segment_keys = Set.new
       end
 
-      attr_reader :billing_context
+      # The segments a store was built on the product buckets for, which is what the latency metric
+      # tags a contract's usage with.
+      attr_reader :billing_context, :billing_segments, :served_product_segment_keys
 
       # `aggregated_filter_ids` are the filters of the charge the caller will aggregate, when it
       # knows them (see ChargeFiltersScan).
       def store_for(metered_item:, boundaries:, filters: {}, aggregated_filter_ids: nil)
         store = store_class.new(
           code: metered_item.billable_metric.code,
-          billing_context:,
+          billing_context: store_billing_context(metered_item),
           boundaries:,
           filters:
         )
-        if served_from_buckets?(metered_item:, boundaries:, filters:)
+        if served_from_product_buckets?(metered_item:, boundaries:, filters:)
+          segment_key = RealtimeUsage::FetchProductBucketsService.segment_key(metered_item.billing_segment)
+          served_product_segment_keys << segment_key
+          UsageBucketStore.new(
+            store,
+            usage_buckets: product_usage_buckets,
+            charge_id: segment_key,
+            charge_filter_id: metered_item.product_filter&.id || ""
+          )
+        elsif served_from_buckets?(metered_item:, boundaries:, filters:)
           recurring = RealtimeUsage.recurring_charge?(metered_item.charge)
           if recurring
             # A recurring charge falls back to events per snapshot period, through the same scan as today.
@@ -67,10 +83,10 @@ module Events
       # a charge the buckets cannot answer costs nothing to skip. The parity task skips the
       # recurring refusal to ask it last, so a refused charge is counted under one reason.
       def may_precompute_charge?(metered_item:, boundaries:, refuse_recurring: true)
+        # A billing segment is priced from its product rather than from the optional legacy charge
+        # that product may carry, so it reads the product buckets rather than the charge ones.
+        return may_precompute_billing_segment?(metered_item:, boundaries:) if metered_item.billing_segment
         return false unless may_precompute?
-        # The buckets are keyed by charge, and a billing segment is priced from its product
-        # rather than from the optional legacy charge that product may carry.
-        return false if metered_item.billing_segment
 
         charge = metered_item.charge
         return false if charge.nil?
@@ -100,6 +116,13 @@ module Events
         served_from_buckets?(metered_item:, boundaries:, refuse_recurring:)
       end
 
+      # Billing segment counterpart of `serves_whole_charge_from_buckets?`, for the parity comparison.
+      def serves_billing_segment_from_buckets?(metered_item:, boundaries:)
+        return false if metered_item.presentation_group_keys_values.present?
+
+        served_from_product_buckets?(metered_item:, boundaries:, filters: {})
+      end
+
       # The charge filters the buckets hold usage for, the default bucket being nil as in the
       # events store. Only meaningful for a charge `serves_whole_charge_from_buckets?` accepted.
       def precomputed_filter_ids(charge_id:)
@@ -115,6 +138,71 @@ module Events
       attr_reader :organization, :serve_current_usage_from_buckets, :boundaries, :usage_filters, :charges,
         :incremental_charge_cache
 
+      # The bucket read is shared by the contract, but each segment's event store uses the card's calendar.
+      def store_billing_context(metered_item)
+        segment = metered_item.billing_segment
+        if segment && billing_segments.any?
+          Billing::Context.from(contract: billing_context.contract, timezone: segment.billing_timezone)
+        else
+          billing_context
+        end
+      end
+
+      # As for a charge, the read is asked last. A segment the read refused, or holding an event
+      # after the instant priced (sent with a future timestamp), reads its events.
+      def served_from_product_buckets?(metered_item:, boundaries:, filters:)
+        return false unless metered_item.billing_segment
+        return false unless may_precompute_billing_segment?(metered_item:, boundaries:)
+        return false unless filters[:grouped_by_values].blank? &&
+          filters[:event].blank? &&
+          filters[:presentation_by].blank?
+
+        key = RealtimeUsage::FetchProductBucketsService.segment_key(metered_item.billing_segment)
+        return false unless product_buckets_result&.served_segment_keys&.include?(key)
+
+        last_event_at = product_usage_buckets.last_event_at_for(charge_id: key, charge_filter_id: metered_item.product_filter&.id || "")
+        last_event_at.nil? || boundaries[:max_timestamp].nil? || last_event_at <= boundaries[:max_timestamp]
+      end
+
+      # Free of queries, as `may_precompute?`. The window must be the segment's own: the read covers
+      # exactly the segments the caller passed.
+      def may_precompute_billing_segment?(metered_item:, boundaries:)
+        return false unless may_precompute_products?
+
+        segment = metered_item.billing_segment
+        return false unless billing_segments.include?(segment)
+        return false unless boundaries[:from_datetime] == segment.started_at && boundaries[:to_datetime] == segment.ended_at
+
+        RealtimeUsage.supported_billing_segment?(metered_item)
+      end
+
+      # The product buckets are written from the product events, so only an organization on the
+      # product events pipeline has any.
+      def may_precompute_products?
+        return @may_precompute_products if defined?(@may_precompute_products)
+
+        @may_precompute_products = serve_current_usage_from_buckets &&
+          billing_segments.any? &&
+          whole_charge_read? &&
+          RealtimeUsage.enabled?(organization) &&
+          product_events?
+      end
+
+      # `call` rather than `call!`, as for the charge buckets: a failed read falls back to the events.
+      def product_buckets_result
+        return @product_buckets_result if defined?(@product_buckets_result)
+
+        fetch = RealtimeUsage::FetchProductBucketsService.call(contract: billing_context.contract, billing_segments:)
+        # As for a charge: under the parity gate, the silent fallback would compare the events with themselves.
+        fetch.raise_if_error! if RealtimeUsage.forced_gate?
+
+        @product_buckets_result = fetch.success? ? fetch : nil
+      end
+
+      def product_usage_buckets
+        product_buckets_result&.usage_buckets
+      end
+
       # A full usage window opens on `subscription.started_at`, which `same_window_as_prefetch?`
       # cannot tell apart from a first billing period.
       def whole_charge_read?
@@ -122,6 +210,7 @@ module Events
       end
 
       def served_from_buckets?(metered_item:, boundaries:, filters: {}, refuse_recurring: true)
+        return false if metered_item.billing_segment
         return false unless may_precompute_charge?(metered_item:, boundaries:, refuse_recurring:)
         return false unless filters[:grouped_by_values].blank? &&
           filters[:event].blank? &&

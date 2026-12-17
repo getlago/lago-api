@@ -18,7 +18,7 @@ module UsageMonitoring
 
       def call
         return result.not_found_failure!(resource: "contract") unless contract
-        return result.forbidden_failure! unless License.premium? && organization.feature_flag_enabled?(:contract_alerts)
+        return result.forbidden_failure! unless License.premium?
         return result.forbidden_failure!(code: "contract_not_live") unless Contract::LIVE_STATUSES.include?(contract.status)
 
         if params[:alert_type].blank?

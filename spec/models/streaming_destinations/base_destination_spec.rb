@@ -7,6 +7,8 @@ RSpec.describe StreamingDestinations::BaseDestination, type: :model do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class.table_name).to eq("streaming_destinations") }
+
   describe "EVENT_TYPES" do
     it "versions every event type, so a breaking payload change can ship as a new type" do
       expect(described_class::EVENT_TYPES).to all(match(/\.v\d+\z/))
@@ -76,6 +78,20 @@ RSpec.describe StreamingDestinations::BaseDestination, type: :model do
   describe "#producer" do
     it "is the subtype's responsibility" do
       expect { described_class.new.producer }.to raise_error(NotImplementedError)
+    end
+  end
+
+  describe "#customer_full_usage_excluded_plan_codes" do
+    it "defaults to an empty list" do
+      expect(build(:kinesis_destination).customer_full_usage_excluded_plan_codes).to eq([])
+    end
+
+    it "is stored in the settings" do
+      destination.customer_full_usage_excluded_plan_codes = ["self_serve_monthly"]
+      destination.save!
+
+      expect(destination.reload.settings["customer_full_usage_excluded_plan_codes"]).to eq(["self_serve_monthly"])
+      expect(destination.customer_full_usage_excluded_plan_codes).to eq(["self_serve_monthly"])
     end
   end
 

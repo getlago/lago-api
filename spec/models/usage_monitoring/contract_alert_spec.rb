@@ -49,12 +49,26 @@ RSpec.describe UsageMonitoring::ContractAlert do
     end
   end
 
+  it { expect(described_class).to be_soft_deletable }
+
+  it "stores the alert type in the inheritance column" do
+    alert.save!
+
+    expect(described_class.inheritance_column).to eq("alert_type")
+    expect(described_class.find(alert.id)).to be_a(UsageMonitoring::ContractUsageAmountAlert)
+  end
+
   describe "enums" do
     it do
       expect(alert).to define_enum_for(:direction)
         .backed_by_column_of_type(:enum)
         .validating
         .with_values(increasing: "increasing", decreasing: "decreasing")
+      expect(alert).to define_enum_for(:window_type)
+        .backed_by_column_of_type(:enum)
+        .validating
+        .with_values(contract_interval: "contract_interval", lifetime: "lifetime")
+        .with_prefix(:window)
     end
   end
 
@@ -318,16 +332,28 @@ RSpec.describe UsageMonitoring::ContractAlert do
       end
     end
 
-    context "when the customer has a timezone" do
+    context "when the card has a billing timezone" do
       let(:usage) do
-        customer = build_stubbed(:customer, timezone: "Asia/Tokyo")
-        contract_usage(
-          card_usage(opus_card, "2026-10-31T15:00:00Z", units: 600_000, amount_cents: 300_00),
-          on: build_stubbed(:contract, customer:)
-        )
+        new_york_contract = build_stubbed(:contract, customer: build_stubbed(:customer, timezone: "America/New_York"))
+        rate_card = build_stubbed(:rate_card, organization:, product: llm_tokens, product_filter: opus)
+        card = build_stubbed(:contract_rate_card, organization:, contract: new_york_contract, rate_card:, billing_timezone: "Asia/Tokyo")
+        contract_usage(card_usage(card, "2026-10-31T15:00:00Z", units: 600_000, amount_cents: 300_00), on: new_york_contract)
       end
 
-      it "gives the start of the window in the customer's local time" do
+      it "gives the start of the window in the card's timezone, not the customer's current one" do
+        expect(windows).to eq(opus_slice => {"started_at" => "2026-11-01T00:00:00.000000", "value" => "600000.0"})
+      end
+    end
+
+    context "when the card has no billing timezone and the customer has one" do
+      let(:usage) do
+        tokyo_contract = build_stubbed(:contract, customer: build_stubbed(:customer, timezone: "Asia/Tokyo"))
+        rate_card = build_stubbed(:rate_card, organization:, product: llm_tokens, product_filter: opus)
+        card = build_stubbed(:contract_rate_card, organization:, contract: tokyo_contract, rate_card:, billing_timezone: nil)
+        contract_usage(card_usage(card, "2026-10-31T15:00:00Z", units: 600_000, amount_cents: 300_00), on: tokyo_contract)
+      end
+
+      it "falls back to the customer's local time" do
         expect(windows).to eq(opus_slice => {"started_at" => "2026-11-01T00:00:00.000000", "value" => "600000.0"})
       end
     end

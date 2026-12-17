@@ -252,7 +252,7 @@ RSpec.describe RealtimeUsage::CompareUsageService, clickhouse: true do
     it "closes the forced snapshot read once the comparison is over" do
       comparison
 
-      expect(RecurringAggregationSnapshots.read_enabled?(organization)).to be(false)
+      expect(Thread.current[RecurringAggregationSnapshots::FORCED_READ_KEY]).to be_nil
     end
 
     context "when an event was ingested into a closed period after the snapshot" do

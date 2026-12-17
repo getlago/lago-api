@@ -7,6 +7,8 @@ RSpec.describe PaymentProviders::AdyenProvider do
 
   it { is_expected.to validate_length_of(:success_redirect_url).is_at_most(1024).allow_nil }
   it { is_expected.to validate_presence_of(:name) }
+  it { is_expected.to validate_presence_of(:api_key) }
+  it { is_expected.to validate_presence_of(:merchant_account) }
 
   describe "validations" do
     let(:errors) { provider.errors }
@@ -200,6 +202,24 @@ RSpec.describe PaymentProviders::AdyenProvider do
 
     it "returns nil for a nil amount" do
       expect(described_class.from_adyen_amount(nil, "IDR")).to be_nil
+    end
+  end
+
+  describe "#test_mode_credentials?" do
+    context "when Lago runs in production" do
+      before { allow(Rails.env).to receive(:production?).and_return(true) }
+
+      it "is false with a live prefix" do
+        expect(build(:adyen_provider, live_prefix: "abc123")).not_to be_test_mode_credentials
+      end
+
+      it "is true without a live prefix" do
+        expect(build(:adyen_provider, live_prefix: nil)).to be_test_mode_credentials
+      end
+    end
+
+    it "is true with a live prefix outside production, as Adyen calls then reach its test environment" do
+      expect(build(:adyen_provider, live_prefix: "abc123")).to be_test_mode_credentials
     end
   end
 end

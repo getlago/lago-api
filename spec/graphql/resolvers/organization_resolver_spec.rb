@@ -64,6 +64,24 @@ RSpec.describe Resolvers::OrganizationResolver do
     end
   end
 
+  context "with a stale feature flag" do
+    let(:query) { "query { organization { featureFlags } }" }
+    let(:stale_organization) { create(:organization, feature_flags: ["agent_storefront", "order_forms"]) }
+    let(:stale_membership) { create(:membership, organization: stale_organization) }
+
+    it "exposes only the known feature flags" do
+      result = execute_graphql(
+        current_user: stale_membership.user,
+        current_organization: stale_organization,
+        current_membership: stale_membership,
+        query:
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["organization"]["featureFlags"]).to eq(["order_forms"])
+    end
+  end
+
   context "with an organization waiting for a payment method" do
     include_context "with self-serve enabled"
 

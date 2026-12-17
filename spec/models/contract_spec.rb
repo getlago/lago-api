@@ -286,6 +286,7 @@ RSpec.describe Contract do
       contract = build(:contract, billing_anchor_date: Date.new(2026, 1, 1), started_at: Time.zone.parse("2026-02-15"))
 
       expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 1, 1))
+      expect(contract.effective_billing_anchor_date(timezone: "America/Los_Angeles")).to eq(Date.new(2026, 1, 1))
     end
 
     it "falls back to the day the contract starts" do
@@ -307,6 +308,14 @@ RSpec.describe Contract do
       )
 
       expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 9, 30))
+    end
+
+    context "without a start or a signed anchor" do
+      let(:contract) { build(:contract, billing_anchor_date: nil, started_at: nil) }
+
+      it "has no fallback" do
+        expect(contract.effective_billing_anchor_date).to be_nil
+      end
     end
   end
 
@@ -345,6 +354,76 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#billing_cycle_credit_allocations" do
+    subject(:contract) { create(:contract, organization:, customer:) }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:discarded_wallet) { create(:catalog_wallet, organization:, customer:, contract:, deleted_at: Time.current) }
+    let(:other_contract_wallet) { create(:catalog_wallet, organization:, customer:) }
+    let(:kept_credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:) }
+
+    before do
+      kept_credit_allocation
+      create(:catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet:)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, deleted_at: Time.current)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: discarded_wallet)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: other_contract_wallet)
+      create(:catalog_wallet_credit_allocation, organization: create(:organization), catalog_wallet:)
+    end
+
+    it "returns the kept billing_cycle credit allocations of the contract's kept wallets" do
+      expect(contract.billing_cycle_credit_allocations).to contain_exactly(kept_credit_allocation)
+    end
+  end
+
+  describe "#open_for_wallet_credit?" do
+    subject(:contract) { build(:contract, status:, ended_at:, terminated_at:) }
+
+    let(:status) { :active }
+    let(:ended_at) { nil }
+    let(:terminated_at) { nil }
+
+    around { |example| freeze_time { example.run } }
+
+    it "is true while the contract is active and open-ended" do
+      expect(contract.open_for_wallet_credit?).to be(true)
+    end
+
+    context "with a pending contract" do
+      let(:status) { :pending }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+
+    context "with a planned end a second ahead" do
+      let(:ended_at) { 1.second.from_now }
+
+      it "is true" do
+        expect(contract.open_for_wallet_credit?).to be(true)
+      end
+    end
+
+    context "with a planned end now" do
+      let(:ended_at) { Time.current }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+
+    context "with a termination a minute ago and no planned end" do
+      let(:terminated_at) { 1.minute.ago }
+
+      it "is false" do
+        expect(contract.open_for_wallet_credit?).to be(false)
+      end
+    end
+  end
+
   describe "#editable?" do
     it "is true only while the contract is draft or pending" do
       expect(build(:contract, :draft).editable?).to be(true)
@@ -352,6 +431,63 @@ RSpec.describe Contract do
       expect(build(:contract, status: :active).editable?).to be(false)
       expect(build(:contract, :terminated).editable?).to be(false)
       expect(build(:contract, :canceled).editable?).to be(false)
+    end
+  end
+
+  describe "#activation_due?" do
+    subject(:activation_due) { contract.activation_due?(at: timestamp) }
+
+    let(:contract) { build(:contract, status:, started_at:, customer:) }
+    let(:status) { :pending }
+    let(:started_at) { Time.utc(2026, 9, 30) }
+    let(:timestamp) { started_at }
+    let(:customer) { build(:customer) }
+
+    it "is true at the start instant" do
+      expect(activation_due).to be(true)
+    end
+
+    context "when the start is in the future" do
+      let(:timestamp) { started_at - 1.second }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    context "when the start has passed" do
+      let(:timestamp) { started_at + 1.second }
+
+      it "is true" do
+        expect(activation_due).to be(true)
+      end
+    end
+
+    context "without a start" do
+      let(:started_at) { nil }
+      let(:timestamp) { Time.utc(2026, 9, 30) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
+    end
+
+    %i[draft active terminated canceled].each do |contract_status|
+      context "when the contract is #{contract_status}" do
+        let(:status) { contract_status }
+
+        it "is false" do
+          expect(activation_due).to be(false)
+        end
+      end
+    end
+
+    context "when the customer is discarded" do
+      let(:customer) { build(:customer, deleted_at: timestamp) }
+
+      it "is false" do
+        expect(activation_due).to be(false)
+      end
     end
   end
 
@@ -458,14 +594,277 @@ RSpec.describe Contract do
       expect(lifecycle[:next_billing_at]).to eq(contract.started_at)
     end
 
-    it "prefers an explicit anchor" do
-      contract = build(:contract, started_at: Time.zone.parse("2026-02-15"))
+    it "prefers a card anchor over the contract's signed anchor" do
+      contract = build(:contract, started_at: Time.zone.parse("2026-02-15"), billing_anchor_date: Date.new(2026, 2, 1))
 
       expect(contract.default_rate_card_lifecycle(billing_anchor_date: Date.new(2026, 3, 1))[:billing_anchor_date]).to eq(Date.new(2026, 3, 1))
+    end
+
+    context "with a timezone" do
+      let(:customer) { create(:customer, timezone: "America/New_York") }
+      let(:contract) { build(:contract, customer:, organization: customer.organization, started_at: Time.zone.parse("2026-03-01T00:00:00Z")) }
+
+      it "derives the start day and inherited anchor in that timezone" do
+        lifecycle = contract.default_rate_card_lifecycle(timezone: "UTC")
+
+        expect(lifecycle).to eq(
+          effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1),
+          next_billing_at: contract.started_at
+        )
+        # The contract-level anchor stays customer-local (2026-02-28 19:00 in New York)
+        expect(contract.effective_billing_anchor_date).to eq(Date.new(2026, 2, 28))
+      end
+
+      it "keeps the contract's signed anchor" do
+        contract.billing_anchor_date = Date.new(2026, 3, 10)
+
+        expect(contract.default_rate_card_lifecycle(timezone: "UTC")[:billing_anchor_date]).to eq(Date.new(2026, 3, 10))
+      end
+    end
+  end
+
+  describe "#awaiting_wallet_refresh" do
+    it "defaults to false" do
+      contract.save!
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
+    end
+  end
+
+  describe "#update_awaiting_wallet_refresh!", versioning: true do
+    subject(:update_flag) { contract.update_awaiting_wallet_refresh!(value) }
+
+    let(:contract) { create(:contract, awaiting_wallet_refresh:, updated_at: 1.day.ago) }
+
+    before { contract }
+
+    context "when the contract is not flagged" do
+      let(:awaiting_wallet_refresh) { false }
+      let(:value) { true }
+
+      it "flags the contract" do
+        expect { update_flag }.to change { contract.reload.awaiting_wallet_refresh }.from(false).to(true)
+      end
+
+      it "keeps updated_at and adds no version" do
+        expect { update_flag }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+      end
+    end
+
+    context "when the contract is flagged" do
+      let(:awaiting_wallet_refresh) { true }
+      let(:value) { false }
+
+      it "clears the flag" do
+        expect { update_flag }.to change { contract.reload.awaiting_wallet_refresh }.from(true).to(false)
+      end
+
+      it "keeps updated_at and adds no version" do
+        expect { update_flag }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+      end
+    end
+  end
+
+  describe "#flag_wallets_for_refresh", versioning: true do
+    subject(:flag) { contract.flag_wallets_for_refresh(**options) }
+
+    let(:contract) { create(:contract, awaiting_wallet_refresh:, updated_at: 1.day.ago) }
+    let(:awaiting_wallet_refresh) { false }
+    let(:options) { {} }
+    let(:wallets_attributes) { [{}] }
+
+    before do
+      wallets_attributes.each do |attributes|
+        create(:catalog_wallet, organization: contract.organization, customer: contract.customer, contract:, **attributes)
+      end
+    end
+
+    context "with a live wallet" do
+      it "returns true" do
+        expect(flag).to be(true)
+      end
+
+      it "flags the contract without enqueueing a refresh" do
+        expect { flag }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      it "keeps updated_at and adds no version" do
+        expect { flag }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+      end
+
+      context "when only an unflagged contract is to be flagged" do
+        let(:options) { {only_when_unflagged: true} }
+
+        it "returns true" do
+          expect(flag).to be(true)
+        end
+
+        it "flags the contract" do
+          flag
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+
+        context "when another writer flagged the row after the contract was loaded" do
+          subject(:flag) { loaded_contract.flag_wallets_for_refresh(only_when_unflagged: true) }
+
+          let(:loaded_contract) { described_class.find(contract.id) }
+
+          before do
+            loaded_contract
+            described_class.where(id: contract.id).update_all(awaiting_wallet_refresh: true) # rubocop:disable Rails/SkipsModelValidations
+          end
+
+          it "returns false" do
+            expect(flag).to be(false)
+          end
+        end
+      end
+
+      context "when the contract is already flagged" do
+        let(:awaiting_wallet_refresh) { true }
+
+        it "returns true" do
+          expect(flag).to be(true)
+        end
+
+        context "when only an unflagged contract is to be flagged" do
+          let(:options) { {only_when_unflagged: true} }
+
+          it "returns false" do
+            expect(flag).to be(false)
+          end
+
+          it "reads nothing from the database" do
+            expect(capture_sql { flag }).to eq([])
+          end
+
+          it "keeps the contract flagged" do
+            flag
+
+            expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+    end
+
+    context "with only a terminated wallet" do
+      let(:wallets_attributes) { [{terminated_at: Time.current}] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "leaves the contract unflagged" do
+        flag
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "with only a deleted wallet" do
+      let(:wallets_attributes) { [{deleted_at: Time.current}] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "leaves the contract unflagged" do
+        flag
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "without a wallet" do
+      let(:wallets_attributes) { [] }
+
+      it "returns false" do
+        expect(flag).to be(false)
+      end
+
+      it "leaves the contract unflagged" do
+        flag
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
     end
   end
 
   describe "Scopes" do
+    describe ".awaiting_wallet_refresh" do
+      let(:flagged) { create(:contract, awaiting_wallet_refresh: true) }
+
+      before do
+        flagged
+        create(:contract)
+      end
+
+      it "returns only the flagged contracts" do
+        expect(described_class.awaiting_wallet_refresh).to eq([flagged])
+      end
+    end
+
+    describe ".due_for_wallet_refresh" do
+      let(:active) { create(:contract, awaiting_wallet_refresh: true) }
+      let(:terminated) { create(:contract, :terminated, awaiting_wallet_refresh: true) }
+
+      before do
+        active
+        terminated
+      end
+
+      it "returns the flagged active and terminated contracts" do
+        expect(described_class.due_for_wallet_refresh).to match_array([active, terminated])
+      end
+
+      context "with an unflagged active contract" do
+        before { create(:contract) }
+
+        it "leaves it out" do
+          expect(described_class.due_for_wallet_refresh).to match_array([active, terminated])
+        end
+      end
+
+      context "with flagged contracts that are not active or terminated" do
+        before do
+          create(:contract, :draft, awaiting_wallet_refresh: true)
+          create(:contract, :pending, awaiting_wallet_refresh: true)
+          create(:contract, :canceled, awaiting_wallet_refresh: true)
+        end
+
+        it "leaves them out" do
+          expect(described_class.due_for_wallet_refresh).to match_array([active, terminated])
+        end
+      end
+
+      context "with a flagged contract whose customer has a tax error" do
+        let(:customer) { create(:customer) }
+
+        before do
+          create(:contract, customer:, awaiting_wallet_refresh: true)
+          create(:error_detail, owner: customer, error_code: :tax_error)
+        end
+
+        it "leaves it out" do
+          expect(described_class.due_for_wallet_refresh).to match_array([active, terminated])
+        end
+      end
+
+      context "with a flagged contract whose customer is discarded" do
+        let(:customer) { create(:customer, deleted_at: Time.current) }
+
+        before { create(:contract, customer:, awaiting_wallet_refresh: true) }
+
+        it "leaves it out" do
+          expect(described_class.due_for_wallet_refresh).to match_array([active, terminated])
+        end
+      end
+    end
+
     describe ".eligible_for_billing" do
       let(:timestamp) { Time.utc(2026, 11, 15) }
       let(:active) { create(:contract, started_at: timestamp) }

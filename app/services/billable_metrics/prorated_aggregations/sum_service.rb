@@ -169,8 +169,8 @@ module BillableMetrics
 
       def persisted_event_store_instance
         @persisted_event_store_instance ||= begin
-          # Note: Avoid counting events exactly on `from_datetime` twice
-          store = event_store.for_window(to_datetime: from_datetime - PERSISTED_TOP_BOUNDARY_DELAY)
+          # The current window starts at the store's millisecond-floored start: end just before it so no event counts twice
+          store = event_store.for_window(to_datetime: event_store.from_datetime - PERSISTED_TOP_BOUNDARY_DELAY)
 
           store.use_from_boundary = false
           store

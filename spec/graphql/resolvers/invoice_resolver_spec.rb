@@ -25,7 +25,7 @@ RSpec.describe Resolvers::InvoiceResolver do
     })
   end
   let(:charge_fee) do
-    create(:charge_fee, charge: charge_with_display_keys, subscription:, invoice:, amount_cents: 10, properties: {
+    create(:charge_fee, charge: charge_with_display_keys, subscription:, invoice:, amount_cents: 10, progressive_billing_credit_amount_cents: 7, properties: {
       from_datetime: Time.current.beginning_of_month,
       to_datetime: Time.current.end_of_month,
       charges_from_datetime: Time.current.beginning_of_month - 1.month,
@@ -93,6 +93,7 @@ RSpec.describe Resolvers::InvoiceResolver do
               trueUpParentFee { id }
               units
               preciseUnitAmount
+              progressiveBillingCreditAmountCents
               chargeFilter { invoiceDisplayName values }
               presentationBreakdowns { presentationBy units }
               appliedTaxes {
@@ -199,9 +200,11 @@ RSpec.describe Resolvers::InvoiceResolver do
     expect(subscription_fee["properties"]["fromDatetime"]).to eq(Time.current.beginning_of_month.to_datetime.iso8601)
     expect(subscription_fee["properties"]["toDatetime"]).to eq(Time.current.end_of_month.to_datetime.iso8601)
     expect(subscription_fee["presentationBreakdowns"]).to eq([])
+    expect(subscription_fee["progressiveBillingCreditAmountCents"]).to eq("0")
 
     charge_fee_result = data["invoiceSubscriptions"][0]["fees"].find { |f| f["itemType"] == "charge" }
     expect(charge_fee_result["id"]).to eq(charge_fee.id)
+    expect(charge_fee_result["progressiveBillingCreditAmountCents"]).to eq("7")
     expect(charge_fee_result["properties"]["fromDatetime"]).to eq((Time.current.beginning_of_month - 1.month).to_datetime.iso8601)
     expect(charge_fee_result["properties"]["toDatetime"]).to eq((Time.current.end_of_month - 1.month).to_datetime.iso8601)
     expect(charge_fee_result["presentationBreakdowns"]).to eq([
@@ -213,6 +216,7 @@ RSpec.describe Resolvers::InvoiceResolver do
     expect(fixed_charge_fee_result["properties"]["fromDatetime"]).to eq((Time.current.beginning_of_month + 1.month).to_datetime.iso8601)
     expect(fixed_charge_fee_result["properties"]["toDatetime"]).to eq((Time.current.end_of_month + 1.month).to_datetime.iso8601)
     expect(fixed_charge_fee_result["presentationBreakdowns"]).to eq([])
+    expect(fixed_charge_fee_result["progressiveBillingCreditAmountCents"]).to eq("0")
   end
 
   it "includes filters for the fee" do
@@ -525,6 +529,42 @@ RSpec.describe Resolvers::InvoiceResolver do
       expect(graphql_wallet_transaction["name"]).to eq("Custom Transaction Name")
       expect(graphql_wallet_transaction["walletName"]).to eq("wallet name")
       expect(data.dig("fees", 0, "presentationBreakdowns")).to eq([])
+    end
+  end
+
+  context "with a credit purchase invoice" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          invoice(id: $id) {
+            availableToCreditAmountCents
+            creditableAmountCents
+            offsettableAmountCents
+            refundableAmountCents
+            fees { creditableAmountCents offsettableAmountCents }
+          }
+        }
+      GQL
+    end
+
+    let(:invoice) do
+      create(:invoice, :credit_purchase, customer:, organization:, status: :finalized, payment_status: :succeeded, fees_amount_cents: 1000,
+        sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000, total_paid_amount_cents: 400)
+    end
+    let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+    let(:charge_fee) { nil }
+    let(:fixed_charge_fee) { nil }
+
+    it "returns no amount to credit" do
+      result = execute_query(query:, variables: {id: invoice.id})
+
+      expect(result["data"]["invoice"]).to eq(
+        "availableToCreditAmountCents" => "0",
+        "creditableAmountCents" => "0",
+        "offsettableAmountCents" => "0",
+        "refundableAmountCents" => "0",
+        "fees" => [{"creditableAmountCents" => "0", "offsettableAmountCents" => "0"}]
+      )
     end
   end
 

@@ -434,6 +434,9 @@ RSpec.describe BillableMetrics::Aggregations::UniqueCountService, transaction: f
         result = count_service.aggregate(options:)
 
         expect(result.aggregation).to eq(4)
+        expect(result.count).to eq(4)
+        expect(result.current_usage_units).to eq(2)
+        expect(result.options).to eq(running_total: [], current_usage_count: 2)
       end
 
       context "when cached aggregation does not exist" do
@@ -600,6 +603,41 @@ RSpec.describe BillableMetrics::Aggregations::UniqueCountService, transaction: f
 
           expect(result.pay_in_advance_aggregation).to eq(0)
           expect(result.pay_in_advance_count_delta).to eq(0)
+        end
+      end
+
+      context "when no cached aggregation exists for the period" do
+        context "when the event adds a new unit" do
+          let(:properties) { {unique_id: "002"} }
+
+          it "seeds the period with the added unit" do
+            result = count_service.aggregate
+
+            expect(result.pay_in_advance_aggregation).to eq(1)
+            expect(result).to have_attributes(current_aggregation: 1, max_aggregation: 1, units_applied: 1)
+          end
+        end
+
+        context "when the event removes a unit carried into the period" do
+          let(:properties) { {unique_id: unique_count_event.properties["unique_id"], operation_type: "remove"} }
+
+          it "seeds the period one unit below the units billed at the period start" do
+            result = count_service.aggregate
+
+            expect(result.pay_in_advance_aggregation).to eq(0)
+            expect(result).to have_attributes(current_aggregation: -1, max_aggregation: 0, units_applied: 0)
+          end
+        end
+
+        context "when the event removes an unknown unit" do
+          let(:properties) { {unique_id: "unknown", operation_type: "remove"} }
+
+          it "seeds the period without any change" do
+            result = count_service.aggregate
+
+            expect(result.pay_in_advance_aggregation).to eq(0)
+            expect(result).to have_attributes(current_aggregation: 0, max_aggregation: 0, units_applied: 0)
+          end
         end
       end
     end

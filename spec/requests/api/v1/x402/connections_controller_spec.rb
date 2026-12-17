@@ -153,6 +153,26 @@ describe Api::V1::X402::ConnectionsController, :premium do
       end
     end
 
+    context "with a sandbox whose production runs on mainnet" do
+      let(:organization) { create(:organization, :sandbox, feature_flags: ["x402_payments", "x402_mainnet"]) }
+
+      it "creates the testnet connection" do
+        expect { subject }.to change { organization.x402_connections.count }.by(1)
+
+        expect(response).to have_http_status(:ok)
+      end
+
+      context "with a mainnet network" do
+        let(:params) { super().merge(networks: ["eip155:8453"]) }
+
+        it "returns a validation error" do
+          subject
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq(networks: ["environment_not_enabled"])
+        end
+      end
+    end
+
     context "with a wrong checksum EVM address" do
       let(:params) { super().merge(payout_addresses: {evm: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"}) }
 

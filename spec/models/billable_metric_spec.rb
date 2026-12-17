@@ -160,6 +160,39 @@ RSpec.describe BillableMetric do
     end
   end
 
+  describe "#recurring_balance?" do
+    let(:billable_metric) { build(:billable_metric, organization:, aggregation_type:, recurring:) }
+    let(:recurring) { true }
+
+    {
+      count_agg: false,
+      sum_agg: true,
+      max_agg: false,
+      unique_count_agg: true,
+      weighted_sum_agg: true,
+      latest_agg: false,
+      custom_agg: false
+    }.each do |aggregation, supports_balance|
+      context "with #{aggregation}" do
+        let(:aggregation_type) { aggregation }
+
+        it "classifies the recurring balance without changing the recurring flag" do
+          expect(billable_metric.recurring_balance?).to be(supports_balance)
+          expect(billable_metric.recurring?).to be(true)
+        end
+
+        context "when not recurring" do
+          let(:recurring) { false }
+
+          it "does not have a recurring balance" do
+            expect(billable_metric.recurring_balance?).to be(false)
+            expect(billable_metric.recurring?).to be(false)
+          end
+        end
+      end
+    end
+  end
+
   describe "#payable_in_advance?" do
     it do
       described_class::AGGREGATION_TYPES_PAYABLE_IN_ADVANCE.each do |agg|
@@ -168,6 +201,35 @@ RSpec.describe BillableMetric do
 
       (described_class::AGGREGATION_TYPES.keys - described_class::AGGREGATION_TYPES_PAYABLE_IN_ADVANCE).each do |agg|
         expect(build(:billable_metric, aggregation_type: agg)).not_to be_payable_in_advance
+      end
+    end
+  end
+
+  describe "#pay_in_advance_value_valid?" do
+    subject(:billable_metric) { build(:billable_metric, aggregation_type:, field_name: "units") }
+
+    let(:aggregation_type) { "sum_agg" }
+
+    it "accepts a missing or numeric value" do
+      expect(billable_metric.pay_in_advance_value_valid?(nil)).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "-1.5"})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => 12})).to be(true)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => 0.5})).to be(true)
+    end
+
+    it "refuses a value that is not a finite number" do
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "test_001"})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => ""})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => "Infinity"})).to be(false)
+      expect(billable_metric.pay_in_advance_value_valid?({"units" => {"nested" => 1}})).to be(false)
+    end
+
+    context "when the metric is not a sum" do
+      let(:aggregation_type) { "unique_count_agg" }
+
+      it "accepts any value" do
+        expect(billable_metric.pay_in_advance_value_valid?({"units" => "test_001"})).to be(true)
       end
     end
   end
@@ -199,6 +261,38 @@ RSpec.describe BillableMetric do
       create(:subscription, :terminated, plan:, organization:)
 
       expect(billable_metric.attached_subscriptions.active.count).to eq(1)
+    end
+  end
+
+  describe "#attached_to_product?" do
+    subject(:billable_metric) { create(:billable_metric) }
+
+    it "returns true when a product references the metric" do
+      create(:product, organization: billable_metric.organization, billable_metric:)
+
+      expect(billable_metric.attached_to_product?).to be(true)
+    end
+
+    it "returns true when the only product referencing the metric is discarded" do
+      create(:product, organization: billable_metric.organization, billable_metric:).discard!
+
+      expect(billable_metric.attached_to_product?).to be(true)
+    end
+
+    it "returns false when no product references the metric" do
+      expect(billable_metric.attached_to_product?).to be(false)
+    end
+
+    it "returns false when the product references another metric" do
+      create(:product, organization: billable_metric.organization)
+
+      expect(billable_metric.attached_to_product?).to be(false)
+    end
+
+    it "returns false when the product belongs to another organization" do
+      create(:product, organization: create(:organization), billable_metric:)
+
+      expect(billable_metric.attached_to_product?).to be(false)
     end
   end
 end

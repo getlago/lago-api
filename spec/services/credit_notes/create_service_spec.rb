@@ -605,6 +605,34 @@ RSpec.describe CreditNotes::CreateService do
             expect(result.error.code).to eq("invalid_type_or_status")
           end
         end
+
+        context "when invoice is a credit purchase" do
+          let(:invoice) do
+            create(
+              :invoice,
+              :credit_purchase,
+              organization:,
+              customer:,
+              currency: "EUR",
+              fees_amount_cents: 20,
+              total_amount_cents: 24,
+              total_paid_amount_cents: 24,
+              payment_status: :succeeded,
+              taxes_rate: 20
+            )
+          end
+          let(:fee1) { create(:credit_purchase_fee, invoice:, amount_cents: 20, taxes_amount_cents: 4, taxes_rate: 20) }
+          let(:fee2) { nil }
+          let(:items) { [{fee_id: fee1.id, amount_cents: 15}] }
+
+          it "returns a failure without creating a credit note" do
+            expect { result }.not_to change(CreditNote, :count)
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+            expect(result.error.code).to eq("invalid_type_or_status")
+          end
+        end
       end
     end
 

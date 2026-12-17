@@ -216,6 +216,26 @@ RSpec.describe BillingOperations::Schedule::BuildPlannedOperation do
     end
   end
 
+  context "when a completed operation has no stored coverage end" do
+    let(:after) { target_cycle_started_at }
+    let(:coverage_ended_at) { nil }
+    let(:previous_operation) do
+      build_stubbed(:billing_operation, organization:, customer:, contract_rate_card:,
+        billing_at: after, target_cycle_started_at:, coverage_started_at: target_cycle_started_at,
+        coverage_ended_at:, processed_at: after + 1.minute)
+    end
+
+    %w[cycle segment].each do |scope|
+      context "with #{scope} scope" do
+        let(:billing_scope) { scope }
+
+        it "refuses to plan without a continuation boundary" do
+          expect { result }.to raise_error(ArgumentError, "from must be present")
+        end
+      end
+    end
+  end
+
   context "with stored coverage on a previous operation" do
     let(:billing_scope) { "segment" }
     let(:after) { target_cycle_started_at }

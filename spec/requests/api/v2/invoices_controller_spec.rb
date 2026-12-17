@@ -304,6 +304,50 @@ RSpec.describe Api::V2::InvoicesController do
       end
     end
 
+    context "when the invoice is a credit purchase invoice" do
+      let(:credit_purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:) }
+      let(:invoice_id) { credit_purchase_invoice.id }
+      let(:names) { %w[fees contracts] }
+      let(:wallet_contract) { create(:contract, organization:, customer:) }
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract: wallet_contract, code: "api_credits") }
+      let(:entry) { create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000) }
+      let(:purchase_fee) do
+        create(:credit_purchase_fee, invoice: credit_purchase_invoice, wallet_transaction: entry, amount_cents: 8_000, units: 100)
+      end
+
+      before { purchase_fee }
+
+      it "expands its purchase fee, with no contract" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:invoice][:fees].sole).to include(
+          lago_id: purchase_fee.id,
+          fee_type: "credit_purchase",
+          lago_contract_id: wallet_contract.id,
+          external_contract_id: wallet_contract.external_id,
+          lago_wallet_id: wallet.id,
+          wallet_code: "api_credits",
+          lago_wallet_transaction_id: entry.id,
+          amount_cents: 8_000
+        )
+        expect(json[:invoice][:contracts]).to eq([])
+      end
+
+      context "with more fees than an expansion holds" do
+        let(:names) { %w[fees] }
+
+        before { stub_const("#{described_class}::MAX_EXPANDED_FEES", 0) }
+
+        it "counts its purchase fee" do
+          subject
+
+          expect(response).to have_http_status(:bad_request)
+          expect(json[:code]).to eq("expansion_too_large")
+        end
+      end
+    end
+
     context "when a catalog invoice of another type also holds a legacy fee" do
       let(:contract_invoice) { create(:invoice, organization:, customer:, invoice_type: :subscription) }
       let(:names) { %w[fees] }

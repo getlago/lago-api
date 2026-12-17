@@ -14,6 +14,16 @@ RSpec.describe PaymentIntent do
   it { is_expected.to validate_presence_of(:status) }
   it { is_expected.to validate_presence_of(:expires_at) }
 
+  describe "attributes" do
+    describe "expires_at" do
+      it "defaults to 24 hours from now" do
+        freeze_time do
+          expect(described_class.new.expires_at).to eq(24.hours.from_now)
+        end
+      end
+    end
+  end
+
   describe "validations" do
     describe "of status uniqueness" do
       subject { payment_intent.valid? }

@@ -52,6 +52,12 @@ RSpec.describe Tax do
   end
 
   describe "validations" do
+    it do
+      expect(tax).to validate_presence_of(:name)
+      expect(tax).to validate_presence_of(:rate)
+      expect(tax).to validate_presence_of(:code)
+    end
+
     describe "code validation" do
       let(:other_tax) { create(:tax, organization: tax.organization, code: tax.code) }
 

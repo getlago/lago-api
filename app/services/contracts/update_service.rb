@@ -13,6 +13,7 @@ module Contracts
   class UpdateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     # An allowlist, so a field added later starts locked on active contracts.
     EDITABLE_WHILE_ACTIVE = %i[
@@ -104,7 +105,11 @@ module Contracts
       end
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
+      # Waits for a deletion of the new plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+      lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if plan_changed && catalog_plan
+
       previous_billing_anchor_date = contract.billing_anchor_date
+      previous_started_at = contract.started_at
 
       contract.name = params[:name] if params.key?(:name)
       contract.ended_at = ended_at_in_customer_timezone if params.key?(:ended_at)
@@ -124,20 +129,25 @@ module Contracts
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
+      # Activation resets the clocks itself when moving the start makes the contract due.
+      activate_now = start_moved && contract.activation_due?(at: Time.current)
+      reset_billing_clock = !activate_now
+
       # Replace the old plan's materialised cards. The destroy service also
       # discards each card's soft-deletable phases and overrides, which a bare
-      # discard_all! would orphan.
+      # discard_all! would orphan. The old wallets and their credit allocations go first, so removing a card does not check them.
       if plan_changed
-        contract.applied_rate_cards.to_a.each do |card|
-          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false)
-        end
-        Contracts::MaterializeRateCardsService.call!(contract:) if contract.catalog_plan
         discard_wallets
+        contract.applied_rate_cards.to_a.each do |card|
+          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false, check_credit_allocations: false)
+        end
+        Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           Contracts::MaterializeWalletsService.call!(contract:)
         end
       elsif lifecycle_moved
-        reseed_rate_cards(previous_billing_anchor_date)
+        start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved
+        reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
       end
 
       # A start moved to today or earlier takes effect now, as on create. Other
@@ -151,10 +161,17 @@ module Contracts
 
     # The cards were seeded from the previous start and anchor: an inherited
     # anchor follows the contract, one set on the card is kept.
-    def reseed_rate_cards(previous_billing_anchor_date)
-      contract.applied_rate_cards.find_each do |card|
-        own_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date) ? nil : card.billing_anchor_date
-        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor)
+    def reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
+      cards = contract.applied_rate_cards.preload(:terms, contract: {customer: :billing_entity})
+      cards = cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS) if reset_billing_clock
+
+      cards.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
+        inherits_anchor = card.inherited_billing_anchor?(previous_billing_anchor_date, contract_started_at: previous_started_at)
+        ContractRateCards::SeedLifecycleService.call!(
+          contract_rate_card: card, billing_anchor_date: (card.billing_anchor_date unless inherits_anchor),
+          start_day_floor:, reset_billing_clock:
+        )
+        card.rate_card.rates.reset if reset_billing_clock
       end
     end
 

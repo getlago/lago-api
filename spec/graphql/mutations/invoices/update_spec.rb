@@ -98,4 +98,41 @@ RSpec.describe Mutations::Invoices::Update do
       expect(invoice.reload.payment_status).not_to eq("succeeded")
     end
   end
+
+  context "when the database refuses a key that a concurrent update has just added" do
+    let(:invoice) { create(:invoice, organization:, payment_status: :pending) }
+    let(:invoice_metadata) { create(:invoice_metadata, invoice:, key: "test", value: "1") }
+
+    before do
+      # The concurrent request committed between the uniqueness check and the insert:
+      # only the unique index can refuse the key.
+      uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+        .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+      allow(uniqueness_validator).to receive(:validate_each)
+    end
+
+    it "returns a validation error on key without updating the invoice" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            id: invoice.id,
+            paymentStatus: "succeeded",
+            metadata: [
+              {id: invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        }
+      )
+
+      expect_graphql_error(result:, message: "unprocessable_entity", details: {key: ["value_already_exist"]})
+      expect(result["errors"].first["extensions"]).to include("status" => 422, "code" => "unprocessable_entity")
+      expect(invoice.reload).to be_payment_pending
+      expect(invoice.metadata.pluck(:key, :value)).to eq([["test", "1"]])
+    end
+  end
 end

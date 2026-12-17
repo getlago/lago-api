@@ -42,13 +42,15 @@ module Events
       # a clause left without any key. Dropping them here changes the list, not the query.
       def normalized_filters
         ignored_filters.filter_map do |filter|
-          filter.filter_map { |key, values| [key, values.uniq] if values.present? }.to_h.presence
+          normalized = filter.filter_map { |key, values| [key, values.uniq] if values.present? }.to_h
+          # The parts of the window a clause applies in narrow its property conditions, never replace them.
+          normalized if normalized.except(IgnoredFilter::WITHIN_KEY).present?
         end
       end
 
       # `(a = 1 AND b = 2) OR (a = 1 AND b = 3)` is rewritten as `a = 1 AND b IN (2, 3)`.
       def factorize(filters)
-        filters.group_by { |filter| filter.keys.sort }.flat_map do |keys, group|
+        filters.group_by { |filter| sorted_keys(filter) }.flat_map do |keys, group|
           keys.reduce(group) { |merged, pivot| merge_on(merged, pivot) }
         end
       end
@@ -83,7 +85,7 @@ module Events
       end
 
       def index_by_pivot_value(clauses)
-        clauses.group_by { |filter, _| filter.keys.sort }.to_h do |signature, group|
+        clauses.group_by { |filter, _| sorted_keys(filter) }.to_h do |signature, group|
           pivot = pivot_key(signature, group)
           buckets = {}
 
@@ -118,8 +120,15 @@ module Events
         end
       end
 
+      # The parts of the window under IgnoredFilter::WITHIN_KEY are pairs that can end with nil, which
+      # do not sort.
       def comparable(filter)
-        filter.transform_values(&:sort).sort.to_h
+        filter.transform_values { |values| values.sort_by(&:to_s) }.sort_by { |key, _| key.to_s }.to_h
+      end
+
+      # IgnoredFilter::WITHIN_KEY is a Symbol among the String property keys.
+      def sorted_keys(filter)
+        filter.keys.sort_by(&:to_s)
       end
     end
   end

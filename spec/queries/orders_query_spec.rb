@@ -145,6 +145,39 @@ RSpec.describe OrdersQuery do
     end
   end
 
+  context "with an empty executed_at_from next to a valid executed_at_to" do
+    let(:order_one) { create(:order, organization:, customer:, order_form:, executed_at: 3.days.ago) }
+    let(:order_two) { create(:order, organization:, customer:, order_form: order_form_two, executed_at: 1.day.ago) }
+    let(:filters) { {executed_at_from: "", executed_at_to: 2.days.ago.iso8601} }
+
+    it "ignores the empty bound and filters on the valid one" do
+      expect(result).to be_success
+      expect(returned_ids).to eq([order_one.id])
+    end
+  end
+
+  context "with a non-ISO executed_at_from" do
+    let(:filters) { {executed_at_from: "Dec 1 2024"} }
+
+    it "returns a validation failure instead of raising" do
+      expect { result }.not_to raise_error
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(executed_at_from: ["invalid_date"])
+    end
+  end
+
+  context "with a non-ISO executed_at_to" do
+    let(:filters) { {executed_at_to: "Dec 1 2024"} }
+
+    it "returns a validation failure instead of raising" do
+      expect { result }.not_to raise_error
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(executed_at_to: ["invalid_date"])
+    end
+  end
+
   context "with search_term on number" do
     let(:search_term) { order_one.number }
 

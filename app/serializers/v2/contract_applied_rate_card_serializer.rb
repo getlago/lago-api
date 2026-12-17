@@ -3,6 +3,7 @@
 module V2
   class ContractAppliedRateCardSerializer < ModelSerializer
     timestamps :next_billing_at, :created_at, :updated_at, :deleted_at
+    expandable :rate_phases, serializer: ::V2::RatePhaseSerializer
 
     def serialize
       {
@@ -14,17 +15,14 @@ module V2
         units: model.terms.first&.units,
         effective_date: format_date(model.effective_date),
         billing_anchor_date: format_date(model.billing_anchor_date),
-        billing_scope: model.billing_scope,
-        **(include?(:rate_phases) ? {rate_phases: rate_phases} : {})
+        billing_scope: model.billing_scope
       }
     end
 
     private
 
     def rate_phases
-      model.rate_phases.order(:position).map do |phase|
-        ::V2::RatePhaseSerializer.new(phase).serialize
-      end
+      model.rate_phases.includes(:rate_override)
     end
   end
 end

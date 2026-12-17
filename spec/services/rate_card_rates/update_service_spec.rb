@@ -118,6 +118,94 @@ RSpec.describe RateCardRates::UpdateService do
         expect(result).to be_success
         expect(Utils::ActivityLog).to have_received(:produce).with(rate_card_rate, "rate_card_rate.updated", after_commit: true)
       end
+
+      it "does not replan the cards using the rate" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result).to be_success
+      end
+    end
+
+    context "when resending the same values" do
+      let(:params) do
+        {
+          effective_from: rate_card_rate.effective_from.iso8601,
+          rate_model: rate_card_rate.rate_model,
+          rate_properties: rate_card_rate.rate_properties,
+          min_amount_cents: rate_card_rate.min_amount_cents,
+          billing_interval_count: rate_card_rate.billing_interval_count,
+          billing_interval_unit: rate_card_rate.billing_interval_unit
+        }
+      end
+
+      it "publishes the webhook without replanning the cards using the rate" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result).to be_success
+      end
+    end
+
+    context "when resending the same rate_properties as symbol keys" do
+      let(:params) { {rate_properties: {amount: "10"}} }
+
+      it "does not replan the cards using the rate" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result).to be_success
+      end
+    end
+
+    context "when resending the same rate_properties in a different key order" do
+      let(:rate_card_rate) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.from_now.beginning_of_day, rate_model: "package",
+          rate_properties: {"amount" => "10", "free_units" => 0, "package_size" => 5})
+      end
+      let(:params) { {rate_properties: {"package_size" => 5, "free_units" => 0, "amount" => "10"}} }
+
+      it "does not replan the cards using the rate" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result).to be_success
+      end
+    end
+
+    context "when only the code changes" do
+      let(:params) { {code: "renamed"} }
+
+      it "renames the rate and publishes the webhook without replanning the cards using the rate" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
+          .and not_have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result.rate_card_rate.reload.code).to eq("renamed")
+      end
+    end
+
+    context "when the code and the price change" do
+      let(:params) { {code: "renamed", rate_properties: {"amount" => "42"}} }
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+      end
+    end
+
+    context "when the effective_from changes" do
+      let(:params) { {effective_from: 2.months.from_now.beginning_of_day.iso8601} }
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+      end
+    end
+
+    context "when the billing interval changes" do
+      let(:params) { {billing_interval_count: 2, billing_interval_unit: "week"} }
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+      end
+    end
+
+    context "when the minimum amount changes" do
+      let(:params) { {min_amount_cents: 500} }
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+      end
     end
 
     context "when resending the same arrears day with a non-midnight time" do
@@ -128,6 +216,11 @@ RSpec.describe RateCardRates::UpdateService do
         expect(result).to be_success
         expect(rate_card_rate.reload.effective_from).to eq(params[:effective_from].to_time.beginning_of_day)
         expect(Utils::ActivityLog).to have_received(:produce).with(rate_card_rate, "rate_card_rate.updated", after_commit: true)
+      end
+
+      it "does not replan the cards using the rate" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
+        expect(result).to be_success
       end
     end
 
@@ -164,6 +257,23 @@ RSpec.describe RateCardRates::UpdateService do
         expect(result).to be_success
         expect(result.rate_card_rate.rate_properties).to eq("amount" => "42")
       end
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+      end
+    end
+
+    context "when updating the pricing unit conversion rate" do
+      let(:rate_card) { create(:rate_card, organization:, applied_pricing_unit_code: "credits") }
+      let(:rate_card_rate) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: 1.month.ago.beginning_of_day, applied_pricing_unit_conversion_rate: 2)
+      end
+      let(:params) { {applied_pricing_unit_conversion_rate: 3} }
+
+      it "replans the cards using the rate after commit" do
+        expect { result }.to have_enqueued_job_after_commit(RateCardRates::ApplyRateChangeJob).with(rate_card_rate.id)
+        expect(result.rate_card_rate.applied_pricing_unit_conversion_rate).to eq(3)
+      end
     end
 
     context "when updating a frozen field" do
@@ -172,6 +282,10 @@ RSpec.describe RateCardRates::UpdateService do
       it "returns a validation failure" do
         expect(result).not_to be_success
         expect(result.error.messages[:billing_interval_count]).to eq(["not_editable_on_active_rate"])
+      end
+
+      it "does not replan the cards using the rate" do
+        expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
       end
     end
   end
@@ -288,6 +402,10 @@ RSpec.describe RateCardRates::UpdateService do
 
     it "returns the validation error of a taken value" do
       expect(result.error.messages).to eq(code: ["value_already_exist"])
+    end
+
+    it "does not replan the cards using the rate" do
+      expect { result }.not_to have_enqueued_job(RateCardRates::ApplyRateChangeJob)
     end
   end
 end

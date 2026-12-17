@@ -105,6 +105,59 @@ RSpec.describe DataExports::Csv::InvoiceFees do
       expect(generated_csv).to eq(expected_csv)
     end
 
+    context "with a credit purchase fee" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization: customer.organization) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization: customer.organization) }
+      let!(:fee) do
+        create(
+          :credit_purchase_fee,
+          invoice:,
+          wallet_transaction:,
+          amount_cents: 8000,
+          precise_amount_cents: 8000,
+          units: 100,
+          precise_unit_amount: 0.8,
+          invoice_display_name: nil
+        )
+      end
+
+      it "exports the fee with the catalog wallet transaction as item" do
+        result = described_class.new(data_export_part:).call
+
+        file = result.csv_file
+        csv_content = file.read
+        file.close
+        File.unlink(file.path)
+
+        expect(CSV.parse(csv_content)).to eq(
+          [
+            [
+              invoice.id,
+              invoice.number,
+              invoice.issuing_date.iso8601,
+              fee.id,
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              nil,
+              "{}",
+              nil,
+              nil,
+              nil,
+              nil,
+              "EUR",
+              "100.0",
+              "0.8",
+              "0",
+              "8000"
+            ]
+          ]
+        )
+      end
+    end
+
     shared_examples "exports fee dates in customer timezone" do
       it "exports fee dates in the customer's local timezone, not UTC" do
         result = described_class.new(data_export_part:).call

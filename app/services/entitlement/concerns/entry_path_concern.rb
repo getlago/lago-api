@@ -23,22 +23,24 @@ module Entitlement
         result.single_validation_failure!(field: path, error_code: "value_is_invalid").raise_if_error!
       end
 
-      # An invalid entitlement value saved in the block fails on path; v1 and GraphQL clients read privilege.<attribute>.
-      def save_value_at!(path)
+      # An invalid entitlement value saved in the block fails on path; v1 and GraphQL clients read privilege.<attribute>,
+      # or value_field for the value when given.
+      def save_value_at!(path, value_field: nil)
         yield
       rescue ActiveRecord::RecordInvalid => e
         raise unless e.record.is_a?(EntitlementValue)
 
-        raise entitlement_value_failure(e.record, path)
+        raise entitlement_value_failure(e.record, path, value_field)
       end
 
-      def entitlement_value_failure(entitlement_value, path)
+      def entitlement_value_failure(entitlement_value, path, value_field)
         failure = BaseService::ValidationFailure.from_errors(result, entitlement_value.errors)
         at_path = ->(field) { (field.to_sym == :value) ? path : :"privilege.#{field}" }
+        message_key = ->(field) { (value_field && field.to_sym == :value) ? value_field : :"privilege.#{field}" }
 
         BaseService::ValidationFailure.new(
           result,
-          messages: failure.messages.transform_keys { :"privilege.#{it}" },
+          messages: failure.messages.transform_keys(&message_key),
           codes: failure.codes.transform_keys(&at_path),
           meta: failure.meta.transform_keys(&at_path)
         )

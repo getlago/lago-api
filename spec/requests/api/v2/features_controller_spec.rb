@@ -122,6 +122,39 @@ RSpec.describe Api::V2::FeaturesController do
       end
     end
 
+    context "with an array search term" do
+      let(:params) { {search_term: ["a", "b"]} }
+
+      it "ignores it and returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
+    context "with a hash search term" do
+      let(:params) { {search_term: {a: "b"}} }
+
+      it "ignores it and returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
+    context "with an empty search term" do
+      let(:params) { {search_term: ""} }
+
+      it "returns every feature, newest first" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:features].map { it[:lago_id] }).to eq([newer.id, older.id])
+      end
+    end
+
     context "with a limit of 1" do
       let(:params) { {limit: 1} }
 

@@ -105,4 +105,70 @@ RSpec.describe Middlewares::ActivityLogMiddleware do
       end
     end
   end
+
+  describe "condition" do
+    # The condition reads the result, which only exists once the service has run.
+    let(:service_class) do
+      action = activity_loggable_action
+      Class.new(BaseService) do
+        const_set(:Result, BaseResult[:subscription])
+
+        activity_loggable(action:, record: -> { subscription }, condition: -> { result.subscription&.name == "Updated Subscription" })
+
+        def initialize(subscription:, rename: true, fail: false)
+          @subscription = subscription
+          @rename = rename
+          @fail = fail
+          super()
+        end
+
+        def call
+          subscription.update!(name: "Updated Subscription") if rename
+          result.subscription = subscription
+          return result.service_failure!(code: "failed", message: "failed") if fail
+
+          result
+        end
+
+        private
+
+        attr_reader :subscription, :rename, :fail
+      end
+    end
+
+    before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
+
+    context "when action does not match /updated/" do
+      let(:activity_loggable_action) { "subscription.created" }
+
+      it "evaluates the condition after the service, on what it built" do
+        service_class.call(subscription:)
+
+        expect(Utils::ActivityLog).to have_received(:produce).with(subscription, "subscription.created", after_commit: true)
+      end
+
+      it "produces nothing when the condition is false after the service" do
+        service_class.call(subscription:, rename: false)
+
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+
+      it "produces nothing when the service fails, even if the condition holds on its own result" do
+        result = service_class.call(subscription:, fail: true)
+
+        expect(result).to be_failure
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+
+    context "when action matches /updated/" do
+      let(:activity_loggable_action) { "subscription.updated" }
+
+      it "evaluates the condition before the service, which the log wraps" do
+        service_class.call(subscription:)
+
+        expect(Utils::ActivityLog).not_to have_received(:produce)
+      end
+    end
+  end
 end

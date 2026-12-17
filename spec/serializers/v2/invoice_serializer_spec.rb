@@ -69,6 +69,229 @@ RSpec.describe V2::InvoiceSerializer do
     it "names the type advance_fees" do
       expect(result["invoice_type"]).to eq("advance_fees")
     end
+
+    context "with webhook: true" do
+      subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
+
+      let(:invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :advance_charges, number: "LAG-2025-003", fees_amount_cents: 1_000)
+      end
+
+      before { create(:product_fee, invoice:) }
+
+      it "leaves its fees out" do
+        expect(result).to eq(
+          "lago_id" => invoice.id,
+          "number" => "LAG-2025-003",
+          "invoice_type" => "advance_fees",
+          "status" => "finalized",
+          "payment_status" => "pending",
+          "billing_entity_code" => invoice.billing_entity.code,
+          "lago_customer_id" => customer.id,
+          "external_customer_id" => customer.external_id,
+          "currency" => "EUR",
+          "issuing_date" => invoice.issuing_date.iso8601,
+          "payment_due_date" => invoice.payment_due_date.iso8601,
+          "payment_overdue" => false,
+          "payment_dispute_lost_at" => nil,
+          "purchase_order_number" => nil,
+          "fees_amount_cents" => 1_000,
+          "sub_total_excluding_taxes_amount_cents" => 0,
+          "taxes_amount_cents" => 0,
+          "sub_total_including_taxes_amount_cents" => 0,
+          "credit_notes_amount_cents" => 0,
+          "total_amount_cents" => 0,
+          "total_offsetted_credit_note_amount_cents" => 0,
+          "total_paid_amount_cents" => 0,
+          "total_due_amount_cents" => 0,
+          "pdf_url" => nil,
+          "xml_url" => nil,
+          "voided_at" => nil,
+          "created_at" => invoice.created_at.iso8601,
+          "updated_at" => invoice.updated_at.iso8601,
+          "applied_taxes" => [],
+          "contracts" => [],
+          "applied_invoice_custom_sections" => [],
+          "error_details" => []
+        )
+      end
+    end
+  end
+
+  context "when the invoice is a credit purchase invoice" do
+    let(:includes) { %i[fees contracts] }
+    let(:invoice) do
+      create(
+        :invoice,
+        :credit_purchase,
+        organization:,
+        customer:,
+        number: "LAG-2025-002",
+        fees_amount_cents: 8_000,
+        sub_total_excluding_taxes_amount_cents: 8_000,
+        taxes_amount_cents: 1_600,
+        sub_total_including_taxes_amount_cents: 9_600,
+        total_amount_cents: 9_600
+      )
+    end
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "api_credits") }
+    let(:entry) do
+      create(
+        :catalog_wallet_transaction,
+        :pending,
+        organization:,
+        catalog_wallet: wallet,
+        purchase_amount_cents: 8_000,
+        credit_amount_cents: 10_000
+      )
+    end
+    let(:fee) do
+      create(
+        :credit_purchase_fee,
+        invoice:,
+        wallet_transaction: entry,
+        amount_cents: 8_000,
+        precise_amount_cents: BigDecimal("8000"),
+        amount_currency: "EUR",
+        units: 100,
+        unit_amount_cents: 80,
+        precise_unit_amount: BigDecimal("0.8"),
+        taxes_amount_cents: 1_600,
+        taxes_precise_amount_cents: BigDecimal("1600")
+      )
+    end
+
+    let(:invoice_body) do
+      {
+        "lago_id" => invoice.id,
+        "number" => "LAG-2025-002",
+        "invoice_type" => "credit_purchase",
+        "status" => "finalized",
+        "payment_status" => "pending",
+        "billing_entity_code" => invoice.billing_entity.code,
+        "lago_customer_id" => customer.id,
+        "external_customer_id" => customer.external_id,
+        "currency" => "EUR",
+        "issuing_date" => invoice.issuing_date.iso8601,
+        "payment_due_date" => invoice.payment_due_date.iso8601,
+        "payment_overdue" => false,
+        "payment_dispute_lost_at" => nil,
+        "purchase_order_number" => nil,
+        "fees_amount_cents" => 8_000,
+        "sub_total_excluding_taxes_amount_cents" => 8_000,
+        "taxes_amount_cents" => 1_600,
+        "sub_total_including_taxes_amount_cents" => 9_600,
+        "credit_notes_amount_cents" => 0,
+        "total_amount_cents" => 9_600,
+        "total_offsetted_credit_note_amount_cents" => 0,
+        "total_paid_amount_cents" => 0,
+        "total_due_amount_cents" => 9_600,
+        "pdf_url" => nil,
+        "xml_url" => nil,
+        "voided_at" => nil,
+        "created_at" => invoice.created_at.iso8601,
+        "updated_at" => invoice.updated_at.iso8601
+      }
+    end
+    let(:fee_body) do
+      {
+        "lago_id" => fee.id,
+        "lago_invoice_id" => invoice.id,
+        "fee_type" => "credit_purchase",
+        "lago_customer_id" => customer.id,
+        "external_customer_id" => customer.external_id,
+        "lago_contract_id" => contract.id,
+        "external_contract_id" => contract.external_id,
+        "lago_wallet_id" => wallet.id,
+        "wallet_code" => "api_credits",
+        "lago_wallet_transaction_id" => entry.id,
+        "lago_product_id" => nil,
+        "product_code" => nil,
+        "lago_product_category_id" => nil,
+        "product_category_code" => nil,
+        "lago_product_filter_id" => nil,
+        "product_filter_code" => nil,
+        "lago_rate_card_id" => nil,
+        "rate_card_code" => nil,
+        "lago_rate_id" => nil,
+        "rate_code" => nil,
+        "lago_rate_override_id" => nil,
+        "lago_true_up_parent_fee_id" => nil,
+        "lago_true_up_fee_id" => nil,
+        "event_transaction_id" => nil,
+        "display_on_invoice" => nil,
+        "product_invoice_display_name" => nil,
+        "product_category_invoice_display_name" => nil,
+        "product_filter_invoice_display_name" => nil,
+        "filters" => nil,
+        "billing_timing" => "arrears",
+        "grouped_by" => {},
+        "from_datetime" => nil,
+        "to_datetime" => nil,
+        "currency" => "EUR",
+        "units" => "100.0",
+        "total_aggregated_units" => nil,
+        "events_count" => nil,
+        "unit_amount_cents" => 80,
+        "precise_unit_amount_cents" => "80.0",
+        "amount_cents" => 8_000,
+        "sub_total_excluding_taxes_amount_cents" => 8_000,
+        "taxes_amount_cents" => 1_600,
+        "total_amount_cents" => 9_600,
+        "amount_details" => {},
+        "pricing_unit_details" => nil,
+        "payment_status" => "pending",
+        "succeeded_at" => nil,
+        "failed_at" => nil,
+        "refunded_at" => nil,
+        "created_at" => fee.created_at.iso8601,
+        "updated_at" => fee.updated_at.iso8601,
+        "deleted_at" => nil
+      }
+    end
+
+    before { fee }
+
+    it "expands its purchase fee, with no contract" do
+      expect(result).to eq(invoice_body.merge("fees" => [fee_body], "contracts" => []))
+    end
+
+    context "with webhook: true" do
+      subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
+
+      let(:tax) { create(:tax, organization:, rate: 20) }
+      let(:applied_tax) do
+        create(:invoice_applied_tax, invoice:, tax:, amount_cents: 1_600, fees_amount_cents: 8_000)
+      end
+
+      before { applied_tax }
+
+      it "embeds its purchase fee before the other webhook expansions" do
+        expect(result).to eq(
+          invoice_body.merge(
+            "fees" => [fee_body],
+            "applied_taxes" => [
+              {
+                "lago_id" => applied_tax.id,
+                "lago_invoice_id" => invoice.id,
+                "lago_tax_id" => tax.id,
+                "tax_name" => "VAT",
+                "tax_code" => tax.code,
+                "tax_rate" => 20.0,
+                "tax_description" => "French Standard VAT",
+                "amount_cents" => 1_600, # 8000 * 20 / 100
+                "fees_amount_cents" => 8_000,
+                "created_at" => applied_tax.created_at.iso8601,
+                "updated_at" => applied_tax.updated_at.iso8601
+              }
+            ],
+            "contracts" => [],
+            "applied_invoice_custom_sections" => [],
+            "error_details" => []
+          )
+        )
+      end
+    end
   end
 
   context "with every expansion" do
@@ -245,6 +468,7 @@ RSpec.describe V2::InvoiceSerializer do
 
       it "leaves the fees and the customer out" do
         expect(result.keys.last(4)).to eq(%w[applied_taxes contracts applied_invoice_custom_sections error_details])
+        expect(result).not_to include("fees", "customer")
       end
     end
   end

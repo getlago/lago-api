@@ -106,6 +106,11 @@ RSpec.describe Organization do
       expect(subject).to have_many(:x402_connections).class_name("X402::Connection")
       expect(subject).to have_many(:x402_settlements).class_name("X402::Settlement")
       expect(subject).to have_many(:x402_sign_in_nonces).class_name("X402::SignInNonce")
+      expect(subject).to have_many(:scim_tokens)
+      expect(subject).to have_many(:scim_identities)
+      expect(subject).to have_many(:scim_groups)
+      expect(subject).to have_many(:scim_group_members)
+      expect(subject).to have_many(:scim_group_roles)
 
       expect(subject).to have_one(:applied_dunning_campaign).conditions(applied_to_organization: true)
       expect(subject).to have_many(:pending_vies_checks)
@@ -621,7 +626,7 @@ RSpec.describe Organization do
   end
 
   describe "#premium_integrations_enabled?" do
-    (described_class::PREMIUM_INTEGRATIONS - %w[agent_storefront]).each do |integration|
+    described_class::PREMIUM_INTEGRATIONS.each do |integration|
       it_behaves_like "organization premium feature", integration
     end
   end
@@ -1072,15 +1077,15 @@ RSpec.describe Organization do
     subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
 
     let(:premium_integrations) { ["agent_storefront"] }
-    let(:feature_flags) { ["agent_storefront"] }
+    let(:feature_flags) { [] }
 
     context "with a premium license", :premium do
       it { expect(organization.agent_storefront_enabled?).to be(true) }
 
-      context "without the agent_storefront flag" do
-        let(:feature_flags) { [] }
+      context "with a stale agent_storefront feature flag" do
+        let(:feature_flags) { ["agent_storefront"] }
 
-        it { expect(organization.agent_storefront_enabled?).to be(false) }
+        it { expect(organization.agent_storefront_enabled?).to be(true) }
       end
 
       context "without the agent_storefront premium integration" do

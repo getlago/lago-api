@@ -68,7 +68,7 @@ class ProductCatalogInvoiceHelper
     elsif from_datetime.blank? || to_datetime.blank?
       ""
     else
-      timezone = fee.invoice.customer.applicable_timezone
+      timezone = fee.contract_rate_card&.applicable_billing_timezone || fee.invoice.customer.applicable_timezone
       from_date = Time.zone.parse(from_datetime).in_time_zone(timezone).to_date
       to_date = Time.zone.parse(to_datetime).in_time_zone(timezone).to_date
 
@@ -234,6 +234,34 @@ class ProductCatalogInvoiceHelper
     end
   end
 
+  def self.credit_purchase_fees(invoice)
+    invoice.fees.credit_purchase.includes(invoiceable: :catalog_wallet).order(:created_at, :id).to_a
+  end
+
+  def self.credit_purchase_rows(invoice)
+    credit_purchase_fees(invoice).map do |fee|
+      Row.new(
+        kind: :segment,
+        indent: 0,
+        label: credit_purchase_label(fee),
+        units: RoundingHelper.round_decimal_part(fee.units),
+        unit_price: unbreakable(FeeDisplayHelper.format_precise_unit_amount(fee)),
+        amount: unbreakable(FeeDisplayHelper.format_amount(fee))
+      )
+    end
+  end
+
+  def self.credit_purchase_label(fee)
+    wallet = fee.invoiceable.catalog_wallet
+    wallet_name = wallet.invoice_display_name.presence || wallet.name.presence
+
+    if wallet_name
+      I18n.t("invoice.prepaid_credits_with_value", wallet_name:)
+    else
+      I18n.t("invoice.prepaid_credits")
+    end
+  end
+
   def self.conversion_row(fee, indent)
     usage = fee.pricing_unit_usage
 
@@ -292,7 +320,13 @@ class ProductCatalogInvoiceHelper
   attr_reader :invoice
 
   def product_fees
-    @product_fees ||= invoice.fees.product.includes(:product_filter, :pricing_unit_usage, :rate_card_rate, :rate_override, invoice: :customer, contract: :catalog_plan, true_up_parent_fee: [:product_filter, :billed_product]).to_a
+    @product_fees ||= invoice.fees.product.includes(
+      :product_filter, :pricing_unit_usage, :rate_card_rate, :rate_override,
+      invoice: {customer: :billing_entity},
+      contract: :catalog_plan,
+      contract_rate_card: {contract: {customer: :billing_entity}},
+      true_up_parent_fee: [:product_filter, :billed_product]
+    ).to_a
   end
 
   def products

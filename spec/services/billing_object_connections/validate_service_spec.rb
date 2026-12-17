@@ -104,6 +104,19 @@ RSpec.describe BillingObjectConnections::ValidateService do
       end
     end
 
+    context "when the code is not a string" do
+      [123, {value: "stripe_us"}, ["stripe_us"]].each do |code|
+        context "when code is #{code.inspect}" do
+          let(:connections) { {payment: {code:}} }
+
+          it "returns an invalid_connection_choice error" do
+            expect(validator).not_to be_valid
+            expect(validator.error_codes).to eq(["invalid_connection_choice"])
+          end
+        end
+      end
+    end
+
     context "when the choice is not an object" do
       let(:connections) { {payment: "stripe_us"} }
 

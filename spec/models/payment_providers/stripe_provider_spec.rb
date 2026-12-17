@@ -25,6 +25,11 @@ RSpec.describe PaymentProviders::StripeProvider do
   end
 
   describe "validations" do
+    it { is_expected.to validate_presence_of(:secret_key) }
+    it { is_expected.to allow_value(nil).for(:success_redirect_url) }
+    it { is_expected.to allow_value("https://example.com/success").for(:success_redirect_url) }
+    it { is_expected.not_to allow_value("invalid-url").for(:success_redirect_url) }
+
     it "validates uniqueness of the code" do
       expect(stripe_provider).to validate_uniqueness_of(:code).scoped_to(:organization_id)
     end
@@ -208,6 +213,23 @@ RSpec.describe PaymentProviders::StripeProvider do
 
     it "defaults to false when not set" do
       expect(stripe_provider.require_terms_of_service_consent).to be(false)
+    end
+  end
+
+  describe "#test_mode_credentials?" do
+    it "is false for a live secret or restricted key" do
+      expect(build(:stripe_provider, secret_key: "sk_live_123")).not_to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: "rk_live_123")).not_to be_test_mode_credentials
+    end
+
+    it "is true for a test secret or restricted key" do
+      expect(build(:stripe_provider, secret_key: "sk_test_123")).to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: "rk_test_123")).to be_test_mode_credentials
+    end
+
+    it "is false for a key that does not prove test mode" do
+      expect(build(:stripe_provider, secret_key: "whsec_123")).not_to be_test_mode_credentials
+      expect(build(:stripe_provider, secret_key: nil)).not_to be_test_mode_credentials
     end
   end
 end

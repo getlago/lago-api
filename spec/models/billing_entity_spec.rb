@@ -289,6 +289,29 @@ RSpec.describe BillingEntity do
       end
     end
 
+    context "when the organization is a sandbox" do
+      subject(:billing_entity) { build(:billing_entity, organization: create(:organization, :sandbox)) }
+
+      it "is not valid" do
+        expect(billing_entity).not_to be_valid
+        expect(billing_entity.errors.first.attribute).to eq(:einvoicing)
+        expect(billing_entity.errors.first.type).to eq(:unavailable_in_sandbox)
+      end
+
+      context "when einvoicing was already on" do
+        subject(:billing_entity) { create(:billing_entity, organization: create(:organization, :sandbox)) }
+
+        before do
+          billing_entity.update_columns(einvoicing: true, country: "FR") # rubocop:disable Rails/SkipsModelValidations
+          billing_entity.reload
+        end
+
+        it "is valid" do
+          expect(billing_entity).to be_valid
+        end
+      end
+    end
+
     context "when einvoincing is false" do
       let(:einvoicing) { false }
       let(:country) { "BR" }
@@ -412,6 +435,34 @@ RSpec.describe BillingEntity do
         billing_entity.country = "FR"
         expect(billing_entity).to be_eu_vat_eligible
       end
+    end
+  end
+
+  describe "#eligible_for_einvoicing?" do
+    subject(:billing_entity) { build(:billing_entity, organization:, einvoicing:, country:) }
+
+    let(:organization) { build(:organization) }
+    let(:einvoicing) { true }
+    let(:country) { "fr" }
+
+    it { is_expected.to be_eligible_for_einvoicing }
+
+    context "when einvoicing is off" do
+      let(:einvoicing) { false }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
+    end
+
+    context "when the country does not support e-invoicing" do
+      let(:country) { "US" }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
+    end
+
+    context "when the organization is a sandbox" do
+      let(:organization) { build(:organization, :sandbox) }
+
+      it { is_expected.not_to be_eligible_for_einvoicing }
     end
   end
 

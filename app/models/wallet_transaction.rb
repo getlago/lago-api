@@ -3,37 +3,7 @@
 class WalletTransaction < ApplicationRecord
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
-
-  belongs_to :wallet
-  belongs_to :organization
-  belongs_to :billing_entity, optional: true
-
-  # these two relationships are populated only for outbound transactions
-  belongs_to :invoice, optional: true
-  belongs_to :credit_note, optional: true
-  belongs_to :payment_method, optional: true
-
-  # populated for inbound transactions created when an invoice is voided
-  belongs_to :voided_invoice, class_name: "Invoice", optional: true
-
-  has_many :consumptions,
-    class_name: "WalletTransactionConsumption",
-    foreign_key: :inbound_wallet_transaction_id,
-    inverse_of: :inbound_wallet_transaction,
-    dependent: :destroy
-
-  has_many :fundings,
-    class_name: "WalletTransactionConsumption",
-    foreign_key: :outbound_wallet_transaction_id,
-    inverse_of: :outbound_wallet_transaction,
-    dependent: :destroy
-
-  has_many :applied_invoice_custom_sections,
-    class_name: "WalletTransaction::AppliedInvoiceCustomSection",
-    dependent: :destroy
-  has_many :selected_invoice_custom_sections,
-    through: :applied_invoice_custom_sections,
-    source: :invoice_custom_section
+  include ConnectionResolvable
 
   STATUSES = [
     :pending,
@@ -65,15 +35,37 @@ class WalletTransaction < ApplicationRecord
   enum :transaction_type, TRANSACTION_TYPES
   enum :source, SOURCES
 
-  validates :status, :transaction_type, :source, :transaction_status, presence: true
-  validates :priority, presence: true, inclusion: {in: 1..50}
-  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
-  validates :invoice_requires_successful_payment, exclusion: [nil]
-  validates :remaining_amount_cents,
-    numericality: {greater_than_or_equal_to: 0},
-    allow_nil: true,
-    if: :inbound?
-  validates :remaining_amount_cents, absence: true, if: :outbound?
+  belongs_to :wallet
+  belongs_to :organization
+  belongs_to :billing_entity, optional: true
+
+  # these two relationships are populated only for outbound transactions
+  belongs_to :invoice, optional: true
+  belongs_to :credit_note, optional: true
+  belongs_to :payment_method, optional: true
+
+  # populated for inbound transactions created when an invoice is voided
+  belongs_to :voided_invoice, class_name: "Invoice", optional: true
+
+  has_many :consumptions,
+    class_name: "WalletTransactionConsumption",
+    foreign_key: :inbound_wallet_transaction_id,
+    inverse_of: :inbound_wallet_transaction,
+    dependent: :destroy
+
+  has_many :fundings,
+    class_name: "WalletTransactionConsumption",
+    foreign_key: :outbound_wallet_transaction_id,
+    inverse_of: :outbound_wallet_transaction,
+    dependent: :destroy
+
+  has_many :billing_object_connections, as: :owner, dependent: :destroy
+  has_many :applied_invoice_custom_sections,
+    class_name: "WalletTransaction::AppliedInvoiceCustomSection",
+    dependent: :destroy
+  has_many :selected_invoice_custom_sections,
+    through: :applied_invoice_custom_sections,
+    source: :invoice_custom_section
 
   delegate :customer, to: :wallet
 
@@ -87,6 +79,16 @@ class WalletTransaction < ApplicationRecord
       :created_at => :asc
     )
   }
+
+  validates :status, :transaction_type, :source, :transaction_status, presence: true
+  validates :priority, presence: true, inclusion: {in: 1..50}
+  validates :name, length: {minimum: 1, maximum: 255}, allow_nil: true
+  validates :invoice_requires_successful_payment, exclusion: [nil]
+  validates :remaining_amount_cents,
+    numericality: {greater_than_or_equal_to: 0},
+    allow_nil: true,
+    if: :inbound?
+  validates :remaining_amount_cents, absence: true, if: :outbound?
 
   def self.order_by_priority
     order(:priority)
@@ -136,6 +138,10 @@ class WalletTransaction < ApplicationRecord
     return if failed?
 
     update!(status: :failed, failed_at: timestamp)
+  end
+
+  def fallback_record
+    wallet
   end
 end
 

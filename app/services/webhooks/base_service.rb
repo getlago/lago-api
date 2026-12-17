@@ -44,8 +44,8 @@ module Webhooks
       webhook_endpoint.event_types.include?(webhook_type)
     end
 
-    # The record's render. `call` sends it through `for_webhook!`, which embeds the expansions its
-    # serializer declares with `webhooks: true`, unless the service built it with `webhook: false`.
+    # The record's render. `call` sends it through `for_webhook!`, which embeds the expansions of its
+    # serializer's `#webhook_includes`, unless the service built it with `webhook: false`.
     def object_serializer
       # Empty
     end

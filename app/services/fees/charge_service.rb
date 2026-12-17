@@ -8,6 +8,7 @@ module Fees
       invoice:,
       metered_item:,
       billing_context:,
+      cycle_usage_tracker: BillingSegments::EMPTY_CYCLE_USAGE_TRACKER,
       cache_middleware: nil,
       filtered_aggregations: nil,
       provider: nil,
@@ -25,6 +26,7 @@ module Fees
 
       validate!
 
+      @cycle_usage_tracker = cycle_usage_tracker
       @cache_middleware = if metered_item.billing_segment
         nil
       else
@@ -46,6 +48,7 @@ module Fees
       init_metered_items_fees
       return result if options.current_usage?
       return result unless result.success?
+      return result if aggregate_only?(metered_item)
 
       if options.snapshot_backfill?
         persist_recurring_snapshots
@@ -106,13 +109,22 @@ module Fees
         return if fees.nil?
       end
 
-      if fees.empty? && skip_caching_of_non_persistable_fee?
+      if fees.empty? && skip_caching_of_non_persistable_fee? && !aggregate_only?(selected_metered_item)
         fees = hydrate_non_persistable_fees(selected_metered_item:)
       end
 
       # Preserve preloaded associations on all fees (including cached ones) to avoid N+1 queries
+      if persists_fees?
+        organization = billing_context.organization
+        billing_entity = billing_context.applicable_billing_entity
+      end
       fees.each do |fee|
         fee.association(:billable_metric).target = selected_metered_item.billable_metric
+        # Saving validates both records: without them, each fee keeps its own copy until the commit.
+        if persists_fees?
+          fee.association(:organization).target = organization if organization.id == fee.organization_id
+          fee.association(:billing_entity).target = billing_entity if billing_entity&.id == fee.billing_entity_id
+        end
         if selected_metered_item.filter_id
           fee.association(selected_metered_item.filter_association).target = selected_metered_item.selected_filter
         end
@@ -161,13 +173,15 @@ module Fees
     def compute_fees(selected_metered_item:)
       watermark = recurring_watermark(selected_metered_item)
       aggregation_result = aggregator(selected_metered_item:).aggregate(
-        options: selected_metered_item.aggregation_options(current_usage: options.current_usage?).merge(recurring_watermark: watermark)
+        options: selected_metered_item.aggregation_options(current_usage: options.current_usage?).merge(recurring_watermark: watermark),
+        cycle_usage_tracker: @cycle_usage_tracker
       )
 
       unless aggregation_result.success?
         result.fail_with_error!(aggregation_result.error)
         return
       end
+      return [] if aggregate_only?(selected_metered_item)
 
       charge_model_result = apply_charge_model(aggregation_result:, selected_metered_item:)
       unless charge_model_result.success?
@@ -200,8 +214,15 @@ module Fees
         breakdowns_by_group:
       )
 
-      filter_non_persistable_fees_for_caching(charge_fees)
+      # Rebuilding a zero fee would lose its opening debt and charge the zero-unit flat fee.
+      if selected_metered_item.billing_segment && (aggregation_result.aggregations || [aggregation_result]).any? { |group| group.carryover_units&.negative? }
+        charge_fees
+      else
+        filter_non_persistable_fees_for_caching(charge_fees)
+      end
     end
+
+    def aggregate_only?(item) = @cycle_usage_tracker.aggregate_only?(item.billing_segment)
 
     def skip_caching_of_non_persistable_fee?
       options.current_usage?
@@ -363,6 +384,10 @@ module Fees
       end
 
       new_fee
+    end
+
+    def persists_fees?
+      !(options.current_usage? || options.invoice_preview? || options.snapshot_backfill?)
     end
 
     def should_persist_fee?(fee, fees)
@@ -635,7 +660,7 @@ module Fees
       # Units stopped at max_timestamp do not close the period written under its end
       return false if options.advance_renewal? || selected_metered_item.boundaries.max_timestamp
       # A backfill is run by hand on the organizations its caller picked
-      return false unless options.snapshot_backfill? || billing_context.organization.feature_flag_enabled?(:recurring_aggregation_snapshots)
+      return false unless options.snapshot_backfill? || RecurringAggregationSnapshots.enabled?(billing_context.organization)
 
       # A progressive billing invoice stops mid-period, its units do not close the period
       # Only the subscription and the one following it read its snapshots: the invoice deletes them instead

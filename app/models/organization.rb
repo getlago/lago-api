@@ -104,6 +104,7 @@ class Organization < ApplicationRecord
     order_forms
     revenue_recognition
     agent_storefront
+    scim
   ].freeze
 
   SECURITY_LOGS_RETENTION_DAYS = 90
@@ -207,6 +208,12 @@ class Organization < ApplicationRecord
   has_many :x402_connections, class_name: "X402::Connection"
   has_many :x402_settlements, class_name: "X402::Settlement"
   has_many :x402_sign_in_nonces, class_name: "X402::SignInNonce"
+
+  has_many :scim_tokens
+  has_many :scim_identities
+  has_many :scim_groups
+  has_many :scim_group_members
+  has_many :scim_group_roles
 
   has_many :subscription_activities, class_name: "UsageMonitoring::SubscriptionActivity"
   has_many :alerts, class_name: "UsageMonitoring::Alert"
@@ -318,10 +325,6 @@ class Organization < ApplicationRecord
 
   def x402_payments_enabled?
     License.premium? && feature_flag_enabled?(:x402_payments)
-  end
-
-  def agent_storefront_enabled?
-    License.premium? && premium_integrations.include?("agent_storefront") && feature_flag_enabled?(:agent_storefront)
   end
 
   def using_lifetime_usage?

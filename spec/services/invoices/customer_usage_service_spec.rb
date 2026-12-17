@@ -185,6 +185,11 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     context "when there is tax provider integration" do
+      subject(:usage_service) do
+        described_class.new(customer:, subscription:, apply_taxes:, rescue_tax_provider_errors:)
+      end
+
+      let(:rescue_tax_provider_errors) { false }
       let(:integration) { create(:anrok_integration, organization:) }
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:endpoint) { "https://api.nango.dev/action/trigger" }
@@ -420,6 +425,170 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages[:tax_error]).to eq(["taxDateTooFarInFuture: Service failure"])
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns tax error" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages[:tax_error]).to eq(["taxDateTooFarInFuture: Service failure"])
+          end
+        end
+      end
+
+      context "when the provider fails with a transient error" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::BadGatewayError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider answers 503" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::ServerError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::ServerError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider does not answer in time" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider request limit is exceeded" do
+        before do
+          stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError)
+        end
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::RequestLimitError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a too many provider requests failure" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+            expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(BaseService::ThrottlingError))
+          end
+        end
+      end
+
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "returns a too many provider requests failure" do
+          result = usage_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+          expect(result.error).to have_attributes(provider_name: :anrok)
+          expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a too many provider requests failure" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+            expect(result.error).to have_attributes(provider_name: :anrok)
+          end
+        end
+      end
+
+      context "when the provider fails on a projected usage request" do
+        subject(:usage_service) do
+          described_class.new(customer:, subscription:, apply_taxes:, rescue_tax_provider_errors: true, with_projection: true)
+        end
+
+        before do
+          stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError)
+          allow(Fees::ProjectionService).to receive(:call!).and_call_original
+        end
+
+        it "returns the failure without projecting the usage" do
+          result = usage_service.call
+
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.usage).to be_nil
+          expect(Fees::ProjectionService).not_to have_received(:call!)
+        end
+      end
+
+      context "when the caller looks the customer up by external ids and asks for tax provider errors as failures" do
+        subject(:usage_service) do
+          described_class.with_external_ids(
+            customer_external_id: customer.external_id,
+            external_subscription_id: subscription.external_id,
+            organization_id: organization.id,
+            apply_taxes:,
+            rescue_tax_provider_errors:
+          )
+        end
+
+        let(:rescue_tax_provider_errors) { true }
+
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
+
+        it "returns a failure of the provider" do
+          result = usage_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error).to have_attributes(third_party: "anrok", error_code: nil)
         end
       end
     end
@@ -1181,7 +1350,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       # The fees cache would answer the second call on its own.
       Rails.cache.delete_matched("charge-usage/*")
 
-      described_class.call(customer: customer.reload, subscription: subscription.reload, apply_taxes: false).usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
+      described_class.call(customer: customer.reload, subscription: subscription.reload, apply_taxes: false)
+        .usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
     end
 
     before do

@@ -61,16 +61,21 @@ RSpec.describe Organizations::CreateWithInviteService do
 
     let(:self_serve) { true }
 
-    it "creates the pair with the given settings and invites the owner to production only" do
+    it "creates the pair with the given settings, invites the owner to production only and leaves the sandbox empty" do
       production = result.organization
       sandbox = result.sandbox_organization
 
+      flags = %w[
+        product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
+        recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+      ]
       expect([production, sandbox].map { [it.name, it.environment, it.document_numbering, it.feature_flags] }).to eq([
-        ["Hooli", "production", "per_customer", ["order_forms"]],
-        ["Hooli Sandbox", "sandbox", "per_customer", ["order_forms"]]
+        ["Hooli", "production", "per_customer", flags],
+        ["Hooli Sandbox", "sandbox", "per_customer", flags]
       ])
       expect(sandbox.production_organization_id).to eq(production.id)
       expect(Invite.pluck(:organization_id, :email)).to eq([[production.id, "owner@hooli.test"]])
+      expect(sandbox.memberships).to be_empty
     end
 
     context "with the payment method switch on" do

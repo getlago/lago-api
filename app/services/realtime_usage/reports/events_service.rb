@@ -36,21 +36,22 @@ module RealtimeUsage
         value if value.to_i.positive?
       end
 
-      # An event lands in the bucket of every charge reading its metric on the subscription, so
-      # a plan charging the same metric twice would count it twice. Within a bucket, the charges
-      # of one metric read the same events, which the max keeps once.
+      # An event lands in the bucket of every item reading its metric on the entity, so a plan
+      # charging the same metric twice would count it twice. Within a bucket, the items of one
+      # metric read the same events, which the max keeps once.
       def fetch_counts
-        per_charge = base_scope
-          .group(:bucket, :subscription_id, :code, :charge_id)
-          .select("bucket, subscription_id, code, sum(events_count) AS events_count")
+        entity = bucket_source.entity_column
+        per_item = base_scope
+          .group(:bucket, entity, :code, bucket_source.item_column)
+          .select("bucket, #{entity}, code, sum(events_count) AS events_count")
           .to_sql
 
-        Clickhouse::UsageBucket.connection.select_rows(<<~SQL.squish).map { |period, count| [period.to_i, count.to_i] }
+        connection.select_rows(<<~SQL.squish).map { |period, count| [period.to_i, count.to_i] }
           SELECT period, sum(events_count)
           FROM (
             SELECT #{period_sql} AS period, max(events_count) AS events_count
-            FROM (#{per_charge})
-            GROUP BY bucket, subscription_id, code
+            FROM (#{per_item})
+            GROUP BY bucket, #{entity}, code
           )
           GROUP BY period
         SQL

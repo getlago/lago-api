@@ -94,6 +94,20 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
           expect(count_queries(filter_tables) { service_result }.size).to eq(3)
         end
 
+        it "shares the load and the index with an earlier event lookup on the same owner" do
+          allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original
+          event = Event.new(properties: {"size" => "512", "steps" => "25", "model" => "llama-2"})
+
+          queries = count_queries(filter_tables) do
+            Events::BillingPeriodFilters::EventMatchingService.call(target_filter:, event:)
+            service_result
+          end
+
+          # The event lookup also reads the metric's filter keys.
+          expect(queries.grep_v(/SELECT "billable_metric_filters"."key"/).size).to eq(3)
+          expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+        end
+
         context "when fully preloaded" do
           let(:preload) { true }
 
@@ -257,6 +271,34 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
         expect(current_filter).to be_new_record
         expect(service_result.matching_filters).to eq({})
         expect(service_result.ignored_filters).to eq([{"size" => ["512"]}, {"steps" => ["25"]}])
+      end
+    end
+
+    context "with filters that do not overlap the selected one" do
+      let(:current_filter) { create_filter }
+      let(:disjoint_filter) { create_filter }
+      let(:overlapping_filter) { create_filter }
+      let(:ranked_filter_ids) { [] }
+      let(:target_filter) do
+        ranked = ranked_filter_ids
+        Class.new(SimpleDelegator) do
+          define_method(:filter_precedence) do |filter|
+            ranked << filter.id
+            __getobj__.filter_precedence(filter)
+          end
+        end.new(build_target(current_filter))
+      end
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(disjoint_filter, size_filter, ["1024"])
+        create_filter_values(overlapping_filter, size_filter, ["512"])
+        create_filter_values(overlapping_filter, steps_filter, ["25"])
+      end
+
+      it "ranks only the filters it overlaps" do
+        expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        expect(ranked_filter_ids).to contain_exactly(current_filter.id, overlapping_filter.id)
       end
     end
   end
@@ -479,6 +521,31 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
 
     include_examples "matching and ignored filters"
 
+    context "when segments share a preloaded product" do
+      include_context "with multi-key hierarchy filters"
+
+      let(:preloaded_card) do
+        ContractRateCard.includes(product: {filters: {values: :billable_metric_filter}}).find(contract_rate_card.id)
+      end
+      let(:targets) do
+        [f3, f4].map do |filter|
+          segment = billing_segment.dup
+          segment.contract_rate_card = preloaded_card
+          Events::BillingPeriodFilters::FilterTarget.from_billing_segment(billing_segment: segment, filter:)
+        end
+      end
+
+      before { allow(Events::BillingPeriodFilters::FilterIndex).to receive(:new).and_call_original }
+
+      it "indexes the product's filters once" do
+        expect(targets.map { described_class.call(target_filter: it).ignored_filters }).to eq([
+          [{"size" => ["512"], "steps" => ["25"]}],
+          [{"size" => %w[512 1024], "steps" => %w[25 50 75 100]}, {"size" => ["512"]}]
+        ])
+        expect(Events::BillingPeriodFilters::FilterIndex).to have_received(:new).once
+      end
+    end
+
     context "when filters have no values" do
       let(:empty_a) { create_filter(created_at: 2.days.ago) }
       let(:empty_b) { create_filter(created_at: 1.day.ago) }
@@ -578,6 +645,127 @@ RSpec.describe Events::BillingPeriodFilters::MatchingAndIgnoredService do
       it "excludes the shared value from the newer filter but retains its unique value" do
         expect(service_result.matching_filters).to eq({"steps" => %w[50 75]})
         expect(service_result.ignored_filters).to eq([{"steps" => %w[25 50]}])
+      end
+    end
+
+    context "when the contract prices filters over time" do
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
+          cycle_started_at: Time.utc(2026, 11, 1))
+      end
+      let(:current_filter) { create_filter }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter: current_filter) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 10, 1))
+      end
+      let(:narrow_filter) { create_filter }
+      let(:narrow_effective_date) { Date.new(2026, 11, 10) }
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(narrow_filter, size_filter, ["512"])
+        create_filter_values(narrow_filter, steps_filter, ["25"])
+        create(:contract_rate_card, organization:, contract:, effective_date: narrow_effective_date,
+          rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: narrow_filter))
+      end
+
+      it "ignores the narrower filter only from when its card starts" do
+        expect(service_result.ignored_filters).to eq([
+          {"size" => ["512"], "steps" => ["25"], Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => [[Time.utc(2026, 11, 10), nil]]}
+        ])
+      end
+
+      context "when a new version of the narrower card takes over before its first rate" do
+        before do
+          create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 11, 15),
+            rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: narrow_filter, rate_effective_from: Time.utc(2026, 11, 20)))
+        end
+
+        it "does not ignore the narrower filter while no version of it has a rate" do
+          expect(service_result.ignored_filters).to eq([
+            {
+              "size" => ["512"], "steps" => ["25"],
+              Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => [[Time.utc(2026, 11, 10), Time.utc(2026, 11, 15)], [Time.utc(2026, 11, 20), nil]]
+            }
+          ])
+        end
+      end
+
+      context "with a recurring metric" do
+        let(:billable_metric) { create(:sum_billable_metric, recurring: true) }
+
+        it "ignores the narrower filter priced at the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      context "with a weighted sum, which carries usage from one event to the next" do
+        let(:billable_metric) { create(:weighted_sum_billable_metric) }
+
+        it "ignores the narrower filter priced at the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      %i[max_billable_metric latest_billable_metric].each do |metric_factory|
+        context "with a #{metric_factory}, which prices each event on its own" do
+          let(:billable_metric) { create(metric_factory) }
+
+          it "ignores the narrower filter only from when its card starts" do
+            expect(service_result.ignored_filters).to eq([
+              {"size" => ["512"], "steps" => ["25"], Events::BillingPeriodFilters::IgnoredFilter::WITHIN_KEY => [[Time.utc(2026, 11, 10), nil]]}
+            ])
+          end
+        end
+      end
+
+      context "with a unique count, which would count a value seen on both sides of the instant twice" do
+        let(:billable_metric) { create(:unique_count_billable_metric) }
+
+        it "ignores the narrower filter priced at the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      context "with a custom aggregation, which can carry state from one event to the next" do
+        let(:billable_metric) { create(:custom_billable_metric) }
+
+        it "ignores the narrower filter priced at the segment's end over the whole segment" do
+          expect(service_result.ignored_filters).to eq([{"size" => ["512"], "steps" => ["25"]}])
+        end
+      end
+
+      context "when the narrower filter is not priced" do
+        let(:narrow_effective_date) { Date.new(2026, 12, 1) }
+
+        it "keeps its events, as the selected filter's card started before the segment" do
+          expect(service_result.ignored_filters).to eq([])
+        end
+      end
+    end
+
+    context "when a broader filter starts to be priced during the segment" do
+      let(:billing_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
+          cycle_started_at: Time.utc(2026, 11, 1))
+      end
+      let(:current_filter) { create_filter }
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter: current_filter) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 10, 1))
+      end
+
+      before do
+        create_filter_values(current_filter, size_filter, ["512"])
+        create_filter_values(current_filter, steps_filter, ["25"])
+        broad_filter = create_filter
+        create_filter_values(broad_filter, size_filter, ["512"])
+        create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 11, 10),
+          rate_card: create(:rate_card, :with_rate, organization:, product:, product_filter: broad_filter))
+      end
+
+      it "keeps its events, as the selected filter still takes precedence once both are priced" do
+        expect(service_result.ignored_filters).to eq([])
       end
     end
   end

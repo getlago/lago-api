@@ -103,7 +103,9 @@ html
       - invoice = payment.payable
       - contracts = ProductCatalogReceiptHelper.contracts(invoice)
       .invoice-resume.mb-24.overflow-auto
-        - if invoice.paid_advance_charges?
+        - if invoice.credit_purchase?
+          == SlimHelper.render('templates/payment_receipts/product_catalog/_credit_purchase', invoice, fees: ProductCatalogInvoiceHelper.credit_purchase_fees(invoice))
+        - elsif invoice.paid_advance_charges?
           == SlimHelper.render('templates/payment_receipts/product_catalog/_advance_fees', invoice, contracts:)
         - elsif contracts.one?
           == SlimHelper.render('templates/payment_receipts/product_catalog/_contract', invoice, contract: contracts.first.first, fees: contracts.first.last, several: false)

@@ -7,6 +7,24 @@ RSpec.describe ContractRateCard do
 
   it_behaves_like "paper_trail traceable"
 
+  context "when the billing clock moves", versioning: true do
+    let(:contract_rate_card) { create(:contract_rate_card, billing_timezone: "UTC", next_billing_at: Time.utc(2026, 11, 1)) }
+
+    it "records no version for the clock alone" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1)) }
+        .not_to change { contract_rate_card.versions.count }
+    end
+
+    it "records an edit made with it, and its snapshot keeps the clock" do
+      expect { contract_rate_card.update!(next_billing_at: Time.utc(2026, 12, 1), billing_anchor_date: Date.new(2026, 11, 15)) }
+        .to change { contract_rate_card.versions.count }.by(1)
+
+      version = contract_rate_card.versions.last
+      expect(version.changeset.keys).to include("billing_anchor_date")
+      expect(version.reify(dup: true).next_billing_at).to eq(Time.utc(2026, 11, 1))
+    end
+  end
+
   describe "enums" do
     it do
       expect(contract_rate_card).to define_enum_for(:billing_scope)
@@ -46,12 +64,39 @@ RSpec.describe ContractRateCard do
       end
     end
 
+    describe ".for_slice" do
+      let(:organization) { create(:organization) }
+      let(:product) { create(:product, organization:) }
+      let(:product_filter) { create(:product_filter, organization:, product:) }
+      let(:product_card) { create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, product:)) }
+      let(:filter_card) do
+        create(:contract_rate_card, organization:, rate_card: create(:rate_card, organization:, product:, product_filter:))
+      end
+
+      before do
+        product_card
+        filter_card
+        create(:contract_rate_card, organization:)
+      end
+
+      it "takes the cards whose rate card prices the product alone" do
+        expect(described_class.for_slice(product.id, nil)).to eq([product_card])
+      end
+
+      it "takes the cards whose rate card prices the product filter" do
+        expect(described_class.for_slice(product.id, product_filter.id)).to eq([filter_card])
+      end
+    end
+
     describe ".starting_before_contract_end" do
       let(:organization) { create(:organization) }
-      let(:contract) { create(:contract, organization:, started_at: Time.utc(2026, 1, 1), ended_at:, terminated_at:) }
+      let(:customer) { create(:customer, organization:, timezone: customer_timezone) }
+      let(:customer_timezone) { nil }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1), ended_at:, terminated_at:) }
       let(:ended_at) { nil }
       let(:terminated_at) { nil }
-      let(:card) { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 3, 1)) }
+      let(:billing_timezone) { nil }
+      let(:card) { create(:contract_rate_card, organization:, contract:, billing_timezone:, effective_date: Date.new(2026, 3, 1)) }
 
       before { card }
 
@@ -82,6 +127,42 @@ RSpec.describe ContractRateCard do
 
         it "leaves out the card" do
           expect(described_class.starting_before_contract_end).to be_empty
+        end
+      end
+
+      # The card starts at midnight where it was created, not where the customer is now.
+      context "when the card stores a timezone east of the customer's" do
+        let(:billing_timezone) { "Asia/Tokyo" }
+        let(:terminated_at) { Time.utc(2026, 2, 28, 20) } # after Mar 1 00:00 in Tokyo (Feb 28 15:00Z)
+
+        it "takes the card that started in its own timezone before the termination" do
+          expect(described_class.starting_before_contract_end).to eq([card])
+        end
+      end
+
+      context "when the card stores a timezone west of the customer's" do
+        let(:billing_timezone) { "America/New_York" }
+        let(:terminated_at) { Time.utc(2026, 3, 1, 2) } # before Mar 1 00:00 in New York (05:00Z)
+
+        it "leaves out the card that starts after the termination in its own timezone" do
+          expect(described_class.starting_before_contract_end).to be_empty
+        end
+      end
+
+      context "when the card has no stored timezone" do
+        let(:customer_timezone) { "Asia/Tokyo" }
+        let(:terminated_at) { Time.utc(2026, 2, 28, 20) }
+
+        it "reads the start in the customer's timezone" do
+          expect(described_class.starting_before_contract_end).to eq([card])
+        end
+
+        context "when the customer is in UTC" do
+          let(:customer_timezone) { "UTC" }
+
+          it "leaves out the card" do
+            expect(described_class.starting_before_contract_end).to be_empty
+          end
         end
       end
     end
@@ -152,7 +233,65 @@ RSpec.describe ContractRateCard do
       end
     end
 
+    describe "billing_timezone validation" do
+      subject(:contract_rate_card) { build(:contract_rate_card, billing_timezone:) }
+
+      let(:billing_timezone) { "Mars/Olympus_Mons" }
+
+      it "rejects a value that is not an IANA timezone" do
+        expect(contract_rate_card).not_to be_valid
+        expect(contract_rate_card.errors.of_kind?(:billing_timezone, :invalid_timezone)).to be(true)
+      end
+
+      context "when the timezone is a known IANA zone" do
+        let(:billing_timezone) { "Europe/Paris" }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when the timezone is nil" do
+        let(:billing_timezone) { nil }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when the card has a captured timezone" do
+        let(:card) { create(:contract_rate_card, billing_timezone: "Europe/Paris") }
+
+        it "rejects replacing the captured timezone" do
+          expect { card.update!(billing_timezone: "America/New_York") }.to raise_error(ActiveRecord::ReadonlyAttributeError)
+          expect(card.reload.billing_timezone).to eq("Europe/Paris")
+        end
+      end
+
+      context "when an existing row holds a value the validator would refuse" do
+        let(:card) { build(:contract_rate_card, billing_timezone: "Legacy/Zone") }
+
+        before { card.save!(validate: false) } # rubocop:disable Rails/SkipsModelValidations
+
+        it "still saves a change of another attribute" do
+          expect(card.reload.update(billing_anchor_date: Date.new(2026, 5, 1))).to be(true)
+          expect(card.reload.billing_timezone).to eq("Legacy/Zone")
+        end
+      end
+    end
+
     describe "active uniqueness per (contract, rate_card)" do
+      let(:card) { create(:contract_rate_card) }
+      let(:next_billing_at) { Time.utc(2027, 2, 1) }
+      let(:effective_date) { Date.new(2027, 1, 1) }
+
+      it "does not check an unchanged kept identity when updating the clock and effective date" do
+        card
+
+        queries = ActiveRecord::Base.uncached do
+          capture_sql { card.update!(next_billing_at:, effective_date:) }
+        end
+
+        expect(queries.grep(/SELECT 1 AS one FROM "contract_rate_cards"/)).to be_empty
+        expect(card.reload).to have_attributes(next_billing_at:, effective_date:)
+      end
+
       it "rejects a second active row for the same contract and rate card" do
         existing = create(:contract_rate_card)
         duplicate = build(
@@ -175,6 +314,40 @@ RSpec.describe ContractRateCard do
         )
         replacement.valid?
         expect(replacement.errors.where(:rate_card_id, :taken)).not_to be_present
+      end
+
+      context "when reassigning the rate card" do
+        let(:other_card) { create(:contract_rate_card, organization: card.organization, contract: card.contract) }
+
+        it "rejects the duplicated identity" do
+          expect(other_card.update(rate_card: card.rate_card)).to be(false)
+          expect(other_card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+      end
+
+      context "when reassigning the contract" do
+        let(:other_card) { create(:contract_rate_card, organization: card.organization, rate_card: card.rate_card) }
+
+        it "rejects the duplicated identity" do
+          expect(other_card.update(contract: card.contract)).to be(false)
+          expect(other_card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+      end
+
+      context "with a discarded row and a kept replacement" do
+        let(:card) { create(:contract_rate_card, deleted_at: Time.current) }
+
+        before { create(:contract_rate_card, organization: card.organization, contract: card.contract, rate_card: card.rate_card) }
+
+        it "rejects restoration" do
+          expect(card.update(deleted_at: nil)).to be(false)
+          expect(card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
+
+        it "still checks a discarded row's identity on unrelated updates" do
+          expect(card.update(next_billing_at:)).to be(false)
+          expect(card.errors.of_kind?(:rate_card_id, :taken)).to be(true)
+        end
       end
     end
   end
@@ -214,13 +387,58 @@ RSpec.describe ContractRateCard do
     end
   end
 
-  describe "#effective_date_in_customer_timezone" do
-    subject(:effective_at) { card.effective_date_in_customer_timezone }
+  describe "#cycle_closing_units?" do
+    subject(:cycle_closing_units) { card.cycle_closing_units? }
+
+    let(:card) { build(:contract_rate_card, rate_card:, billing_scope:) }
+    let(:rate_card) { build(:rate_card, product:, billing_timing:) }
+    let(:product) { build(:product, billable_metric: metric) }
+    let(:metric) { build(:billable_metric, aggregation_type:) }
+    let(:aggregation_type) { :max_agg }
+    let(:billing_scope) { :cycle }
+    let(:billing_timing) { :arrears }
+
+    it { is_expected.to be(true) }
+
+    context "with a Latest metric" do
+      let(:aggregation_type) { :latest_agg }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "with another metric" do
+      let(:aggregation_type) { :sum_agg }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with segment billing" do
+      let(:billing_scope) { :segment }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with advance billing" do
+      let(:billing_timing) { :advance }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with a fixed product" do
+      let(:product) { build(:product, :fixed) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#effective_date_in_billing_timezone" do
+    subject(:effective_at) { card.effective_date_in_billing_timezone }
 
     let(:billing_entity) { build_stubbed(:billing_entity, timezone: "America/Los_Angeles") }
     let(:customer) { build_stubbed(:customer, timezone:, billing_entity:) }
     let(:contract) { build_stubbed(:contract, customer:) }
-    let(:card) { build(:contract_rate_card, contract:, effective_date:) }
+    let(:card) { build(:contract_rate_card, contract:, effective_date:, billing_timezone:) }
+    let(:billing_timezone) { nil }
     let(:timezone) { "America/Los_Angeles" }
     let(:effective_date) { Date.new(2026, 11, 1) }
 
@@ -246,6 +464,55 @@ RSpec.describe ContractRateCard do
 
       it "uses the billing entity's timezone" do
         expect(effective_at).to eq(Time.utc(2026, 11, 1, 7))
+      end
+    end
+
+    context "when the card stores its billing timezone" do
+      let(:billing_timezone) { "Europe/Paris" }
+
+      it "uses midnight in the card's timezone, not the customer's" do
+        expect(effective_at).to eq(Time.utc(2026, 10, 31, 23))
+        expect(effective_at.time_zone.name).to eq("Europe/Paris")
+      end
+    end
+  end
+
+  describe "#applicable_billing_timezone" do
+    subject(:card) { build(:contract_rate_card, contract:, billing_timezone:) }
+
+    # The SQL copy of the rule must resolve the same timezone as the Ruby one.
+    let(:sql_timezone) do
+      card.save!
+      described_class.joins(contract: {customer: :billing_entity}).where(id: card.id)
+        .pick(Arel.sql(Utils::Timezone.billing_timezone_sql))
+    end
+
+    let(:organization) { create(:organization) }
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/New_York") }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:billing_timezone) { "Europe/Paris" }
+
+    it "returns the stored timezone, not the customer's" do
+      expect(card.applicable_billing_timezone).to eq("Europe/Paris")
+      expect(sql_timezone).to eq("Europe/Paris")
+    end
+
+    context "when the card has no stored timezone" do
+      let(:billing_timezone) { nil }
+
+      it "falls back to the customer timezone" do
+        expect(card.applicable_billing_timezone).to eq("America/New_York")
+        expect(sql_timezone).to eq("America/New_York")
+      end
+
+      context "when the customer has no timezone" do
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+
+        it "falls back to the billing entity timezone" do
+          expect(card.applicable_billing_timezone).to eq("Asia/Tokyo")
+          expect(sql_timezone).to eq("Asia/Tokyo")
+        end
       end
     end
   end
@@ -457,7 +724,8 @@ RSpec.describe ContractRateCard do
   describe "#requires_termination_billing?" do
     subject(:requires_termination_billing) { card.requires_termination_billing?(timestamp:) }
 
-    let(:card) { described_class.new(next_billing_at:, effective_date:, contract:) }
+    let(:card) { described_class.new(next_billing_at:, effective_date:, contract:, billing_timezone:) }
+    let(:billing_timezone) { nil }
     let(:customer) { build_stubbed(:customer, timezone:) }
     let(:contract) { build_stubbed(:contract, customer:, ended_at:, terminated_at:) }
     let(:timezone) { "UTC" }
@@ -545,6 +813,22 @@ RSpec.describe ContractRateCard do
         let(:timestamp) { Time.utc(2026, 1, 15, 9) }
 
         it { is_expected.to be(true) }
+      end
+    end
+
+    context "when the card stores a timezone other than the customer's" do
+      let(:billing_timezone) { "Asia/Tokyo" }
+      let(:effective_date) { Date.new(2026, 1, 15) }
+      let(:timestamp) { Time.utc(2026, 1, 14, 20) } # after Jan 15 00:00 in Tokyo (Jan 14 15:00Z)
+
+      it { is_expected.to be(true) }
+
+      context "when the card's own midnight is after termination" do
+        let(:billing_timezone) { "America/Los_Angeles" }
+        let(:timezone) { "Asia/Tokyo" }
+        let(:timestamp) { Time.utc(2026, 1, 15, 7) } # Jan 15 00:00 in Los Angeles is 08:00Z
+
+        it { is_expected.to be(false) }
       end
     end
   end

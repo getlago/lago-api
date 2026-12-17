@@ -110,6 +110,10 @@ RSpec.describe Lago::SelfServe do
     before do
       stub_const("ENV", ENV.to_h.except(
         "LAGO_DISABLE_SIGNUP", "LAGO_SELF_SERVE_REQUIRE_PAYMENT_METHOD", "LAGO_ADMIN_API_BILLING_ACCOUNTS_KEY"
+      ).merge(
+        "LAGO_CLICKHOUSE_ENABLED" => "true", "LAGO_KAFKA_BOOTSTRAP_SERVERS" => "kafka:9092",
+        "LAGO_KAFKA_RAW_EVENTS_TOPIC" => "events-raw", "LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC" => "product-events-raw",
+        "LAGO_KAFKA_ACTIVITY_LOGS_TOPIC" => "activity-logs"
       ))
     end
 
@@ -178,6 +182,86 @@ RSpec.describe Lago::SelfServe do
           expect { described_class.validate!(value: "true", front_url:, disable_signup:, local: false) }
             .to raise_error(ArgumentError, /LAGO_DISABLE_SIGNUP/)
         end
+      end
+    end
+
+    context "with the event pipeline self-serve organizations need" do
+      def validate(value: "true", clickhouse_enabled: "true", local: false, **kafka_settings)
+        kafka_settings = {
+          kafka_bootstrap_servers: "kafka:9092", kafka_raw_events_topic: "events-raw",
+          kafka_product_raw_events_topic: "product-events-raw", kafka_activity_logs_topic: "activity-logs"
+        }.merge(kafka_settings)
+
+        described_class.validate!(value:, front_url:, clickhouse_enabled:, local:, **kafka_settings)
+      end
+
+      it "accepts ClickHouse, Kafka, both event topics and the activity logs topic" do
+        expect { validate }.not_to raise_error
+      end
+
+      it "refuses self-serve without ClickHouse" do
+        [nil, "", "  ", "false", "0", "1", "yes"].each do |clickhouse_enabled|
+          expect { validate(clickhouse_enabled:) }.to raise_error(ArgumentError, /LAGO_CLICKHOUSE_ENABLED must be true/)
+        end
+      end
+
+      it "accepts true in any case, surrounding spaces ignored" do
+        ["true", " TRUE ", "True\n"].each do |clickhouse_enabled|
+          expect { validate(clickhouse_enabled:) }.not_to raise_error
+        end
+      end
+
+      it "refuses self-serve without Kafka" do
+        [nil, "", "  "].each do |kafka_bootstrap_servers|
+          expect { validate(kafka_bootstrap_servers:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_BOOTSTRAP_SERVERS must be set/)
+        end
+      end
+
+      it "refuses self-serve without the raw events topic, which would drop every event" do
+        [nil, "", "  "].each do |kafka_raw_events_topic|
+          expect { validate(kafka_raw_events_topic:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_RAW_EVENTS_TOPIC must be set/)
+        end
+      end
+
+      it "refuses self-serve without the product events topic, which billing v2 reads" do
+        [nil, "", "  "].each do |kafka_product_raw_events_topic|
+          expect { validate(kafka_product_raw_events_topic:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC must be set/)
+        end
+      end
+
+      it "refuses self-serve without the activity logs topic, which billing volume is billed from" do
+        [nil, "", "  "].each do |kafka_activity_logs_topic|
+          expect { validate(kafka_activity_logs_topic:) }
+            .to raise_error(ArgumentError, /LAGO_KAFKA_ACTIVITY_LOGS_TOPIC must be set/)
+        end
+      end
+
+      it "names every missing Kafka setting at once" do
+        expect { validate(kafka_raw_events_topic: nil, kafka_product_raw_events_topic: nil) }.to raise_error(
+          ArgumentError,
+          "LAGO_KAFKA_RAW_EVENTS_TOPIC, LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC must be set when LAGO_SELF_SERVE_ENABLED is true"
+        )
+        expect { validate(kafka_bootstrap_servers: "", kafka_activity_logs_topic: nil) }.to raise_error(
+          ArgumentError,
+          "LAGO_KAFKA_BOOTSTRAP_SERVERS, LAGO_KAFKA_ACTIVITY_LOGS_TOPIC must be set when LAGO_SELF_SERVE_ENABLED is true"
+        )
+      end
+
+      it "ignores them while self-serve is off, as self-hosted does" do
+        expect do
+          validate(value: nil, clickhouse_enabled: nil, kafka_bootstrap_servers: nil, kafka_raw_events_topic: nil,
+            kafka_product_raw_events_topic: nil, kafka_activity_logs_topic: nil)
+        end.not_to raise_error
+      end
+
+      it "ignores them in development and test" do
+        expect do
+          validate(clickhouse_enabled: nil, kafka_bootstrap_servers: nil, kafka_raw_events_topic: nil,
+            kafka_product_raw_events_topic: nil, kafka_activity_logs_topic: nil, local: true)
+        end.not_to raise_error
       end
     end
 

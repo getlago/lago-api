@@ -5,6 +5,8 @@ module Api
     module Subscriptions
       module Entitlements
         class PrivilegesController < Api::V1::BaseController
+          include Api::ForbidsLegacyBilling
+
           before_action :find_subscription
 
           def destroy

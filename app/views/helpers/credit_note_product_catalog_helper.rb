@@ -69,7 +69,8 @@ class CreditNoteProductCatalogHelper
           records: fees,
           associations: [
             {contract: :catalog_plan},
-            {invoice: :customer},
+            {contract_rate_card: {contract: {customer: :billing_entity}}},
+            {invoice: {customer: :billing_entity}},
             {true_up_parent_fee: [:product_filter, :invoiceable]}
           ]
         ).call

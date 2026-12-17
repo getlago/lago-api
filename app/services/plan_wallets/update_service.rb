@@ -7,11 +7,6 @@ module PlanWallets
 
     Result = BaseResult[:plan_wallet]
 
-    activity_loggable(
-      action: "plan_wallet.updated",
-      record: -> { plan_wallet }
-    )
-
     def initialize(plan_wallet:, params:)
       @plan_wallet = plan_wallet
       @params = params.to_h.with_indifferent_access
@@ -36,16 +31,21 @@ module PlanWallets
           return result.single_validation_failure!(field: :code, error_code: "plan_locked")
         end
 
-        plan_wallet.assign_attributes(params.slice(*ATTRIBUTES))
-        # Taxes, scope and metadata are part of the template's body, so their edit dates it too.
-        plan_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
-        plan_wallet.save!
+        # Opened under the lock: a change another request saved before it stays out of this log.
+        Utils::ActivityLog.produce_after_commit(plan_wallet, "plan_wallet.updated") do
+          plan_wallet.assign_attributes(params.slice(*ATTRIBUTES))
+          # Taxes, scope and metadata are part of the template's body, so their edit dates it too.
+          plan_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
+          plan_wallet.save!
 
-        replace_metadata!(plan_wallet) if params.key?(:metadata)
-        replace_taxes_and_scope!(plan_wallet)
+          replace_metadata!(plan_wallet, params[:metadata]) if params.key?(:metadata)
+          replace_taxes_and_scope!(plan_wallet)
+
+          result.plan_wallet = plan_wallet
+          result
+        end
       end
 
-      result.plan_wallet = plan_wallet
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)

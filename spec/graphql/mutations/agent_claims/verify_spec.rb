@@ -17,7 +17,7 @@ RSpec.describe Mutations::AgentClaims::Verify, :premium do
   let(:request) { instance_double(ActionDispatch::Request, remote_ip: "203.0.113.10") }
   let(:result) { execute_graphql(query: mutation, request:, variables: {input:}) }
 
-  let(:organization) { create(:organization, premium_integrations: %w[agent_storefront], feature_flags: %w[agent_storefront]) }
+  let(:organization) { create(:organization, premium_integrations: %w[agent_storefront]) }
   let(:storefront) { create(:agent_storefront_integration, organization:) }
   let(:registration) { create(:agent_registration, storefront:) }
   let(:customer) { create(:customer, organization:, external_id: Agents::ExternalIds.customer(registration), email: nil) }

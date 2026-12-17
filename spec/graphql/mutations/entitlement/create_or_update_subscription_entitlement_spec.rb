@@ -33,7 +33,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement, :p
     }
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:user) { create_default(:user) }
   let_it_be(:customer) { create_default(:customer) }
   let_it_be(:plan) { create_default(:plan, organization:) }
@@ -41,6 +41,19 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement, :p
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
   it_behaves_like "requires permission", "subscriptions:update"
+
+  context "when the organization uses the product catalog" do
+    before { organization.update!(feature_flags: organization.feature_flags | ["product_catalog"]) }
+
+    it "refuses the mutation and writes nothing" do
+      result = nil
+      expect { result = subject }
+        .to not_change(Entitlement::Entitlement, :count)
+        .and not_change(Entitlement::EntitlementValue, :count)
+
+      expect_graphql_error(result:, message: "legacy_billing_disabled")
+    end
+  end
 
   context "when feature is not on plan nor on subscription" do
     it "adds the feature to the subscription" do
@@ -58,6 +71,17 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement, :p
           }
         ]
       })
+    end
+  end
+
+  context "when the feature has no name" do
+    let(:feature) { create(:feature, organization:, code: "seats", name: nil) }
+
+    it "returns the entitlement with a null name" do
+      result = subject
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["createOrUpdateSubscriptionEntitlement"]["name"]).to be_nil
     end
   end
 

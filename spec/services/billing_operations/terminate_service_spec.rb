@@ -48,6 +48,60 @@ RSpec.describe BillingOperations::TerminateService do
     end
   end
 
+  context "with several cards" do
+    let(:other_cards) do
+      create_list(:product, 2, :fixed, organization:).map do |other_product|
+        other_rate_card = create(:rate_card, organization:, product: other_product, billing_timing: "arrears", proration: true, currency: "USD")
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: started_at,
+          rate_model: "standard", rate_properties: {"amount" => "30"}, billing_interval_count: 1, billing_interval_unit: "month")
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card, units: 1,
+          effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1), next_billing_at: Time.utc(2026, 12, 1))
+      end
+    end
+
+    before { other_cards }
+
+    it "looks up the operations to cancel and the saved final operations once for all cards" do
+      queries = capture_sql { result }
+
+      expect(result.billing_operations.map(&:contract_rate_card_id)).to match_array([contract_rate_card.id, *other_cards.map(&:id)])
+      expect(queries.grep(/FROM "billing_operations" WHERE .*billing_at > /).size).to eq(1)
+      expect(queries.grep(/FROM "billing_operations" WHERE .*"reason" = /).size).to eq(1)
+    end
+
+    context "when a card's final operation was already saved" do
+      before do
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_fixed_arrears",
+          reason: "contract_termination", billing_at: timestamp, target_cycle_started_at: started_at, coverage_ended_at: timestamp)
+      end
+
+      it "saves the final operations of the other cards only" do
+        expect(result.billing_operations.map(&:contract_rate_card_id)).to match_array(other_cards.map(&:id))
+      end
+    end
+
+    context "when one of them was discarded" do
+      let(:renewals) do
+        [contract_rate_card, other_cards.first].index_with do |card|
+          create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "renew_fixed_advance",
+            billing_at: started_at, target_cycle_started_at: started_at, coverage_ended_at: Time.utc(2026, 12, 1))
+        end
+      end
+
+      before do
+        renewals
+        other_cards.first.discard!
+      end
+
+      it "cancels the advance renewals of the kept cards only" do
+        result
+
+        expect(renewals[contract_rate_card].reload).to have_attributes(cancelled_at: timestamp, cancellation_reason: "contract_termination")
+        expect(renewals[other_cards.first].reload.cancelled_at).to be_nil
+      end
+    end
+  end
+
   context "with termination billing boundaries" do
     let(:started_at) { Time.utc(2026, 1, 1) }
     let(:timestamp) { Time.utc(2026, 1, 15) }

@@ -33,6 +33,8 @@ module RecurringAggregationSnapshots
     # which of them start from a snapshot, and the snapshot run only follows when one does. A card's
     # slices are summed into its leaves by both runs alike, so a card is compared once any slice reads.
     def compare
+      # A close processed before the recheck changes the billed period of its card
+      @billing_context = nil
       result.rows = []
       result.differences = []
 
@@ -88,7 +90,9 @@ module RecurringAggregationSnapshots
           )
         ).period
 
-        period.present? && starts_from_period?(bucket.billable_metric, period, billing_segment.started_at)
+        period.present? && starts_from_period?(
+          bucket.billable_metric, period, billing_segment.started_at, contract_rate_card: bucket.contract_rate_card
+        )
       end
     end
 

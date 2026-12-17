@@ -72,7 +72,7 @@ module PaymentRequests
       end
 
       def client
-        @client ||= LagoHttpClient::Client.new(::PaymentProviders::CashfreeProvider::BASE_URL)
+        @client ||= LagoHttpClient::Client.new(cashfree_payment_provider.base_url)
       end
 
       def create_payment_link(body)

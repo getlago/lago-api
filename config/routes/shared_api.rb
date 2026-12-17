@@ -137,7 +137,7 @@ resources :plans, param: :code, code: /.*/ do
     resources :privileges, only: %i[destroy], param: :code, code: /.*/, controller: "/api/v1/plans/entitlements/privileges"
   end
   patch :entitlements, controller: "/api/v1/plans/entitlements", action: :update
-  draw(:plan_metadata_api)
+  draw(:plan_metadata_api) if @scope[:path] == "/api/v1"
 end
 resources :taxes, param: :code, code: /.*/
 resources :usage_attribution_types, param: :code, code: /.*/, only: %i[index show create update destroy]

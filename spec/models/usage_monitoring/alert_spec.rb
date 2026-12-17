@@ -32,7 +32,19 @@ RSpec.describe UsageMonitoring::Alert do
     end
   end
 
+  it { expect(described_class).to be_soft_deletable }
+
+  it "stores the alert type in the inheritance column" do
+    expect(described_class.inheritance_column).to eq("alert_type")
+    expect(described_class.find(alert.id)).to be_a(UsageMonitoring::CurrentUsageAmountAlert)
+  end
+
   describe "validations" do
+    it do
+      expect(subject).to validate_presence_of(:code)
+      expect(subject).to validate_inclusion_of(:alert_type).in_array(described_class::STI_MAPPING.keys)
+    end
+
     context "when type requires billable_metric_id" do
       it do
         alert = build(:billable_metric_current_usage_amount_alert, billable_metric_id: nil)

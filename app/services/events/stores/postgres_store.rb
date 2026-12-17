@@ -94,6 +94,13 @@ module Events
         events(ordered: true).pluck(Arel.sql("(#{sanitized_property_name})::numeric * (#{ratio_sql})::numeric"))
       end
 
+      def weighted_events_values
+        seconds = sanitize_sql_for_conditions(["EXTRACT(EPOCH FROM CAST(? AS timestamp) - events.timestamp)", to_datetime.ceil])
+        scope = events(force_from: true, ordered: true).order(:created_at, :id)
+
+        scope.pluck(Arel.sql("(#{sanitized_property_name})::numeric * #{seconds} / #{charges_duration.days.to_i}"))
+      end
+
       def count
         build_aggregation_result_from_value(events.count)
       end
@@ -169,7 +176,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -186,7 +193,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -217,7 +224,7 @@ module Events
             {
               from_datetime:,
               to_datetime:,
-              timezone: customer.applicable_timezone
+              timezone:
             }
           ]
         )
@@ -385,7 +392,7 @@ module Events
       end
 
       def sum_date_breakdown
-        date_field = ::Utils::Timezone.date_in_customer_timezone_sql(customer, "events.timestamp")
+        date_field = ::Utils::Timezone.date_in_timezone_sql(timezone, "events.timestamp")
 
         events.group(Arel.sql("DATE(#{date_field})"))
           .order(Arel.sql("DATE(#{date_field}) ASC"))
@@ -537,16 +544,27 @@ module Events
         end
 
         conditions = ignored_filters.filter_map do |filters|
-          next if filters.empty?
+          properties, windows = BillingPeriodFilters::IgnoredFilter.split(filters)
 
-          clause = filters.filter_map do |key, values|
+          clause = properties.filter_map do |key, values|
             next if values.empty?
 
             sanitize_sql_for_conditions(
               ["(coalesce(events.properties ->> ?, '') IN (?))", key.to_s, values.map(&:to_s)]
             )
-          end.join(" AND ")
-          clause.presence
+          end
+          next if clause.empty?
+
+          if windows
+            clause << windows.map do |from, to|
+              if to
+                sanitize_sql_for_conditions(["(events.timestamp >= ? AND events.timestamp < ?)", from, to])
+              else
+                sanitize_sql_for_conditions(["(events.timestamp >= ?)", from])
+              end
+            end.join(" OR ").then { "(#{it})" }
+          end
+          clause.join(" AND ")
         end
         sql = conditions.map { "(#{it})" }.join(" OR ")
         scope = scope.where.not(sql) if sql.present?
@@ -604,10 +622,10 @@ module Events
       delegate :sanitize_sql_for_conditions, to: :"ActiveRecord::Base"
 
       # NOTE: Compute pro-rata of the duration in days between the datetimes over the duration of the billing period
-      #       Dates are in customer timezone to make sure the duration is good
+      #       Dates are in the billing context timezone to make sure the duration is good
       def duration_ratio_sql(from, to, duration)
-        from_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, from)
-        to_in_timezone = ::Utils::Timezone.date_in_customer_timezone_sql(customer, to)
+        from_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, from)
+        to_in_timezone = ::Utils::Timezone.date_in_timezone_sql(timezone, to)
 
         "((DATE(#{to_in_timezone}) - DATE(#{from_in_timezone}))::numeric + 1) / #{duration}::numeric"
       end

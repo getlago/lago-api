@@ -21,7 +21,7 @@ module Contracts
         Customers::LockService.call!(customer: contract.customer, scope: :billing_schedule) do
           # Re-read under lock: a contract canceled since it was loaded stays canceled.
           contract.lock!
-          next unless due?
+          next unless contract.activation_due?(at: timestamp)
 
           if active_sibling?
             return result.single_validation_failure!(field: :external_id, error_code: "active_contract_exists")
@@ -30,10 +30,10 @@ module Contracts
           # Card and phase edits lock the card, then read the contract: holding the
           # cards makes an edit in flight finish first, and a later one see the activation.
           contract.applied_rate_cards.lock.pluck(:id)
-          reseed_stale_rate_cards
 
           contract.update!(status: :active)
           schedule_initial_billing
+          grant_credit_allocations if contract.organization.catalog_wallets_enabled?
           SendWebhookJob.perform_after_commit("contract.started", contract)
           Utils::ActivityLog.produce_after_commit(contract, "contract.started")
         end
@@ -58,20 +58,14 @@ module Contracts
 
     attr_reader :contract, :timestamp
 
-    # A customer deleted since the job was enqueued has nothing left to bill.
-    def due?
-      contract.pending? && contract.started_at.present? && contract.started_at <= timestamp && contract.customer.kept?
-    end
-
     # Cards seeded before a pending contract's start moved still start on the old
     # day, from which billing would invoice periods before the contract started.
-    def reseed_stale_rate_cards
-      start_day = contract.default_rate_card_lifecycle[:effective_date]
+    def reseed_stale_rate_card(card)
+      start_day = contract.default_rate_card_lifecycle(timezone: card.applicable_billing_timezone)[:effective_date]
+      return if card.effective_date == start_day || card.starts_on_next_billing_day?(contract.started_at)
 
-      cards_for_activation.where.not(effective_date: start_day).find_each do |card|
-        own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
-        ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor)
-      end
+      own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
+      ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock: false)
     end
 
     # A clock was set from the schedule its card had when seeded; phases and
@@ -80,25 +74,40 @@ module Contracts
     # activation still bills the periods elapsed since the start.
     def schedule_initial_billing
       created_operation = false
-      cards_for_activation.find_each do |card|
+      cards_for_activation.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
+        reseed_stale_rate_card(card)
         planned_operation = ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card, timestamp:).planned_operation
-        next unless planned_operation && planned_operation.billing_at <= timestamp
-
-        BillingOperations::CreateService.call!(
-          contract_rate_card: card,
-          action_type: card.periodic_billing_action,
-          reason: BillingOperation::REASONS.fetch(:contract_activation),
-          planned_operation:
-        )
-        created_operation = true
+        if planned_operation && planned_operation.billing_at <= timestamp
+          BillingOperations::CreateService.call!(
+            contract_rate_card: card,
+            action_type: card.periodic_billing_action,
+            reason: BillingOperation::REASONS.fetch(:contract_activation),
+            planned_operation:
+          )
+          created_operation = true
+        end
+        # Transaction records can retain the card after this batch.
+        card.rate_card.rates.reset
       end
-      BillingOperations::ProcessJob.perform_after_commit(contract.customer_id) if created_operation
+      # The request saves one operation per card; the schedule job saves the later
+      # due cycles, the current one included, then queues processing.
+      BillingOperations::ScheduleJob.perform_after_commit(contract.customer_id) if created_operation
+    end
+
+    def grant_credit_allocations
+      contract.billing_cycle_credit_allocations.find_each do |credit_allocation|
+        CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:)
+      end
+
+      contract.billing_cycle_credit_allocations.due_for_grant(timestamp).distinct.pluck(:catalog_wallet_id).each do |catalog_wallet_id|
+        CatalogWallets::SettleDueGrantsJob.perform_after_commit(catalog_wallet_id)
+      end
     end
 
     def cards_for_activation
       contract.applied_rate_cards
-        .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override)
-        .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
+        .preload(*ContractRateCard::BILLING_CLOCK_PRELOADS)
+        .preload(:organization, :terms, contract: {customer: :billing_entity})
     end
 
     def active_sibling?

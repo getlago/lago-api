@@ -11,6 +11,7 @@ RSpec.describe Webhook do
   it { is_expected.to belong_to(:webhook_endpoint) }
   it { is_expected.to belong_to(:object).optional }
   it { is_expected.to belong_to(:organization) }
+  it { is_expected.to define_enum_for(:status).with_values(%i[pending succeeded failed retrying]) }
 
   describe "#payload" do
     subject { webhook.payload }

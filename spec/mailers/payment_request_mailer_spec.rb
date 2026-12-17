@@ -49,6 +49,25 @@ RSpec.describe PaymentRequestMailer do
       expect(mailer.body.encoded).to include(CGI.escapeHTML(MoneyHelper.format(second_invoice.total_due_amount)))
     end
 
+    it_behaves_like "a customer-facing mail" do
+      let(:mail) { mailer }
+      let(:subject_line) { "Your overdue balance from #{billing_entity.name}" }
+      let(:original_recipients) { [payment_request.email] }
+    end
+
+    context "when a dunning campaign copies the email in BCC" do
+      let(:dunning_campaign) { create(:dunning_campaign, organization:, bcc_emails: %w[bcc@example.com]) }
+
+      before { payment_request.update!(dunning_campaign:) }
+
+      it_behaves_like "a customer-facing mail" do
+        let(:mail) { mailer }
+        let(:subject_line) { "Your overdue balance from #{billing_entity.name}" }
+        let(:original_recipients) { [payment_request.email] }
+        let(:original_copies) { %w[bcc@example.com] }
+      end
+    end
+
     context "when the customer has a payment term" do
       let(:customer) { create(:customer, organization:, net_payment_term: 30) }
 
@@ -106,6 +125,25 @@ RSpec.describe PaymentRequestMailer do
       it "does not include the payment link" do
         parsed_body = Nokogiri::HTML(mailer.body.encoded)
 
+        expect(parsed_body.css("a#payment_link")).not_to be_present
+        expect(mailer.body.encoded).not_to include("Pay balance")
+      end
+    end
+
+    context "when the payment provider lookup fails" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: nil) }
+
+      before do
+        create(:stripe_provider, code: "stripe_1", organization:)
+        create(:stripe_provider, code: "stripe_2", organization:)
+
+        allow(::PaymentRequests::Payments::GeneratePaymentUrlService).to receive(:call).and_call_original
+      end
+
+      it "sends the email without the payment link" do
+        parsed_body = Nokogiri::HTML(mailer.body.encoded)
+
+        expect(mailer.to).to eq([payment_request.email])
         expect(parsed_body.css("a#payment_link")).not_to be_present
         expect(mailer.body.encoded).not_to include("Pay balance")
       end

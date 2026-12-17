@@ -3,6 +3,7 @@
 require_relative "boot"
 
 require "rails/all"
+require_relative "../lib/lago/structure_load"
 
 Bundler.require(*Rails.groups)
 
@@ -52,6 +53,7 @@ module LagoApi
       "--no-publications",
       "--exclude-table=enriched_events_p*"
     ]
+    ActiveRecord::Tasks::DatabaseTasks.structure_load_flags = Lago::StructureLoad.flags
 
     config.i18n.load_path += Dir[Rails.root.join("config/locales/**/*.{rb,yml}")]
     config.i18n.available_locales = %i[en fr nb de it es sv pt-BR zh-TW]

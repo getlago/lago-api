@@ -275,7 +275,7 @@ class Customer < ApplicationRecord
     subscription_invoice_issuing_date_anchor || billing_entity.subscription_invoice_issuing_date_anchor
   end
 
-  def applicable_subscription_invoice_issuing_date_adjustment
+  def applicable_subscription_invoice_issuing_date_adjustment(billing_entity: self.billing_entity)
     subscription_invoice_issuing_date_adjustment || billing_entity.subscription_invoice_issuing_date_adjustment
   end
 
@@ -427,9 +427,12 @@ class Customer < ApplicationRecord
     payment_provider_customers.find_by(is_default: true)
   end
 
-  # The customer's default integration connection for a category (tax / accounting / crm).
-  def integration_connection(category)
-    integration_customers.where(category:).find_by(is_default: true)
+  def integration_connection(category, code = nil)
+    if code.present?
+      integration_customers.find_by(category:, code:)
+    else
+      integration_customers.find_by(category:, is_default: true)
+    end
   end
 
   def payment_connection_status

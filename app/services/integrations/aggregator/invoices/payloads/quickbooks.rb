@@ -5,13 +5,19 @@ module Integrations
     module Invoices
       module Payloads
         class Quickbooks < BasePayload
-          MAX_CURRENCY_DECIMALS = 2
-          MAX_DOCUMENT_NUMBER_LENGTH = 21
+          include Integrations::Aggregator::QuickbooksAmounts
+
           TAXABLE_LINE_CODE = "TAX"
           NON_TAXABLE_LINE_CODE = "NON"
 
+          # A credit note's own sync runs once, when it is created, and retries for about 4 hours (10 polynomial
+          # attempts of Integrations::Aggregator::CreditNotes::CreateJob). Past this wait, a memo still missing
+          # failed for good and is not waited for.
+          CREDIT_MEMO_WAIT = 4.hours
+
           # The input of the Nango quickbooks-create-invoice action, which creates the invoice with its tax in one
           # call: every line with its tax flag, the invoice tax on the tax mapping and the Lago marker.
+          # requestId lets the action make the create idempotent on the provider side, keyed on the Lago invoice id.
           def body
             check_invoice!
 
@@ -22,6 +28,7 @@ module Integrations
               "docNumber" => invoice.number,
               "currencyRef" => {"value" => invoice.currency},
               "privateNote" => private_note,
+              "requestId" => invoice.id,
               "line" => lines.map do |line|
                 {
                   "detailType" => "SalesItemLineDetail",
@@ -47,26 +54,51 @@ module Integrations
             "Lago Invoice: #{invoice.id}"
           end
 
+          # The credit note credits this invoice uses, each with the id of its credit memo. They are applied to the
+          # QuickBooks invoice from their memos instead of a "Credit notes" line, so QuickBooks reduces the books
+          # once. A nil id is a memo still expected from the credit note's own sync. A credit whose memo is neither
+          # synced nor expected stays on the "Credit notes" line.
+          def credits_to_apply
+            @credits_to_apply ||= credit_note_credits.filter_map do |credit|
+              credit_memo_id = IntegrationResource
+                .find_by(integration:, syncable: credit.credit_note, resource_type: "credit_note")&.external_id
+              [credit, credit_memo_id] if credit_memo_id || credit_memo_expected?(credit.credit_note)
+            end
+          end
+
+          def credit_memos_pending?
+            credits_to_apply.any? { |_credit, credit_memo_id| credit_memo_id.nil? }
+          end
+
+          # The input of Nango's create-payment action applying one credit to the invoice from its credit memo.
+          def credit_application_body(credit:, invoice_id:, credit_memo_id:)
+            quickbooks_credit_application(
+              customer_id: integration_customer.external_customer_id,
+              txn_date:,
+              private_note: "Lago Credit Applied: #{credit.id}",
+              amount: money(credit.amount_cents),
+              invoice_id:,
+              credit_memo_id:
+            )
+          end
+
           private
 
           # Refuses the invoice before anything is sent, in this order: currency, number, mappings,
           # tax code, then amounts.
           def check_invoice!
-            raise failure("unsupported_currency") unless supported_currency?
-            raise failure("document_number_too_long") if invoice.number.length > MAX_DOCUMENT_NUMBER_LENGTH
+            raise failure("unsupported_currency") unless supported_currency?(currency)
+            raise failure("document_number_too_long") if document_number_too_long?(invoice.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error
             raise failure(tax_code_error) if tax_code_error
 
-            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != invoice.total_amount_cents
+            # The credits applied from credit memos come after the invoice is created, so it is sent before them.
+            expected_cents = invoice.total_amount_cents + applied_credit_cents
+            if built_lines.sum { |line| line["amount_cents"] } + invoice.taxes_amount_cents != expected_cents
               raise failure("amount_mismatch")
             end
-          end
-
-          # The amounts start from integer cents divided by the subunit, so the subunit must be a power of ten.
-          def supported_currency?
-            currency.exponent <= MAX_CURRENCY_DECIMALS && currency.subunit_to_unit == 10**currency.exponent
           end
 
           # QuickBooks accepts zero-amount lines, so the zero-amount fee filter of BasePayload is bypassed.
@@ -94,15 +126,8 @@ module Integrations
             invoice.payment_due_date.strftime("%Y-%m-%d")
           end
 
-          # Integer cents as a JSON number in currency units, divided as a BigDecimal: 10007 is 100.07, 10000 is 100.
           def money(amount_cents)
-            json_number(BigDecimal(amount_cents) / currency.subunit_to_unit)
-          end
-
-          # An Integer when whole, otherwise the Float that prints as the same decimal, since a BigDecimal is
-          # serialized as a JSON string.
-          def json_number(value)
-            value.frac.zero? ? value.to_i : value.to_f
+            quickbooks_amount(amount_cents, currency)
           end
 
           def fee_lines
@@ -137,14 +162,36 @@ module Integrations
             }
           end
 
-          # Usage already billed and coupons come off before tax, so they stay taxable. Prepaid credits and
-          # credit notes come off after tax and are not taxable sales.
+          # Usage already billed and coupons come off before tax, so they stay taxable. Prepaid credits come off
+          # after tax and are not taxable sales. Credit note credits are applied from their credit memos instead.
+          def credit_note_credits
+            @credit_note_credits ||= invoice.credits.credit_note_kind.includes(:credit_note).order(:created_at).to_a
+          end
+
+          # A memo comes only from a sync that ran when the credit note was created, with the customer already
+          # linked to QuickBooks and credit note sync on, and that is still retrying. A credit note whose credit is
+          # already on the line of a QuickBooks invoice never gets a memo.
+          def credit_memo_expected?(credit_note)
+            integration.sync_credit_notes &&
+              credit_note.created_at >= integration_customer.created_at &&
+              credit_note.created_at > CREDIT_MEMO_WAIT.ago &&
+              !credit_used_on_quickbooks_invoice?(credit_note)
+          end
+
+          def applied_credit_cents
+            credits_to_apply.sum { |credit, _credit_memo_id| credit.amount_cents }
+          end
+
+          def credit_note_line_cents
+            invoice.credit_notes_amount_cents - applied_credit_cents
+          end
+
           def credit_lines
             [
               credit_line("progressive_billing_credit", "Usage already billed", invoice.progressive_billing_credit_amount_cents, TAXABLE_LINE_CODE) { credit_item },
               credit_line("coupon", "Coupons", invoice.coupons_amount_cents, TAXABLE_LINE_CODE) { coupon_item },
               credit_line("prepaid_credit", "Prepaid credit", invoice.prepaid_credit_amount_cents, NON_TAXABLE_LINE_CODE) { credit_item },
-              credit_line("credit_note", "Credit notes", invoice.credit_notes_amount_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
+              credit_line("credit_note", "Credit notes", credit_note_line_cents, NON_TAXABLE_LINE_CODE) { credit_note_item }
             ].compact
           end
 
@@ -174,10 +221,6 @@ module Integrations
 
           def invalid_mapping_failure
             failure("invalid_mapping")
-          end
-
-          def failure(code)
-            Integrations::Aggregator::BasePayload::Failure.new(nil, code:)
           end
         end
       end

@@ -52,9 +52,15 @@ module X402
         params.slice(*ATTRIBUTES)
       end
 
+      # The organization first, as Organizations::LinkSandboxService locks it, so the validation sees a link
+      # committed during the CDP checks and keeps the new sandbox on testnet.
       def save_under_lock
         connection.restore_attributes
-        connection.with_lock { save_locked }
+        ApplicationRecord.transaction do
+          Organizations::SandboxLockService.call!(organization:, allow_sandbox: true)
+          connection.lock!
+          save_locked
+        end
       end
 
       def save_locked

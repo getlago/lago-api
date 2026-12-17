@@ -52,8 +52,8 @@ module Events
         external_customer_id: event.external_customer_id,
         **scope_key(event),
         transaction_id: event.transaction_id,
-        # NOTE: Removes trailing 'Z' to allow clickhouse parsing
-        timestamp: event.timestamp.to_f.to_s,
+        # A float string drops the millisecond (.874 becomes .8739998), which ClickHouse truncates to .873
+        timestamp: event.timestamp.strftime("%s.%L"),
         code: event.code,
         # NOTE: Default value to 0.0 is required for clickhouse parsing
         precise_total_amount_cents: event.precise_total_amount_cents.present? ? event.precise_total_amount_cents.to_s : "0.0",

@@ -3,18 +3,20 @@
 require "rails_helper"
 
 describe CatalogWallets::Ledger::DebitService do
-  subject(:result) { described_class.call(wallet:, reason:, consumptions:, invoice:, idempotency_key:, request_digest:) }
+  subject(:result) { described_class.call(wallet:, reason:, consumptions:, invoice:, external_id:, request_digest:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags:) }
+  let(:feature_flags) { %w[product_catalog catalog_wallets] }
   let(:customer) { create(:customer, organization:) }
-  let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 15_000) }
+  let(:contract) { create(:contract, organization:, customer:, updated_at: 1.day.ago) }
+  let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents: 15_000) }
   let(:older_entry) { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 5_000) }
   let(:newer_entry) { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000) }
   let(:invoice) { create(:invoice, organization:, customer:) }
   let(:first_fee) { create(:fee, invoice:) }
   let(:second_fee) { create(:fee, invoice:) }
   let(:reason) { "invoice_application" }
-  let(:idempotency_key) { nil }
+  let(:external_id) { nil }
   let(:request_digest) { nil }
   let(:consumptions) do
     [
@@ -72,14 +74,55 @@ describe CatalogWallets::Ledger::DebitService do
     expect(wallet.balance_cents).to eq(wallet.transactions.inbound.settled.sum(:remaining_credit_amount_cents))
   end
 
-  it "checks the top-up threshold once the transaction commits" do
+  shared_examples "a debit that flags nothing" do
+    it "neither flags the contract nor enqueues its refresh" do
+      expect { result }
+        .to not_have_enqueued_job(CatalogWallets::RefreshJob)
+        .and not_change { contract.reload.awaiting_wallet_refresh }
+    end
+  end
+
+  it "flags the contract and enqueues its refresh once the transaction commits" do
     ApplicationRecord.transaction do
       result
 
-      expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
     end
 
-    expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet:).once
+    expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    expect(CatalogWallets::RefreshJob).to have_been_enqueued.with(contract, wallet_ids: [wallet.id]).once
+  end
+
+  it "leaves the top-up threshold check to the refresh" do
+    result
+
+    expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+  end
+
+  it "keeps the contract's updated_at and adds no version", versioning: true do
+    expect { result }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+  end
+
+  context "when the contract is already flagged" do
+    let(:contract) { create(:contract, organization:, customer:, awaiting_wallet_refresh: true) }
+
+    it "keeps the flag and enqueues its refresh again" do
+      expect { result }.to have_enqueued_job(CatalogWallets::RefreshJob).with(contract, wallet_ids: [wallet.id])
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
+  context "when the catalog_wallets flag is off" do
+    let(:feature_flags) { %w[product_catalog] }
+
+    it "debits the wallet" do
+      expect(result).to be_success
+      expect(wallet.reload.balance_cents).to eq(15_000 - 10_000)
+    end
+
+    it_behaves_like "a debit that flags nothing"
   end
 
   context "with a void" do
@@ -95,7 +138,13 @@ describe CatalogWallets::Ledger::DebitService do
       expect(wallet.reload.balance_cents).to eq(15_000 - 4_000)
     end
 
-    context "with a request digest and no idempotency key" do
+    it "flags the contract and enqueues its refresh after commit" do
+      expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract, wallet_ids: [wallet.id])
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+
+    context "with a request digest and no external id" do
       let(:request_digest) { Digest::SHA256.hexdigest("void 4000") }
 
       it "raises" do
@@ -103,22 +152,22 @@ describe CatalogWallets::Ledger::DebitService do
       end
     end
 
-    context "with an idempotency key" do
-      let(:idempotency_key) { "void-1" }
+    context "with an external id" do
+      let(:external_id) { "void-1" }
       let(:request_digest) { Digest::SHA256.hexdigest("void 4000") }
 
-      it "stores the key and the request digest on the outbound entry" do
+      it "stores the external id and the request digest on the outbound entry" do
         expect(result).to be_success
         expect(result.replayed).to be(false)
-        expect(result.wallet_transaction.reload).to have_attributes(idempotency_key: "void-1", request_digest:)
+        expect(result.wallet_transaction.reload).to have_attributes(external_id: "void-1", request_digest:)
       end
 
-      context "when a void with that key is already written from other rows" do
+      context "when a void with that external id is already written from other rows" do
         let(:first_void) do
           described_class.call!(
             wallet: CatalogWallet.find(wallet.id),
             reason:,
-            idempotency_key:,
+            external_id:,
             request_digest: Digest::SHA256.hexdigest("void 4000"),
             consumptions: [
               {inbound_transaction: CatalogWalletTransaction.find(older_entry.id), credit_amount_cents: 3_000},
@@ -145,17 +194,21 @@ describe CatalogWallets::Ledger::DebitService do
           expect(result.wallet_transaction).to eq(first_void)
         end
 
+        it_behaves_like "a debit that flags nothing"
+
         context "with another request digest" do
           let(:request_digest) { Digest::SHA256.hexdigest("void 2000") }
 
-          it "fails on the key and writes nothing" do
+          it "fails on the external id and writes nothing" do
             expect { result }.not_to change {
               [wallet.reload.balance_cents, newer_entry.reload.remaining_credit_amount_cents, CatalogWalletTransaction.outbound.count]
             }
 
             expect(result.error).to be_a(BaseService::ValidationFailure)
-            expect(result.error.messages).to eq({idempotency_key: ["used_for_another_request"]})
+            expect(result.error.messages).to eq({external_id: ["value_already_exists"]})
           end
+
+          it_behaves_like "a debit that flags nothing"
         end
       end
 
@@ -175,21 +228,23 @@ describe CatalogWallets::Ledger::DebitService do
         end
       end
 
-      context "when another kind of entry of the wallet has that key" do
-        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, idempotency_key:) }
+      context "when another kind of entry of the wallet has that external id" do
+        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, external_id:, request_digest:) }
 
-        it "fails on the key and writes nothing" do
+        it "fails on the external id and writes nothing" do
           expect { result }.not_to change {
             [wallet.reload.balance_cents, newer_entry.reload.remaining_credit_amount_cents, CatalogWalletTransaction.outbound.count]
           }
 
           expect(result.error).to be_a(BaseService::ValidationFailure)
-          expect(result.error.messages).to eq({idempotency_key: ["already_exists"]})
+          expect(result.error.messages).to eq({external_id: ["value_already_exists"]})
         end
+
+        it_behaves_like "a debit that flags nothing"
       end
 
-      context "when an entry of another wallet has that key" do
-        before { create(:catalog_wallet_transaction, organization:, idempotency_key:) }
+      context "when an entry of another wallet has that external id" do
+        before { create(:catalog_wallet_transaction, organization:, external_id:) }
 
         it "takes the credit out of the entry" do
           expect(result).to be_success
@@ -198,11 +253,11 @@ describe CatalogWallets::Ledger::DebitService do
         end
       end
 
-      context "when the key is blank" do
-        let(:idempotency_key) { "" }
+      context "when the external id is blank" do
+        let(:external_id) { "" }
 
         it "raises" do
-          expect { result }.to raise_error(ArgumentError, /idempotency key/)
+          expect { result }.to raise_error(ArgumentError, /external id/)
         end
       end
     end
@@ -235,6 +290,8 @@ describe CatalogWallets::Ledger::DebitService do
       expect(result.replayed).to be(true)
       expect(result.wallet_transaction).to eq(first_debit)
     end
+
+    it_behaves_like "a debit that flags nothing"
   end
 
   context "when another wallet of the customer paid the invoice" do
@@ -270,6 +327,8 @@ describe CatalogWallets::Ledger::DebitService do
 
       expect(result).not_to be_success
     end
+
+    it_behaves_like "a debit that flags nothing"
   end
 
   context "when the rows ask an entry for more than it has left" do
@@ -285,7 +344,6 @@ describe CatalogWallets::Ledger::DebitService do
     it "fails on the credit amount" do
       expect(result.error).to be_a(BaseService::ValidationFailure)
       expect(result.error.messages).to eq({credit_amount: ["exceeds_remaining_credit"]})
-      expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
     end
   end
 
@@ -391,11 +449,11 @@ describe CatalogWallets::Ledger::DebitService do
     end
   end
 
-  context "when an invoice application has an idempotency key" do
-    let(:idempotency_key) { "application-1" }
+  context "when an invoice application has an external id" do
+    let(:external_id) { "application-1" }
 
     it "raises" do
-      expect { result }.to raise_error(ArgumentError, /idempotency key/)
+      expect { result }.to raise_error(ArgumentError, /external id/)
     end
   end
 
@@ -454,7 +512,7 @@ describe CatalogWallets::Ledger::DebitService do
   context "when the caller already holds the customer's wallet lock" do
     subject(:result) do
       Customers::LockService.call(customer:, scope: :catalog_wallet, timeout_seconds: 0) do
-        described_class.call(wallet:, reason:, consumptions:, invoice:, idempotency_key:, request_digest:)
+        described_class.call(wallet:, reason:, consumptions:, invoice:, external_id:, request_digest:)
       end.value
     end
 

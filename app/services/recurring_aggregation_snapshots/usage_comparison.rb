@@ -13,8 +13,8 @@ module RecurringAggregationSnapshots
     )
 
     Row = Data.define(:item_id, :billable_metric_code, :filter_id, :grouped_by, :snapshot_read, :snapshot, :full_scan) do
-      # Without a snapshot both runs scan the full history: a difference there is an event ingested
-      # between them, never a snapshot bug.
+      # Without a snapshot read, a difference is never a snapshot bug: both runs read the full history or,
+      # for a stale weighted sum, one of them the cached level.
       def different?
         snapshot_read && snapshot != full_scan
       end
@@ -85,9 +85,11 @@ module RecurringAggregationSnapshots
     end
 
     # Sum reads any period (SumService#delta_period), weighted sum WeightedSumService#latest_snapshots' rule
-    def starts_from_period?(billable_metric, period, from_datetime)
+    def starts_from_period?(billable_metric, period, from_datetime, contract_rate_card: nil)
       !billable_metric.weighted_sum_agg? ||
-        period.weighted_sum_start?(from_datetime) { billing_context.last_billed_charges_to_datetime(before: from_datetime) }
+        period.weighted_sum_start?(from_datetime) do
+          billing_context.last_billed_charges_to_datetime(before: from_datetime, contract_rate_card:)
+        end
     end
   end
 end

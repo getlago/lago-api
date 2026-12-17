@@ -26,6 +26,8 @@ class Coupon < ApplicationRecord
     :forever
   ].freeze
 
+  LIMITATION_FEE_TYPES = %w[subscription charge fixed_charge].freeze
+
   self.discard_column = :deleted_at
 
   enum :status, STATUSES, validate: true
@@ -92,6 +94,10 @@ class Coupon < ApplicationRecord
   def parent_and_overriden_plans
     (plans + plans.map(&:children)).flatten
   end
+
+  def limited_fee_types?
+    allowed_fee_types.present?
+  end
 end
 
 # == Schema Information
@@ -100,6 +106,7 @@ end
 # Database name: primary
 #
 #  id                       :uuid             not null, primary key
+#  allowed_fee_types        :string           default([]), not null, is an Array
 #  amount_cents             :bigint
 #  amount_currency          :string
 #  code                     :string           not null

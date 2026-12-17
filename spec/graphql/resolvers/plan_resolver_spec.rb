@@ -286,6 +286,19 @@ RSpec.describe Resolvers::PlanResolver do
     end
   end
 
+  context "when plan has an entitlement on a feature without a name" do
+    before do
+      create(:entitlement, plan:, feature: create(:feature, organization:, code: "unnamed", name: nil))
+    end
+
+    it "returns the entitlement with a null name" do
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["plan"]["entitlements"]).to eq([
+        {"code" => "unnamed", "name" => nil, "description" => "Feature Description", "privileges" => []}
+      ])
+    end
+  end
+
   context "when plan has entitlements" do
     let(:feature) { create(:feature, organization:, code: "seats") }
     let(:entitlement) { create(:entitlement, plan:, feature:) }

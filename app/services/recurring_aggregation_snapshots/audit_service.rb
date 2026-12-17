@@ -189,24 +189,16 @@ module RecurringAggregationSnapshots
     end
 
     # Maps the parent charge's filters billed by the fees to the live filters of the snapshots' charge
-    # with the same values, which the override copied. Many filters have no code to match on. Values
-    # shared by several filters on either side are left unmapped, so no fee hides another. A removed
-    # filter lost its values with it: it stays unmapped and reported.
+    # with the same values, which the override copied. A removed filter lost its values with it: it
+    # stays unmapped and reported.
     def override_filter_ids(snapshots, fees)
       parent_filter_ids = fees.filter_map { it.charge_filter_id if it.charge_id == snapshots.first.charge.parent_id }
       return {} if parent_filter_ids.empty?
 
-      own_ids = ids_by_values(snapshots.first.charge.filters.ids)
-      ids_by_values(parent_filter_ids).each_with_object({}) do |(values, parent_id), ids|
+      own_ids = ChargeFilter.unique_ids_by_values(snapshots.first.charge.filters.ids)
+      ChargeFilter.unique_ids_by_values(parent_filter_ids).each_with_object({}) do |(values, parent_id), ids|
         ids[parent_id] = own_ids[values] if own_ids.key?(values)
       end
-    end
-
-    def ids_by_values(charge_filter_ids)
-      ChargeFilter.where(id: charge_filter_ids.uniq).includes(values: :billable_metric_filter)
-        .group_by { it.to_h.transform_values(&:sort) }
-        .filter_map { |values, filters| [values, filters.sole.id] if values.present? && filters.one? }
-        .to_h
     end
 
     def key(record, override_filter_ids = {})

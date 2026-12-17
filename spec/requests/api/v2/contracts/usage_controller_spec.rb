@@ -12,6 +12,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
     let(:external_id) { contract.external_id }
     let(:params) { {} }
     let(:billing_scope) { "cycle" }
+    let(:first_rate_at) { Time.utc(2027, 1, 1) }
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
     let(:product_category) { create(:product_category, organization:) }
     let(:metered_product) { create(:product, organization:, billable_metric:, product_category:) }
@@ -21,13 +22,15 @@ RSpec.describe Api::V2::Contracts::UsageController do
     end
     let(:rate_card_entries) { json[:current_usage][:rate_cards].index_by { |entry| entry[:rate_card_code] } }
 
-    around { |example| travel_to(Time.zone.parse("2027-02-10 12:00:00")) { example.run } }
+    let(:usage_at) { Time.zone.parse("2027-02-10 12:00:00") }
+
+    around { |example| travel_to(usage_at) { example.run } }
 
     before do
       [[metered_rate_card, nil, "2"], [fixed_rate_card, 3, "10"]].each do |rate_card, units, amount|
         create(:contract_rate_card, organization:, contract:, rate_card:, units:,
           effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1), billing_scope:)
-        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"),
+        create(:rate_card_rate, organization:, rate_card:, effective_from: first_rate_at,
           rate_properties: {"amount" => amount})
       end
       create(:event, organization:, customer:, external_subscription_id: contract.external_id,
@@ -174,6 +177,86 @@ RSpec.describe Api::V2::Contracts::UsageController do
         end
 
         include_examples "returns the selected obligation"
+      end
+    end
+
+    context "when a future volume rate takes effect during the cycle" do
+      let(:params) { {apply_taxes: false} }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card: metered_rate_card, effective_from: Time.utc(2027, 2, 7),
+          rate_model: :volume, rate_properties: {volume_ranges: [
+            {from_value: 0, to_value: 1, per_unit_amount: "5", flat_amount: "0"},
+            {from_value: 1, to_value: nil, per_unit_amount: "3", flat_amount: "1"}
+          ]})
+        create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+          code: billable_metric.code, timestamp: Time.utc(2027, 2, 7))
+      end
+
+      it "counts the switch event once and selects the volume tier from both segments" do
+        subject
+        expect(rate_card_entries.fetch(metered_rate_card.code).fetch(:segments).pluck(:units, :events_count, :amount_cents))
+          .to eq([["1.0", 1, 200], ["1.0", 1, 400]]) # R2: one event at €3 + €1 flat.
+      end
+
+      context "when the first rate starts after the cycle begins" do
+        let(:first_rate_at) { Time.utc(2027, 2, 5) }
+
+        before do
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: first_rate_at - 1.second)
+        end
+
+        it "reports coverage from the first priced event boundary and carries only priced events into volume" do
+          subject
+
+          card = rate_card_entries.fetch(metered_rate_card.code)
+          expect(card.fetch(:from_datetime)).to eq(first_rate_at.iso8601(6))
+          expect(card.fetch(:segments).pluck(:events_count, :units, :amount_cents))
+            .to eq([[1, "1.0", 200], [1, "1.0", 400]]) # One €2 event, then one €3 event plus €1 flat.
+        end
+      end
+
+      context "with segment scope" do
+        let(:billing_scope) { "segment" }
+
+        it "starts the volume tiers over" do
+          subject
+          expect(rate_card_entries.fetch(metered_rate_card.code).fetch(:segments).pluck(:units, :events_count, :amount_cents))
+            .to eq([["1.0", 1, 500]])
+        end
+      end
+    end
+
+    context "when regional pricing starts in the third week of a cycle" do
+      let(:usage_at) { Time.utc(2027, 2, 28, 12) }
+      let(:params) { {apply_taxes: false} }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card: metered_rate_card, effective_from: Time.utc(2027, 2, 8),
+          rate_properties: {amount: "3"})
+        create(:rate_card_rate, organization:, rate_card: metered_rate_card, effective_from: Time.utc(2027, 2, 15),
+          rate_model: :graduated, rate_properties: {pricing_group_keys: ["region"], graduated_ranges: [
+            {from_value: 0, to_value: 1, per_unit_amount: "4", flat_amount: "0"},
+            {from_value: 1, to_value: nil, per_unit_amount: "1", flat_amount: "0"}
+          ]})
+        create(:rate_card_rate, organization:, rate_card: metered_rate_card, effective_from: Time.utc(2027, 2, 22),
+          rate_model: :volume, rate_properties: {pricing_group_keys: ["region"], volume_ranges: [
+            {from_value: 0, to_value: 1, per_unit_amount: "6", flat_amount: "0"},
+            {from_value: 1, to_value: nil, per_unit_amount: "2", flat_amount: "0"}
+          ]})
+        [8, 15, 22].each do |day|
+          create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+            code: billable_metric.code, timestamp: Time.utc(2027, 2, day), properties: {region: "eu"})
+        end
+      end
+
+      it "starts the regional balance at zero and uses it at the next model switch" do
+        subject
+
+        # Week three prices its first EU unit at €4; week four closes at two EU units and bills one at €2.
+        expect(rate_card_entries.fetch(metered_rate_card.code).fetch(:segments).pluck(:units, :amount_cents))
+          .to eq([["1.0", 200], ["1.0", 300], ["1.0", 400], ["1.0", 200]])
       end
     end
 
@@ -435,6 +518,62 @@ RSpec.describe Api::V2::Contracts::UsageController do
 
         expect(response).to have_http_status(:forbidden)
         expect(json[:code]).to eq("feature_unavailable")
+      end
+    end
+
+    context "with the product usage buckets", clickhouse: {clean_before: true} do
+      # Product A is served from its bucket. Product B gained a filter after its segment opened, so
+      # the pipeline may have matched its events under other filters: it reads its events.
+      include_context "with realtime usage availability"
+
+      let(:organization) do
+        create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      end
+      let(:params) { {apply_taxes: false} }
+      let(:other_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
+      let(:other_product) { create(:product, :metered, organization:, billable_metric: other_metric) }
+      let(:other_rate_card) { create(:rate_card, organization:, product: other_product, currency: "EUR") }
+
+      def write_bucket(product, units)
+        create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
+          bucket: Time.zone.parse("2027-02-05"), last_event_at: Time.zone.parse("2027-02-05"),
+          units:, events_count: units.to_i)
+      end
+
+      def send_product_event(metric)
+        create(:clickhouse_product_events_enriched, organization:, external_contract_id: contract.external_id,
+          code: metric.code, timestamp: Time.zone.parse("2027-02-05"), properties: {}, value: "1")
+      end
+
+      before do
+        ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+        create(:contract_rate_card, organization:, contract:, rate_card: other_rate_card,
+          effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1), billing_scope:)
+        create(:rate_card_rate, organization:, rate_card: other_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "3"})
+
+        # Everything set up before the segments opened on Feb 1, but B's filter, created now.
+        opened_before = Time.zone.parse("2027-01-15")
+        [billable_metric, other_metric, metered_product, other_product].each { it.update_columns(updated_at: opened_before) } # rubocop:disable Rails/SkipsModelValidations
+        contract.applied_rate_cards.update_all(created_at: opened_before) # rubocop:disable Rails/SkipsModelValidations
+        create(:product_filter, :with_values, organization:, product: other_product)
+
+        # One event per product: the buckets hold more, so the source of each answer shows.
+        [billable_metric, other_metric].each { send_product_event(it) }
+        write_bucket(metered_product, "5.0")
+        write_bucket(other_product, "9.0")
+        allow(Yabeda.realtime_usage.contract_usage_duration).to receive(:measure)
+      end
+
+      after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it "serves each segment from the buckets or from its events" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(rate_card_entries[metered_rate_card.code]).to include(units: "5.0", events_count: 5, amount_cents: 1000) # bucket, 5 at 2 EUR
+        expect(rate_card_entries[other_rate_card.code]).to include(units: "1.0", events_count: 1, amount_cents: 300) # event, 1 at 3 EUR
+        expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "rest", path: "mixed"}, anything)
       end
     end
   end

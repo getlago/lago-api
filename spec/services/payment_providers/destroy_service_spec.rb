@@ -68,6 +68,11 @@ RSpec.describe PaymentProviders::DestroyService do
         expect(result.error.code).to eq("payment_provider_used_by_agent_storefront")
         expect(payment_provider.reload).not_to be_discarded
       end
+
+      it "deletes it when forced" do
+        expect(described_class.call(payment_provider, force: true)).to be_success
+        expect(payment_provider.reload).to be_discarded
+      end
     end
 
     context "when payment provider is not found" do

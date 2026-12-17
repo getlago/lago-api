@@ -9,6 +9,7 @@ module Contracts
   class CreateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     Result = BaseResult[:contract, :payment_method]
 
@@ -60,6 +61,9 @@ module Contracts
 
       ActiveRecord::Base.transaction do
         Customers::LockService.call!(customer:, scope: :billing_schedule) do
+          # Waits for a deletion of the plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+          lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if catalog_plan
+
           # One live agreement per external id. Replacement flows (upgrade,
           # downgrade, renewal) will create their pending sibling explicitly when
           # they exist; a blind second create is a mistake, not a replacement.
@@ -85,13 +89,16 @@ module Contracts
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
 
           if contract.catalog_plan
-            Contracts::MaterializeRateCardsService.call!(contract:)
+            # Activation initializes the clocks itself when the contract is due.
+            reset_billing_clock = !contract.activation_due?(at: Time.current)
+            Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:)
             Contracts::MaterializeWalletsService.call!(contract:) if organization.catalog_wallets_enabled?
           end
           result.contract = contract
           Utils::ActivityLog.produce_after_commit(contract, "contract.created")
           SendWebhookJob.perform_after_commit("contract.created", contract)
-          Contracts::ActivateService.call!(contract:, timestamp: Time.current) unless contract.draft? || started_at.future?
+          timestamp = Time.current
+          Contracts::ActivateService.call!(contract:, timestamp:) if contract.activation_due?(at: timestamp)
         end
       end
 
