@@ -4,7 +4,7 @@
 # privileges, the plan values and the contract values stay as they were. Each
 # update sends one feature.updated webhook, even when nothing changed, and no
 # plan.updated, plan_entitlement.* or contract_entitlement.* event: only legacy
-# plans get plan.updated (legacy_plan_fan_out.yml).
+# plans get plan.updated (spec/scenarios/entitlements/legacy/plan_fan_out.yml).
 # Entitlement::FeatureUpdateService#call decides it (partial: true for REST,
 # false for GraphQL).
 kind: flow

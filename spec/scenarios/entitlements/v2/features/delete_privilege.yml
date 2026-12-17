@@ -5,7 +5,7 @@
 # created again with the same code gets no value back. Each delete sends
 # feature.updated only: catalog plans and contracts get no plan_entitlement.*
 # or contract_entitlement.* event (left out on purpose), legacy plans get
-# plan.updated (legacy_plan_fan_out.yml). Entitlement::PrivilegeDestroyService#call
+# plan.updated (spec/scenarios/entitlements/legacy/plan_fan_out.yml). Entitlement::PrivilegeDestroyService#call
 # decides it.
 kind: flow
 description: deletes privileges that a catalog plan grants and a contract overrides, through REST v2 and v1

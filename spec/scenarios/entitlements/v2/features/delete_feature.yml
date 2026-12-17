@@ -6,7 +6,7 @@
 # granted back. The delete sends feature.deleted only. Catalog plans and
 # contracts get no plan_entitlement.* or contract_entitlement.* event: this
 # fan-out is left out on purpose. Legacy plans get plan.updated
-# (legacy_plan_fan_out.yml). Entitlement::FeatureDestroyService#call decides it.
+# (spec/scenarios/entitlements/legacy/plan_fan_out.yml). Entitlement::FeatureDestroyService#call decides it.
 kind: flow
 description: deletes a feature granted by a catalog plan and a contract, through REST v2 and GraphQL
 api_version: 2
