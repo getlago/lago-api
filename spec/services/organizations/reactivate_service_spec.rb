@@ -10,7 +10,7 @@ RSpec.describe Organizations::ReactivateService do
       deactivated_by_user: create(:user))
   end
   let(:actor) { create(:user) }
-  let(:note) { nil }
+  let(:note) { "Customer paid the overdue invoice" }
 
   include_context "with self-serve enabled"
 
@@ -30,15 +30,24 @@ RSpec.describe Organizations::ReactivateService do
 
     expect(result.audit_log).to have_attributes(
       action: "org_reactivated", organization:, actor_user: actor, feature_type: "organization",
-      feature_key: "other", before_value: false, after_value: true, reason: "Reactivated"
+      feature_key: "other", before_value: false, after_value: true,
+      reason: "Reactivated: Customer paid the overdue invoice"
     )
   end
 
-  context "with a note" do
-    let(:note) { "Customer paid the overdue invoice" }
+  it "tells the CS Slack channel" do
+    expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob)
+    expect(Admin::SlackNotificationJob).to have_been_enqueued.with(result.audit_log.id)
+  end
 
-    it "puts it in the audit log" do
-      expect(result.audit_log.reason).to eq("Reactivated: Customer paid the overdue invoice")
+  context "without a note" do
+    let(:note) { " " }
+
+    it "refuses" do
+      expect(result).to be_failure
+      expect(result.error.messages).to eq(note: ["value_is_mandatory"])
+      expect(organization.reload.activation_status).to eq("deactivated")
+      expect(CsAdminAuditLog.count).to eq(0)
     end
   end
 
@@ -121,6 +130,10 @@ RSpec.describe Organizations::ReactivateService do
       expect(result.error).to be_a(BaseService::ForbiddenFailure)
       expect(result.error.code).to eq("organization_not_deactivated")
       expect(CsAdminAuditLog.count).to eq(0)
+    end
+
+    it "sends nothing to Slack" do
+      expect { result }.not_to have_enqueued_job(Admin::SlackNotificationJob)
     end
   end
 

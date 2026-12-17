@@ -9,6 +9,11 @@ module Types
 
       field :activation_status, Types::Organizations::ActivationStatusEnum, null: false, method: :effective_activation_status
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
+      # Null unless `activation_status` reads deactivated: with self-serve off the stored columns are ignored.
+      field :deactivated_at, GraphQL::Types::ISO8601DateTime, null: true
+      field :deactivated_by_email, String, null: true, description: "The CS admin who deactivated it"
+      field :deactivation_note, String, null: true
+      field :deactivation_reason, Types::Admin::DeactivationReasonEnum, null: true
       field :email, String, null: true
       field :feature_flags, [String], null: false
       field :id, ID, null: false
@@ -17,6 +22,24 @@ module Types
 
       def feature_flags
         object.feature_flags.select { |flag| FeatureFlag.valid?(flag) }
+      end
+
+      def deactivated_at
+        object.deactivated_at if object.deactivated?
+      end
+
+      def deactivation_note
+        object.deactivation_note if object.deactivated?
+      end
+
+      def deactivation_reason
+        object.deactivation_reason if object.deactivated?
+      end
+
+      def deactivated_by_email
+        if object.deactivated? && object.deactivated_by_user_id
+          dataloader.with(Sources::ActiveRecordAssociation, :deactivated_by_user).load(object)&.email
+        end
       end
 
       private
