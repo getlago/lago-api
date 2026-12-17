@@ -166,8 +166,8 @@ RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:dis
   end
 
   context "without subscription ids" do
-    let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: 1.day.ago) }
-    let(:uncovered_subscription) { create(:subscription, organization:, customer:, plan:, started_at: 1.year.ago) }
+    let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: Time.utc(2026, 12, 15)) }
+    let(:uncovered_subscription) { create(:subscription, organization:, customer:, plan:, started_at: Time.utc(2025, 12, 17)) }
 
     before do
       travel_to(Time.utc(2026, 12, 17))
@@ -182,6 +182,15 @@ RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:dis
 
       expect(RealtimeUsage::CompareUsageService).to have_received(:call).with(subscription:).once
       expect(RealtimeUsage::CompareUsageService).not_to have_received(:call).with(subscription: uncovered_subscription)
+    end
+
+    context "when serving is open from a later date" do
+      before { organization.update!(realtime_usage_serving_starts_at: Time.utc(2026, 12, 16, 12)) }
+
+      it "leaves out the windows production does not serve" do
+        expect { task.invoke }.to raise_error(SystemExit).and output(/No subscription to compare/).to_stderr
+          .and output(/0 covered subscription/).to_stdout
+      end
     end
   end
 end
