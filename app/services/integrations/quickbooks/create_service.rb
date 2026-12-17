@@ -27,7 +27,7 @@ module Integrations
           sync_payments: cast_boolean(params[:sync_payments])
         )
 
-        # Validates the integration and links its connection before reading the realm id.
+        # Validates the integration and checks the owner of its connection before reading the realm id.
         failure = claim_connection_failure(integration)
         return failure if failure
 

@@ -49,7 +49,7 @@ RSpec.describe Mutations::Integrations::Quickbooks::Create, :premium do
   end
 
   before do
-    stub_nango_connections
+    stub_nango_connections(tags: {"organization_id" => organization.id})
     organization.update!(premium_integrations: ["quickbooks"])
     stub_request(:get, connection_url).to_return(status: response_status, body: response_body)
   end

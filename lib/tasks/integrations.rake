@@ -30,7 +30,7 @@ namespace :integrations do
     integrations.each do |integration|
       next if shared.key?(integration.connection_id)
 
-      claim = Integrations::Aggregator::ClaimConnectionService.call(integration:, dry_run:, check_shared: false)
+      claim = Integrations::Aggregator::ClaimConnectionService.call(integration:, backfill: true, dry_run:)
 
       label = "#{integration.type}:#{integration.id} (org #{integration.organization_id})"
 

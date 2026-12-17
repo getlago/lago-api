@@ -63,8 +63,8 @@ module NangoHelper
     stub_nango_action(answer)
   end
 
-  # Stubs GET and PATCH on every Nango connection, all carrying `tags`: {} answers that each connection is
-  # unclaimed, so the create services tag it with their organization.
+  # Stubs GET and PATCH on every Nango connection, all carrying `tags`: the create services only accept a
+  # connection tagged with their organization, {"organization_id" => organization.id}.
   def stub_nango_connections(tags: {})
     pattern = %r{\Ahttps://api\.nango\.dev/connections/}
 
@@ -78,7 +78,7 @@ module NangoHelper
 
   # Stubs GET and PATCH /connections/:connection_id, read and written by Integrations::Aggregator::ClaimConnectionService.
   # The connection carries `tags`: pass {"organization_id" => organization.id} for a connection of the organization,
-  # {} for an unclaimed one. Returns the PATCH stub.
+  # {} for an untagged one. Returns the PATCH stub.
   def stub_nango_connection(connection_id:, provider_config_key:, tags: {})
     url = "https://api.nango.dev/connections/#{ERB::Util.url_encode(connection_id)}?provider_config_key=#{provider_config_key}"
 
