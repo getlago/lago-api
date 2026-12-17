@@ -59,25 +59,28 @@ RSpec.describe Admin::SlackNotificationService do
             reason: "The customer asked for the deletion of their data")
         end
 
-        it "names the organization and its purge date" do
+        it "gives the ids of the organization and the request, never its name, and the purge date" do
           service.call
 
           expect(a_request(:post, webhook_url).with { |req|
             JSON.parse(req.body)["blocks"].first["text"]["text"] ==
-              "[🗑️ Deletion requested] *ACME Corp* by admin@lago.com, purge on 2027-03-11, " \
-              "reason: \"The customer asked for the deletion of their data\""
+              "[🗑️ Deletion requested] organization `#{organization.id}` (request `#{deletion_request.id}`) " \
+              "by admin@lago.com, purge on 2027-03-11, reason: \"The customer asked for the deletion of their data\""
           }).to have_been_made.once
         end
 
         context "with a sandbox" do
-          before { create(:organization, :sandbox, production_organization: organization, name: "ACME Sandbox") }
+          let(:sandbox) { create(:organization, :sandbox, production_organization: organization, name: "ACME Sandbox") }
 
-          it "names the sandbox too" do
+          before { sandbox }
+
+          it "gives the id of the sandbox too, never its name" do
             service.call
 
             expect(a_request(:post, webhook_url).with { |req|
-              JSON.parse(req.body)["blocks"].first["text"]["text"]
-                .include?("Deletion requested] *ACME Corp* and its sandbox *ACME Sandbox* by")
+              text = JSON.parse(req.body)["blocks"].first["text"]["text"]
+              text.include?("Deletion requested] organization `#{organization.id}` and its sandbox `#{sandbox.id}` (request") &&
+                !text.include?("ACME")
             }).to have_been_made.once
           end
         end

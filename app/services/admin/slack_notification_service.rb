@@ -52,7 +52,7 @@ module Admin
     def message_text
       if audit_log.deletion_requested?
         purge_at = OrganizationDeletionRequest.find_by(id: audit_log.feature_key)&.purge_at&.to_date
-        "[🗑️ Deletion requested] *#{escape_mrkdwn(audit_log.organization.name)}*#{sandbox_text} by #{escape_mrkdwn(audit_log.actor_email)}, purge on #{purge_at}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
+        "[🗑️ Deletion requested] #{deletion_subject} by #{escape_mrkdwn(audit_log.actor_email)}, purge on #{purge_at}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       elsif audit_log.sandbox_linked?
         production = Organization.find_by(id: audit_log.feature_key)
         "[#{emoji} Sandbox linked] *#{escape_mrkdwn(audit_log.organization.name)}* is now the sandbox of *#{escape_mrkdwn(production&.name)}* by #{escape_mrkdwn(audit_log.actor_email)}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
@@ -65,9 +65,12 @@ module Admin
       end
     end
 
-    def sandbox_text
+    # Ids only, never names: the message stays in the channel after the organization is purged.
+    def deletion_subject
       sandbox = audit_log.organization.sandbox_organization
-      sandbox ? " and its sandbox *#{escape_mrkdwn(sandbox.name)}*" : ""
+      sandbox_text = sandbox ? " and its sandbox `#{sandbox.id}`" : ""
+
+      "organization `#{audit_log.organization_id}`#{sandbox_text} (request `#{audit_log.feature_key}`)"
     end
 
     def mirrored_text
