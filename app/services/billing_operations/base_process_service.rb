@@ -128,10 +128,13 @@ module BillingOperations
       batch_operations = operations.dup
       invoice = nil
       ActiveRecord::Base.transaction(requires_new: true) do
+        # Same-day adjustments share one card. Lock and preload a single instance per batch.
+        locked_cards = {}
         operations.select! do |operation|
           billing_at = operation.billing_at
           operation.reload(lock: true)
-          operation.contract_rate_card.lock!
+          locked_cards[operation.contract_rate_card_id] ||= operation.contract_rate_card.lock!
+          operation.contract_rate_card = locked_cards.fetch(operation.contract_rate_card_id)
           next false unless operation.billing_at == billing_at
 
           operation.due_for_processing?(timestamp:)

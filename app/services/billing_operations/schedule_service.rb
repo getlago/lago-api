@@ -23,8 +23,9 @@ module BillingOperations
             .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
             .find_in_batches do |cards|
               previous_operations_by_card = BillingOperation.latest_periodic_by_card(cards, organization_id: customer.organization_id, through: timestamp)
+              from = cards.map { |card| previous_operations_by_card[card.id]&.coverage_ended_at || card.effective_date_in_billing_timezone }.min
               histories = ContractRateCardUnitsHistoryQuery.call!(organization: customer.organization,
-                contract_rate_cards: cards.select { it.rate_card.product.fixed? }).histories
+                contract_rate_cards: cards, from:, billing_only: true).histories
               cards.each { |card| scheduled_operations.concat(schedule_card(card, previous_operations_by_card[card.id], histories[card.id])) }
             end
         end

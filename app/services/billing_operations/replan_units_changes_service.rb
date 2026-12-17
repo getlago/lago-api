@@ -43,7 +43,7 @@ module BillingOperations
       history = ContractRateCards::UnitsHistory.new(terms: [], changes: saved.map { [it.started_at, it.units] }, schedule: nil)
       operation.segments.delete_all(:delete_all)
       operation.update!(coverage_started_at: revised.coverage_started_at, coverage_ended_at: revised.coverage_ended_at)
-      SaveSegmentsService.call!(operation:, obligation: revised, units_history: history)
+      Segments::CreateService.call!(operation:, obligation: revised, units_history: history)
     end
   end
 end

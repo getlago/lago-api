@@ -106,39 +106,17 @@ module BillingOperations
 
       def full_units
         @full_units ||= billing_segment.units&.to_d ||
-          ContractRateCards::UnitsHistory.for(contract_rate_card).units_at(billing_segment.started_at) || 0.to_d
+          ContractRateCards::UnitsHistory.for(contract_rate_card, from: billing_segment.started_at).units_at(billing_segment.started_at) || 0.to_d
       end
 
       def charge_model_result
         @charge_model_result ||= begin
           priced = price(full_units)
-          apply_prepaid_coverage(priced) if billing_segment.prepaid_units
-          priced
-        end
-      end
-
-      def apply_prepaid_coverage(priced)
-        prepaid = price(billing_segment.prepaid_units.to_d)
-        priced.amount = [priced.amount - prepaid.amount, 0.to_d].max
-        priced.unit_amount = units.zero? ? 0.to_d : priced.amount / units
-        priced.amount_details = if priced.amount_details.key?(:graduated_ranges)
-          {graduated_ranges: additional_tiers(priced.amount_details.fetch(:graduated_ranges), prepaid.amount_details.fetch(:graduated_ranges))}
-        else
-          {}
-        end
-      end
-
-      def additional_tiers(tiers, prepaid_tiers)
-        tiers.zip(prepaid_tiers).filter_map do |tier, prepaid|
-          next tier unless prepaid
-
-          extra_units = tier.fetch(:units).to_d - prepaid.fetch(:units).to_d
-          next unless extra_units.positive?
-
-          # The flat fee was already paid when the customer first reached this tier.
-          extra_amount = tier.fetch(:per_unit_total_amount) - prepaid.fetch(:per_unit_total_amount)
-          tier.merge(units: extra_units.to_s, flat_unit_amount: 0.to_d,
-            per_unit_total_amount: extra_amount, total_with_flat_amount: extra_amount)
+          if billing_segment.prepaid_units
+            ::Fees::AmountsService::Prepaid.new(priced:, prepaid: price(billing_segment.prepaid_units.to_d), units:).apply
+          else
+            priced
+          end
         end
       end
 

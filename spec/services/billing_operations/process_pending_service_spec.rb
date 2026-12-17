@@ -72,6 +72,21 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(result.has_more_operations).to be(false)
   end
 
+  it "releases the customer lock between batches and resumes without rebilling" do
+    stub_const("BillingOperations::ProcessPendingService::MAX_PASSES", 2)
+    later = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
+      action_type: "reconcile_advance_coverage", reason: :contract_units_change, units: 12,
+      billing_at: Time.utc(2026, 1, 16), target_cycle_started_at: cursor)
+
+    expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2])
+    expect(result.has_more_operations).to be(true)
+    expect(later.reload.processed_at).to be_nil
+
+    continuation = described_class.call!(customer:, timestamp:)
+    expect(continuation.invoices.sole.fees.sole.units).to eq(2)
+    expect(continuation.has_more_operations).to be(false)
+  end
+
   it "saves both increases against queued coverage before any invoice exists" do
     later = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
       action_type: "reconcile_advance_coverage", reason: :contract_units_change, units: 12,
@@ -114,6 +129,13 @@ RSpec.describe BillingOperations::ProcessPendingService do
     before do
       described_class.call!(customer:, timestamp: renewal_at)
       later
+    end
+
+    it "reuses the loaded rate card when grouping later adjustments" do
+      queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+      expect(result).to be_success
+      expect(queries.grep(/FROM "rate_cards" WHERE "rate_cards"."id" = .* LIMIT/)).to be_empty
     end
 
     it "groups both increases on one invoice" do

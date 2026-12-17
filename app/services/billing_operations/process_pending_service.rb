@@ -4,6 +4,8 @@ module BillingOperations
   # The clock groups compatible renewals and adjustments into one invoice. On failure,
   # independent renewals can still complete, leaving the adjustment for the next run.
   class ProcessPendingService < BaseProcessService
+    MAX_PASSES = 10
+
     def call
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         if due_units_changes?
@@ -31,11 +33,11 @@ module BillingOperations
     def process_due_operations
       seen_periodic_cards = Set.new
       attempted_ids = Set.new
-      loop do
+      MAX_PASSES.times do
         operations = due_operations.reject do |operation|
           attempted_ids.include?(operation.id) || (!operation.units_change? && seen_periodic_cards.include?(operation.contract_rate_card_id))
         end
-        operations.reject! { |operation| waiting_for_renewal?(operation) } if @scheduling_failed
+        operations.reject!(&:waiting_for_renewal?) if @scheduling_failed
         break if operations.empty?
 
         operations.concat(same_day_operations(operations, seen_periodic_cards))
@@ -59,17 +61,6 @@ module BillingOperations
       @processing_error ||= scheduling.error
     end
 
-    # A failed scheduling pass may have rolled back a renewal due before this change.
-    def waiting_for_renewal?(operation, first_in_batch: nil)
-      return false unless operation.units_change?
-      if first_in_batch&.action_type == "renew_fixed_advance"
-        return false if (first_in_batch.coverage_started_at...first_in_batch.coverage_ended_at).cover?(operation.billing_at)
-      end
-
-      card = operation.contract_rate_card
-      card.needs_reconciliation? && card.next_billing_at && card.next_billing_at <= operation.billing_at
-    end
-
     # The next operation on the same card can share the invoice when it belongs
     # to the same local billing day. Never pull a second renewal into this pass.
     def same_day_operations(first_operations, seen_periodic_cards)
@@ -79,13 +70,15 @@ module BillingOperations
       by_card = consolidated.index_by(&:contract_rate_card_id)
       last_day = consolidated.map(&:billing_at).max.in_time_zone(customer.applicable_timezone).end_of_day
       following = processable_operations.where(contract_rate_card_id: by_card.keys, billing_at: ..last_day)
-        .where.not(id: consolidated.map(&:id)).includes(contract_rate_card: :contract).order(:billing_at, :created_at, :id)
+        .where.not(id: consolidated.map(&:id)).order(:billing_at, :created_at, :id)
       following.group_by(&:contract_rate_card_id).flat_map do |card_id, candidates|
         first = by_card.fetch(card_id)
         day_end = first.billing_at.in_time_zone(customer.applicable_timezone).end_of_day
         has_periodic = !first.units_change? || seen_periodic_cards.include?(card_id)
         candidates.take_while do |operation|
-          next false if @scheduling_failed && waiting_for_renewal?(operation, first_in_batch: first)
+          # The first operation already loaded the card, contract and product for this group.
+          operation.contract_rate_card = first.contract_rate_card
+          next false if @scheduling_failed && operation.waiting_for_renewal?(first_in_batch: first)
           next false if !operation.units_change? && has_periodic
 
           has_periodic ||= !operation.units_change?
