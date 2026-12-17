@@ -24,7 +24,8 @@ RSpec.describe Types::ActivityLogs::Object do
   describe "#resource", clickhouse: true do
     subject(:resource) { run_graphql_field("ActivityLog.resource", activity_log) }
 
-    let(:membership) { create(:membership) }
+    let(:membership) { create(:membership, organization: create(:organization, feature_flags:)) }
+    let(:feature_flags) { %w[product_catalog catalog_wallets] }
     let(:organization) { membership.organization }
     let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:) }
     let(:activity_log) do
@@ -43,6 +44,14 @@ RSpec.describe Types::ActivityLogs::Object do
 
       it "still resolves the wallet, as other soft-deleted resources" do
         expect(resource).to eq(contract_wallet)
+      end
+    end
+
+    context "without the catalog_wallets flag" do
+      let(:feature_flags) { %w[product_catalog] }
+
+      it "resolves no wallet record, as the wallet queries answer feature_unavailable" do
+        expect(resource).to be_nil
       end
     end
   end
