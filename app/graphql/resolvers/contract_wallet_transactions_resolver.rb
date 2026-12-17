@@ -35,7 +35,7 @@ module Resolvers
         filters: {contract_wallet_id: wallet.id, **filters}.compact
       )
 
-      result.success? ? result.wallet_transactions.reorder(::CursorPagination::DEFAULT_SORT) : result_error(result)
+      result.success? ? result.wallet_transactions : result_error(result)
     end
   end
 end

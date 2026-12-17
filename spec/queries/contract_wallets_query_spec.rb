@@ -24,6 +24,20 @@ describe ContractWalletsQuery, type: :query do
     expect(result.contract_wallets).to eq([contract_wallet, other_contract_wallet, older_contract_wallet])
   end
 
+  context "when contract wallets share a creation time" do
+    let(:filters) { {contract_id: tied_contract.id} }
+    let(:tied_contract) { create(:contract, organization:) }
+    let(:tied_contract_wallets) do
+      create_list(:catalog_wallet, 2, organization:, contract: tied_contract, created_at: Time.zone.parse("2026-10-04 10:00:00"))
+    end
+
+    before { tied_contract_wallets }
+
+    it "orders them by id descending" do
+      expect(result.contract_wallets).to eq(tied_contract_wallets.sort_by(&:id).reverse)
+    end
+  end
+
   context "when filtering by contract_id" do
     let(:filters) { {contract_id: contract.id} }
 

@@ -26,7 +26,7 @@ module Resolvers
           organization: current_organization,
           filters: {contract_id: contract.id},
           pagination: {page:, limit:}
-        ).contract_wallets.reorder(::CursorPagination::DEFAULT_SORT).preload(::V2::WalletScope::SELECTORS_PRELOAD)
+        ).contract_wallets.preload(::V2::WalletScope::SELECTORS_PRELOAD)
       else
         not_found_error(resource: "contract")
       end
