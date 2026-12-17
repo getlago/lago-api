@@ -92,12 +92,13 @@ RSpec.describe Admin::SlackNotificationService do
             feature_key: SecureRandom.uuid, actor_email: "admin@lago.com", reason: "The purge failed on a lock timeout")
         end
 
-        it "names the organization and the reason" do
+        it "gives the ids of the organization and the request, never its name, and the reason" do
           service.call
 
           expect(a_request(:post, webhook_url).with { |req|
             JSON.parse(req.body)["blocks"].first["text"]["text"] ==
-              "[🔁 Deletion retried] *ACME Corp* by admin@lago.com, reason: \"The purge failed on a lock timeout\""
+              "[🔁 Deletion retried] organization `#{organization.id}` (request `#{audit_log.feature_key}`) " \
+              "by admin@lago.com, reason: \"The purge failed on a lock timeout\""
           }).to have_been_made.once
         end
       end
