@@ -179,7 +179,8 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
       build(:quickbooks_integration, organization:, secrets: {connection_id:}.to_json,
         settings: {sandbox: true, realm_id: "1", realm_id_mismatch: true})
     end
-    let!(:patch_stub) { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox", tags: {"organization_id" => organization.id}) }
+
+    before { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox", tags: {"organization_id" => organization.id}) }
 
     it "still checks the connection with the sandbox provider config key" do
       expect(result).to be_success
