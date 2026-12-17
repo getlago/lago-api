@@ -782,6 +782,36 @@ RSpec.describe BillingOperations::ProcessService do
   context "when finalization fails after billing commits" do
     before { allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_raise("finalization failed") }
 
+    context "when a delayed activation is retried alongside a period-end renewal" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_anchor: "current_period_end",
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:activation_contract) { create(:contract, organization:, customer:, started_at: contract.started_at) }
+      let(:activation_card) do
+        create(:contract_rate_card, organization:, contract: activation_contract, rate_card:, units: 1, next_billing_at: Time.utc(2026, 1, 25),
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: activation_card,
+          action_type: "close_fixed_arrears", reason: :contract_activation, billing_at: activation_card.next_billing_at, target_cycle_started_at:)
+      end
+
+      it "numbers invoices in order of their final issuing dates" do
+        travel_to(Time.utc(2026, 1, 30, 12))
+        expect { described_class.call!(customer:, timestamp: Time.current) }.to raise_error("finalization failed")
+        allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_call_original
+
+        travel_to(Time.utc(2026, 2, 1, 12))
+        described_class.call!(customer:, timestamp: Time.current)
+
+        expect(customer.invoices.finalized.order(:sequential_id).pluck(:issuing_date)).to eq(
+          [Date.new(2026, 1, 31), Date.new(2026, 2, 1)]
+        )
+      end
+    end
+
     it "finalizes the existing invoice on retry without repeating billing" do
       expect { result }.to raise_error("finalization failed")
       expect(contract_rate_card.billing_operations.sole.processed_at).to eq(timestamp)

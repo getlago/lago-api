@@ -68,9 +68,7 @@ module Customers
       previous = Invoices::IssuingDateService.new(customer_settings: previous_issuing_date_settings, billing_entity_settings:, recurring:)
       current = Invoices::IssuingDateService.new(customer_settings: customer, billing_entity_settings:, recurring:)
 
-      invoice.issuing_date += current.issuing_date_adjustment - previous.issuing_date_adjustment
-      invoice.expected_finalization_date += current.grace_period - previous.grace_period
-      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+      current.apply_to_draft(invoice, previous:)
       invoice.save!
     end
   end

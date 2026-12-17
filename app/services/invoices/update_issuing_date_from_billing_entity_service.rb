@@ -14,16 +14,18 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.draft?
 
-      customer_settings = invoice.customer
-      recurring = invoice.recurring?
-      previous = IssuingDateService.new(customer_settings:, billing_entity_settings: previous_issuing_date_settings, recurring:)
-      current = IssuingDateService.new(customer_settings:, billing_entity_settings: invoice.billing_entity, recurring:)
+      invoice.with_lock do
+        next unless invoice.draft?
 
-      invoice.issuing_date += current.issuing_date_adjustment - previous.issuing_date_adjustment
-      invoice.expected_finalization_date += current.grace_period - previous.grace_period
-      invoice.applied_grace_period = current.grace_period
-      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
-      invoice.save!
+        customer_settings = invoice.customer
+        recurring = invoice.recurring?
+        previous = IssuingDateService.new(customer_settings:, billing_entity_settings: previous_issuing_date_settings, recurring:)
+        current = IssuingDateService.new(customer_settings:, billing_entity_settings: invoice.billing_entity, recurring:)
+
+        current.apply_to_draft(invoice, previous:)
+        invoice.applied_grace_period = current.grace_period
+        invoice.save!
+      end
 
       result
     end

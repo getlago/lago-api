@@ -537,17 +537,26 @@ class Invoice < ApplicationRecord
     (contract? && billing_entity) || customer.billing_entity
   end
 
+  def contract_processing_date
+    # All operations in a batch share one timestamp. Older links can lack it.
+    processed_at = billing_operations.find(&:processed_at)&.processed_at
+    (processed_at || created_at).in_time_zone(timezone).to_date
+  end
+
   def issuing_date_on_finalization
     today = Time.current.in_time_zone(customer.applicable_timezone).to_date
     # Immediate billing already applied the period-end adjustment unless finalization was delayed.
     return issuing_date if contract? && generating? && today <= expected_finalization_date
 
     adjustment = customer.applicable_subscription_invoice_issuing_date_adjustment(billing_entity: issuing_date_billing_entity)
-    if adjustment == "keep_anchor" && recurring?
-      issuing_date
-    else
-      today
-    end
+    return today unless adjustment == "keep_anchor" && recurring?
+    return issuing_date unless contract?
+
+    # A billing entity settings job may not have updated the draft yet.
+    settings = Invoices::IssuingDateService.new(
+      customer_settings: customer, billing_entity_settings: issuing_date_billing_entity, recurring: true
+    )
+    contract_processing_date + settings.issuing_date_adjustment
   end
 
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.

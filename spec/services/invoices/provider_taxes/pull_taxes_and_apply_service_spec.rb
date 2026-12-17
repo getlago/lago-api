@@ -324,6 +324,88 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             )
           end
 
+          context "when the tax request crosses customer-local midnight" do
+            let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/New_York") }
+            let(:correction) { {status: 200, body:} }
+            let(:original_body) do
+              response = JSON.parse(body)
+              original = response["succeededInvoices"].sole
+              original["id"] = "original"
+              original["fees"].first["tax_amount_cents"] = 100
+              original["fees"].first["tax_breakdown"].sole.merge!("rate" => "0.05", "tax_amount" => 100)
+              response.to_json
+            end
+
+            before do
+              travel_to(Time.utc(2026, 12, 9, 4, 59, 59))
+              stub_nango_action(lambda { |_request|
+                travel 2.seconds
+                {status: 200, body: original_body}
+              }, correction)
+            end
+
+            it "updates the same Anrok transaction and uses the corrected taxes and due date" do
+              described_class.call!(invoice:)
+
+              expect(nango_action_payloads.map { it.dig("input", 0).values_at("id", "issuing_date", "tax_date") }).to eq([
+                [invoice.id, "2026-12-08", "2026-12-08"], [invoice.id, "2026-12-09", "2026-12-09"]
+              ])
+              expect(invoice.reload).to have_attributes(
+                status: "finalized", issuing_date: Date.new(2026, 12, 9), payment_due_date: Date.new(2027, 1, 8), # Dec 9 + net 30
+                taxes_amount_cents: 350, finalized_at: Time.utc(2026, 12, 9, 5, 0, 1)
+              )
+              expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
+            end
+
+            context "when midnight falls while applying the taxes" do
+              before do
+                stub_nango_action({status: 200, body: original_body}, correction)
+                allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_wrap_original do |original, **args|
+                  travel 2.seconds
+                  original.call(**args)
+                end
+              end
+
+              it "rolls back the stale taxes before publishing the corrected invoice once" do
+                described_class.call!(invoice:)
+
+                expect(invoice.reload).to have_attributes(
+                  status: "finalized", issuing_date: Date.new(2026, 12, 9), taxes_amount_cents: 350
+                )
+                expect(fixed_product_fee.reload.applied_taxes.sole.amount_cents).to eq(200)
+                expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
+              end
+            end
+
+            context "with Avalara" do
+              let(:integration_tax) { create(:avalara_integration, organization:) }
+              let(:integration_customer_tax) { create(:avalara_customer, integration: integration_tax, customer:) }
+
+              it "keeps one resource pointing to the adjusted transaction" do
+                described_class.call!(invoice:)
+
+                expect(nango_action_payloads.map { it.dig("input", 0).values_at("id", "issuing_date") }).to eq([
+                  [invoice.id, "2026-12-08"], [invoice.id, "2026-12-09"]
+                ])
+                expect(invoice.reload.integration_resources.sole.external_id).to eq("transaction-id-12345")
+                expect(invoice).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 9), taxes_amount_cents: 350)
+              end
+            end
+
+            context "when the correction fails" do
+              let(:correction) { {status: 501, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/error_script_response.json"))} }
+
+              it "does not publish the stale result or change the projected dates" do
+                described_class.call!(invoice:)
+
+                expect(invoice.reload).to have_attributes(
+                  status: "failed", tax_status: "failed", issuing_date: Date.new(2026, 12, 10), payment_due_date: Date.new(2027, 1, 9)
+                )
+                expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", invoice)
+              end
+            end
+          end
+
           context "with Avalara" do
             let(:integration_tax) { create(:avalara_integration, organization:) }
             let(:integration_customer_tax) { create(:avalara_customer, integration: integration_tax, customer:) }
@@ -365,8 +447,14 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
 
           it "keeps the issuing date when the provider responds later" do
-            travel_to(Time.utc(2026, 2, 4)) { described_class.call!(invoice:) }
+            travel_to(Time.utc(2026, 2, 4, 23, 59, 59))
+            stub_nango_action(lambda { |_request|
+              travel 2.seconds
+              {status: 200, body:}
+            })
+            described_class.call!(invoice:)
 
+            expect(a_request(:post, nango_action_endpoint)).to have_been_made.once
             expect(nango_action_payloads.sole.dig("input", 0, "issuing_date")).to eq("2026-02-01")
             expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 1))
           end

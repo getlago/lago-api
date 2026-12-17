@@ -184,6 +184,44 @@ RSpec.describe Invoices::UpdateIssuingDateFromBillingEntityService do
         issuing_date:, payment_due_date:, expected_finalization_date: issuing_date + new_grace_period
       )
     end
+
+    it "cannot change an invoice finalized after the job loaded the draft" do
+      Invoice.find(invoice.id).finalized!
+
+      described_class.call!(invoice:, previous_issuing_date_settings:)
+
+      expect(invoice.reload).to have_attributes(status: "finalized", issuing_date:, expected_finalization_date:)
+    end
+
+    context "when the draft already uses the new settings" do
+      let(:previous_issuing_date_settings) { super().merge(subscription_invoice_issuing_date_adjustment: "align_with_finalization_date") }
+      let(:expected_finalization_date) { issuing_date + new_grace_period }
+
+      it "does not shift the dates when a queued update arrives late or is retried" do
+        2.times do
+          described_class.call!(invoice: invoice.reload, previous_issuing_date_settings:)
+
+          expect(invoice.reload).to have_attributes(issuing_date:, payment_due_date:, expected_finalization_date:)
+        end
+      end
+    end
+
+    context "when processing and creation straddle midnight" do
+      let(:subscription_invoice_issuing_date_anchor) { "current_period_end" }
+
+      before do
+        invoice.billing_operations.sole.update!(processed_at: Time.utc(2026, 1, 31, 23, 59), billing_at: Time.utc(2026, 1, 31))
+      end
+
+      it "projects the period end and grace from the processing day" do
+        described_class.call!(invoice:, previous_issuing_date_settings:)
+
+        expect(invoice.reload).to have_attributes(
+          issuing_date: Date.new(2026, 1, 30), payment_due_date: Date.new(2026, 1, 30),
+          expected_finalization_date: Date.new(2026, 2, 15) # Jan 31 + 15 days
+        )
+      end
+    end
   end
 
   context "with issuing date preferences" do

@@ -4,6 +4,7 @@ module Invoices
   module ProviderTaxes
     class PullTaxesAndApplyService < BaseService
       Result = BaseResult[:invoice]
+      IssuingDateChanged = Class.new(StandardError)
 
       def initialize(invoice:)
         @invoice = invoice
@@ -23,7 +24,10 @@ module Invoices
           Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
         else
           # Keep the projection on failure, and save the date sent to the provider on success.
-          contract_issuing_date = invoice.issuing_date_on_finalization if invoice.contract?
+          if invoice.contract?
+            requested_on = Time.current.in_time_zone(customer.applicable_timezone).to_date
+            contract_issuing_date = invoice.issuing_date_on_finalization
+          end
           invoice.with(issuing_date: contract_issuing_date || invoice.issuing_date) do
             Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
           end
@@ -56,10 +60,11 @@ module Invoices
         provider_taxes = taxes_result.fees
         settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
 
-        ActiveRecord::Base.transaction do
+        ActiveRecord::Base.transaction(requires_new: contract_issuing_date.present?) do
           invoice.reload
           return result if invoice.finalized? || invoice.voided? || invoice.closed?
 
+          check_tax_date!(requested_on, contract_issuing_date) if contract_issuing_date
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
@@ -80,6 +85,7 @@ module Invoices
           Invoices::TransitionToFinalStatusService.call(invoice:) unless invoice.draft?
 
           invoice.save!
+          check_tax_date!(requested_on, contract_issuing_date) if contract_issuing_date && invoice.finalized?
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
@@ -108,6 +114,13 @@ module Invoices
         end
 
         result
+      rescue IssuingDateChanged
+        # Both providers adjust the transaction keyed by invoice ID. Retry outside the transaction.
+        raise if @corrected
+
+        @corrected = true
+        invoice.reload
+        retry
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ActiveRecord::InvalidForeignKey
@@ -121,6 +134,13 @@ module Invoices
       private
 
       attr_accessor :invoice
+
+      def check_tax_date!(requested_on, sent_date)
+        finalized_on = (invoice.finalized_at || Time.current).in_time_zone(customer.applicable_timezone).to_date
+        return if finalized_on == requested_on
+
+        raise IssuingDateChanged if invoice.issuing_date_on_finalization != sent_date
+      end
 
       def notify_ready_to_finalize
         return unless invoice.draft?

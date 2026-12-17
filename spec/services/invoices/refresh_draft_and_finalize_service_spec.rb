@@ -165,11 +165,13 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       context "with a periodic continuation" do
         let(:reason) { :periodic_continuation }
 
-        it "preserves the anchor when billed on the same customer-local day" do
+        it "uses the renewal anchor even if the draft still has the old grace projection" do
           queries = travel_to(Time.utc(2026, 2, 3, 2)) { capture_sql { described_class.call!(invoice:) } }
 
           expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
-          expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 4))
+          expect(invoice.reload).to have_attributes(
+            status: "finalized", issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1)
+          )
         end
 
         context "when catching up a previous billing day" do

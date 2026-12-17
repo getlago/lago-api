@@ -280,8 +280,13 @@ module BillingOperations
       invoice_ids = customer.billing_operations.completed.where(organization_id: customer.organization_id)
         .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
 
-      customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids)
-        .order(:issuing_date, :id).to_a.each do |invoice|
+      invoices = customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids).to_a
+      # Number a retried invoice by the date it will carry, not its original projection.
+      invoices.sort_by! do |invoice|
+        date = invoice.contract? ? invoice.issuing_date_on_finalization : invoice.issuing_date
+        [date, invoice.id]
+      end
+      invoices.each do |invoice|
         if invoice.advance_charges?
           Invoices::FinalizeAndPublishAdvanceChargesService.call!(invoice:)
         elsif invoice.contract?
