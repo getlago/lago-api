@@ -357,12 +357,18 @@ module QuoteVersions
         end
 
         def limited?(coupon)
-          coupon.limited_plans? || coupon.limited_billable_metrics?
+          coupon.limited_plans? || coupon.limited_billable_metrics? || coupon.limited_fee_types?
         end
 
-        # The four comparisons AppliedCoupons::CreateService makes: plans against plans, metrics
-        # against metrics, and each against the other through the charges connecting them.
+        # The comparisons AppliedCoupons::CreateService makes: fee types never mix with plans or
+        # metrics and overlap on a shared fee type; plans against plans, metrics against metrics,
+        # and each against the other through the charges connecting them.
         def overlapping_limitations?(coupon, earlier)
+          if coupon.limited_fee_types? && earlier.limited_fee_types?
+            return coupon.allowed_fee_types.intersect?(earlier.allowed_fee_types)
+          end
+          return limited?(coupon) && limited?(earlier) if coupon.limited_fee_types? || earlier.limited_fee_types?
+
           plan_ids = target_ids(coupon, :plan_id)
           metric_ids = target_ids(coupon, :billable_metric_id)
           earlier_plan_ids = target_ids(earlier, :plan_id)

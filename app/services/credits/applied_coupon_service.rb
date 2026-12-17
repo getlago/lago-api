@@ -104,17 +104,14 @@ module Credits
     end
 
     def fees
-      @fees ||= begin
-        scope = if coupon.limited_billable_metrics?
-          billable_metric_related_fees
-        elsif coupon.limited_plans?
-          plan_related_fees
-        else
-          invoice.fees
-        end
-
-        scope = scope.select { coupon.allowed_fee_types.include?(it.fee_type.to_s) } if coupon.limited_fee_types?
-        scope
+      @fees ||= if coupon.limited_billable_metrics?
+        billable_metric_related_fees
+      elsif coupon.limited_plans?
+        plan_related_fees
+      elsif coupon.limited_fee_types?
+        fee_type_related_fees
+      else
+        invoice.fees
       end
     end
 
@@ -127,6 +124,10 @@ module Credits
     def billable_metric_related_fees
       billable_metric_ids = coupon.coupon_targets.pluck(:billable_metric_id).to_set
       preloaded_invoice_fees(:charge).select { billable_metric_ids.include?(it.charge&.billable_metric_id) }
+    end
+
+    def fee_type_related_fees
+      invoice.fees.select { coupon.allowed_fee_types.include?(it.fee_type.to_s) }
     end
 
     def preloaded_invoice_fees(association)
