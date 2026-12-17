@@ -429,17 +429,18 @@ RSpec.describe Api::V1::EventsController do
       let(:params) { {page: 1, per_page: 1} }
 
       before do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         create(:event, organization:)
         get_with_token(organization, "/api/v1/events", params)
         create(:event, organization:)
       end
 
       it "counts the events again" do
-        travel(4.minutes)
+        travel(5.minutes - 1.second)
         subject
         expect(json[:meta][:total_count]).to eq(2)
 
-        travel(1.minute + 1.second)
+        travel(2.seconds)
         get_with_token(organization, "/api/v1/events", params)
         expect(json[:meta][:total_count]).to eq(3)
       end
@@ -626,6 +627,54 @@ RSpec.describe Api::V1::EventsController do
 
       before { organization.update!(clickhouse_events_store: true) }
 
+      def create_raw_event
+        Clickhouse::EventsRaw.create!(
+          transaction_id: SecureRandom.uuid,
+          organization_id: organization.id,
+          external_subscription_id: subscription.external_id,
+          code: metric.code,
+          timestamp: 5.days.ago.to_date,
+          properties: {}
+        )
+      end
+
+      context "with a cached count", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        before do
+          2.times { create_raw_event }
+          get_with_token(organization, "/api/v1/events", params)
+          create_raw_event
+        end
+
+        it "serves the cached count" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
+        end
+      end
+
+      context "with a cached count above the events left", cache: :memory do
+        let(:params) { {page: 1, per_page: 2} }
+
+        before do
+          removed = Array.new(2) { create_raw_event }
+          create_raw_event
+          get_with_token(organization, "/api/v1/events", params)
+
+          ::Clickhouse::BaseRecord.connection.execute(
+            ::Clickhouse::BaseRecord.sanitize_sql_array([
+              "ALTER TABLE events_raw DELETE WHERE transaction_id IN (?) SETTINGS mutations_sync = 2",
+              removed.map(&:transaction_id)
+            ])
+          )
+        end
+
+        it "counts again on a short page" do
+          subject
+          expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+        end
+      end
+
       context "when event is raw" do
         let(:event) do
           Clickhouse::EventsRaw.create!(
@@ -770,6 +819,33 @@ RSpec.describe Api::V1::EventsController do
         end
 
         it "counts the enriched events apart" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
+        end
+      end
+
+      context "with a cached enriched count", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        def create_enriched_event
+          Clickhouse::EventsEnriched.create!(
+            transaction_id: SecureRandom.uuid,
+            organization_id: organization.id,
+            external_subscription_id: subscription.external_id,
+            code: metric.code,
+            timestamp: 5.days.ago.to_date,
+            properties: {},
+            enriched_at: DateTime.new(2025, 1, 1)
+          )
+        end
+
+        before do
+          2.times { create_enriched_event }
+          get_with_token(organization, "/api/v1/events_enriched", params)
+          create_enriched_event
+        end
+
+        it "serves the cached count" do
           subject
           expect(json[:meta][:total_count]).to eq(2)
         end
