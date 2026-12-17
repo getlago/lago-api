@@ -10,6 +10,7 @@ module Integrations
       Result = BaseResult
 
       DELETE_FAILURE_MESSAGE = "Nango connection deletion failed"
+      UNKNOWN_CONNECTION_CODE = "unknown_connection"
 
       def action_path
         "connection/#{ERB::Util.url_encode(integration.connection_id)}"
@@ -22,8 +23,7 @@ module Integrations
         http_client.delete(headers:, params: {provider_config_key: provider_key})
         result
       rescue LagoHttpClient::HttpError => e
-        # A 404 means the connection is already gone.
-        if e.error_code.to_i != 404
+        unless already_deleted?(e)
           log_nango_failure(DELETE_FAILURE_MESSAGE, e, status: e.error_code)
         end
 
@@ -39,6 +39,11 @@ module Integrations
       # Deleting a QuickBooks connection must reach Nango even when it points at another company.
       def realm_id_mismatch_blocked?
         false
+      end
+
+      # Nango answers the deletion of an unknown connection with a 400.
+      def already_deleted?(error)
+        error.error_code.to_i == 404 || code(error) == UNKNOWN_CONNECTION_CODE
       end
 
       def http_client

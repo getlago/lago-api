@@ -189,6 +189,24 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     end
   end
 
+  context "when Nango returns a 400 for an unknown connection" do
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "unknown_connection"}}.to_json }
+
+    it "treats the connection as already deleted and logs nothing" do
+      expect(result).to be_success
+      expect(WebMock).to have_requested(:delete, connection_url).once
+      expect(log_output.string).to be_empty
+    end
+  end
+
+  context "when Nango returns another 400" do
+    let(:response_status) { 400 }
+    let(:response_body) { {"error" => {"code" => "invalid_query_params"}}.to_json }
+
+    it_behaves_like "a logged failure", "LagoHttpClient::HttpError", "400"
+  end
+
   context "when Nango returns a 500" do
     let(:response_status) { 500 }
     let(:response_body) { {"error" => "fake-access-token server error"}.to_json }
