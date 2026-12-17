@@ -160,6 +160,43 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
         end
       end
 
+      context "when another charge is recurring and paid in advance" do
+        let(:invoicing_reason) { :subscription_periodic }
+        let(:seats_charge) do
+          create(:standard_charge, plan: subscription.plan, pay_in_advance: true, billable_metric: create(:unique_count_billable_metric, :recurring, organization:))
+        end
+        let(:usage_fee) { build(:charge_fee, invoice: nil, charge: seats_charge, subscription:, units: 3, amount_cents: 300, taxes_amount_cents: 0) }
+
+        before do
+          invoice_subscription.update!(invoicing_reason:)
+          create(:charge_fee, invoice:, charge: seats_charge, subscription:, units: 4, amount_cents: 400)
+
+          allow(Invoices::CustomerUsageService).to receive(:call!)
+            .and_return(Invoices::CustomerUsageService::Result.new.tap { it.usage = SubscriptionUsage.new(fees: [usage_fee]) })
+        end
+
+        it "takes the usage of the closed period for this charge, and the invoice fees for the others" do
+          travel_to(timestamp) { fill_service.call }
+
+          units = subscription.daily_usages.sole.usage["charges_usage"].to_h { [it["charge"]["lago_id"], BigDecimal(it["units"]).to_i] }
+          expect(units).to eq(subscription.plan.charges.where.not(id: seats_charge.id).sole.id => 12, seats_charge.id => 3)
+          expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200 + 300)
+          expect(Invoices::CustomerUsageService).to have_received(:call!)
+            .with(hash_including(subscription:, timestamp: invoice_subscription.charges_to_datetime, with_cache: false))
+        end
+
+        context "when the subscription is terminating" do
+          let(:invoicing_reason) { :subscription_terminating }
+
+          it "only uses the invoice fees" do
+            travel_to(timestamp) { fill_service.call }
+
+            expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200 + 400)
+            expect(Invoices::CustomerUsageService).not_to have_received(:call!)
+          end
+        end
+      end
+
       context "when the daily usage already exists" do
         before do
           create(

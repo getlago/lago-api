@@ -53,13 +53,16 @@ module DailyUsages
     attr_reader :invoice, :subscriptions
 
     def invoice_usage(subscription, invoice_subscription)
-      in_adv_fees = in_advance_fees(subscription, invoice_subscription)
+      charge_ids = renewed_charge_ids(subscription, invoice_subscription)
 
-      fees = in_adv_fees +
+      billed_fees = in_advance_fees(subscription, invoice_subscription) +
         invoice.fees.charge.select { |f| f.subscription_id == subscription.id && f.non_zero? }
 
-      amount_cents = in_adv_fees.sum(:amount_cents) + invoice.fees.charge.sum(:amount_cents)
-      taxes_amount_cents = in_adv_fees.sum(:taxes_amount_cents) + invoice.fees.charge.sum(:taxes_amount_cents)
+      fees = billed_fees.reject { |f| charge_ids.include?(f.charge_id) } +
+        renewed_charges_fees(subscription, invoice_subscription, charge_ids)
+
+      amount_cents = fees.sum(&:amount_cents)
+      taxes_amount_cents = fees.sum(&:taxes_amount_cents)
       total_amount_cents = amount_cents + taxes_amount_cents
 
       Usage.new(
@@ -72,6 +75,32 @@ module DailyUsages
         taxes_amount_cents:,
         fees:
       )
+    end
+
+    # NOTE: Units of a recurring charge paid in advance are billed when they are added, then all of them
+    #       again at each renewal. The fees of a renewal invoice cannot tell the usage of the closed period:
+    #       added units are in both, and the renewed ones are priced for the next period.
+    def renewed_charge_ids(subscription, invoice_subscription)
+      return [] unless invoice_subscription.subscription_periodic?
+
+      subscription.plan.charges.pay_in_advance
+        .joins(:billable_metric)
+        .where(billable_metrics: {recurring: true})
+        .ids
+    end
+
+    # NOTE: Same computation as the other days of the period. The cache is skipped as it follows the current period.
+    def renewed_charges_fees(subscription, invoice_subscription, charge_ids)
+      return [] if charge_ids.empty?
+
+      Invoices::CustomerUsageService.call!(
+        customer: invoice.customer,
+        subscription:,
+        timestamp: invoice_subscription.charges_to_datetime,
+        apply_taxes: false,
+        with_cache: false,
+        usage_filters: UsageFilters.new(filter_by_charge_id: charge_ids)
+      ).usage.fees.select(&:non_zero?)
     end
 
     def in_advance_fees(subscription, invoice_subscription)
