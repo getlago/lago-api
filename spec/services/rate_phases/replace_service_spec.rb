@@ -247,6 +247,26 @@ RSpec.describe RatePhases::ReplaceService, :capture_kafka_messages do
     end
   end
 
+  context "when the contract rate card belongs to an active contract" do
+    subject(:result) { described_class.call(contract_rate_card:, phases_params:) }
+
+    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:)) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+
+    it "fails with a contract_locked error" do
+      expect(result.error.messages[:rate_phases]).to eq(["contract_locked"])
+    end
+
+    context "when seeding the card being created" do
+      subject(:result) { described_class.call(contract_rate_card:, phases_params:, emit_events: false, seeding: true) }
+
+      it "replaces the phases" do
+        expect(result).to be_success
+        expect(result.rate_phases.map(&:code)).to eq(%w[trial standard])
+      end
+    end
+  end
+
   context "when logging phase replacement", transaction: false do
     let!(:previous_intro) do
       create(:rate_phase, organization:, plan_rate_card:, code: "intro", name: "Intro", position: 1, billing_interval_cycle_count: 3)

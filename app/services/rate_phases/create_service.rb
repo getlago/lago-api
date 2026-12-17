@@ -6,11 +6,14 @@ module RatePhases
   class CreateService < BaseService
     Result = BaseResult[:rate_phase]
 
-    def initialize(plan_rate_card: nil, contract_rate_card: nil, params: {}, emit_events: true)
+    # seeding: set only by ContractRateCards::CreateService, which writes the phases of
+    # the card it creates; a card added to an active contract is locked once created.
+    def initialize(plan_rate_card: nil, contract_rate_card: nil, params: {}, emit_events: true, seeding: false)
       @plan_rate_card = plan_rate_card
       @contract_rate_card = contract_rate_card
       @params = params.to_h.with_indifferent_access
       @emit_events = emit_events
+      @seeding = seeding
       super
     end
 
@@ -29,7 +32,7 @@ module RatePhases
       # contract activating (or a plan gaining a subscription) concurrently
       # cannot slip past the edit check.
       applied_rate_card.with_lock do
-        if (blocked = applied_rate_card.edit_error_code)
+        if !seeding && (blocked = applied_rate_card.edit_error_code)
           return result.single_validation_failure!(field: :rate_phase, error_code: blocked)
         end
 
@@ -86,7 +89,7 @@ module RatePhases
 
     private
 
-    attr_reader :plan_rate_card, :contract_rate_card, :params, :emit_events
+    attr_reader :plan_rate_card, :contract_rate_card, :params, :emit_events, :seeding
 
     def applied_rate_card
       plan_rate_card || contract_rate_card

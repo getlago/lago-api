@@ -87,7 +87,7 @@ module Api
 
       def create_params
         params.require(:applied_rate_card).permit(
-          :rate_card_code, :units, :billing_anchor_date, :billing_scope,
+          :rate_card_code, :units, :billing_anchor_date, :billing_scope, :start_date,
           rate_phases: [
             :code,
             :position,

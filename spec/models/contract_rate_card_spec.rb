@@ -518,7 +518,7 @@ RSpec.describe ContractRateCard do
   end
 
   describe "#inherited_billing_anchor?" do
-    let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:) }
+    let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:, billing_timezone: "UTC") }
 
     context "with the contract's explicit anchor" do
       let(:billing_anchor_date) { Date.new(2026, 10, 1) }
@@ -542,6 +542,32 @@ RSpec.describe ContractRateCard do
       let(:billing_anchor_date) { Date.new(2026, 10, 5) }
 
       it { expect(card.inherited_billing_anchor?(nil)).to be(false) }
+    end
+
+    context "with the contract's start day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 1) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 1))).to be(true) }
+    end
+
+    context "with its own start day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 15) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 1))).to be(false) }
+    end
+
+    context "with another day on a card starting later" do
+      let(:billing_anchor_date) { Date.new(2026, 10, 5) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 1))).to be(false) }
+    end
+
+    context "with its own start day on a card without a stored timezone" do
+      # Seeded in an earlier customer timezone, where the contract's start fell on the card's day.
+      let(:card) { build(:contract_rate_card, effective_date: Date.new(2026, 10, 15), billing_anchor_date:, billing_timezone: nil) }
+      let(:billing_anchor_date) { Date.new(2026, 10, 15) }
+
+      it { expect(card.inherited_billing_anchor?(nil, contract_started_at: Time.utc(2026, 10, 14, 20))).to be(true) }
     end
   end
 
@@ -718,6 +744,37 @@ RSpec.describe ContractRateCard do
           expect(next_billing_at).to be_nil
         end
       end
+    end
+  end
+
+  describe "#starts_before_contract_end?" do
+    subject(:starts_before_contract_end) { card.starts_before_contract_end? }
+
+    let(:card) { described_class.new(effective_date: Date.new(2026, 12, 15), contract:) }
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    let(:contract) { build_stubbed(:contract, customer:, ended_at:, terminated_at:) }
+    let(:ended_at) { nil }
+    let(:terminated_at) { nil }
+
+    it { is_expected.to be(true) }
+
+    context "when the contract ends after the card's start" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 6) }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the contract ends at the card's start in the customer timezone" do
+      let(:ended_at) { Time.utc(2026, 12, 15, 5) }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when a termination ends the contract before the card's start" do
+      let(:ended_at) { Time.utc(2027, 1, 1) }
+      let(:terminated_at) { Time.utc(2026, 12, 1) }
+
+      it { is_expected.to be(false) }
     end
   end
 

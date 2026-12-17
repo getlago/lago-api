@@ -142,9 +142,10 @@ class Contract < ApplicationRecord
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
-  # Rate cards are authored while draft or pending only: once the agreement is
-  # active (or ended) they are signed. Unit changes on an active contract are a
-  # lifecycle concern priced by the billing engine, not an authoring edit.
+  # Rate cards are edited while draft or pending only: once the agreement is
+  # active (or ended) they are signed, and an active one only takes new cards.
+  # Unit changes on an active contract are a lifecycle concern priced by the
+  # billing engine, not an authoring edit.
   # The contract's own settings follow Contracts::UpdateService instead.
   def editable?
     draft? || pending?
@@ -234,6 +235,8 @@ class Contract < ApplicationRecord
   # the latest effective instant in each card's own calendar, with creation order breaking ties.
   # A version prices from that instant, or from its first rate when that starts later, until the
   # next version takes over, and not at all without a rate (Billing::RateCards::Schedule).
+  # A card added to an active contract prices from its addition at the earliest: usage received
+  # before it stays with the filter that was pricing it, which may have billed it already.
   def product_filter_pricing_windows(product_id:)
     @product_filter_pricing_windows ||= {}
     @product_filter_pricing_windows[product_id] ||= begin
@@ -249,9 +252,10 @@ class Contract < ApplicationRecord
 
       cards
         .reorder("contract_rate_cards.created_at", "contract_rate_cards.id")
-        .pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date, :billing_timezone)
-        .map do |filter_id, rate_card_id, effective_date, billing_timezone|
-          [filter_id, rate_card_id, effective_date.in_time_zone(billing_timezone || customer_timezone)]
+        .pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date, :billing_timezone, :added_to_active_contract_at)
+        .map do |filter_id, rate_card_id, effective_date, billing_timezone, added_at|
+          starts_at = effective_date.in_time_zone(billing_timezone || customer_timezone)
+          [filter_id, rate_card_id, [starts_at, added_at].compact.max]
         end
         .group_by(&:first)
         .transform_values { |versions| pricing_windows(versions, first_rate_at) }

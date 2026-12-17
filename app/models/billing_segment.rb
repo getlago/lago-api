@@ -86,17 +86,20 @@ class BillingSegment
 
   # The product filters a card of the contract prices during the segment, each with the windows it
   # prices them in (Contract#priced_product_filters). The segment's own card prices its filter over
-  # the whole segment.
+  # the whole segment, or from its addition when it was added to the active contract later.
   def priced_product_filters
     @priced_product_filters ||= begin
       priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
       own_filter_id = contract_rate_card.rate_card.product_filter_id
-      whole_segment = [[started_at, nil]].freeze
+      own_from = [started_at, contract_rate_card.added_to_active_contract_at].compact.max
+      own_windows = [[own_from, nil]].freeze
 
-      if own_filter_id.nil? || priced[own_filter_id] == whole_segment
+      if own_filter_id.nil? || priced[own_filter_id] == own_windows
         priced
+      elsif own_from > ended_at
+        priced.except(own_filter_id).freeze
       else
-        priced.merge(own_filter_id => whole_segment).freeze
+        priced.merge(own_filter_id => own_windows).freeze
       end
     end
   end

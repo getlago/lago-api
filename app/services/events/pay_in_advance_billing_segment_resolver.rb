@@ -57,7 +57,8 @@ module Events
     end
 
     def billing_segment_for(card, pricing_units)
-      return if card.rate_card.rates.empty?
+      # A card starting on or after its contract's end has no schedule to bill.
+      return if card.rate_card.rates.empty? || !card.starts_before_contract_end?
 
       schedule = Billing::RateCards::BuildScheduleService.call!(
         contract_rate_card: card

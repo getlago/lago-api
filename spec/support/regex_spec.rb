@@ -53,4 +53,16 @@ RSpec.describe Regex do
       expect(Regex::ISO8601_DATETIME).not_to match("2022-09-05 12:23:12+00:00")
     end
   end
+
+  describe "ISO8601_DATE" do
+    it "matches a calendar date" do
+      expect(Regex::ISO8601_DATE).to match("2022-09-05")
+    end
+
+    it "does not match a datetime or another date format" do
+      expect(Regex::ISO8601_DATE).not_to match("2022-09-05T12:23:12Z")
+      expect(Regex::ISO8601_DATE).not_to match("20220905")
+      expect(Regex::ISO8601_DATE).not_to match("2022-09-05\n")
+    end
+  end
 end
