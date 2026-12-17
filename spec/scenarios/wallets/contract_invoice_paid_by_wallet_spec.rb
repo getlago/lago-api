@@ -181,9 +181,12 @@ describe "A contract invoice paid by its contract wallet", :premium do
             finalizer = Thread.new do
               ApplicationRecord.connection_pool.with_connection { Invoices::FinalizeJob.perform_now(Invoice.find(invoice.id)) }
             end
-            Timeout.timeout(10) { finalizer.value }
+            # The payment commits while the alert holds the contract, and only the refresh flag after it waits.
+            Timeout.timeout(10) { sleep(0.05) until wallet.reload.balance_cents == 50_000 - 30_000 }
+            expect(invoice.reload).to be_finalized
             alert_connection.execute("SELECT 1 FROM catalog_wallets WHERE id = #{alert_connection.quote(wallet.id)} FOR NO KEY UPDATE")
           end
+          Timeout.timeout(10) { finalizer.value }
         ensure
           ApplicationRecord.connection_pool.checkin(alert_connection)
           finalizer&.join(10)

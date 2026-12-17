@@ -13,6 +13,7 @@ module Contracts
   class UpdateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     # An allowlist, so a field added later starts locked on active contracts.
     EDITABLE_WHILE_ACTIVE = %i[
@@ -104,6 +105,9 @@ module Contracts
       end
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
+      # Waits for a deletion of the new plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+      lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if plan_changed && catalog_plan
+
       previous_billing_anchor_date = contract.billing_anchor_date
       previous_started_at = contract.started_at
 
@@ -131,13 +135,13 @@ module Contracts
 
       # Replace the old plan's materialised cards. The destroy service also
       # discards each card's soft-deletable phases and overrides, which a bare
-      # discard_all! would orphan.
+      # discard_all! would orphan. The old wallets and their credit allocations go first, so removing a card does not check them.
       if plan_changed
+        discard_wallets
         contract.applied_rate_cards.to_a.each do |card|
-          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false)
+          ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false, check_credit_allocations: false)
         end
         Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
-        discard_wallets
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           Contracts::MaterializeWalletsService.call!(contract:)
         end

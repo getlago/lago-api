@@ -80,6 +80,14 @@ RSpec.describe Fees::CreateTrueUpService do
       end
     end
 
+    it "reuses the subscription and charge its parent fee has loaded" do
+      shared = %i[subscription charge]
+      shared.each { fee.public_send(it) }
+
+      true_up_fee = result.true_up_fee
+      expect(shared.map { true_up_fee.association(it).target.equal?(fee.public_send(it)) }).to eq([true] * shared.size)
+    end
+
     context "with a billing segment" do
       let(:create_service) { described_class.new(fee:, used_amount_cents:, used_precise_amount_cents:, billing_segment:) }
       let(:currency) { "EUR" }
@@ -132,6 +140,21 @@ RSpec.describe Fees::CreateTrueUpService do
           product_filter:, amount_cents: 700, precise_amount_cents: 700,
           units: 7, total_aggregated_units: 7, events_count: 7, true_up_parent_fee_id: nil
         )
+      end
+
+      it "reuses the records its parent fee has loaded" do
+        shared = %i[organization billing_entity invoice contract contract_rate_card rate_card_rate]
+        shared.each { fee.public_send(it) }
+
+        true_up_fee = result.true_up_fee
+        expect(shared.map { true_up_fee.association(it).target.equal?(fee.public_send(it)) }).to eq([true] * shared.size)
+        expect(true_up_fee.association(:product_filter)).not_to be_loaded
+      end
+
+      it "does not reuse a loaded record its parent fee does not point to" do
+        fee.association(:invoice).target = create(:invoice, customer:, organization:)
+
+        expect(result.true_up_fee.invoice).to eq(invoice)
       end
 
       context "when fee is nil" do

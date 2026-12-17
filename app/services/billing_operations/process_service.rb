@@ -171,14 +171,12 @@ module BillingOperations
       return if segments.empty?
 
       contract = segments.first.contract
-      invoice = nil
-      outputs = {}
-      context = nil
+      operations = segments_by_operation.filter_map { |operation, planned_segments| operation if planned_segments.any? }
       ActiveRecord::Base.transaction(requires_new: true) do
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, billing_entity: contract.billing_entity || customer.billing_entity,
-          invoice_type: :contract, invoicing_reason: :subscription_periodic,
-          currency: segments.first.currency, datetime: segments.first.billing_at,
+          invoice_type: :contract, currency: segments.first.currency, datetime: timestamp,
+          recurring: Invoice.recurring_contract?(operations, at: timestamp, timezone: customer.applicable_timezone),
           purchase_order_number: contract.purchase_order_number
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
@@ -195,24 +193,28 @@ module BillingOperations
         if context == :draft
           invoice.update!(status: :draft)
           notify_draft_created(invoice)
+        else
+          billed = operations.select do |operation|
+            segments_by_operation.fetch(operation).any? { |segment| outputs.fetch(segment).any? }
+          end
+          restore_processing_date(invoice, billed) if billed.size < operations.size
+          operations = billed
+          Invoices::FlagContractWalletsForRefreshService.call(invoice:)
         end
+        operations.each { |operation| operation.invoice = invoice }
+        invoice
       end
-      billed_segments = if context == :draft
-        segments
-      else
-        outputs.filter_map { |segment, fees| segment if fees.any? }
-      end
-      operations_with_billed_segments(billed_segments, segments_by_operation).each { |operation| operation.invoice = invoice }
-      invoice
     rescue EmptyInvoice
       nil
     end
 
-    # Operations with no billed segments must not inherit another operation's invoice in a consolidated batch.
-    def operations_with_billed_segments(billed_segments, segments_by_operation)
-      segments_by_operation.filter_map do |operation, segments|
-        operation if segments.intersect?(billed_segments)
-      end
+    # A renewal without fees cannot anchor another operation's immediate invoice.
+    def restore_processing_date(invoice, billed_operations)
+      issuing_date = invoice.expected_finalization_date
+      return if invoice.issuing_date == issuing_date
+      return if Invoice.recurring_contract?(billed_operations, at: timestamp, timezone: invoice.timezone)
+
+      invoice.update!(issuing_date:, payment_due_date: invoice.snapshotted_payment_term.due_date_for(issuing_date))
     end
 
     # The clock moves to the obligation after this one, in the same transaction as the billing.
@@ -233,8 +235,13 @@ module BillingOperations
       invoice_ids = customer.billing_operations.completed.where(organization_id: customer.organization_id)
         .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
 
-      customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids)
-        .order(:issuing_date, :id).to_a.each do |invoice|
+      invoices = customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids).to_a
+      # Number a retried invoice by the date it will carry, not its original projection.
+      invoices.sort_by! do |invoice|
+        date = invoice.contract? ? invoice.issuing_date_on_finalization : invoice.issuing_date
+        [date, invoice.id]
+      end
+      invoices.each do |invoice|
         if invoice.advance_charges?
           Invoices::FinalizeAndPublishAdvanceChargesService.call!(invoice:)
         elsif invoice.contract?
@@ -258,6 +265,7 @@ module BillingOperations
 
     def notify_draft_created(invoice)
       customer.flag_wallets_for_refresh
+      Invoices::FlagContractWalletsForRefreshService.call(invoice:)
       SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
       return if invoice.tax_pending?

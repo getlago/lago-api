@@ -28,6 +28,9 @@ class Contract < ApplicationRecord
   # coverage remain discoverable separately through their billing cursors.
   BILLABLE_STATUSES = %w[active].freeze
 
+  # A terminated contract's wallets still owe its last usage and drafts until they are billed.
+  WALLET_REFRESH_STATUSES = %w[active terminated].freeze
+
   self.ignored_columns += %w[billing_time]
 
   enum :status, STATUSES, validate: true
@@ -82,6 +85,12 @@ class Contract < ApplicationRecord
   # Active contracts whose planned end has arrived, compared as an instant like the start.
   scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
 
+  scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
+
+  scope :due_for_wallet_refresh, -> {
+    awaiting_wallet_refresh.where(status: WALLET_REFRESH_STATUSES).joins(:customer).merge(Customer.without_tax_errors)
+  }
+
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
   validates :code, uniqueness: {scope: [:organization_id, :external_id]}, allow_nil: true, if: :will_save_change_to_code?
@@ -115,6 +124,11 @@ class Contract < ApplicationRecord
       .where(organization_id:, catalog_wallets: {contract_id: id})
   end
 
+  # The clock terminates an ended contract every few minutes: its end date counts before that.
+  def open_for_wallet_credit?
+    BILLABLE_STATUSES.include?(status) && (billing_ends_at.nil? || billing_ends_at > Time.current)
+  end
+
   # Terminated, with every obligation processed and no invoice left whose fees can be computed again
   # (a generating one, or a draft that refreshes before it is finalized).
   def billing_finished?
@@ -144,6 +158,22 @@ class Contract < ApplicationRecord
   # customer's (a plan-less contract), falling back to the organization default.
   def currency
     catalog_plan&.currency || customer.currency || organization.default_currency
+  end
+
+  # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
+  def update_awaiting_wallet_refresh!(value)
+    update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  def flag_wallets_for_refresh(only_when_unflagged: false)
+    return false if only_when_unflagged && awaiting_wallet_refresh?
+    return false unless wallets.not_terminated.exists?
+
+    scope = Contract.where(id:)
+    scope = scope.where(awaiting_wallet_refresh: false) if only_when_unflagged
+    # A refresh flag the job clears with the real change, so updated_at and the PaperTrail history stay.
+    changed = scope.update_all(awaiting_wallet_refresh: true) # rubocop:disable Rails/SkipsModelValidations, Lago/UpdateAllUpdatedAt
+    changed.positive?
   end
 
   def applicable_billing_entity
@@ -270,6 +300,7 @@ end
 # Database name: primary
 #
 #  id                           :uuid             not null, primary key
+#  awaiting_wallet_refresh      :boolean          default(FALSE), not null
 #  billing_anchor_date          :date
 #  canceled_at                  :datetime
 #  code                         :string
@@ -295,6 +326,7 @@ end
 #
 #  index_contracts_by_cursor                                    (organization_id,created_at DESC,id DESC)
 #  index_contracts_by_status_cursor                             (organization_id,status,created_at DESC,id DESC)
+#  index_contracts_on_awaiting_wallet_refresh                   (id) WHERE (awaiting_wallet_refresh = true)
 #  index_contracts_on_billing_entity_id                         (billing_entity_id)
 #  index_contracts_on_catalog_plan_id                           (catalog_plan_id)
 #  index_contracts_on_customer_id                               (customer_id)

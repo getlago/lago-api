@@ -111,12 +111,14 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
     end
 
     context "with a billing operation invoice" do
-      let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+      let(:contract_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+      let(:reason) { :contract_activation }
+      let(:billing_at) { Time.utc(2026, 2, 1, 5) }
       let(:invoice) do
-        create(:invoice, :draft, organization:, customer:, invoice_type: :contract,
-          currency: "EUR", issuing_date: Date.new(2026, 1, 1))
+        create(:invoice, :draft, organization:, customer:, invoice_type: :contract, billing_entity: contract_entity,
+          currency: "EUR", timezone: "America/New_York", created_at: Time.utc(2026, 2, 2, 2), issuing_date: Date.new(2026, 2, 4))
       end
-      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1, 5)) }
+      let(:contract) { create(:contract, organization:, customer:, billing_entity: contract_entity, started_at: Time.utc(2026, 1, 1, 5)) }
       let(:product) { create(:product, :fixed, organization:) }
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "arrears") }
       let(:contract_rate_card) do
@@ -128,14 +130,59 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
         create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1),
           billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "10.00"})
         create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
-          action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 2, 1, 5),
+          action_type: "close_fixed_arrears", reason:, billing_at:,
           target_cycle_started_at: Time.utc(2026, 1, 1, 5))
         customer.update!(timezone: "America/New_York")
       end
 
-      it "preserves the issuing date when finalizing the linked contract invoice" do
-        expect { described_class.call!(invoice:) }.not_to change { invoice.reload.issuing_date }
-        expect(invoice.reload).to be_finalized
+      it "issues an activation invoice on the customer's finalization day" do
+        travel_to(Time.utc(2026, 2, 3, 2)) { described_class.call!(invoice:) }
+
+        expect(invoice.reload).to have_attributes(
+          status: "finalized", issuing_date: Date.new(2026, 2, 2), payment_due_date: Date.new(2026, 2, 2)
+        )
+      end
+
+      context "when the draft refresh crosses local midnight" do
+        before do
+          allow(Invoices::RefreshDraftService).to receive(:call).and_wrap_original do |original, **kwargs|
+            travel 2.seconds
+            original.call(**kwargs)
+          end
+        end
+
+        it "uses the day the invoice is finalized" do
+          travel_to(Time.utc(2026, 2, 3, 4, 59, 59))
+          described_class.call!(invoice:)
+
+          expect(invoice.reload).to have_attributes(
+            finalized_at: Time.utc(2026, 2, 3, 5, 0, 1),
+            issuing_date: Date.new(2026, 2, 3), payment_due_date: Date.new(2026, 2, 3)
+          )
+        end
+      end
+
+      context "with a periodic continuation" do
+        let(:reason) { :periodic_continuation }
+
+        it "uses the renewal anchor even if the draft still has the old grace projection" do
+          queries = travel_to(Time.utc(2026, 2, 3, 2)) { capture_sql { described_class.call!(invoice:) } }
+
+          expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
+          expect(invoice.reload).to have_attributes(
+            status: "finalized", issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1)
+          )
+        end
+
+        context "when catching up a previous billing day" do
+          let(:billing_at) { Time.utc(2026, 2, 1, 4) }
+
+          it "uses the finalization date instead of the anchor" do
+            travel_to(Time.utc(2026, 2, 3, 2)) { described_class.call!(invoice:) }
+
+            expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 2))
+          end
+        end
       end
 
       context "when the contract is terminated and the operation processed" do

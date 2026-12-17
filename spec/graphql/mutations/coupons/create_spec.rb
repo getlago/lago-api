@@ -142,6 +142,51 @@ RSpec.describe Mutations::Coupons::Create do
     end
   end
 
+  context "with fee type limitations" do
+    let(:mutation) do
+      <<-GQL
+      mutation($input: CreateCouponInput!) {
+        createCoupon(input: $input) {
+          id,
+          name,
+          code,
+          limitedFeeTypes,
+          feeTypes
+        }
+      }
+      GQL
+    end
+
+    it "creates a coupon" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            name: "Super Coupon",
+            code: "free-beer",
+            couponType: "fixed_amount",
+            frequency: "once",
+            amountCents: 5000,
+            amountCurrency: "EUR",
+            expiration: "no_expiration",
+            appliesTo: {
+              feeTypes: ["subscription"]
+            }
+          }
+        }
+      )
+
+      result_data = result["data"]["createCoupon"]
+
+      expect(result_data["id"]).to be_present
+      expect(result_data["limitedFeeTypes"]).to eq(true)
+      expect(result_data["feeTypes"]).to eq(["subscription"])
+    end
+  end
+
   context "with an expiration date" do
     it "creates a coupon" do
       result = execute_graphql(

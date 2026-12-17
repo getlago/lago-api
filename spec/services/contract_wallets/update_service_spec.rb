@@ -209,6 +209,91 @@ describe ContractWallets::UpdateService do
     end
   end
 
+  describe "wallet refresh" do
+    context "when the priority changes" do
+      let(:params) { {priority: 20} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when tax codes are sent with it" do
+        let(:params) { {priority: 20, tax_codes: ["vat_20"]} }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(contract_wallet.reload.priority).to eq(20)
+        end
+      end
+    end
+
+    context "when the scope is sent" do
+      let(:params) { {scope: [{type: "contract", product_code: "api_calls"}]} }
+
+      it "flags the contract and enqueues its refresh after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+
+      context "when it is the stored scope" do
+        before { CatalogWalletSelectors::ReplaceService.call!(wallet: contract_wallet, scope: params[:scope]) }
+
+        it "flags nothing" do
+          expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when only with_product_filters changes on the stored scope" do
+        let(:params) { {scope: [{type: "contract", product_code: "api_calls", with_product_filters: true}]} }
+
+        before { CatalogWalletSelectors::ReplaceService.call!(wallet: contract_wallet, scope: [{type: "contract", product_code: "api_calls"}]) }
+
+        it "flags the contract and enqueues its refresh after commit" do
+          expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        end
+      end
+    end
+
+    context "when the scope is null" do
+      let(:params) { {scope: nil} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when only the name changes" do
+      let(:params) { {name: "Credits"} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the priority is sent unchanged" do
+      let(:params) { {priority: 10} }
+
+      it "flags nothing" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+  end
+
   describe "immutable fields" do
     [
       ["another currency", {currency: "EUR"}, :currency],
@@ -267,6 +352,42 @@ describe ContractWallets::UpdateService do
         expect(result).not_to be_success
         expect(result.error.resource).to eq("tax")
         expect(contract_wallet.reload.priority).to eq(10)
+      end
+    end
+  end
+
+  context "when the activity log is sent", :capture_kafka_messages, transaction: false do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:params) { {name: "Credits"} }
+    let(:logged_changes) { JSON.parse(kafka_messages.sole.fetch(:payload)).fetch("activity_object_changes") }
+
+    before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
+
+    it "carries the changed fields only" do
+      expect(result).to be_success
+      expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+    end
+
+    context "when another request changed the wallet after it was loaded" do
+      before do
+        contract_wallet
+        CatalogWallet.find(contract_wallet.id).update!(priority: 20)
+      end
+
+      it "leaves out the change of the other request" do
+        expect(result).to be_success
+        expect(contract_wallet.reload.priority).to eq(20)
+        expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+      end
+    end
+
+    context "when the update is refused" do
+      let(:params) { {priority: 51} }
+
+      it "sends nothing" do
+        expect(result).not_to be_success
+        expect(kafka_messages).to be_empty
       end
     end
   end

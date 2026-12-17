@@ -5,11 +5,12 @@ require "rails_helper"
 RSpec.describe ContractRateCards::CreateService do
   subject(:result) { described_class.call(contract:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+
   let(:catalog_plan) { nil }
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
-  let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
   let(:activity_log_calls) { [] }

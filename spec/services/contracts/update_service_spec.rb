@@ -499,6 +499,32 @@ RSpec.describe Contracts::UpdateService do
           expect(wallet).to have_attributes(code: "ai_credits", customer:)
           expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
         end
+
+        context "when an old credit allocation names an old card's slice" do
+          let(:old_allocation) do
+            create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: old_wallet, product: old_card.rate_card.product)
+          end
+
+          it "discards the old wallet before replacing the cards" do
+            expect(result).to be_success
+
+            expect(old_allocation.reload).to be_discarded
+            expect(old_wallet.reload).to be_discarded
+            expect(old_card.reload).to be_discarded
+            expect(old_wallet.deleted_at).to be < old_card.deleted_at
+            expect(contract.reload.applied_rate_cards.sole.rate_card).to eq(new_rate_card)
+            wallet = contract.wallets.sole
+            expect(wallet).not_to eq(old_wallet)
+            expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
+          end
+
+          it "looks for no credit allocation on each old card" do
+            statements = capture_sql { result }
+
+            expect(result).to be_success
+            expect(statements).not_to include(a_string_matching(/SELECT 1 AS one FROM "catalog_wallet_credit_allocations".*"product_id" =/))
+          end
+        end
       end
 
       context "when the wallets have alerts" do
@@ -985,6 +1011,48 @@ RSpec.describe Contracts::UpdateService do
           expect(contract.reload.name).to eq("Renamed")
         end
       end
+    end
+  end
+
+  context "when the new plan is being deleted", transaction: false do
+    let(:other_plan) { create(:catalog_plan, organization:) }
+    let(:params) { {plan_code: other_plan.code} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    after { release << true }
+
+    def hold_plan_deletion(catalog_plan_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan_id))
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    before do
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      contract
+    end
+
+    it "waits for the deletion, then returns a not found plan failure" do
+      holder = hold_plan_deletion(other_plan.id)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      updater.join
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("plan")
+      expect(contract.reload.catalog_plan).to eq(catalog_plan)
     end
   end
 

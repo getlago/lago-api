@@ -14,12 +14,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Destroy do
   end
 
   let(:required_permission) { "contracts:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
   let(:contract) { create(:contract, :pending, organization:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
   let!(:rate_phase) { create(:rate_phase, organization:, plan_rate_card: nil, contract_rate_card:) }
-
   let(:mutation) do
     <<~GQL
       mutation($input: DestroyContractAppliedRateCardInput!) {
@@ -30,6 +27,9 @@ RSpec.describe Mutations::ContractAppliedRateCards::Destroy do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -49,6 +49,21 @@ RSpec.describe Mutations::ContractAppliedRateCards::Destroy do
 
     it "rejects the removal as locked" do
       expect_unprocessable_entity(execution, details: {contract: ["contract_locked"]})
+
+      expect(contract_rate_card.reload).not_to be_discarded
+    end
+  end
+
+  context "when a contract credit allocation names the card's product" do
+    let(:wallet) { create(:catalog_wallet, organization:, contract:, customer: contract.customer) }
+
+    before do
+      organization.enable_feature_flag!(:catalog_wallets)
+      create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: contract_rate_card.rate_card.product)
+    end
+
+    it "rejects the removal as attached to credit allocations" do
+      expect_unprocessable_entity(execution, details: {rateCard: ["attached_to_credit_allocations"]})
 
       expect(contract_rate_card.reload).not_to be_discarded
     end

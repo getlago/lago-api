@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe ContractRateCards::UpdateService do
   subject(:result) { described_class.call(contract_rate_card:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, :pending, organization:, customer:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5, billing_scope: "segment") }
   let(:params) { {units: "20"} }

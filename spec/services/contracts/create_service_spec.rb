@@ -581,6 +581,43 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  context "when the plan is being deleted", transaction: false do
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    after { release << true }
+
+    def hold_plan_deletion(catalog_plan_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan_id))
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    before { customer }
+
+    it "waits for the deletion, then returns a not found failure" do
+      holder = hold_plan_deletion(catalog_plan.id)
+      locked.pop
+
+      creator = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(creator.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      creator.join
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.resource).to eq("plan")
+      expect(Contract.count).to eq(0)
+    end
+  end
+
   context "when a live contract already uses the external id" do
     before { create(:contract, :pending, organization:, customer:, external_id: "contract-1") }
 
