@@ -133,6 +133,24 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         )
       end
 
+      context "when the contract plan has taxes" do
+        let(:catalog_plan) { create(:catalog_plan, organization:) }
+        let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+        let(:plan_tax) { create(:tax, organization:, rate: 50) }
+
+        before do
+          create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+          create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 10))
+        end
+
+        it "taxes the standalone fee with the plan taxes, not the customer's" do
+          fee = fee_service.call.fees.sole
+
+          expect(fee.applied_taxes.sole).to have_attributes(tax: plan_tax, tax_rate: 50.0, amount_cents: 500)
+          expect(fee.taxes_amount_cents).to eq(500) # 50% of 1000 cents
+        end
+      end
+
       context "with a legacy charge linked to the product" do
         let(:product) { create(:product, :metered, organization:, billable_metric:, charge:) }
 

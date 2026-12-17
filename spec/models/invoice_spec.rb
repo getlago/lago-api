@@ -777,6 +777,42 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#recurring?" do
+    context "with a subscription invoice" do
+      it "is false without a recurring subscription" do
+        expect(invoice.recurring?).to be(false)
+      end
+
+      context "with a periodic invoice subscription" do
+        before { create(:invoice_subscription, organization:, invoice:, recurring: true) }
+
+        it { expect(invoice).to be_recurring }
+      end
+    end
+
+    context "with a contract invoice" do
+      let(:invoice) { create(:invoice, :draft, organization:, invoice_type: :contract) }
+      let(:contract) { create(:contract, organization:, customer: invoice.customer) }
+
+      it "is false without a scheduled operation" do
+        expect(invoice.recurring?).to be(false)
+      end
+
+      context "with consolidated operations" do
+        before do
+          %i[contract_activation periodic_continuation].each do |reason|
+            create(:billing_operation, organization:, invoice:, reason:, billing_at: invoice.created_at,
+              contract_rate_card: create(:contract_rate_card, organization:, contract:))
+          end
+        end
+
+        it "recognizes an on-time renewal alongside an activation" do
+          expect(invoice).to be_recurring
+        end
+      end
+    end
+  end
+
   describe "#product_catalog?" do
     include_context "with a contract fee"
 

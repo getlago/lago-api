@@ -80,6 +80,68 @@ RSpec.describe BillingOperations::ProcessService do
     end
   end
 
+  context "when the invoice bills a contract with a catalog wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+    let(:wallet_attributes) { {} }
+
+    before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+    it "flags the contract of the created draft for the clock without enqueueing a refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(result.invoices.sole).to be_draft
+      expect(result.invoices.sole.contracts).to eq([contract])
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      expect(customer.reload.awaiting_wallet_refresh).to be(false)
+    end
+
+    context "when catalog wallets are disabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the contract only has a terminated wallet" do
+      let(:wallet_attributes) { {terminated_at: Time.current} }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has no grace period" do
+      let(:customer) { create(:customer, organization:, timezone: "UTC") }
+
+      it "finalizes the invoice and flags only the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_finalized
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        expect(customer.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has an active v1 wallet" do
+      before { create(:wallet, organization:, customer:) }
+
+      it "flags both the customer and the contract" do
+        result
+
+        expect(customer.reload.awaiting_wallet_refresh).to be(true)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+  end
+
   context "when the pending operation has no saved segments" do
     let(:operation) do
       create(:billing_operation, organization:, customer:, contract_rate_card:,
@@ -720,6 +782,36 @@ RSpec.describe BillingOperations::ProcessService do
   context "when finalization fails after billing commits" do
     before { allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_raise("finalization failed") }
 
+    context "when a delayed activation is retried alongside a period-end renewal" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_anchor: "current_period_end",
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:activation_contract) { create(:contract, organization:, customer:, started_at: contract.started_at) }
+      let(:activation_card) do
+        create(:contract_rate_card, organization:, contract: activation_contract, rate_card:, units: 1, next_billing_at: Time.utc(2026, 1, 25),
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: activation_card,
+          action_type: "close_fixed_arrears", reason: :contract_activation, billing_at: activation_card.next_billing_at, target_cycle_started_at:)
+      end
+
+      it "numbers invoices in order of their final issuing dates" do
+        travel_to(Time.utc(2026, 1, 30, 12))
+        expect { described_class.call!(customer:, timestamp: Time.current) }.to raise_error("finalization failed")
+        allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_call_original
+
+        travel_to(Time.utc(2026, 2, 1, 12))
+        described_class.call!(customer:, timestamp: Time.current)
+
+        expect(customer.invoices.finalized.order(:sequential_id).pluck(:issuing_date)).to eq(
+          [Date.new(2026, 1, 31), Date.new(2026, 2, 1)]
+        )
+      end
+    end
+
     it "finalizes the existing invoice on retry without repeating billing" do
       expect { result }.to raise_error("finalization failed")
       expect(contract_rate_card.billing_operations.sole.processed_at).to eq(timestamp)
@@ -1236,6 +1328,40 @@ RSpec.describe BillingOperations::ProcessService do
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.drafted", invoice)
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.ready_to_finalize", invoice)
     end
+
+    context "when the customer keeps the subscription anchor" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3,
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:operation) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 15),
+          rate_properties: {"amount" => "62"})
+        super()
+      end
+
+      it "keeps the billing day for an on-time renewal spanning two rates" do
+        invoice = result.invoices.sole
+
+        expect(operation.segments.size).to eq(2)
+        expect(invoice).to be_recurring
+        expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+        expect(invoice.expected_finalization_date).to eq(Date.new(2026, 2, 4)) # Feb 1 + 3 days
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date)
+      end
+
+      context "when catching up a missed renewal" do
+        let(:timestamp) { cursor + 1.day }
+
+        it "projects the issue date from the processing day" do
+          invoice = result.invoices.sole
+
+          expect(operation.segments.size).to eq(2)
+          expect(invoice).not_to be_recurring
+          expect(invoice.issuing_date).to eq(Date.new(2026, 2, 5)) # Feb 2 + 3 days
+        end
+      end
+    end
   end
 
   context "when the contract billing entity has a grace period" do
@@ -1366,13 +1492,33 @@ RSpec.describe BillingOperations::ProcessService do
       end
 
       context "without a grace period" do
-        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0) }
+        let(:customer) do
+          create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0,
+            subscription_invoice_issuing_date_anchor: "current_period_end", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+        end
 
-        it "links only the operation that produced a fee" do
+        it "links only the operation that produced a fee and keeps its renewal anchor" do
           invoice = result.invoices.sole
           expect(invoice).to be_finalized
+          expect(invoice.issuing_date).to eq(Date.new(2026, 1, 31))
           expect(invoice.billing_operations.pluck(:id)).to eq([fixed_operation.id])
           expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
+        end
+
+        context "when only a termination produces a fee" do
+          let(:fixed_operation) do
+            create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: fixed_card,
+              action_type: "close_fixed_arrears", reason: :contract_termination, billing_at: cursor, target_cycle_started_at:)
+          end
+
+          it "does not anchor the invoice to the empty renewal" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations).to eq([fixed_operation])
+            expect(invoice).not_to be_recurring
+            expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+            expect(invoice.payment_due_date).to eq(Date.new(2026, 2, 1))
+          end
         end
       end
 
@@ -1400,6 +1546,52 @@ RSpec.describe BillingOperations::ProcessService do
           expect(obsolete_operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
           expect(ended_card.reload.next_billing_at).to be_nil
         end
+      end
+    end
+  end
+
+  context "with a prorated metered segment of a card captured in another timezone" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
+    let(:metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
+    let(:product) { create(:product, :metered, organization:, billable_metric: metric) }
+    let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", proration: true) }
+    let(:rate) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1), rate_model: "standard",
+        rate_properties: {"amount" => "1"})
+    end
+    let(:cursor) { Time.utc(2026, 3, 1) }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, next_billing_at: cursor,
+        billing_timezone:, effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
+    end
+    let(:operation) do
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+        action_type: "close_metered_arrears", billing_at: cursor, target_cycle_started_at: Time.utc(2026, 2, 1))
+    end
+
+    before do
+      # Feb 10 10:00Z is still Feb 10 in UTC, but Feb 10 19:00 in Tokyo
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: metric.code,
+        timestamp: Time.utc(2026, 2, 10, 10), properties: {quantity: 28})
+      # The February coverage was planned in UTC, then the customer moved east
+      customer.update!(timezone: "Asia/Tokyo")
+    end
+
+    it "prorates the usage on the card's days" do
+      # 28 units over the 19 UTC days Feb 10..Feb 28 of the 28-day February coverage, at 100 cents
+      expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 19 / 28 * 100)
+      # The saved half-open coverage keeps the UTC month
+      expect(operation.reload.segments.sole).to have_attributes(started_at: Time.utc(2026, 2, 1), ended_at: Time.utc(2026, 3, 1))
+    end
+
+    context "with a legacy card" do
+      let(:billing_timezone) { nil }
+
+      it "prorates on the customer's current days" do
+        # 28 units over the 20 Tokyo days Feb 10..Mar 1 (the coverage ends Mar 1 09:00 in Tokyo) out of 28
+        expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 20 / 28 * 100)
       end
     end
   end
@@ -1678,6 +1870,24 @@ RSpec.describe BillingOperations::ProcessService do
       expect(contract_rate_card.billing_operations.sole.invoice_id).to eq(paid_fee.reload.invoice_id)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    context "when the card captured another timezone than the customer's current one" do
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, units: 1, next_billing_at: cursor,
+          billing_timezone: "UTC", effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        customer.update!(timezone: "Asia/Tokyo")
+        allow(Fees::AdvanceChargesService).to receive(:call!).and_call_original
+      end
+
+      it "regroups the paid fee with a context on the card timezone" do
+        expect(result.invoices.sole.fees).to eq([paid_fee])
+        expect(Fees::AdvanceChargesService).to have_received(:call!)
+          .with(hash_including(billing_contexts: [have_attributes(contract:, timezone: "UTC")]))
+      end
     end
 
     context "when cycle billing spans two rates" do

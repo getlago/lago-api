@@ -276,7 +276,7 @@ class Customer < ApplicationRecord
     subscription_invoice_issuing_date_anchor || billing_entity.subscription_invoice_issuing_date_anchor
   end
 
-  def applicable_subscription_invoice_issuing_date_adjustment
+  def applicable_subscription_invoice_issuing_date_adjustment(billing_entity: self.billing_entity)
     subscription_invoice_issuing_date_adjustment || billing_entity.subscription_invoice_issuing_date_adjustment
   end
 

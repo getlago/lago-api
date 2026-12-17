@@ -37,7 +37,7 @@ module BillingOperations
       end
 
       def create_due_operations
-        from = previous_operation&.coverage_ended_at || contract_rate_card.effective_date_in_customer_timezone
+        from = previous_operation&.coverage_ended_at || contract_rate_card.effective_date_in_billing_timezone
         schedule.obligations_due_by(timestamp, from:, after: previous_operation&.billing_at).map do |obligation, billing_at|
           BillingOperations::CreateService.call!(
             contract_rate_card:, action_type:, reason: "periodic_continuation",

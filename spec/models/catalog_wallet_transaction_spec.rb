@@ -99,6 +99,38 @@ describe CatalogWalletTransaction do
       end
     end
 
+    describe ".paid" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:paid) { create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 4_200) }
+
+      before do
+        paid
+        create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 0)
+        create(:catalog_wallet_transaction, :invoice_application, catalog_wallet:)
+      end
+
+      it "returns the entries bought for a price" do
+        expect(catalog_wallet.transactions.paid).to eq([paid])
+      end
+    end
+
+    describe ".automatic_paid" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:credit_allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:) }
+      let(:automatic_paid) { create(:catalog_wallet_transaction, :ongoing_balance, :failed, catalog_wallet:, credit_allocation:) }
+
+      before do
+        automatic_paid
+        create(:catalog_wallet_transaction, :ongoing_balance, catalog_wallet:, credit_allocation:, purchase_amount_cents: 0)
+        create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 4_200)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, purchase_amount_cents: 4_200)
+      end
+
+      it "returns the inbound ongoing-balance entries bought for a price" do
+        expect(catalog_wallet.transactions.automatic_paid).to eq([automatic_paid])
+      end
+    end
+
     describe ".in_spending_order" do
       let(:catalog_wallet) { create(:catalog_wallet) }
       let(:bought) { create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 8_000, created_at: 3.days.ago) }
@@ -232,6 +264,24 @@ describe CatalogWalletTransaction do
       let(:invoice_requires_successful_payment) { true }
 
       it { is_expected.not_to be_settles_at_finalization }
+    end
+  end
+
+  describe "#automatic_paid?" do
+    it "returns true for an ongoing-balance entry bought for a price" do
+      expect(build(:catalog_wallet_transaction, :ongoing_balance)).to be_automatic_paid
+    end
+
+    it "returns false for a free ongoing-balance entry" do
+      expect(build(:catalog_wallet_transaction, :ongoing_balance, purchase_amount_cents: 0)).not_to be_automatic_paid
+    end
+
+    it "returns false for a paid explicit top-up" do
+      expect(build(:catalog_wallet_transaction, purchase_amount_cents: 4_200)).not_to be_automatic_paid
+    end
+
+    it "returns false for a paid billing-cycle grant" do
+      expect(build(:catalog_wallet_transaction, :billing_cycle_grant, purchase_amount_cents: 4_200)).not_to be_automatic_paid
     end
   end
 end

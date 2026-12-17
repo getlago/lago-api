@@ -90,6 +90,22 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         expect(bucket.boundaries).to have_attributes(charges_duration: 16, charges_to_datetime: billing_segment.ended_at)
       end
 
+      context "when the customer's timezone differs from the card's" do
+        let(:customer) { build(:customer, organization:, timezone: "Africa/Johannesburg") }
+        let(:contract) { build(:contract, organization:, customer:) }
+        let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "Europe/Paris") }
+        let(:cycle_coverage_window) { Time.utc(2027, 2, 28, 23)...Time.utc(2027, 3, 31, 22) }
+        let(:billing_segment) do
+          build(:billing_segment, organization:, customer:, contract_rate_card:, rate_card_rate:,
+            started_at: Time.utc(2027, 3, 15, 23), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
+        end
+        let(:max_timestamp) { Time.utc(2027, 3, 17) }
+
+        it "counts the 31 Paris midnights in March even though Johannesburg counts 30" do
+          expect(bucket.aggregation_boundaries.fetch(:charges_duration)).to eq(31)
+        end
+      end
+
       context "when the weighted sum is recurring" do
         let(:billable_metric) { build(:weighted_sum_billable_metric, :recurring, organization:) }
 

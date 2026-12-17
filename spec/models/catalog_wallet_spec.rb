@@ -60,6 +60,18 @@ describe CatalogWallet do
         expect(contract.wallets.in_spending_order).to eq([purchase_first, purchase_last, consumption_first, older, newer, lower_id, higher_id])
       end
     end
+
+    describe ".not_terminated" do
+      let(:contract) { create(:contract) }
+      let(:owner) { {organization: contract.organization, customer: contract.customer, contract:} }
+      let(:live) { create(:catalog_wallet, **owner) }
+
+      before { create(:catalog_wallet, **owner, terminated_at: 1.day.ago) }
+
+      it "keeps only the wallets without a termination time" do
+        expect(contract.wallets.not_terminated).to eq([live])
+      end
+    end
   end
 
   describe "validations" do
@@ -149,6 +161,28 @@ describe CatalogWallet do
         it "accepts other changes" do
           expect(catalog_wallet.update(name: "Renamed")).to be(true)
         end
+      end
+    end
+  end
+
+  describe "#current_ongoing_balance_cents" do
+    subject(:catalog_wallet) do
+      build(:catalog_wallet, balance_cents: 500, ongoing_balance_cents: 200, last_ongoing_balance_sync_at:)
+    end
+
+    context "when the ongoing balance was never synced" do
+      let(:last_ongoing_balance_sync_at) { nil }
+
+      it "returns the balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(500)
+      end
+    end
+
+    context "when the ongoing balance was synced" do
+      let(:last_ongoing_balance_sync_at) { Time.current }
+
+      it "returns the stored ongoing balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(200)
       end
     end
   end

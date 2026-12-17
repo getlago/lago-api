@@ -5,10 +5,12 @@ require "rails_helper"
 RSpec.describe IntegrationCustomers::BaseCustomer do
   subject(:integration_customer) { described_class.new(integration:, customer:, type:, external_customer_id:, organization:) }
 
+  before_all { create_default(:organization) }
+
+  let_it_be(:customer, refind: true) { create(:customer) }
+  let(:organization) { customer.organization }
   let(:integration) { create(:netsuite_integration) }
   let(:type) { "IntegrationCustomers::NetsuiteCustomer" }
-  let(:customer) { create(:customer) }
-  let(:organization) { customer.organization }
   let(:external_customer_id) { "123" }
 
   it { is_expected.to belong_to(:integration).class_name("Integrations::BaseIntegration") }
@@ -73,22 +75,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   end
 
   describe ".accounting_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:quickbooks_customer) { create(:quickbooks_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:avalara_customer) { create(:avalara_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
-    let(:salesforce_customer) { create(:salesforce_customer) }
+    let_it_be(:netsuite_customer) { create(:netsuite_customer) }
+    let_it_be(:xero_customer) { create(:xero_customer) }
+    let_it_be(:quickbooks_customer) { create(:quickbooks_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      quickbooks_customer
-      anrok_customer
-      avalara_customer
-      hubspot_customer
-      salesforce_customer
+    before_all do
+      create(:anrok_customer)
+      create(:avalara_customer)
+      create(:salesforce_customer)
     end
 
     it "returns only accounting kind customers" do
@@ -138,18 +133,13 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   end
 
   describe ".hubspot_kind and .salesforce_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
-    let(:salesforce_customer) { create(:salesforce_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
+    let_it_be(:salesforce_customer) { create(:salesforce_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      anrok_customer
-      hubspot_customer
-      salesforce_customer
+    before_all do
+      create(:netsuite_customer)
+      create(:xero_customer)
+      create(:anrok_customer)
     end
 
     it "returns only hubspot kind customers" do
@@ -347,7 +337,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       end
 
       context "when a tax integration already exists for the customer" do
-        let(:integration) { create(:anrok_integration) }
+        let(:integration) { create(:anrok_integration, code: "another_anrok") }
         let(:type) { "IntegrationCustomers::AnrokCustomer" }
 
         context "with existing anrok integration" do
