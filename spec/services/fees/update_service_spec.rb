@@ -145,6 +145,22 @@ RSpec.describe Fees::UpdateService do
             target_cycle_started_at: start_at, billing_at:, processed_at:)
         end
 
+        %w[failed refunded].each do |status|
+          context "when the fee is marked #{status} after the cutoff" do
+            let(:payment_status) { status }
+            let(:fee) { fees.first }
+
+            it "updates the status without scheduling recovery" do
+              travel_to(billing_at + 1.minute) do
+                expect { expect(result).to be_success }.not_to have_enqueued_job(BillingOperations::ProcessJob)
+              end
+
+              expect(fee.reload).to have_attributes(payment_status:, succeeded_at: nil)
+              expect(card.billing_operations.late_payment).to be_empty
+            end
+          end
+        end
+
         context "when the pending regroup bills later than the live schedule" do
           let(:billing_at) { end_at + 1.day }
           let(:processed_at) { nil }
