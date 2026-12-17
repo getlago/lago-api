@@ -1005,12 +1005,25 @@ RSpec.describe BillingOperations::ProcessService do
         expect(rate_queries.size).to eq(1)
       end
 
-      it "taxes each segment from the rates its card loaded" do
-        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+      context "when each card has its own rate card" do
+        let(:other_rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "USD", proration: true) }
+        let(:other_rate) do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card,
+            effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "40"})
+        end
+        let(:other_operation) {
+          other_rate
+          super()
+        }
 
-        expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards.
-        # Once to group the due operations, once for the locked batch: the segments' taxes read none.
-        expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+        it "bills and taxes each segment from the rates its own card loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([3100, 4000])
+          # Once to group the due operations, once for the locked batch: the segments' taxes read none.
+          expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/)).to be_empty
+        end
       end
 
       context "when a saved segment's rate has since been discarded" do
@@ -1020,8 +1033,11 @@ RSpec.describe BillingOperations::ProcessService do
           rate.discard!
         end
 
-        it "bills the saved rate, which the card no longer lists" do
+        it "bills the saved rate, which the card no longer lists, loaded once for both segments" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
           expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards, at the saved rate.
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/).size).to eq(1)
         end
       end
 
@@ -1096,12 +1112,43 @@ RSpec.describe BillingOperations::ProcessService do
           end
 
           it "gives each card the filter its product loaded" do
+            queries = capture_sql { result }
+
             expect(result).to be_success
             expect(segments.size).to eq(2)
             expect(segments).to all(satisfy { |segment|
               card = segment.contract_rate_card
               card.rate_card.product_filter.equal?(card.product.filters.sole)
             })
+            expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+          end
+
+          context "when the filter both rate cards price has since been discarded" do
+            let(:other_rate_card) do
+              create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "USD", proration: true)
+            end
+            let(:other_rate) do
+              create(:rate_card_rate, organization:, rate_card: other_rate_card,
+                effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"})
+            end
+            let(:other_operation) {
+              other_rate
+              super()
+            }
+
+            before do
+              operation
+              other_operation
+              product_filter.discard!
+            end
+
+            it "loads the filter once for both rate cards, which their product no longer lists" do
+              queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+              expect(result).to be_success
+              expect(segments.map { it.contract_rate_card.rate_card.product_filter }).to eq([product_filter, product_filter])
+              expect(queries.grep(/FROM "product_filters" WHERE "product_filters"."id"/).size).to eq(1)
+            end
           end
         end
       end

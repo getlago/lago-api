@@ -139,11 +139,11 @@ module BillingOperations
     def preload_billing_inputs(operations)
       ActiveRecord::Associations::Preloader.new(
         records: operations,
-        associations: {segments: [:rate_card_rate, :rate_override], contract_rate_card: [
+        associations: {segments: :rate_override, contract_rate_card: [
           :organization,
           :terms,
           {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
-          {rate_card: [:rates, {product: :billable_metric}, {product_filter: {values: :billable_metric_filter}}]},
+          {rate_card: [:rates, {product: :billable_metric}]},
           {rate_phases: :rate_override},
           {contract: :customer}
         ]}
@@ -153,25 +153,41 @@ module BillingOperations
       @pricing_units_by_code = codes.any? ? customer.organization.pricing_units.where(code: codes).index_by(&:code) : {}
     end
 
-    # The preloader loads a separate copy of a record for each path that reaches it: a card's rates through its
-    # segment rows, and its filter through its product. The batch keeps them all until it commits.
+    # A segment row's rate and a rate card's filter are already loaded through the card and its product.
+    # Loading them through their own paths too would keep a second copy of each until the batch commits.
     def share_preloaded_records(operations)
       filters_by_product = {}.compare_by_identity
+      unmatched_rows = []
+      unmatched_rate_cards = []
       operations.each do |operation|
         card = operation.contract_rate_card
         rate_card = card.rate_card
         rates = rate_card.rates.index_by(&:id)
         operation.segments.each do |row|
           rate = rates[row.rate_card_rate_id]
-          row.association(:rate_card_rate).target = rate if rate
+          if rate
+            row.association(:rate_card_rate).target = rate
+          else
+            unmatched_rows << row
+          end
         end
 
         next unless rate_card.product_filter_id
 
         filters = filters_by_product[card.product] ||= card.product.filters.index_by(&:id)
         filter = filters[rate_card.product_filter_id]
-        rate_card.association(:product_filter).target = filter if filter
+        if filter
+          rate_card.association(:product_filter).target = filter
+        else
+          unmatched_rate_cards << rate_card
+        end
       end
+
+      # A discarded rate or filter is no longer listed by its card or product.
+      ActiveRecord::Associations::Preloader.new(records: unmatched_rows, associations: :rate_card_rate).call
+      ActiveRecord::Associations::Preloader.new(
+        records: unmatched_rate_cards, associations: {product_filter: {values: :billable_metric_filter}}
+      ).call
     end
 
     # An obsolete terminal renewal bills nothing, but still completes and clears its clock.
