@@ -142,6 +142,24 @@ RSpec.describe Mutations::ContractWallets::Update do
     end
   end
 
+  context "with a null metadata" do
+    let(:input) { {id: contract_wallet_id, metadata: nil} }
+
+    it "removes the metadata" do
+      expect(execution["data"]["updateContractWallet"]["metadata"]).to be_nil
+      expect(contract_wallet.reload.metadata).to be_nil
+    end
+  end
+
+  context "with an empty metadata" do
+    let(:input) { {id: contract_wallet_id, metadata: []} }
+
+    it "empties the metadata" do
+      expect(execution["data"]["updateContractWallet"]["metadata"]).to eq([])
+      expect(contract_wallet.reload.metadata.value).to eq({})
+    end
+  end
+
   context "with a null scope and null tax codes" do
     let(:input) { {id: contract_wallet_id, scope: nil, taxCodes: nil} }
 
