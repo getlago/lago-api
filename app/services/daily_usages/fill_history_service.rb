@@ -6,21 +6,28 @@ module DailyUsages
   class FillHistoryService < BaseService
     Result = BaseResult[]
 
-    def initialize(subscription:, from_date:, to_date: nil, sandbox: false)
+    # update_existing - when set, the days that already have a daily usage are computed again and updated
+    #                   in place, instead of being skipped. The data exports rely on the id and updated_at
+    #                   of a row to replace it.
+    def initialize(subscription:, from_date:, to_date: nil, sandbox: false, update_existing: false)
       @subscription = subscription
       @from_date = from_date
       @to_date = to_date
       @sandbox = sandbox
+      @update_existing = update_existing
 
       super
     end
 
     def call
       previous_daily_usage = nil
+      updated_at = Time.current # Read before the time is frozen on a past day
       produces_daily_usage = produces_daily_usage_without_events?
 
       (from..to).each do |date|
-        if !sandbox && (existing_daily_usage = subscription.daily_usages.find_by(usage_date: date))
+        existing_daily_usage = subscription.daily_usages.find_by(usage_date: date) unless sandbox
+
+        if existing_daily_usage && !update_existing
           previous_daily_usage = existing_daily_usage
           next
         end
@@ -32,7 +39,7 @@ module DailyUsages
         time_to_freeze = datetime.in_time_zone(subscription.customer.applicable_timezone).end_of_day
 
         # Check if events were received for this date
-        if event_dates.exclude?(date)
+        if event_dates.exclude?(date) && existing_daily_usage.nil?
           # NOTE: On first day of a period, recurring metrics should be considered to report usage from
           #       the previous period. Otherwise we can skip them until new events are received
           force_recurring = recurring_charges? && billing_period_first_days.include?(date)
@@ -58,7 +65,8 @@ module DailyUsages
           usage.fees = usage.fees.select(&:non_zero?)
 
           if usage.fees.any?
-            daily_usage = DailyUsage.new(
+            daily_usage = existing_daily_usage || DailyUsage.new
+            daily_usage.assign_attributes(
               organization:,
               customer: subscription.customer,
               subscription:,
@@ -71,13 +79,14 @@ module DailyUsages
               usage_date: date
             )
 
-            if date != from
+            if date != from || existing_daily_usage
               daily_usage.usage_diff = DailyUsages::ComputeDiffService
                 .call(daily_usage:, previous_daily_usage:)
                 .raise_if_error!
                 .usage_diff
             end
 
+            daily_usage.updated_at = updated_at if existing_daily_usage
             daily_usage.save!
 
             previous_daily_usage = daily_usage
@@ -85,7 +94,7 @@ module DailyUsages
         end
       end
 
-      if subscription.terminated?
+      if subscription.terminated? && !update_existing
         invoice = subscription.invoices
           .joins(:invoice_subscriptions)
           .where(invoice_subscriptions: {invoicing_reason: "subscription_terminating"})
@@ -99,7 +108,7 @@ module DailyUsages
       result
     end
 
-    attr_reader :subscription, :from_date, :to_date, :sandbox
+    attr_reader :subscription, :from_date, :to_date, :sandbox, :update_existing
     delegate :organization, to: :subscription
 
     def from
@@ -111,7 +120,7 @@ module DailyUsages
 
     def to
       @to ||= if subscription.terminated?
-        subscription.terminated_at.in_time_zone(timezone).to_date
+        [subscription.terminated_at.in_time_zone(timezone).to_date, to_date].compact.min
       else
         to_date || Time.zone.yesterday.in_time_zone(timezone).to_date
       end

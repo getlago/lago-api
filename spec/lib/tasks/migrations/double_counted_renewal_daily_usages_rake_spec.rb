@@ -1,0 +1,162 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+require "rake"
+
+RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time_travel, transaction: false, type: :request, with_pdf_generation_stub: true do # rubocop:disable RSpec/DescribeClass
+  let(:task) { Rake::Task["migrations:double_counted_renewal_daily_usages"] }
+  let(:organization) { create(:organization, webhook_url: nil, email_settings: [], premium_integrations: ["revenue_analytics"]) }
+  let(:customer) { create(:customer, organization:) }
+  let(:seats) { create(:unique_count_billable_metric, :recurring, organization:, code: "seats", field_name: "seat_id") }
+  let(:calls) { create(:sum_billable_metric, organization:, code: "calls", field_name: "count") }
+  let(:seats_charge) { organization.charges.find_by!(billable_metric: seats) }
+  let(:calls_charge) { organization.charges.find_by!(billable_metric: calls) }
+  let(:subscription) { organization.subscriptions.sole }
+  let(:daily_usage) { subscription.daily_usages.find_by!(usage_date: Date.new(2025, 2, 28)) }
+  let(:env) { {"ORGANIZATION_ID" => organization.id, "FROM_DATE" => "2025-02-15", "DRY_RUN" => "false"} }
+
+  def send_usage(code, properties)
+    create_event({code:, transaction_id: SecureRandom.uuid, external_subscription_id: subscription.external_id, properties:})
+  end
+
+  def run_task
+    task.reenable
+    previous_env = env.keys.index_with { ENV[it] }
+    ENV.update(env)
+    output = StringIO.new
+    $stdout = output
+    task.invoke
+    output.string
+  ensure
+    $stdout = STDOUT
+    ENV.update(previous_env)
+  end
+
+  def seats_usage(usage)
+    charge_usage = usage["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }
+    [BigDecimal(charge_usage["units"]).to_i, charge_usage["amount_cents"]]
+  end
+
+  # Writes the row as before the fix: 1 seat added + 3 seats renewed
+  def double_count(daily_usage)
+    usage = daily_usage.usage.deep_dup
+    charge_usage = usage["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }
+    charge_usage["units"] = "4.0"
+    charge_usage["amount_cents"] = 1900 + 3 * 2800
+    usage["amount_cents"] = usage["charges_usage"].sum { it["amount_cents"] }
+    daily_usage.update!(usage:, usage_diff: usage, updated_at: Time.zone.parse("2025-03-01 00:10:00"))
+  end
+
+  before do
+    Rake.application.rake_require("tasks/migrations/double_counted_renewal_daily_usages")
+    Rake::Task.define_task(:environment)
+
+    travel_to(DateTime.new(2025, 1, 1, 1)) do
+      create_plan({
+        name: "Seats",
+        code: "seats",
+        interval: "monthly",
+        amount_cents: 0,
+        amount_currency: "EUR",
+        pay_in_advance: false,
+        charges: [
+          {billable_metric_id: seats.id, charge_model: "standard", pay_in_advance: true, prorated: true, properties: {amount: "28"}},
+          {billable_metric_id: calls.id, charge_model: "standard", pay_in_advance: false, properties: {amount: "1"}}
+        ]
+      })
+      create_subscription({external_customer_id: customer.external_id, external_id: "sub_seats", plan_code: "seats", billing_time: "calendar"})
+    end
+
+    travel_to(DateTime.new(2025, 1, 1, 12)) { %w[a b].each { send_usage("seats", {seat_id: it, operation_type: "add"}) } }
+    travel_to(DateTime.new(2025, 2, 1, 0, 10)) { perform_billing }
+    travel_to(DateTime.new(2025, 2, 10, 12)) do
+      send_usage("seats", {seat_id: "c", operation_type: "add"})
+      send_usage("calls", {count: 5})
+    end
+    travel_to(DateTime.new(2025, 2, 28, 0, 10)) { perform_usage_update }
+    travel_to(DateTime.new(2025, 3, 1, 0, 10)) { perform_billing }
+    travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+    travel_back
+
+    double_count(daily_usage)
+  end
+
+  it "repairs the double-counted row in place, and leaves it on a second run" do
+    other_daily_usages = subscription.daily_usages.where.not(id: daily_usage.id).order(:usage_date)
+    others_before = other_daily_usages.map(&:attributes)
+
+    output = run_task
+
+    expect(output).to include("#{daily_usage.id} subscription=#{subscription.id} usage_date=2025-02-28 repaired")
+    expect(output).to include("units=4.0->3.0 amount_cents=10300->7500")
+    expect(output).to include("Summary: repaired=1")
+
+    repaired = DailyUsage.find(daily_usage.id)
+    # 2 seats for 28 days + 1 seat added on Feb 10, for 19 of 28 days, and 5 calls
+    expect(seats_usage(repaired.usage)).to eq([3, 2 * 2800 + 1900])
+    expect(repaired.usage["amount_cents"]).to eq(2 * 2800 + 1900 + 500)
+    expect(repaired.usage_diff["amount_cents"]).to eq(0)
+    expect(repaired.updated_at).to be_within(1.minute).of(Time.current)
+    expect(other_daily_usages.reload.map(&:attributes)).to eq(others_before)
+
+    expect { expect(run_task).to include("nothing to repair") }.not_to change { repaired.reload.attributes }
+  end
+
+  context "when DRY_RUN is not set" do
+    let(:env) { super().except("DRY_RUN") }
+
+    it "lists the row and writes nothing" do
+      output = nil
+      expect { output = run_task }.not_to change { DailyUsage.order(:id).map(&:attributes) }
+
+      expect(output).to include("DRY RUN", "#{daily_usage.id} subscription=#{subscription.id} usage_date=2025-02-28 to_repair")
+      expect(output).to include("units=4.0->3.0 amount_cents=10300->7500", "Summary: to_repair=1")
+    end
+  end
+
+  context "when another charge of the plan was edited since" do
+    before { calls_charge.update!(properties: {amount: "2"}) }
+
+    it "skips the row" do
+      output = nil
+      expect { output = run_task }.not_to change { daily_usage.reload.attributes }
+
+      expect(output).to include("Summary: skipped_other_charges_changed=1")
+    end
+  end
+
+  context "when FROM_DATE is after the end of the period" do
+    let(:env) { super().merge("FROM_DATE" => "2025-03-02") }
+
+    it "leaves the row" do
+      expect { expect(run_task).to include("nothing to repair") }.not_to change { daily_usage.reload.attributes }
+    end
+  end
+
+  context "when SUBSCRIPTION_IDS does not list the subscription" do
+    let(:env) { super().merge("SUBSCRIPTION_IDS" => SecureRandom.uuid) }
+
+    it "leaves the row" do
+      expect { expect(run_task).to include("nothing to repair") }.not_to change { daily_usage.reload.attributes }
+    end
+  end
+
+  context "when a row cannot be computed" do
+    before { allow(Invoices::CustomerUsageService).to receive(:call).and_raise(ActiveRecord::StatementInvalid, "timeout") }
+
+    it "lists the error and fails at the end" do
+      expect { run_task }.to raise_error(SystemExit).and output(/could not be repaired/).to_stderr
+      expect(seats_usage(daily_usage.reload.usage)).to eq([4, 10300])
+    end
+  end
+
+  [["ORGANIZATION_ID", "", /Missing ORGANIZATION_ID/], ["FROM_DATE", "", /Missing FROM_DATE/], ["FROM_DATE", "soon", /Invalid FROM_DATE/]].each do |name, value, message|
+    context "when #{name} is #{value.inspect}" do
+      let(:env) { super().merge(name => value) }
+
+      it "aborts" do
+        expect { run_task }.to raise_error(SystemExit).and output(message).to_stderr
+      end
+    end
+  end
+end
