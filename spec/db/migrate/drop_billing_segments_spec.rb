@@ -22,6 +22,18 @@ RSpec.describe DropBillingSegments do
     expect(connection.table_exists?(:billing_operation_segments)).to be(true)
   end
 
+  it "limits lock waits when the connection has no timeout" do
+    connection.execute("SET LOCAL lock_timeout = 0")
+
+    expect { migrate }.to change { connection.select_value("SHOW lock_timeout") }.from("0").to("1s")
+  end
+
+  it "preserves a shorter lock timeout" do
+    connection.execute("SET LOCAL lock_timeout = '500ms'")
+
+    expect { migrate }.not_to change { connection.select_value("SHOW lock_timeout") }.from("500ms")
+  end
+
   it "can run again when both the legacy table and enum are absent" do
     migrate
 
