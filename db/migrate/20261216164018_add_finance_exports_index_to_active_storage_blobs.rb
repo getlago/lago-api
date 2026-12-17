@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Serves the daily cleanup of finance assistant exports, which own no record: without it, each run would scan every blob.
-class AddFinanceExportsIndexToActiveStorageBlobs < ActiveRecord::Migration[8.0]
+class AddFinanceExportsIndexToActiveStorageBlobs < ActiveRecord::Migration[8.1]
   disable_ddl_transaction!
 
   def up
