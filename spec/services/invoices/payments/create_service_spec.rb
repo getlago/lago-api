@@ -1022,6 +1022,67 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice is paid by hand while the provider is answering", :premium do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100) }
+      let(:result) do
+        PaymentProviders::Stripe::Payments::CreateService::Result.new.tap do |r|
+          r.payment = instance_double(Payment, payable_payment_status:, should_sync_payment?: false)
+          r.error_message = "error"
+          r.error_code = "code"
+        end
+      end
+      let(:payable_payment_status) { "failed" }
+
+      def pay_by_hand
+        Payments::ManualCreateService.call!(
+          organization:, params: {invoice_id: invoice.id, amount_cents: 100, reference: "wire-1"}
+        )
+      end
+
+      shared_examples "a charge that leaves the invoice paid" do
+        it "keeps the invoice paid and refuses no credits" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :succeeded)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued.with(invoice, :failed)
+        end
+      end
+
+      context "when the provider raises a refusal" do
+        before do
+          allow(provider_service).to receive(:call!) do
+            pay_by_hand
+            raise BaseService::ServiceFailure.new(
+              result, code: "code", error_message: "error", original_error: ::Stripe::StripeError.new("card declined")
+            )
+          end
+        end
+
+        it_behaves_like "a charge that leaves the invoice paid"
+      end
+
+      context "when the provider returns the refusal" do
+        before do
+          allow(provider_service).to receive(:call!) do
+            pay_by_hand
+            result
+          end
+        end
+
+        it_behaves_like "a charge that leaves the invoice paid"
+
+        context "when a new charge of a failed invoice is left processing" do
+          let(:invoice) do
+            create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, payment_status: :failed)
+          end
+          let(:payable_payment_status) { "processing" }
+
+          it_behaves_like "a charge that leaves the invoice paid"
+        end
+      end
+    end
+
     context "when a payment exists" do
       let(:payment) do
         create(
