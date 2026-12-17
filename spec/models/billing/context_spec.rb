@@ -70,6 +70,7 @@ RSpec.describe Billing::Context do
       expect(context.active?).to eq(subscription.active?)
       expect(context).not_to respond_to(:plan)
       expect(context.timezone).to eq(subscription.customer.applicable_timezone)
+      expect(context.connection_snapshot).to eq(subscription.connection_snapshot)
     end
 
     context "when the subscription has a billing entity" do
@@ -206,6 +207,7 @@ RSpec.describe Billing::Context do
       expect(context.currency).to eq(contract.currency)
       expect(context.fees.proxy_association.owner).to eq(contract)
       expect(context.plan_id).to be_nil
+      expect(context.connection_snapshot).to be_nil
     end
 
     it "prevents using contract identity in subscription queries" do
