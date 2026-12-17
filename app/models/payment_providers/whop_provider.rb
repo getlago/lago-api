@@ -16,6 +16,9 @@ module PaymentProviders
       setup_intent.succeeded
       refund.created
       refund.updated
+      dispute.created
+      dispute.updated
+      dispute_alert.created
     ].freeze
 
     PROCESSING_STATUSES = %w[draft open pending authorized].freeze
