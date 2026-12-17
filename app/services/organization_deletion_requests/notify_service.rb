@@ -2,9 +2,8 @@
 
 module OrganizationDeletionRequests
   # Posts a transition of a deletion request to the CS Admin Slack channel, or a billing termination that gave up. It
-  # names the organization while its row exists, read at send time, as the request keeps no customer data: the purged
-  # message names ids and counts only. `organization_id` and `error_class` name the organization whose termination
-  # failed, a sandbox included, and its error, never the error's message.
+  # gives ids, never names, as the message stays in the channel after the purge. `organization_id` and `error_class`
+  # name the organization whose termination failed, a sandbox included, and its error, never the error's message.
   class NotifyService < BaseService
     Result = BaseResult
 
@@ -46,31 +45,22 @@ module OrganizationDeletionRequests
     def message_text
       case event
       when "held"
-        "[⏸️ Purge held] #{subject(named: true)}: #{reason}. It starts once this is settled, checked every hour."
+        "[⏸️ Purge held] #{subject}: #{reason}. It starts once this is settled, checked every hour."
       when "purging"
-        "[🧹 Purge started] #{subject(named: true)}, attempt #{deletion_request.attempts}. " \
+        "[🧹 Purge started] #{subject}, attempt #{deletion_request.attempts}. " \
           "Stop its Data Pipeline sync if it has one."
       when "purged"
-        "[✅ Purged] #{subject(named: false)}: #{deleted_rows} rows deleted."
+        "[✅ Purged] #{subject}: #{deleted_rows} rows deleted."
       when "failed"
-        "[❌ Purge failed] #{subject(named: true)}, attempt #{deletion_request.attempts}: #{reason}."
+        "[❌ Purge failed] #{subject}, attempt #{deletion_request.attempts}: #{reason}."
       when "termination_failed"
-        "[❌ Billing termination failed] #{subject(named: true)}: #{error_class}. " \
+        "[❌ Billing termination failed] #{subject}: #{error_class}. " \
           "Some subscriptions, contracts or wallets may still be live."
       end
     end
 
-    def subject(named:)
-      id = organization_id || deletion_request.organization_id
-      name = Organization.where(id:).pick(:name) if named
-      prefix = name ? "*#{escape_mrkdwn(name)}* " : ""
-
-      "#{prefix}organization `#{id}` (request `#{deletion_request.id}`)"
-    end
-
-    # As Admin::SlackNotificationService: a name is the customer's text, and must not format or link the message.
-    def escape_mrkdwn(value)
-      value.to_s.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub(/\s+/, " ")
+    def subject
+      "organization `#{organization_id || deletion_request.organization_id}` (request `#{deletion_request.id}`)"
     end
 
     def reason
