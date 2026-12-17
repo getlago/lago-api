@@ -147,7 +147,6 @@ describe "A rate card added to an active contract" do
       expect(added_card.reload.next_billing_at).to be_nil
       expect(added_card_operations).to eq([])
 
-      pending "Restarting the card clocks when an active contract's end is extended is not on this branch yet"
       update_contract("join-contract", at: Time.utc(2026, 11, 20), ended_at: "2027-03-01T00:00:00Z")
       tick(Time.utc(2027, 1, 1, 0, 5))
 

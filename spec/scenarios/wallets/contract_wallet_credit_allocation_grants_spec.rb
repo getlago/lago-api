@@ -7,6 +7,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:billing_cycles) { nil }
   let(:instant_rate_card) { false }
+  let(:allocation_on_unpriced_product) { false }
   let(:customer) { organization.customers.find_by!(external_id: "grants-customer") }
 
   around do |example|
@@ -72,6 +73,23 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       }})
     end
 
+    if allocation_on_unpriced_product
+      create_metric({name: "Grants late usage", code: "grants-late-usage", aggregation_type: "sum_agg", field_name: "quantity"})
+      api_call do
+        post_with_token(organization, "/api/v2/products", {product: {
+          name: "Grants late usage", code: "grants-late-product", product_type: "metered", billable_metric_code: "grants-late-usage"
+        }})
+      end
+      api_call do
+        post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
+          name: "grants-late-card", code: "grants-late-card", product_code: "grants-late-product", currency: "USD",
+          proration: false, billing_timing: "arrears",
+          rates: [{code: "r1", effective_from: january.iso8601, rate_model: "standard",
+                   billing_interval_unit: "month", rate_properties: {amount: "1"}}]
+        }})
+      end
+    end
+
     # Stand-in until the credit allocation API exists: the factory creates the plan wallet credit allocation.
     create(
       :plan_wallet_credit_allocation,
@@ -82,6 +100,16 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       credit_amount_cents: 10_000,
       billing_cycles:
     )
+    if allocation_on_unpriced_product
+      create(
+        :plan_wallet_credit_allocation,
+        organization:,
+        plan_wallet: PlanWallet.where(organization:).find_by!(code: "grants"),
+        product: organization.products.find_by!(code: "grants-late-product"),
+        code: "late-grant",
+        credit_amount_cents: 500
+      )
+    end
 
     travel_to(january + 5.minutes) do
       api_call do
@@ -139,6 +167,40 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
 
     expect(transactions_json.map { it.slice(*grant_entry.keys) }).to eq([grant_entry] * 4)
     expect(wallet_json[:balance_cents]).to eq(4 * 10_000)
+  end
+
+  # The plan prices no card for the allocation's product, so it grants once a card is added for it.
+  context "with a card added after the contract's end, then the end extended" do
+    let(:allocation_on_unpriced_product) { true }
+
+    def update_contract(at, **params)
+      travel_to(at) { api_call { put_with_token(organization, "/api/v2/contracts/grants-contract", {contract: params}) } }
+    end
+
+    def late_granted_cycles
+      CatalogWalletTransaction.joins(:credit_allocation)
+        .where(catalog_wallet_credit_allocations: {code: "late-grant"}, allocation_type: "billing_cycle")
+        .order(:source_cycle_started_at)
+        .pluck(:source_cycle_started_at)
+    end
+
+    it "grants from the card's start" do
+      update_contract(Time.zone.parse("2027-01-10 12:00"), ended_at: "2027-02-14T23:59:00Z")
+      travel_to(Time.zone.parse("2027-02-15 00:01")) do
+        api_call do
+          post_with_token(organization, "/api/v2/contracts/grants-contract/applied_rate_cards", {
+            applied_rate_card: {rate_card_code: "grants-late-card", start_date: "2027-02-15"}
+          })
+        end
+      end
+      expect(late_granted_cycles).to eq([])
+
+      update_contract(Time.zone.parse("2027-02-15 00:02"), ended_at: "2027-05-01T00:00:00Z")
+      tick(Time.zone.parse("2027-03-01 00:12"))
+
+      # Its first cycle opens on its Feb 15 start, then follows the contract's monthly anchor.
+      expect(late_granted_cycles).to eq([Time.zone.parse("2027-02-15"), Time.zone.parse("2027-03-01")])
+    end
   end
 
   context "with two billing cycles" do

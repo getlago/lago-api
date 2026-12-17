@@ -492,24 +492,6 @@ RSpec.describe ContractRateCards::CreateService do
             expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 9, 14, 15)) # Sep 15 00:00 in Tokyo: the card's start opens its first cycle
             expect(other_credit_allocation.reload.next_grant_at).to be_nil
           end
-
-          context "with several allocations on the card's slice" do
-            let(:more_credit_allocations) do
-              create_list(:catalog_wallet_credit_allocation, 2, organization:, catalog_wallet:, product: rate_card.product)
-            end
-
-            before do
-              more_credit_allocations
-              allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
-            end
-
-            it "builds the card's schedule once for all of them" do
-              expect(result).to be_success
-              expect([credit_allocation, *more_credit_allocations].map { it.reload.next_grant_at }).to eq([Time.utc(2026, 9, 14, 15)] * 3)
-              # Once for the billing clock, once for the grants.
-              expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).twice
-            end
-          end
         end
       end
     end

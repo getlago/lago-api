@@ -229,6 +229,72 @@ RSpec.describe Contracts::UpdateService do
           expect(contract.reload.ended_at).to be_nil
         end
       end
+
+      context "with a card added with a start on or after the end" do
+        let(:customer) { create(:customer, organization:, timezone: "UTC") }
+        let(:ended_at) { Time.utc(2026, 12, 14, 23, 59) }
+        let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1), ended_at:) }
+        let(:rate_card) { create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:)) }
+        let(:dormant_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "UTC",
+            effective_date: Date.new(2026, 12, 15), billing_anchor_date: Date.new(2026, 9, 1))
+        end
+        let(:stopped_card) do
+          create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC",
+            effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1),
+            rate_card: create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:)))
+        end
+        let(:now) { Time.utc(2026, 12, 15, 0, 2) }
+        let(:params) { {ended_at: "2027-03-01T00:00:00Z"} }
+
+        before do
+          travel_to(now)
+          [rate_card, stopped_card.rate_card].each { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) }
+          # As the create service leaves a card starting after the end, and the clock one it stopped.
+          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: dormant_card)
+          stopped_card.update!(next_billing_at: nil)
+        end
+
+        it "starts its clock from its start and schedules its due cycle after commit" do
+          expect { result }.to have_enqueued_job_after_commit(BillingOperations::ScheduleJob).with(customer.id)
+          expect(dormant_card.reload.next_billing_at).to eq(Time.utc(2026, 12, 15))
+          # A clock stopped at the previous end is not restarted here.
+          expect(stopped_card.reload.next_billing_at).to be_nil
+        end
+
+        context "when the end moves later but still before its start" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {ended_at: "2026-12-14T23:59:30Z"} }
+
+          it "leaves it without a clock" do
+            expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
+            expect(dormant_card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "when the end moves earlier" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {ended_at: "2026-12-12T00:00:00Z"} }
+
+          it "leaves it without a clock" do
+            expect(result).to be_success
+            expect(dormant_card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "with a billing-cycle credit allocation on its product" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+          let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+          let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: rate_card.product) }
+
+          before { credit_allocation }
+
+          it "grants from its first cycle, after commit" do
+            expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 15))
+          end
+        end
+      end
     end
 
     context "when changing the plan" do

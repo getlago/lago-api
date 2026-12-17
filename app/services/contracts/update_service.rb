@@ -9,7 +9,9 @@ module Contracts
   # EDITABLE_WHILE_ACTIVE can change, and a locked field is accepted only when
   # it carries the value already stored. Finished contracts are read-only.
   # Moving the end date does not reschedule card clocks: a clock that already
-  # stopped at the previous end stays stopped, and nothing restarts it yet.
+  # stopped at the previous end stays stopped, and nothing restarts it yet. Only a
+  # card added with a start on or after the end, which never had a clock, gets
+  # one once the end moves past its start.
   class UpdateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
@@ -106,6 +108,7 @@ module Contracts
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
       previous_billing_anchor_date = contract.billing_anchor_date
       previous_started_at = contract.started_at
+      previous_billing_ends_at = contract.billing_ends_at
 
       contract.name = params[:name] if params.key?(:name)
       contract.ended_at = ended_at_in_customer_timezone if params.key?(:ended_at)
@@ -146,6 +149,8 @@ module Contracts
         reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
       end
 
+      start_dormant_rate_cards(previous_billing_ends_at) if contract.active? && previous_billing_ends_at
+
       # A start moved to today or earlier takes effect now, as on create. Other
       # edits leave activation to the clock, so a contract it cannot activate
       # stays editable.
@@ -169,6 +174,24 @@ module Contracts
         )
         card.rate_card.rates.reset if reset_billing_clock
       end
+    end
+
+    # A card added to the active contract with a start on or after its end has no billing clock
+    # (ContractRateCards::CreateService). Once the end moves past its start, it bills from its start.
+    def start_dormant_rate_cards(previous_billing_ends_at)
+      cards = contract.applied_rate_cards.preload(*ContractRateCard::BILLING_CLOCK_PRELOADS, :organization, contract: {customer: :billing_entity})
+      due = false
+
+      cards.find_each(batch_size: ContractRateCard::BILLING_CLOCK_BATCH_SIZE) do |card|
+        next if card.effective_date_in_billing_timezone < previous_billing_ends_at || !card.starts_before_contract_end?
+
+        ContractRateCards::ResetBillingClockService.call!(contract_rate_card: card)
+        CatalogWalletCreditAllocations::RecomputeForRateCardService.call!(contract_rate_card: card)
+        due ||= card.next_billing_at.present? && card.next_billing_at <= Time.current
+      end
+
+      # Its elapsed cycles are already due: schedule them as the clock would, without waiting for it.
+      BillingOperations::ScheduleJob.perform_after_commit(customer.id) if due
     end
 
     # The wallets came from the previous plan, as the rate cards did. Their scope, taxes and metadata stay on the
