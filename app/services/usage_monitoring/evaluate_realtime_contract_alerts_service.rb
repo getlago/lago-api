@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module UsageMonitoring
-  # Evaluates the contract alerts that the triggered metric codes can move, once the product usage buckets reached
-  # the trigger watermark. outcome is :evaluated, :partial when some alerts were left to the sweep, or :skipped when
-  # all were. reason says why alerts were left (:no_alert, :events_path, or why the wait gave up).
+  # outcome is :evaluated, :partial when some alerts were left to the sweep, or :skipped when all were.
+  # reason says why alerts were left: :no_alert, :events_path, or why the bucket wait gave up.
   class EvaluateRealtimeContractAlertsService < BaseService
     Result = BaseResult[:outcome, :reason]
 
@@ -50,9 +49,12 @@ module UsageMonitoring
         source: :contract,
         log_context: {contract_id: contract.id}
       ).reason
-      return skip(wait_reason) if wait_reason
 
-      evaluate
+      if wait_reason
+        skip(wait_reason)
+      else
+        evaluate
+      end
     end
 
     def evaluate

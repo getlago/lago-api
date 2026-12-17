@@ -84,7 +84,8 @@ Yabeda.configure do
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10]
 
     counter :contract_usage_alerts_outcomes_total,
-      comment: "Contracts a consumed contract usage triggers batch resolved to, by what the contract alerts consumer did with them",
+      comment: "Contracts a consumed contract usage triggers batch resolved to, by what the contract alerts consumer did with them. " \
+        "failed means the evaluation raised, possibly after some alerts were evaluated",
       tags: %i[outcome reason]
 
     histogram :contract_usage_alerts_latency,

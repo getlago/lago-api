@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
-# The contract counterpart of SubscriptionUsageAlertsConsumer: evaluates contract alerts seconds after their product
-# buckets land. The sweep still runs on the same alerts and covers everything skipped here. The topic is keyed by
-# (organization_id, customer_id), so the consumer never evaluates one contract twice at once.
+# The contract counterpart of SubscriptionUsageAlertsConsumer: the sweep still covers everything skipped here.
+# The topic is keyed by (organization_id, customer_id), so one contract is never evaluated twice at once.
 class ContractUsageAlertsConsumer < ApplicationConsumer
   # A batch outliving max.poll.interval.ms gets the member evicted and the batch replayed by its
   # next owner, forever. What the deadline cuts stays with the sweep.
@@ -48,9 +47,9 @@ class ContractUsageAlertsConsumer < ApplicationConsumer
       watermark_ms:
     )
     report(evaluation.outcome, evaluation.reason || :none)
-    return if evaluation.outcome == :skipped
-
-    Yabeda.usage_monitoring.contract_usage_alerts_latency.measure({}, Time.current.to_f - (watermark_ms.to_i / 1000.0))
+    if evaluation.outcome != :skipped
+      Yabeda.usage_monitoring.contract_usage_alerts_latency.measure({}, Time.current.to_f - (watermark_ms.to_i / 1000.0))
+    end
   rescue => e
     # Broad on purpose: an error raised out of #consume pauses the partition and replays the batch, so one
     # programming error would hold every later trigger. Sentry gets each error, and the sweep keeps the contract.
