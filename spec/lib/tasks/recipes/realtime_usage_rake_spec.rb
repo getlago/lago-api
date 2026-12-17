@@ -7,7 +7,7 @@ require "rake"
 RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:disable RSpec/DescribeClass
   let(:task) { Rake::Task["recipes:realtime_usage:compare_usage"] }
 
-  let(:organization) { create(:organization, clickhouse_events_store: true) }
+  let(:organization) { create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage]) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:) }
@@ -153,6 +153,35 @@ RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:dis
 
     it "says the run proves nothing about parity" do
       expect { task.invoke }.to output(/this run says nothing about parity/).to_stdout
+    end
+  end
+
+  context "when the organization does not ingest" do
+    let(:organization) { create(:organization, clickhouse_events_store: true) }
+
+    it "aborts, as its buckets hold nothing to compare" do
+      expect { task.invoke }.to raise_error(SystemExit).and output(/add the realtime_usage flag first/).to_stderr
+      expect(RealtimeUsage::CompareUsageService).not_to have_received(:call)
+    end
+  end
+
+  context "without subscription ids" do
+    let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: 1.day.ago) }
+    let(:uncovered_subscription) { create(:subscription, organization:, customer:, plan:, started_at: 1.year.ago) }
+
+    before do
+      travel_to(Time.utc(2026, 12, 17))
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2026, 12, 10))
+      subscription
+      uncovered_subscription
+      stub_stdin(organization.id, "y", "", "", csv_path)
+    end
+
+    it "samples the subscriptions whose window opened after the ingestion started" do
+      expect { task.invoke }.to output(/1 covered subscription\(s\) found among 2 sampled/).to_stdout
+
+      expect(RealtimeUsage::CompareUsageService).to have_received(:call).with(subscription:).once
+      expect(RealtimeUsage::CompareUsageService).not_to have_received(:call).with(subscription: uncovered_subscription)
     end
   end
 end

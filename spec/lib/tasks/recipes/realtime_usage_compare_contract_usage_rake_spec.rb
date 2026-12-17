@@ -7,7 +7,7 @@ require "rake"
 RSpec.describe "recipes:realtime_usage:compare_contract_usage", :premium do # rubocop:disable RSpec/DescribeClass
   let(:task) { Rake::Task["recipes:realtime_usage:compare_contract_usage"] }
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog]) }
+  let(:organization) { create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage]) }
   let(:contract) { create(:contract, organization:, status: :active) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
   let(:csv_path) { Rails.root.join("tmp", "contract_usage_comparison_spec_#{SecureRandom.hex(4)}.csv").to_s }

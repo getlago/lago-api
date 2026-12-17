@@ -21,7 +21,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
 
     ENV["LAGO_REALTIME_USAGE_ENABLED"] = realtime_usage_enabled
     allow(Events::Stores::StoreFactory).to receive(:supports_clickhouse?).and_return(true)
-    stub_stdin(organization.id, "y")
+    stub_stdin(organization.id, "y", "")
   end
 
   after { ENV["LAGO_REALTIME_USAGE_ENABLED"] = nil }
@@ -52,6 +52,18 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
 
     it "reports the organization as a candidate" do
       expect { invoke }.to output(%r{Candidate: 1/1 charges, 1 fully served subscription}).to_stdout
+    end
+  end
+
+  context "when the organization has more subscriptions than the sample" do
+    before do
+      create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
+      create_list(:subscription, 3, customer:, plan:, organization:)
+      stub_stdin(organization.id, "y", "2")
+    end
+
+    it "reports on the sample only" do
+      expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
     end
   end
 
