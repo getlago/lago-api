@@ -3,7 +3,8 @@
 class ContractRateCardUnitsHistoryQuery < BaseQuery
   Result = BaseResult[:histories]
 
-  def initialize(organization:, contract_rate_cards:)
+  def initialize(organization:, contract_rate_cards:, from: nil)
+    @from = from
     @contract_rate_cards = contract_rate_cards
     super(organization:)
   end
@@ -21,7 +22,7 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
 
   private
 
-  attr_reader :contract_rate_cards
+  attr_reader :contract_rate_cards, :from
 
   def preload_associations(cards)
     ActiveRecord::Associations::Preloader.new(records: cards, associations: [:terms, {contract: :customer}]).call
@@ -56,8 +57,16 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
 
   def changes_by_card(cards)
     ids = cards.filter_map(&:id)
-    BillingOperation.units_changes.where(organization:, contract_rate_card_id: ids)
-      .order(:contract_rate_card_id, :billing_at)
+    changes = BillingOperation.units_changes.where(organization:, contract_rate_card_id: ids)
+    if from
+      # Keep the quantity in force at the start of the window, even if it was set in an earlier cycle.
+      previous = changes.where(billing_at: ...from)
+        .select("DISTINCT ON (contract_rate_card_id) billing_operations.id")
+        .order(:contract_rate_card_id, billing_at: :desc)
+      changes = changes.where(billing_at: from..).or(changes.where(id: previous))
+    end
+
+    changes.order(:contract_rate_card_id, :billing_at)
       .pluck(:contract_rate_card_id, :billing_at, :units)
       .group_by(&:first)
   end

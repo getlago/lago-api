@@ -34,7 +34,7 @@ module BillingOperations
         obligation.segments.each_with_index do |segment, position|
           operation.segments.build(organization: contract_rate_card.organization, position:,
             started_at: segment.started_at, ended_at: segment.ended_at,
-            proration_ratio: proration_ratio(obligation, segment),
+            proration_ratio: (operation.units_change? ? obligation.adjustment_proration_ratio_for(segment) : obligation.proration_ratio_for(segment)),
             units: fixed_units, rate_card_rate: segment.rate, rate_override: obligation.cycle.phase.rate_override)
         end
       end
@@ -47,13 +47,6 @@ module BillingOperations
 
     def fixed_units
       contract_rate_card.initial_units if contract_rate_card.rate_card.product.fixed?
-    end
-
-    def proration_ratio(obligation, segment)
-      return obligation.proration_ratio_for(segment) unless reason.to_s == "contract_units_change" && contract_rate_card.rate_card.proration?
-
-      window = obligation.cycle.calendar.interval_containing(segment.started_at)
-      ((segment.ended_at.to_r - segment.started_at.to_r) / (window.end.to_r - window.begin.to_r)).to_d(30)
     end
 
     attr_reader :contract_rate_card, :action_type, :reason, :planned_operation, :operation_id, :units
