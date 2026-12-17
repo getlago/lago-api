@@ -64,9 +64,23 @@ steps:
       meta: { next_cursor: { ~not: null }, prev_cursor: null }
   - get_contract_entitlements: { external_id: ctr, limit: 2, after: $first_page.meta.next_cursor }
     raw: true
+    as: second_page
     expect:
       contract_entitlements: [{ feature_code: seats }]
       meta: { next_cursor: null, prev_cursor: { ~not: null } }
+  # Back from the second page: the first page again, with nothing before it.
+  - get_contract_entitlements: { external_id: ctr, limit: 2, before: $second_page.meta.prev_cursor }
+    raw: true
+    expect:
+      contract_entitlements: [{ feature_code: storage }, { feature_code: sso }]
+      meta: { next_cursor: { ~not: null }, prev_cursor: null }
+
+  # The cursor replaces the page number: `page` is refused, not ignored.
+  - get_contract_entitlements: { external_id: ctr, page: 2 }
+    error:
+      status: 400
+      code: invalid_pagination_parameter
+      details: [{ code: replaced_by_cursor, field: page, meta: {} }]
 
   # GraphQL lists the same features, in the same order, with string values.
   - graphql: |

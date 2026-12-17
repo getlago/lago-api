@@ -156,7 +156,11 @@ module Scenarios
           send(:"scenario_#{action}", args, step)
         end
         perform_all_enqueued_jobs
-        @scenario_bindings[step["name"]] = result if step["name"] && !step["options"].key?("error")
+        unless step["options"].key?("error")
+          @scenario_bindings[step["name"]] = result if step["name"]
+          # A run of a repeat with `as`: its result takes its place in the list bound under that name.
+          (@scenario_bindings[step["collect"].first] ||= [])[step["collect"].last] = result if step["collect"]
+        end
         expect_match("The result of #{step["label"]}", result, resolve_references(expected)) if inline
       end
     rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised with the YAML line on top
@@ -239,7 +243,17 @@ module Scenarios
           "#{verb.upcase} #{path} answered #{response.status}: #{response.body}"
       end
 
-      root ? parsed.fetch(root) : rooted(parsed, options["raw"])
+      root ||= options["response_root"] unless options["raw"]
+      read_response(parsed, root, options["raw"], "#{verb.upcase} #{path}")
+    end
+
+    # The value under `root` of the response; without a root, the response
+    # without its single key, unless `raw` keeps it whole.
+    def read_response(body, root, raw, request)
+      return rooted(body, raw) unless root
+      return body.fetch(root) if body.is_a?(Hash) && body.key?(root)
+
+      raise RSpec::Expectations::ExpectationNotMetError, "#{request} answered without `#{root}`: #{body.to_json}"
     end
 
     def response_body

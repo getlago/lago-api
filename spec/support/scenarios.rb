@@ -67,6 +67,13 @@ module Scenarios
     "none" => []
   }.freeze
   ALL_OPTIONS = OPTIONS.values.flatten.uniq.freeze
+  # Keys of one step, its action or its options, that cannot go together, with the reason.
+  CONFLICTING_KEYS = {
+    %w[error expect] => "`error` checks the response, and the step gives no result to `expect`",
+    %w[error as] => "a step that answers an error binds nothing",
+    %w[error raw] => "`raw` has no effect on an error",
+    %w[get body] => "a GET sends no body: use `params`"
+  }.freeze
   ERROR_KEYS = %w[status code details].freeze
   EVENT_KEYS = %w[types].freeze
 

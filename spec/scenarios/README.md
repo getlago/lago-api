@@ -143,6 +143,7 @@ A GraphQL answer with errors fails the step, unless the step has an `error`.
 
 - `:name` in the path takes the argument `name` (`:external_id` takes `external_id`).
 - The other arguments make the body, under the `root` of the action, or the query string of a `get` or `delete`.
+- The step gives the value under the `response_root` of the action, or under its `root` when it has no `response_root`, and fails when the response has no such key. `raw_response: true` on the action, or `raw: true` on the step, gives the whole response. An action with none of these keys gives the response as a REST step does.
 - The arguments of a GraphQL action are its variables, one per argument, or all together the one variable named by its `variable`.
 - The step binds the result under the name of the action, or under `as`.
 - It takes the options of a REST or `graphql` step, without `body`, `params` and `variables`.
@@ -154,6 +155,7 @@ A name can have one REST action per API version: the step runs the one of the sc
 - name: update_contract_entitlement_value
   method: put
   path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  response_root: contract_entitlement
   api_version: 2
 
 # a scenario
@@ -171,6 +173,20 @@ A new action goes in its section of `actions.yml`, and on its line of the index 
 ### Organization changes
 
 `organization: { feature_flags: [product_catalog] }` changes the organization in the middle of a scenario, for example to turn the product catalog on after creating v1 data. It takes `feature_flags`, `premium_integrations` and `self_serve`; each key given replaces the value of the `organization` of the file. Binds nothing; the sandbox is not changed.
+
+### Repeat
+
+`repeat: 3` with `step:` runs that step 3 times, as steps `N.0` to `N.2`. In the step, `$index` is replaced by 0, 1 then 2: alone as a value it is the number, inside a text its digits. An `as` in the step needs `$index`, so that each run is bound under its own name. An `as` next to `repeat` binds the results of the runs as a list, read with `$<name>.0`, `$<name>.1`:
+
+```yaml
+- repeat: 3
+  as: features
+  step:
+    create_feature: { code: seats_$index, name: Seats $index }
+- get_feature: { code: $features.2.code }
+```
+
+The step can be any step, except another `repeat`.
 
 ### Time
 
@@ -238,4 +254,4 @@ A scenario that finds a bug expects the correct behaviour and carries `pins: [BU
 
 ## Load errors
 
-A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step.
+A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step. Some keys of a step cannot go together, as listed with their reason in `CONFLICTING_KEYS` (spec/support/scenarios.rb): `error` with `expect`, `as` or `raw`, and `body` on a `get`.

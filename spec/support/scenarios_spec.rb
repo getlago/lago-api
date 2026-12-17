@@ -90,17 +90,57 @@ RSpec.describe Scenarios do
         expect(scenario.steps.drop(1).map { it.except("line") }).to eq([
           {"action" => "post", "args" => "/api/v2/contracts", "name" => "create_contract",
            "label" => "step 1 (create_contract)",
-           "options" => {"expect" => {"status" => "active"},
+           "options" => {"expect" => {"status" => "active"}, "response_root" => "contract",
                          "body" => {"contract" => {"external_id" => "ctr", "external_customer_id" => "$customer.external_id"}}}},
           {"action" => "put", "args" => "/api/v2/contracts/$create_contract.external_id", "name" => "renamed",
-           "label" => "step 2 (update_contract)", "options" => {"body" => {"contract" => {"name" => "Renamed"}}}},
+           "label" => "step 2 (update_contract)",
+           "options" => {"response_root" => "contract", "body" => {"contract" => {"name" => "Renamed"}}}},
           {"action" => "get", "args" => "/api/v2/contracts/ctr/entitlements", "name" => "get_contract_entitlements",
-           "label" => "step 3 (get_contract_entitlements)", "options" => {"params" => {"per_page" => 1}}},
+           "label" => "step 3 (get_contract_entitlements)",
+           "options" => {"response_root" => "contract_entitlements", "params" => {"per_page" => 1}}},
           {"action" => "graphql", "args" => Scenarios::Aliases.all["update_contract_entitlement"].first["graphql"],
            "name" => "update_contract_entitlement", "label" => "step 4 (update_contract_entitlement)",
            "options" => {"permissions" => ["contracts:update"],
                          "variables" => {"contractId" => "$create_contract.lago_id", "entitlement" => {"featureCode" => "seats"}}}}
         ])
+      end
+    end
+
+    context "with a repeated step" do
+      let(:yaml) do
+        <<~YAML
+          kind: flow
+          description: repeats a step
+          api_version: 2
+          steps:
+            - repeat: 2
+              step:
+                create_feature: { code: seats_$index, name: Seats $index }
+                as: seats_$index
+                expect: { code: seats_$index, position: $index }
+            - get_feature: { code: $seats_1.code }
+            - repeat: 2
+              as: features
+              step: { get_feature: { code: seats_$index } }
+            - get_feature: { code: $features.1.code }
+        YAML
+      end
+
+      it "expands it once per index from 0, with `$index` replaced, and collects the runs under its `as`" do
+        expect(scenario.steps.map { it.slice("args", "name", "label", "collect") }).to eq([
+          {"args" => "/api/v2/features", "name" => "seats_0", "label" => "step 1.0 (create_feature)"},
+          {"args" => "/api/v2/features", "name" => "seats_1", "label" => "step 1.1 (create_feature)"},
+          {"args" => "/api/v2/features/$seats_1.code", "name" => "get_feature", "label" => "step 2 (get_feature)"},
+          {"args" => "/api/v2/features/seats_0", "name" => "get_feature", "label" => "step 3.0 (get_feature)",
+           "collect" => ["features", 0]},
+          {"args" => "/api/v2/features/seats_1", "name" => "get_feature", "label" => "step 3.1 (get_feature)",
+           "collect" => ["features", 1]},
+          {"args" => "/api/v2/features/$features.1.code", "name" => "get_feature", "label" => "step 4 (get_feature)"}
+        ])
+        expect(scenario.steps.second["options"]).to include(
+          "body" => {"feature" => {"code" => "seats_1", "name" => "Seats 1"}},
+          "expect" => {"code" => "seats_1", "position" => 1}
+        )
       end
     end
 
@@ -145,9 +185,9 @@ RSpec.describe Scenarios do
       it "runs the REST action, and the GraphQL one with via: graphql" do
         query = Scenarios::Aliases.all["get_contract_entitlements"].find { it.key?("graphql") }["graphql"]
         expect(scenario.steps.map { it.values_at("action", "args", "options") }).to eq([
-          ["get", "/api/v2/contracts/ctr/entitlements", {}],
+          ["get", "/api/v2/contracts/ctr/entitlements", {"response_root" => "contract_entitlements"}],
           ["graphql", query, {"variables" => {"contractId" => "abc"}, "permissions" => ["contracts:view"]}],
-          ["get", "/api/v2/contracts/ctr/entitlements", {}]
+          ["get", "/api/v2/contracts/ctr/entitlements", {"response_root" => "contract_entitlements"}]
         ])
       end
     end
@@ -205,10 +245,6 @@ RSpec.describe Scenarios do
         "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~format: other }\n",
         /unknown format `other`/
       ],
-      "an inline expect next to an error" => [
-        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    error: { status: 404 }\n    expect: []\n",
-        /a step with `error` binds nothing: it takes no `expect`/
-      ],
       "an inline expect on a step that takes none" => [
         "kind: flow\ndescription: x\nsteps:\n  - travel: \"@now+1d\"\n    expect: x\n",
         /`travel` does not take \["expect"\]/
@@ -252,6 +288,49 @@ RSpec.describe Scenarios do
       "a matcher next to other keys" => [
         "kind: flow\ndescription: x\ngiven:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~not: x, code: y }\n",
         /`~not` must be one of .*, alone in its hash/
+      ],
+      "error with expect" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    error: { status: 404 }\n    expect: {}\n",
+        /step 1 \(get\): `error` and `expect` cannot go together/
+      ],
+      "error with as" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get_feature: { code: x }\n    error: { status: 404 }\n    as: f\n",
+        /step 1 \(get_feature\): `error` and `as` cannot go together: a step that answers an error binds nothing/
+      ],
+      "error with raw" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    error: { status: 404 }\n    raw: true\n",
+        /step 1 \(get\): `error` and `raw` cannot go together/
+      ],
+      "a body on a get" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    body: { code: x }\n",
+        /step 1 \(get\): `get` and `body` cannot go together: a GET sends no body: use `params`/
+      ],
+      "error with as in a repeated step" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    step: { get: features, error: { status: 404 }, as: f_$index }\n",
+        /step 1.0 \(get\): `error` and `as` cannot go together/
+      ],
+      "a repeat without a step" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n", /step 1: `repeat` takes a number of times from 1, a `step`, and optionally `as`/
+      ],
+      "a repeat of zero times" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 0\n    step: { travel: \"@now+1d\" }\n",
+        /step 1: `repeat` takes a number of times from 1, a `step`, and optionally `as`/
+      ],
+      "a repeat with another key" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    step: { travel: \"@now+1d\" }\n    expect: {}\n",
+        /step 1: `repeat` takes a number of times from 1, a `step`, and optionally `as`/
+      ],
+      "a repeated step bound without $index" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    step: { get_features: {}, as: features }\n",
+        /step 1: `as` of a repeated step needs `\$index`/
+      ],
+      "a repeat bound under a name with $index" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    as: f_$index\n    step: { get_features: {} }\n",
+        /step 1: `as` of a repeat takes a name, without `\$index`/
+      ],
+      "a nested repeat" => [
+        "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    step: { repeat: 2, step: { travel: \"@now+1d\" } }\n",
+        /step 1: a repeated step cannot repeat/
       ],
       "a pin that is not a bug id" => ["kind: flow\ndescription: x\npins: [the bug]\n", /`pins` must be a list of bug ids/],
       "a canary that pins a bug" => [
@@ -310,6 +389,26 @@ RSpec.describe Scenarios do
       end
     end
 
+    context "with the keys that read the response" do
+      let(:yaml) do
+        <<~YAML
+          - { name: rooted, method: post, path: x, root: feature }
+          - { name: response_rooted, method: post, path: x, root: entitlement, response_root: plan_entitlement }
+          - { name: whole, method: get, path: x, raw_response: true }
+          - { name: plain, method: get, path: x }
+        YAML
+      end
+
+      it "reads the response under response_root, else root, or whole with raw_response" do
+        expect(aliases.transform_values { Scenarios::Aliases.response_options(it.first) }).to eq(
+          "rooted" => {"response_root" => "feature"},
+          "response_rooted" => {"response_root" => "plan_entitlement"},
+          "whole" => {"raw" => true},
+          "plain" => {}
+        )
+      end
+    end
+
     {
       "a hash of actions" => ["x: { method: get, path: x }\n", /the file must hold a list of actions/],
       "an action without a name" => ["- { method: get, path: x }\n", /action 1 must be a hash with a `name`/],
@@ -320,6 +419,15 @@ RSpec.describe Scenarios do
       "a GraphQL action with a REST key" => [
         "- { name: x, graphql: \"query { x }\", path: x }\n", /`x`: a GraphQL action takes name, graphql, variable, not \["path"\]/
       ],
+      "a response_root equal to root" => [
+        "- { name: x, method: post, path: x, root: a, response_root: a }\n", /`x`: `response_root` is the same as `root`/
+      ],
+      "an empty response_root" => ["- { name: x, method: get, path: x, response_root: '' }\n", /`x`: `response_root` takes a key/],
+      "a response_root with raw_response" => [
+        "- { name: x, method: get, path: x, response_root: a, raw_response: true }\n",
+        /`x`: `response_root` and `raw_response` cannot go together/
+      ],
+      "a raw_response that is not true" => ["- { name: x, method: get, path: x, raw_response: yes_please }\n", /`x`: `raw_response` takes true/],
       "a name defined twice for one api_version" => [
         "- { name: x, method: get, path: x, api_version: 1 }\n- { name: x, method: get, path: y, api_version: 1 }\n",
         /`x` has more than one REST action: each needs its own `api_version`/
@@ -407,6 +515,24 @@ RSpec.describe Scenarios do
       it "matches #{matcher}" do
         expect(project(matching, expected)).to eq(expected)
         expect(project(other, expected)).to eq(projected)
+      end
+    end
+
+    describe "#read_response" do
+      def read(body, root, raw: false)
+        runner.send(:read_response, body, root, raw, "GET /api/v2/x")
+      end
+
+      it "gives the value under the root, or the body without its single key" do
+        expect(read({"plan_entitlement" => {"code" => "seats"}}, "plan_entitlement")).to eq({"code" => "seats"})
+        expect(read({"features" => [], "meta" => {}}, nil)).to eq([])
+        expect(read({"features" => [], "meta" => {}}, nil, raw: true)).to eq({"features" => [], "meta" => {}})
+      end
+
+      it "fails when the response has no such root" do
+        expect { read({"entitlement" => {}}, "plan_entitlement") }.to raise_error(
+          RSpec::Expectations::ExpectationNotMetError, 'GET /api/v2/x answered without `plan_entitlement`: {"entitlement":{}}'
+        )
       end
     end
 

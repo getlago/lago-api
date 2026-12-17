@@ -6,7 +6,7 @@ module Scenarios
   # A name has REST actions, one per API version, and at most one GraphQL action.
   module Aliases
     FILE = File.expand_path("actions.yml", __dir__)
-    HTTP_KEYS = %w[name method path root api_version].freeze
+    HTTP_KEYS = %w[name method path root response_root raw_response api_version].freeze
     GRAPHQL_KEYS = %w[name graphql variable].freeze
     # `:name` in a path takes the argument `name` of the step.
     PATH_PARAM = /:([a-z_][a-z0-9_]*)/
@@ -47,7 +47,18 @@ module Scenarios
         if definition.key?("api_version") && !API_VERSIONS.include?(definition["api_version"])
           at.call("`api_version` must be one of #{API_VERSIONS.join(", ")}")
         end
+        validate_response(definition, at)
       end
+    end
+
+    # The response is read under `response_root`, else under `root`, unless `raw_response` keeps it whole.
+    def validate_response(definition, at)
+      if definition.key?("response_root")
+        at.call("`response_root` takes a key") unless definition["response_root"].is_a?(String) && !definition["response_root"].empty?
+        at.call("`response_root` is the same as `root`: leave it out") if definition["response_root"] == definition["root"]
+        at.call("`response_root` and `raw_response` cannot go together") if definition.key?("raw_response")
+      end
+      at.call("`raw_response` takes true") if definition.key?("raw_response") && definition["raw_response"] != true
     end
 
     # One name holds REST actions of different API versions, and one GraphQL action at most.
@@ -104,8 +115,18 @@ module Scenarios
       path, rest = expand_path(name, definition, args)
       key = %w[get delete].include?(definition["method"]) ? "params" : "body"
       payload = definition["root"] ? {definition["root"] => rest} : rest
+      options = response_options(definition).merge(options)
       options = options.merge(key => payload) unless key == "params" && rest.empty?
       [definition["method"], path, options]
+    end
+
+    # How the step reads the response: `raw` keeps the whole body, `response_root` the value under that key.
+    # The `raw` option of the step wins over both.
+    def response_options(definition)
+      return {"raw" => true} if definition["raw_response"]
+
+      root = definition.fetch("response_root", definition["root"])
+      root ? {"response_root" => root} : {}
     end
 
     def graphql_variables(definition, args)

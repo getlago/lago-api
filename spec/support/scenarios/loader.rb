@@ -8,6 +8,9 @@ module Scenarios
   module Loader
     module_function
 
+    NAME = /\A[a-z_][a-z0-9_]*\z/
+    INDEX = /\$index\b/
+
     def load(file)
       data = YAML.safe_load_file(file, aliases: true)
       invalid = ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line}: #{message}" }
@@ -103,17 +106,63 @@ module Scenarios
     end
 
     def flow_steps(data, lines, invalid, api_version)
-      (data.fetch("steps", nil) || []).each_with_index.map do |step, index|
+      (data.fetch("steps", nil) || []).each_with_index.flat_map do |step, index|
         line = lines.at("steps", index)
         label = "step #{index + 1}"
         step = {step => nil} if step.is_a?(String)
         invalid.call("#{label} must be a hash or an action name", line) unless step.is_a?(Hash)
-        # `api_key` is a builder and an option of the REST steps: next to a verb, it is the option.
-        actions = step.keys & (ACTIONS + Aliases.all.keys)
-        actions -= ALL_OPTIONS if actions.size > 1
-        invalid.call("#{label} must have exactly one action: #{step.keys}", line) unless actions.size == 1
-        action = actions.first
-        build_step(action, step[action], step.except(action), line, "#{label} (#{action})", invalid, api_version)
+        repeated(step, label, line, invalid).map do |each_step, each_label, collect|
+          built = flow_step(each_step, each_label, line, invalid, api_version)
+          collect ? built.merge("collect" => collect) : built
+        end
+      end
+    end
+
+    def flow_step(step, label, line, invalid, api_version)
+      # `api_key` is a builder and an option of the REST steps: next to a verb, it is the option.
+      actions = step.keys & (ACTIONS + Aliases.all.keys)
+      actions -= ALL_OPTIONS if actions.size > 1
+      invalid.call("#{label} must have exactly one action: #{step.keys}", line) unless actions.size == 1
+      action = actions.first
+      label = "#{label} (#{action})"
+      CONFLICTING_KEYS.each do |keys, reason|
+        invalid.call("#{label}: #{keys.map { "`#{it}`" }.join(" and ")} cannot go together: #{reason}", line) if (keys - step.keys).empty?
+      end
+      build_step(action, step[action], step.except(action), line, label, invalid, api_version)
+    end
+
+    # `repeat: 3` with `step:` runs the step 3 times, with `$index` replaced by 0, 1 then 2. With `as`,
+    # the results are bound as a list under that name, in the order of the runs.
+    def repeated(step, label, line, invalid)
+      return [[step, label]] unless step.key?("repeat")
+
+      times = step["repeat"]
+      inner = step["step"]
+      inner = {inner => nil} if inner.is_a?(String)
+      unless times.is_a?(Integer) && times.positive? && inner.is_a?(Hash) && (step.keys - %w[as]).sort == %w[repeat step]
+        invalid.call("#{label}: `repeat` takes a number of times from 1, a `step`, and optionally `as`", line)
+      end
+      if step.key?("as") && !NAME.match?(step["as"].to_s)
+        invalid.call("#{label}: `as` of a repeat takes a name, without `$index`", line)
+      end
+      invalid.call("#{label}: a repeated step cannot repeat", line) if inner.key?("repeat")
+      if inner.key?("as") && !inner["as"].to_s.match?(INDEX)
+        invalid.call("#{label}: `as` of a repeated step needs `$index`, or each run replaces the one before", line)
+      end
+
+      Array.new(times) do |index|
+        [with_index(inner, index), "#{label}.#{index}", step["as"] && [step["as"], index]]
+      end
+    end
+
+    # `$index` alone is the number; inside a text, its digits.
+    def with_index(value, index)
+      case value
+      when Hash then value.to_h { |key, each_value| [with_index(key, index), with_index(each_value, index)] }
+      when Array then value.map { with_index(it, index) }
+      when "$index" then index
+      when String then value.gsub(INDEX, index.to_s)
+      else value
       end
     end
 
@@ -202,10 +251,7 @@ module Scenarios
         at.call("`params` takes a hash") if options.key?("params") && !options["params"].is_a?(Hash)
       end
       validate_error(options["error"], at) if options.key?("error")
-      if options.key?("expect")
-        at.call("a step with `error` binds nothing: it takes no `expect`") if options.key?("error")
-        validate_matchers(options["expect"], at)
-      end
+      validate_matchers(options["expect"], at) if options.key?("expect")
       if options.key?("organization") && !ORGANIZATION_REFERENCES.include?(options["organization"])
         at.call("`organization` takes #{ORGANIZATION_REFERENCES.join(" or ")}")
       end
@@ -283,6 +329,7 @@ module Scenarios
           at.call("`#{reference}`: no resource or step is bound as `#{name}` before") unless bound.include?(name)
         end
         bound << step["name"] if step["name"]
+        bound << step["collect"].first if step["collect"]
       end
     end
 
