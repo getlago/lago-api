@@ -129,4 +129,22 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
       expect(usage_on(Date.new(2025, 4, 30))).to eq([4, 3 * 2800 + 1960, 3 * 2800 + 1960])
     end
   end
+
+  context "when the customer is ahead of UTC" do
+    let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo") }
+
+    it "counts the seats added during the period once" do
+      # Midnight in Tokyo is 15:00 UTC on the day before
+      travel_to(DateTime.new(2025, 3, 31, 15, 10)) { perform_billing }
+      travel_to(DateTime.new(2025, 4, 10, 12)) { send_seat("d", "add") }
+      travel_to(DateTime.new(2025, 4, 29, 15, 10)) { perform_usage_update }
+      travel_to(DateTime.new(2025, 4, 30, 15, 10)) { perform_billing }
+
+      # 3 seats for 30 days + 1 seat added on Apr 10, for 21 of 30 days
+      expected_usage = [4, 3 * 2800 + 1960, 3 * 2800 + 1960]
+
+      expect(usage_on(Date.new(2025, 4, 29))).to eq(expected_usage)
+      expect(usage_on(Date.new(2025, 4, 30))).to eq(expected_usage)
+    end
+  end
 end
