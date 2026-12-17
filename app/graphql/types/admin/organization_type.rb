@@ -37,9 +37,9 @@ module Types
       end
 
       def deactivated_by_email
-        return if !object.deactivated? || object.deactivated_by_user_id.nil?
-
-        dataloader.with(Sources::ActiveRecordAssociation, :deactivated_by_user).load(object)&.email
+        if object.deactivated? && object.deactivated_by_user_id
+          dataloader.with(Sources::ActiveRecordAssociation, :deactivated_by_user).load(object)&.email
+        end
       end
 
       private

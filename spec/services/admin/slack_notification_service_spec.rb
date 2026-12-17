@@ -276,11 +276,31 @@ RSpec.describe Admin::SlackNotificationService do
             reason: "Deactivated (fraud)")
         end
 
+        before { create(:organization, :sandbox, production_organization: organization) }
+
         it "says the sandbox is locked too" do
           service.call
 
           expect(a_request(:post, webhook_url).with { |req|
-            JSON.parse(req.body)["blocks"].first["text"]["text"].include?("deactivated] *ACME Corp* (sandbox locked too) by")
+            JSON.parse(req.body)["blocks"].first["text"]["text"] ==
+              "[❌ Organization deactivated] *ACME Corp* (sandbox locked too) by admin@lago.com — reason: \"Deactivated (fraud)\""
+          }).to have_been_made.once
+        end
+      end
+
+      context "when the organization was deactivated for a reason that locks a sandbox it does not have" do
+        let(:audit_log) do
+          create(:cs_admin_audit_log, organization:, action: :org_deactivated, feature_type: :organization,
+            feature_key: "fraud", before_value: true, after_value: false, actor_email: "admin@lago.com",
+            reason: "Deactivated (fraud)")
+        end
+
+        it "does not mention a sandbox" do
+          service.call
+
+          expect(a_request(:post, webhook_url).with { |req|
+            JSON.parse(req.body)["blocks"].first["text"]["text"] ==
+              "[❌ Organization deactivated] *ACME Corp* by admin@lago.com — reason: \"Deactivated (fraud)\""
           }).to have_been_made.once
         end
       end
@@ -291,6 +311,8 @@ RSpec.describe Admin::SlackNotificationService do
             feature_key: "compliance", before_value: false, after_value: true, actor_email: "admin@lago.com",
             reason: "Reactivated: Cleared by legal")
         end
+
+        before { create(:organization, :sandbox, production_organization: organization) }
 
         it "names the organization and says the sandbox is unlocked too" do
           service.call

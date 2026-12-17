@@ -37,8 +37,7 @@ RSpec.describe Organizations::DeactivateService do
   end
 
   it "tells the CS Slack channel" do
-    result
-
+    expect { result }.to have_enqueued_job_after_commit(Admin::SlackNotificationJob)
     expect(Admin::SlackNotificationJob).to have_been_enqueued.with(result.audit_log.id)
   end
 

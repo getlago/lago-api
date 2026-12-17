@@ -18,7 +18,7 @@ module Admin
       end
       if audit_log.org_deactivated? || audit_log.org_reactivated?
         # Reactivating or deactivating again is its own action, with its own reason.
-        return result.single_validation_failure!(error_code: "cannot_rollback_activation_change", field: :action)
+        return result.single_validation_failure!(error_code: "cannot_rollback_activation_change", field: :feature_type)
       end
 
       unless CsAdminAuditLog::TOGGLEABLE_FEATURE_TYPES.include?(audit_log.feature_type)

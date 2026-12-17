@@ -43,12 +43,14 @@ RSpec.describe Mutations::Admin::DeactivateOrganization do
     expect(Admin::SlackNotificationJob).to have_been_enqueued.with(CsAdminAuditLog.sole.id)
   end
 
-  it "deactivates a sales-led organization", :premium do
-    sales_led = create(:organization)
+  context "with a sales-led organization", :premium do
+    let(:organization) { create(:organization) }
 
-    payload = deactivate(organization_id: sales_led.id, reason: "fraud")["data"]["adminDeactivateOrganization"]
+    it "deactivates it" do
+      payload = deactivate(reason: "fraud")["data"]["adminDeactivateOrganization"]
 
-    expect(payload).to include("activationStatus" => "deactivated", "deactivationReason" => "fraud")
+      expect(payload).to include("activationStatus" => "deactivated", "deactivationReason" => "fraud")
+    end
   end
 
   it "refuses the other reason without a note", :premium do
@@ -58,12 +60,14 @@ RSpec.describe Mutations::Admin::DeactivateOrganization do
     expect(organization.reload).not_to be_deactivated
   end
 
-  it "refuses a sandbox", :premium do
-    sandbox = create(:organization, :sandbox, production_organization: organization)
+  context "with a sandbox", :premium do
+    let(:organization) { create(:organization, :sandbox) }
 
-    result = deactivate(organization_id: sandbox.id)
+    it "refuses it" do
+      result = deactivate
 
-    expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "sandbox_cannot_be_deactivated")
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "sandbox_cannot_be_deactivated")
+    end
   end
 
   it "answers not found for an unknown id", :premium do
@@ -76,11 +80,26 @@ RSpec.describe Mutations::Admin::DeactivateOrganization do
     it_behaves_like "a self-serve entry point"
   end
 
-  it "refuses a user who is not a CS admin, even an admin of the organization", :premium do
-    member = create(:membership, organization:, roles: %i[admin]).user
+  context "with an admin of the organization who is not a CS admin", :premium do
+    let(:member) { create(:membership, organization:, roles: %i[admin]).user }
 
-    expect(deactivate(current_user: member)["errors"].first["extensions"]["code"]).to eq("unauthorized")
-    expect(organization.reload).not_to be_deactivated
-    expect(CsAdminAuditLog.count).to eq(0)
+    it "refuses them" do
+      expect(deactivate(current_user: member)["errors"].first["extensions"]["code"]).to eq("unauthorized")
+      expect(organization.reload).not_to be_deactivated
+      expect(CsAdminAuditLog.count).to eq(0)
+    end
+  end
+
+  context "when self-serve is off", :premium do
+    let(:self_serve_env) { {"LAGO_SELF_SERVE_ENABLED" => "false"} }
+    let(:user) { create(:user) }
+
+    it "refuses a user who is not a CS admin as unauthorized" do
+      expect(deactivate(current_user: user)["errors"].first["extensions"]["code"]).to eq("unauthorized")
+    end
+  end
+
+  it_behaves_like "a CS admin operation" do
+    subject(:response) { deactivate(current_user:) }
   end
 end

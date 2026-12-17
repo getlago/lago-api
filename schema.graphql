@@ -1067,9 +1067,9 @@ input AdminReactivateOrganizationInput {
   clientMutationId: String
 
   """
-  At most 400 characters
+  Why the organization reopens, at most 400 characters
   """
-  note: String
+  note: String!
   organizationId: ID!
 }
 
