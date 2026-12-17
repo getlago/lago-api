@@ -29,6 +29,22 @@ RSpec.describe Billing::Obligation do
   let(:segment) { Billing::Segments::Slice.new(started_at:, ended_at:, rate: base_rate) }
   let(:obligation) { described_class.new(cycle:, segments: [segment], billing_at: cycle_ended_at, terms:) }
 
+  describe "#adjustment_proration_ratio_for" do
+    let(:started_at) { Time.utc(2026, 2, 15, 12) }
+
+    it "uses the exact time left in the calendar interval" do
+      expect(obligation.adjustment_proration_ratio_for(segment)).to eq(Rational(27, 56).to_d(30)) # 13.5 of 28 days.
+    end
+
+    context "without proration" do
+      let(:prorated) { false }
+
+      it "prices the full quantity" do
+        expect(obligation.adjustment_proration_ratio_for(segment)).to eq(1)
+      end
+    end
+  end
+
   describe "coverage bounds" do
     let(:started_at) { cycle_started_at + 1.day }
     let(:ended_at) { cycle_ended_at - 2.days }

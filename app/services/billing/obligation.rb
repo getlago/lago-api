@@ -40,6 +40,13 @@ module Billing
       }
     end
 
+    def adjustment_proration_ratio_for(segment)
+      return 1.to_d unless terms.prorated
+
+      window = cycle.calendar.interval_containing(segment.started_at)
+      ((segment.ended_at.to_r - segment.started_at.to_r) / (window.end.to_r - window.begin.to_r)).to_d(30)
+    end
+
     def proration_ratio_for(segment)
       if terms.prorated
         cycle.calendar.proration_ratio(segment.started_at, segment.ended_at)

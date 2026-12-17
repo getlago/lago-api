@@ -46,6 +46,24 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
     expect(first_card.units_changes.sole).not_to be_readonly
   end
 
+  it "loads the last change per card before the window and every change from the opening instant" do
+    [first_card, second_card].each do |card|
+      [3, 2, 1].each do |days|
+        create(:billing_operation, organization:, customer:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
+          billing_at: timestamp - days.days, units: days)
+      end
+    end
+    create(:billing_operation, organization:, customer:, contract_rate_card: first_card, action_type: "reconcile_advance_coverage",
+      billing_at: timestamp + 1.hour, units: 0)
+
+    histories = described_class.call!(organization:, contract_rate_cards: cards, from: timestamp).histories
+    first = histories.fetch(first_card.id)
+    expect(first.units_by_timestamp.keys).to eq([Time.utc(2026, 9, 1), timestamp - 1.day, timestamp, timestamp + 1.hour])
+    expect(first.units_at(timestamp)).to eq(5)
+    expect(first.units_at(timestamp + 1.hour)).to eq(0)
+    expect(histories.fetch(second_card.id).units_by_timestamp.values).to eq([4, 1, 6])
+  end
+
   context "when customers have their own timezone" do
     let(:cards) { ContractRateCard.where(id: [first_card.id, second_card.id]).to_a }
 

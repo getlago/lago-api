@@ -30,6 +30,19 @@ RSpec.describe ContractRateCards::UnitsHistory do
     expect(history.scheduled_term_at(Time.utc(2026, 10, 1, 4))).to be_nil
   end
 
+  context "with a long history of immediate changes" do
+    let(:terms) { [] }
+    let(:changes) { Array.new(1_000) { |i| [changed_at + i.seconds, i] } }
+
+    it "includes the exact change instant without looking ahead" do
+      expect(history.units_at(changed_at - 1.second)).to be_nil
+      expect(history.units_at(changed_at)).to eq(0)
+      expect(history.units_at(changed_at + 500.seconds - BillingSegment::MICROSECOND)).to eq(499)
+      expect(history.units_at(changed_at + 500.seconds)).to eq(500)
+      expect(history.units_at(changed_at + 1.day)).to eq(999)
+    end
+  end
+
   context "with two scheduled boundaries" do
     let(:later_term) { scheduled_term.dup.tap { it.effective_date = Date.new(2026, 10, 10) } }
     let(:terms) { [later_term, scheduled_term] }
