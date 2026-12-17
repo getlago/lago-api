@@ -182,7 +182,13 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
           expect(units).to eq(subscription.plan.charges.where.not(id: seats_charge.id).sole.id => 12, seats_charge.id => 3)
           expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200 + 300)
           expect(Invoices::CustomerUsageService).to have_received(:call!)
-            .with(hash_including(subscription:, timestamp: invoice_subscription.charges_to_datetime, with_cache: false))
+            .with(hash_including(
+              subscription:,
+              timestamp: invoice_subscription.charges_to_datetime,
+              apply_taxes: false,
+              with_cache: false,
+              usage_filters: having_attributes(filter_by_charge_id: [seats_charge.id])
+            ))
         end
 
         context "when the subscription is terminating" do
@@ -242,6 +248,13 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
 
         it "creates daily usages for all the subscriptions" do
           expect { fill_service.call }.to change(DailyUsage, :count).by(2)
+        end
+
+        it "only sums the fees of the subscription in each daily usage" do
+          fill_service.call
+
+          expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200)
+          expect(subscription2.daily_usages.sole.usage["amount_cents"]).to eq(1200)
         end
 
         context "when only one subscription has to be updated" do

@@ -11,6 +11,7 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
   let(:subscription) { organization.subscriptions.sole }
   let(:invoiceable) { true }
   let(:interval) { "monthly" }
+  let(:other_charges) { [] }
 
   def send_seat(seat_id, operation_type)
     create_event({
@@ -44,7 +45,7 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
           invoiceable:,
           prorated: true,
           properties: {amount: "28"}
-        }]
+        }, *other_charges]
       })
 
       create_subscription({
@@ -106,6 +107,29 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
 
     it "counts all the seats" do
       expect(usage_on(Date.new(2025, 2, 28))).to eq([3, 2 * 2800 + 1900, 2 * 2800 + 1900])
+    end
+  end
+
+  context "when the plan also has a charge paid in arrears" do
+    let(:calls) { create(:sum_billable_metric, organization:, code: "calls", field_name: "count") }
+    let(:other_charges) { [{billable_metric_id: calls.id, charge_model: "standard", pay_in_advance: false, properties: {amount: "1"}}] }
+
+    it "counts the usage of both charges once" do
+      travel_to(DateTime.new(2025, 3, 10, 12)) do
+        create_event({
+          code: calls.code,
+          transaction_id: SecureRandom.uuid,
+          external_subscription_id: subscription.external_id,
+          properties: {count: 5}
+        })
+      end
+      travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+
+      usage = subscription.daily_usages.find_by!(usage_date: Date.new(2025, 3, 31)).usage
+      units = usage["charges_usage"].to_h { [it["billable_metric"]["code"], BigDecimal(it["units"]).to_i] }
+
+      expect(units).to eq("seats" => 3, "calls" => 5)
+      expect(usage["amount_cents"]).to eq(3 * 2800 + 500)
     end
   end
 
