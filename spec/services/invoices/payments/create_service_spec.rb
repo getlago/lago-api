@@ -1040,7 +1040,7 @@ RSpec.describe Invoices::Payments::CreateService do
           Payments::ManualCreateService.call!(
             organization:, params: {invoice_id: invoice.id, amount_cents: manual_amount_cents, reference: "wire-1"}
           )
-          clear_enqueued_jobs
+          ActiveJob::Base.queue_adapter.enqueued_jobs.clear
           charge.update!(provider_payment_id: "pi_1", status: charge_status, payable_payment_status: charge_status)
 
           provider_result = provider_class::Result.new
