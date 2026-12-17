@@ -32,7 +32,16 @@ module Events
         target_filter.filter_index.overlapping_filters(result.matching_filters).filter_map do |filter|
           next if filter.id == selected_filter.id
 
-          target_filter.filter_values(filter) if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
+          child = target_filter.filter_values(filter)
+          windows = target_filter.precedence_windows(filter)
+          next (child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?) unless windows
+
+          # A filter whose rank changes inside the window only takes precedence over the events of the
+          # parts where it ranks first.
+          preceding = windows.filter_map { |from, to, precedence| [from, to] if (precedence <=> selected_precedence).negative? }
+          next child if preceding.size == windows.size
+
+          IgnoredFilter.within(child, preceding) if preceding.any?
         end
       end
     end

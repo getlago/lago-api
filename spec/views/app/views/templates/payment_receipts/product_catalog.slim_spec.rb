@@ -34,6 +34,7 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
   let(:product_filter) { nil }
   let(:rate_card_rate_attributes) { {} }
   let(:amount_details) { {} }
+  let(:billing_timezone) { nil }
   let(:payment) do
     create(
       :payment,
@@ -49,8 +50,8 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
   end
   let(:payment_receipt) { create(:payment_receipt, payment:, organization:, billing_entity:, number: "RCT-001") }
 
-  def product_fee(fee_contract:, amount_cents:, **attributes)
-    contract_rate_card = create(:contract_rate_card, organization:, contract: fee_contract, rate_card: create(:rate_card, organization:, product:))
+  def product_fee(fee_contract:, amount_cents:, billing_timezone: nil, **attributes)
+    contract_rate_card = create(:contract_rate_card, organization:, contract: fee_contract, rate_card: create(:rate_card, organization:, product:), billing_timezone:)
 
     create(
       :fee,
@@ -76,7 +77,7 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
 
   before do
     billing_entity.update!(name: "Hooli", legal_name: nil, invoice_footer: "Hooli footer")
-    product_fee(fee_contract: contract, amount_cents: 2_800, product_filter:, amount_details:)
+    product_fee(fee_contract: contract, amount_cents: 2_800, product_filter:, amount_details:, billing_timezone:)
   end
 
   it "identifies the receipt, the invoice it pays and the payment date" do
@@ -91,6 +92,25 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
 
   it "details the contract's fees per billing period, like a v1 receipt details a subscription" do
     expect(rendered_text).to include("Platform details Fees from Oct 01, 2026 to Oct 31, 2026 Units Unit price Tax rate Amount Compute 280 €0.10 0.0% €28.00")
+  end
+
+  context "when the customer moved to another timezone after the card captured its own" do
+    let(:customer) { create(:customer, organization:, name: "Pied Piper", timezone: "Europe/Paris") }
+    let(:billing_timezone) { "America/New_York" }
+
+    it "shows the card's local dates rather than the customer's current dates" do
+      expect(rendered_text).to include("Fees from Sep 30, 2026 to Oct 31, 2026 Units Unit price Tax rate Amount Compute")
+      expect(rendered_text).not_to include("Fees from Oct 01, 2026 to Nov 01, 2026")
+    end
+
+    context "when a legacy card bills the same UTC period" do
+      before { product_fee(fee_contract: contract, amount_cents: 1_200, invoice_display_name: "Storage") }
+
+      it "groups each fee under its own local dates, using the customer timezone only for the legacy card" do
+        expect(rendered_text).to include("Fees from Sep 30, 2026 to Oct 31, 2026 Units Unit price Tax rate Amount Compute")
+        expect(rendered_text).to include("Fees from Oct 01, 2026 to Nov 01, 2026 Units Unit price Tax rate Amount Storage")
+      end
+    end
   end
 
   it "ends with the v1 totals" do

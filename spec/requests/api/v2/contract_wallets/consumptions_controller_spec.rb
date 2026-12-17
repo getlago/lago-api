@@ -6,9 +6,9 @@ describe Api::V2::ContractWallets::ConsumptionsController do
   describe "GET /api/v2/contracts/:external_id/wallets/:wallet_code/consumptions" do
     subject { get_with_token(organization, "/api/v2/contracts/#{external_id}/wallets/#{wallet_code}/consumptions", query) }
 
-    let(:organization) { create(:organization, feature_flags:) }
+    let(:organization) { create_default(:organization, feature_flags:) }
     let(:feature_flags) { %w[product_catalog catalog_wallets] }
-    let(:customer) { create(:customer, organization:, external_id: "acme", currency: "USD") }
+    let(:customer) { create_default(:customer, organization:, external_id: "acme", currency: "USD") }
     let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
     let(:contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", currency: "USD") }
     let(:external_id) { contract.external_id }

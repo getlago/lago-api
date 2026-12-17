@@ -9,6 +9,7 @@ module V2
 
     expandable :taxes, serializer: ::V2::TaxSerializer
     expandable :metadata, serializer: ::V1::MetadataSerializer
+    expandable :credit_allocations, serializer: ::V2::CatalogWalletCreditAllocationSerializer
 
     PRELOADS = [:contract, :customer, SELECTORS_PRELOAD].freeze
 
@@ -29,9 +30,9 @@ module V2
         top_up_min_amount_cents: model.top_up_min_amount_cents,
         top_up_max_amount_cents: model.top_up_max_amount_cents,
         balance_cents: model.balance_cents,
-        ongoing_balance_cents: model.ongoing_balance_cents,
+        ongoing_balance_cents: model.current_ongoing_balance_cents,
         credits_balance: credits(model.balance_cents, model.currency),
-        credits_ongoing_balance: credits(model.ongoing_balance_cents, model.currency)
+        credits_ongoing_balance: credits(model.current_ongoing_balance_cents, model.currency)
       }
     end
 
@@ -39,5 +40,7 @@ module V2
 
     # The kept taxes, latest linked first.
     def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
+
+    def credit_allocations = ::V2::CatalogWalletCreditAllocationSerializer.listed(model.credit_allocations)
   end
 end

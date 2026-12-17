@@ -53,6 +53,8 @@ module Coupons
           coupon.limited_plans = plan_identifiers.present?
         end
 
+        coupon.allowed_fee_types = fee_types || [] if limitations.key?(:fee_types)
+
         coupon.code = params[:code] if params.key?(:code)
         coupon.coupon_type = params[:coupon_type] if params.key?(:coupon_type)
         coupon.amount_cents = params[:amount_cents] if params.key?(:amount_cents)
@@ -124,6 +126,10 @@ module Coupons
     def billable_metric_identifiers
       key = api_context? ? :billable_metric_codes : :billable_metric_ids
       limitations[key]&.compact&.uniq
+    end
+
+    def fee_types
+      limitations[:fee_types]
     end
 
     def billable_metrics

@@ -1082,6 +1082,7 @@ DROP INDEX IF EXISTS public.index_contracts_on_live_external_id;
 DROP INDEX IF EXISTS public.index_contracts_on_customer_id;
 DROP INDEX IF EXISTS public.index_contracts_on_catalog_plan_id;
 DROP INDEX IF EXISTS public.index_contracts_on_billing_entity_id;
+DROP INDEX IF EXISTS public.index_contracts_on_awaiting_wallet_refresh;
 DROP INDEX IF EXISTS public.index_contracts_invoice_custom_sections_unique;
 DROP INDEX IF EXISTS public.index_contracts_invoice_custom_sections_on_section_id;
 DROP INDEX IF EXISTS public.index_contracts_invoice_custom_sections_on_organization_id;
@@ -3725,7 +3726,8 @@ CREATE TABLE public.contract_rate_cards (
     deleted_at timestamp without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL
+    billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
+    billing_timezone character varying
 );
 
 
@@ -3794,7 +3796,8 @@ CREATE TABLE public.contracts (
     consolidate_invoice boolean DEFAULT true NOT NULL,
     payment_method_type public.contract_payment_method_type DEFAULT 'provider'::public.contract_payment_method_type NOT NULL,
     skip_invoice_custom_sections boolean DEFAULT false NOT NULL,
-    code character varying
+    code character varying,
+    awaiting_wallet_refresh boolean DEFAULT false NOT NULL
 );
 
 
@@ -3855,7 +3858,8 @@ CREATE TABLE public.coupons (
     limited_plans boolean DEFAULT false NOT NULL,
     deleted_at timestamp(6) without time zone,
     limited_billable_metrics boolean DEFAULT false NOT NULL,
-    description text
+    description text,
+    allowed_fee_types character varying[] DEFAULT '{}'::character varying[] NOT NULL
 );
 
 
@@ -11676,6 +11680,13 @@ CREATE INDEX index_contracts_invoice_custom_sections_on_section_id ON public.con
 --
 
 CREATE UNIQUE INDEX index_contracts_invoice_custom_sections_unique ON public.contracts_invoice_custom_sections USING btree (contract_id, invoice_custom_section_id);
+
+
+--
+-- Name: index_contracts_on_awaiting_wallet_refresh; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_contracts_on_awaiting_wallet_refresh ON public.contracts USING btree (id) WHERE (awaiting_wallet_refresh = true);
 
 
 --
@@ -19651,6 +19662,7 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261215101551'),
+('20261211105954'),
 ('20261211092822'),
 ('20261210171804'),
 ('20261210171801'),
@@ -19664,8 +19676,11 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261208141150'),
 ('20261207113004'),
 ('20261207113001'),
+('20261207101201'),
+('20261207101158'),
 ('20261203133810'),
 ('20261203133807'),
+('20261203081845'),
 ('20261201165244'),
 ('20261201145956'),
 ('20261130102733'),

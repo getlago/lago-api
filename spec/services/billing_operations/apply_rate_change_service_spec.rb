@@ -17,10 +17,11 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
   let(:rate) { create(:rate_card_rate, organization:, rate_card:, effective_from:) }
   let(:clock) { Time.utc(2026, 12, 1) }
   let(:card) do
-    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:,
+    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, billing_timezone:,
       effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1),
       units: 1, next_billing_at: clock || Time.utc(2026, 12, 1))
   end
+  let(:billing_timezone) { nil }
 
   around { |example| travel_to(Time.utc(2026, 11, 12)) { example.run } }
 
@@ -179,6 +180,36 @@ RSpec.describe BillingOperations::ApplyRateChangeService do
         expect(reconciliations.pluck(:id)).to eq([reconciliation.id])
         expect(card.reload.next_billing_at).to eq(clock)
         expect(BillingOperations::ProcessJob).not_to have_been_enqueued
+      end
+
+      # The saved target cycle is a UTC instant: the card's calendar must still produce it.
+      context "when the customer moved to Asia/Tokyo after the card was created in UTC" do
+        let(:billing_timezone) { "UTC" }
+
+        before { customer.update!(timezone: "Asia/Tokyo") }
+
+        it "reconciles the saved target cycle" do
+          expect { result }.to change(reconciliations, :count).by(1)
+          expect(result).to be_success
+          expect(reconciliations.sole).to have_attributes(
+            target_cycle_started_at: contract.started_at, coverage_started_at: contract.started_at, coverage_ended_at: clock
+          )
+          expect(reconciliations.sole.segments.pluck(:started_at, :ended_at, :rate_card_rate_id)).to eq([
+            [contract.started_at, effective_from, old_rate.id],
+            [effective_from, clock, rate.id]
+          ])
+          expect(card.reload.next_billing_at).to eq(clock)
+        end
+
+        # A legacy card follows the customer: its Tokyo cycle opens at Oct 31 15:00Z, not at the saved Nov 1 00:00Z.
+        context "when the card has no stored timezone" do
+          let(:billing_timezone) { nil }
+
+          it "does not reconcile a substituted cycle" do
+            expect { result }.not_to change(reconciliations, :count)
+            expect(result).to be_success
+          end
+        end
       end
 
       context "when the clock is already earlier" do

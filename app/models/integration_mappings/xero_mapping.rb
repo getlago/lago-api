@@ -2,6 +2,9 @@
 
 module IntegrationMappings
   class XeroMapping < BaseMapping
+    def self.supported_mappable_types
+      MAPPABLE_TYPES.map(&:to_s)
+    end
   end
 end
 

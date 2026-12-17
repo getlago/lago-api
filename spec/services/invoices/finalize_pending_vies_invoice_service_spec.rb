@@ -340,6 +340,28 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
     context "with issuing_date handling" do
       let(:original_issuing_date) { invoice.issuing_date }
 
+      context "with a contract renewal that keeps its anchor" do
+        let(:customer) { create(:customer, organization:, billing_entity:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+        let(:invoice) do
+          create(:invoice, :pending, customer:, billing_entity:, organization:, invoice_type: :contract,
+            tax_status: :pending, issuing_date: Date.new(2026, 2, 1), created_at: Time.utc(2026, 2, 1))
+        end
+        let(:contract) { create(:contract, organization:, customer:) }
+        let(:fee_subscription) { create(:product_fee, invoice:, subscription: nil) }
+        let(:fee_charge) { nil }
+
+        before do
+          create(:billing_operation, organization:, invoice:, reason: :periodic_continuation, billing_at: invoice.created_at,
+            contract_rate_card: create(:contract_rate_card, organization:, contract:))
+        end
+
+        it "keeps the issuing date when VIES clears later" do
+          travel_to(Time.utc(2026, 2, 4)) { described_class.call!(invoice:) }
+
+          expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 1))
+        end
+      end
+
       context "when recurring invoice with keep_anchor adjustment" do
         before do
           # rubocop:disable Rails/SkipsModelValidations

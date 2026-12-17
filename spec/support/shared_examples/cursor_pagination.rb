@@ -19,11 +19,6 @@ RSpec.shared_examples "a cursor paginated v2 endpoint" do |collection:, model:, 
     (model == ProductCategory) ? create(:product, organization:) : create(:product_category, organization:)
   end
 
-  # Rows share timestamps, so that pages break on ties.
-  before do
-    [0, 0, 1, 1, 1, 2].each { |offset| create_paginated_record.call(created_at - offset.seconds) }
-  end
-
   def fetch_page(params)
     get_with_token(organization, paginated_path, params)
     json
@@ -33,63 +28,70 @@ RSpec.shared_examples "a cursor paginated v2 endpoint" do |collection:, model:, 
     fetch_page(params.merge(limit: 100))[paginated_collection].map { it[paginated_response_id] }
   end
 
-  it "lists the rows in the sort of the endpoint" do
-    ids = listed_ids
-
-    expect(ids.size).to be >= 6
-    expect(model.unscoped.where(model_id => ids).order(sort).pluck(model_id)).to eq(ids)
-  end
-
-  it "returns every row exactly once, walking forward then backward" do
-    all_ids = listed_ids
-
-    forward = []
-    page = fetch_page(limit: 2)
-    expect(page[:meta][:prev_cursor]).to be_nil
-    loop do
-      forward.concat(page[paginated_collection].map { it[paginated_response_id] })
-      break unless page[:meta][:next_cursor]
-
-      page = fetch_page(limit: 2, after: page[:meta][:next_cursor])
+  context "with multiple pages" do
+    # Rows share timestamps, so that pages break on ties.
+    before do
+      [0, 0, 1, 1, 1, 2].each { |offset| create_paginated_record.call(created_at - offset.seconds) }
     end
 
-    backward = []
-    loop do
-      backward.unshift(*page[paginated_collection].map { it[paginated_response_id] })
-      break unless page[:meta][:prev_cursor]
+    it "lists the rows in the sort of the endpoint" do
+      ids = listed_ids
 
-      page = fetch_page(limit: 2, before: page[:meta][:prev_cursor])
+      expect(ids.size).to be >= 6
+      expect(model.unscoped.where(model_id => ids).order(sort).pluck(model_id)).to eq(ids)
     end
 
-    expect(forward).to eq(all_ids)
-    expect(backward).to eq(all_ids)
-  end
+    it "returns every row exactly once, walking forward then backward" do
+      all_ids = listed_ids
 
-  it "does not return a total count by default" do
-    expect(fetch_page(limit: 2)[:meta].keys).to eq(%i[next_cursor prev_cursor])
-  end
+      forward = []
+      page = fetch_page(limit: 2)
+      expect(page[:meta][:prev_cursor]).to be_nil
+      loop do
+        forward.concat(page[paginated_collection].map { it[paginated_response_id] })
+        break unless page[:meta][:next_cursor]
 
-  it "returns the total count on the first page when asked" do
-    expect(fetch_page(limit: 2, include_total_count: true)[:meta][:total_count]).to eq(listed_ids.size)
-  end
+        page = fetch_page(limit: 2, after: page[:meta][:next_cursor])
+      end
 
-  context "when the count reaches the cap" do
-    before { stub_const("CursorPagination::TotalCount::MAX_COUNTED_RECORDS", 1) }
+      backward = []
+      loop do
+        backward.unshift(*page[paginated_collection].map { it[paginated_response_id] })
+        break unless page[:meta][:prev_cursor]
 
-    it "flags the total count as estimated" do
-      meta = fetch_page(limit: 2, include_total_count: true)[:meta]
+        page = fetch_page(limit: 2, before: page[:meta][:prev_cursor])
+      end
 
-      expect(meta[:total_count_estimated]).to be(true)
-      expect(meta[:total_count]).to be >= 2
+      expect(forward).to eq(all_ids)
+      expect(backward).to eq(all_ids)
     end
-  end
 
-  it "rejects the total count on a later page" do
-    next_cursor = fetch_page(limit: 2)[:meta][:next_cursor]
-    fetch_page(limit: 2, after: next_cursor, include_total_count: true)
+    it "does not return a total count by default" do
+      expect(fetch_page(limit: 2)[:meta].keys).to eq(%i[next_cursor prev_cursor])
+    end
 
-    expect(response).to have_http_status(:bad_request)
-    expect(json[:code]).to eq("total_count_first_page_only")
+    it "returns the total count on the first page when asked" do
+      expect(fetch_page(limit: 2, include_total_count: true)[:meta][:total_count]).to eq(listed_ids.size)
+    end
+
+    context "when the count reaches the cap" do
+      before { stub_const("CursorPagination::TotalCount::MAX_COUNTED_RECORDS", 1) }
+
+      it "flags the total count as estimated" do
+        meta = fetch_page(limit: 2, include_total_count: true)[:meta]
+
+        expect(meta[:total_count_estimated]).to be(true)
+        expect(meta[:total_count]).to be >= 2
+      end
+    end
+
+    it "rejects the total count on a later page" do
+      next_cursor = fetch_page(limit: 2)[:meta][:next_cursor]
+      fetch_page(limit: 2, after: next_cursor, include_total_count: true)
+
+      expect(response).to have_http_status(:bad_request)
+      expect(json[:code]).to eq("total_count_first_page_only")
+    end
   end
 
   it "rejects an out of range limit" do
