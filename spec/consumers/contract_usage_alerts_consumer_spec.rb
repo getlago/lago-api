@@ -139,6 +139,16 @@ RSpec.describe ContractUsageAlertsConsumer do
       expect(UsageMonitoring::EvaluateRealtimeContractAlertsService).not_to have_received(:call!)
       expect(outcomes).to have_received(:increment).with({outcome: "skipped", reason: "not_enabled"}, by: 1)
     end
+
+    context "with two contracts in the batch" do
+      before { karafka.produce(trigger.merge(contract_id: create(:contract, organization:, customer:).id).to_json) }
+
+      it "counts both" do
+        consumer.consume
+
+        expect(outcomes).to have_received(:increment).with({outcome: "skipped", reason: "not_enabled"}, by: 2)
+      end
+    end
   end
 
   context "when the organization left the product catalog" do
@@ -219,6 +229,16 @@ RSpec.describe ContractUsageAlertsConsumer do
       expect(UsageMonitoring::EvaluateRealtimeContractAlertsService).not_to have_received(:call!)
       expect(outcomes).to have_received(:increment).with({outcome: "skipped", reason: "deadline"}, by: 1)
       expect(Rails.logger).to have_received(:warn).with(/hit its deadline/)
+    end
+
+    context "with a second contract in the batch" do
+      before { karafka.produce(trigger.merge(contract_id: create(:contract, organization:, customer:).id).to_json) }
+
+      it "counts both" do
+        consumer.consume
+
+        expect(outcomes).to have_received(:increment).with({outcome: "skipped", reason: "deadline"}, by: 2)
+      end
     end
 
     context "with a contract of an organization the lane is off for" do

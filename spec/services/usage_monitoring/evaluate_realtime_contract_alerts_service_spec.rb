@@ -45,7 +45,6 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     add_bucket(product, units: "5.0")
     product_alert
 
-    allow(RealtimeUsage).to receive(:consistent_reads).and_call_original
     allow(RealtimeUsage::WaitForBucketsService).to receive(:call).and_call_original
     allow(Contracts::CurrentUsageService).to receive(:call!).and_call_original
   end
@@ -61,10 +60,21 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     expect(product_alert.reload).to have_attributes(previous_value: 5, last_processed_at: now)
   end
 
-  it "waits for the buckets of the contract to reach the watermark, with consistent reads" do
+  it "reads the usage with sequential consistency" do
+    consistency = nil
+    allow(Contracts::CurrentUsageService).to receive(:call!).and_wrap_original do |method, **args|
+      consistency = Clickhouse::BaseRecord.connection.select_value("SELECT getSetting('select_sequential_consistency')").to_i
+      method.call(**args)
+    end
+
     result
 
-    expect(RealtimeUsage).to have_received(:consistent_reads).at_least(:once)
+    expect(consistency).to eq(1)
+  end
+
+  it "waits for the buckets of the contract to reach the watermark" do
+    result
+
     expect(RealtimeUsage::WaitForBucketsService).to have_received(:call).with(
       organization_id: organization.id,
       pending: {contract.id => watermark_ms},
@@ -121,6 +131,25 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
       expect(product_alert.reload).to have_attributes(previous_value: 5, last_processed_at: now)
       expect(contract_wide_alert.reload).to have_attributes(previous_value: 0, last_processed_at: nil)
       expect(contract_wide_alert.all_triggered_alerts).to be_empty
+    end
+  end
+
+  context "with a fixed card and a rate change later in the cycle, whose segment has no usage yet" do
+    let(:contract_wide_alert) do
+      create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id, thresholds: [1000])
+    end
+
+    before do
+      create(:rate_card_rate, organization:, rate_card: contract.applied_rate_cards.sole.rate_card,
+        effective_from: Time.zone.parse("2027-02-20"), rate_properties: {"amount" => "3"})
+      add_card(create(:product, :fixed, organization:))
+      contract_wide_alert
+    end
+
+    it "evaluates the contract-wide alert, on the metered usage so far" do
+      expect(result).to have_attributes(outcome: :evaluated, reason: nil)
+
+      expect(contract_wide_alert.reload).to have_attributes(previous_value: 1000, last_processed_at: now) # 5 units at 2 EUR
     end
   end
 
