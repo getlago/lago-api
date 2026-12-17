@@ -57,6 +57,7 @@ jobs:
       LAGO_KAFKA_API_LOGS_TOPIC: api_logs
       LAGO_KAFKA_EVENTS_CHARGED_IN_ADVANCE_TOPIC: events_charged_in_advance
       LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC: realtime_usage_triggers
+      LAGO_KAFKA_CONTRACT_USAGE_TRIGGERS_TOPIC: contract_usage_triggers
       # Draws the usage alerts consumer group, which only exists where the lane is on.
       LAGO_REALTIME_USAGE_ALERTS_ENABLED: true
       LAGO_KAFKA_SECURITY_LOGS_TOPIC: security_logs
