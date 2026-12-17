@@ -326,6 +326,26 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       end
     end
 
+    context "when Nango answers a deletion with a 503" do
+      let(:error) { Integrations::Aggregator::DeleteConnectionService::DeletionFailed.new("Nango connection deletion failed", http_status: 503) }
+
+      it "keeps the request purging" do
+        expect(result.resume).to be(false)
+        expect(deletion_request.reload).to be_purging
+        expect(deletion_request.last_error["temporary_failures"]).to eq(1)
+      end
+    end
+
+    context "when a Nango deletion times out" do
+      let(:error) { Integrations::Aggregator::DeleteConnectionService::DeletionFailed.new("Nango connection deletion failed") }
+
+      it "keeps the request purging" do
+        expect(result.resume).to be(false)
+        expect(deletion_request.reload).to be_purging
+        expect(deletion_request.last_error["temporary_failures"]).to eq(1)
+      end
+    end
+
     context "when it is the fifth temporary failure in a row" do
       let(:status) { :purging }
       let(:last_error) { {"class" => "Integrations::Aggregator::DeleteConnectionService::DeletionFailed", "temporary_failures" => 4} }
@@ -360,6 +380,16 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       it "marks the request failed at once" do
         expect { result }.to raise_error(LagoHttpClient::HttpError)
         expect(deletion_request.reload).to be_failed
+      end
+    end
+
+    context "when Nango refuses a deletion with a 401" do
+      let(:error) { Integrations::Aggregator::DeleteConnectionService::DeletionFailed.new("Nango connection deletion failed", http_status: 401) }
+
+      it "marks the request failed at once" do
+        expect { result }.to raise_error(Integrations::Aggregator::DeleteConnectionService::DeletionFailed)
+        expect(deletion_request.reload).to be_failed
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued.with(deletion_request.id, "failed")
       end
     end
   end

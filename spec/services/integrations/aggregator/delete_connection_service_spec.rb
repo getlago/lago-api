@@ -236,6 +236,7 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
         expect(error.message).to include(organization.id, '"provider_config_key":"quickbooks"', '"status":"500"')
         expect(error.message).not_to include("fake-access-token", connection_id)
         expect(error.cause).to be_nil
+        expect(error.http_status).to eq(500)
       }
       expect(log_output.string).to be_empty
     end
@@ -271,7 +272,7 @@ RSpec.describe Integrations::Aggregator::DeleteConnectionService do
     let(:response_body) { {"error" => {"code" => "invalid_query_params"}}.to_json }
 
     it "raises" do
-      expect { result }.to raise_error(described_class::DeletionFailed, /"status":"400"/)
+      expect { result }.to raise_error(described_class::DeletionFailed, /"status":"400"/) { expect(it.http_status).to eq(400) }
     end
   end
 

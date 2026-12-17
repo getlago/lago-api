@@ -14,7 +14,15 @@ module Integrations
       DELETE_FAILURE_MESSAGE = "Nango connection deletion failed"
       UNKNOWN_CONNECTION_CODE = "unknown_connection"
 
-      class DeletionFailed < StandardError; end
+      class DeletionFailed < StandardError
+        # The status Nango answered, nil for a timeout or a connection error: a purge retries only a 429, a 5xx or nil.
+        attr_reader :http_status
+
+        def initialize(message = nil, http_status: nil)
+          @http_status = http_status
+          super(message)
+        end
+      end
 
       # `excluded_organization_ids` are organizations being purged together, whose integrations do not keep a shared
       # connection alive.
@@ -79,7 +87,7 @@ module Integrations
       def delete_failed(error, status: nil)
         if raise_errors
           details = {organization_id: integration.organization_id, provider_config_key: provider_key, error: error.class.name, status:}.compact
-          raise DeletionFailed, "#{DELETE_FAILURE_MESSAGE} #{details.to_json}", cause: nil
+          raise DeletionFailed.new("#{DELETE_FAILURE_MESSAGE} #{details.to_json}", http_status: status&.to_i), cause: nil
         end
 
         log_nango_failure(DELETE_FAILURE_MESSAGE, error, status:)
