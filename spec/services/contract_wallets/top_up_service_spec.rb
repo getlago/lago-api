@@ -147,7 +147,7 @@ describe ContractWallets::TopUpService do
         end
       end
 
-      [nil, false, true].each do |invoice_requires_successful_payment|
+      [nil, false, true, "true"].each do |invoice_requires_successful_payment|
         context "with an invoice_requires_successful_payment of #{invoice_requires_successful_payment.inspect}" do
           let(:params) { {credit_amount: "100.50", invoice_requires_successful_payment:, external_id:} }
 
@@ -298,7 +298,7 @@ describe ContractWallets::TopUpService do
         expect { result }.to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob).once
       end
 
-      [nil, false].each do |invoice_requires_successful_payment|
+      [nil, false, "false"].each do |invoice_requires_successful_payment|
         context "with an invoice_requires_successful_payment of #{invoice_requires_successful_payment.inspect}" do
           let(:params) { super().merge(invoice_requires_successful_payment:) }
 
@@ -311,18 +311,20 @@ describe ContractWallets::TopUpService do
         end
       end
 
-      context "with an invoice_requires_successful_payment of true" do
-        let(:params) { super().merge(invoice_requires_successful_payment: true) }
+      [true, "true"].each do |invoice_requires_successful_payment|
+        context "with an invoice_requires_successful_payment of #{invoice_requires_successful_payment.inspect}" do
+          let(:params) { super().merge(invoice_requires_successful_payment:) }
 
-        it "stores it and leaves the invoice open" do
-          expect { result }.not_to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
+          it "stores true and leaves the invoice open" do
+            expect { result }.not_to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
 
-          expect(result.wallet_transaction).to have_attributes(
-            invoice_requires_successful_payment: true,
-            request_digest: digest_of(
-              credit_amount_cents: 10_000, purchase_amount_cents: 5_000, invoice_requires_successful_payment: true
+            expect(result.wallet_transaction).to have_attributes(
+              invoice_requires_successful_payment: true,
+              request_digest: digest_of(
+                credit_amount_cents: 10_000, purchase_amount_cents: 5_000, invoice_requires_successful_payment: true
+              )
             )
-          )
+          end
         end
       end
 
@@ -505,6 +507,22 @@ describe ContractWallets::TopUpService do
 
         it "settles the free entry" do
           expect(result.wallet_transaction.status).to eq("settled")
+        end
+      end
+
+      context "with ignore_top_up_limits as the string \"false\"" do
+        let(:params) { {credit_amount: "100.00", ignore_top_up_limits: "false", external_id:} }
+
+        it_behaves_like "an invalid top-up", :purchase_amount_cents, "amount_below_minimum", {min: 1_000}
+      end
+
+      context "with ignore_top_up_limits as the string \"true\"" do
+        let(:params) { {credit_amount: "100.00", ignore_top_up_limits: "true", external_id:} }
+
+        it_behaves_like "an accepted top-up"
+
+        it "stores the digest of a boolean" do
+          expect(result.wallet_transaction.request_digest).to eq(digest_of(credit_amount_cents: 10_000, ignore_top_up_limits: true))
         end
       end
     end
@@ -810,8 +828,10 @@ describe ContractWallets::TopUpService do
           [false, {}, :replayed],
           [false, {invoice_requires_successful_payment: nil}, :replayed],
           [false, {invoice_requires_successful_payment: false}, :replayed],
+          [false, {invoice_requires_successful_payment: "false"}, :replayed],
           [false, {invoice_requires_successful_payment: true}, :refused],
           [true, {invoice_requires_successful_payment: true}, :replayed],
+          [true, {invoice_requires_successful_payment: "true"}, :replayed],
           [true, {}, :refused],
           [true, {invoice_requires_successful_payment: nil}, :refused],
           [true, {invoice_requires_successful_payment: false}, :refused]

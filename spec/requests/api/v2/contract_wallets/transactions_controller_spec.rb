@@ -587,7 +587,7 @@ describe Api::V2::ContractWallets::TransactionsController do
       end
     end
 
-    [[nil, false], [false, false], [true, true]].each do |sent, returned|
+    [[nil, false], [false, false], [true, true], ["false", false], ["true", true]].each do |sent, returned|
       context "with an invoice_requires_successful_payment of #{sent.inspect}" do
         let(:top_up_params) { super().merge(invoice_requires_successful_payment: sent) }
 
