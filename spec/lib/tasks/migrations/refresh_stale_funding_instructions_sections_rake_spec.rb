@@ -74,7 +74,8 @@ RSpec.describe "migrations:refresh_stale_funding_instructions_sections" do # rub
   end
 
   def line_for(section, connection, status)
-    "organization=#{section.organization_id} customer=#{connection.customer_id} section=#{section.id} " \
+    "organization=#{section.organization_id} organization_name=#{section.organization.name.inspect} " \
+      "customer=#{connection.customer_id} section=#{section.id} " \
       "connection=#{connection.id} #{status}"
   end
 
@@ -113,6 +114,19 @@ RSpec.describe "migrations:refresh_stale_funding_instructions_sections" do # rub
       expect(InvoiceCustomSection.find_by(id: section.id)).to be_present
       expect(attached_section_ids).to eq([section.id])
       expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).not_to have_been_enqueued
+    end
+
+    context "when the section is not attached and the connection does not pay by customer_balance" do
+      let(:attached) { false }
+      let(:provider_payment_methods) { %w[card] }
+
+      it "lists it as to discard without a sync and changes nothing" do
+        expect { task.invoke }.to output(
+          a_string_including(line_for(section, stripe_customer, "would discard, no sync"), "would_discard=1")
+        ).to_stdout
+        expect(InvoiceCustomSection.find_by(id: section.id)).to be_present
+        expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).not_to have_been_enqueued
+      end
     end
 
     context "when the customer currency has no Stripe bank transfer" do
@@ -237,7 +251,52 @@ RSpec.describe "migrations:refresh_stale_funding_instructions_sections" do # rub
     context "when the section is not attached to the customer" do
       let(:attached) { false }
 
-      it_behaves_like "a section left as it is"
+      it "discards it and enqueues the sync for the connection" do
+        expect { task.invoke }.to output(
+          a_string_including(line_for(section, stripe_customer, "discarded, sync enqueued"), "refreshed=1")
+        ).to_stdout
+        expect(InvoiceCustomSection.find_by(id: section.id)).to be_nil
+        expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).to have_been_enqueued.with(stripe_customer).once
+      end
+
+      context "when the connection does not pay by customer_balance" do
+        let(:provider_payment_methods) { %w[card] }
+
+        it "discards it without enqueuing the sync" do
+          expect { task.invoke }.to output(
+            a_string_including(line_for(section, stripe_customer, "discarded, no sync"), "discarded=1")
+          ).to_stdout
+          expect(InvoiceCustomSection.find_by(id: section.id)).to be_nil
+          expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the sync would fail" do
+        let(:customer_currency) { "CHF" }
+
+        it "discards it without enqueuing the sync, with the reason" do
+          expect { task.invoke }.to output(
+            a_string_including(line_for(section, stripe_customer, "discarded, no sync (unsupported_currency)"))
+          ).to_stdout
+          expect(InvoiceCustomSection.find_by(id: section.id)).to be_nil
+          expect(PaymentProviderCustomers::StripeSyncFundingInstructionsJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the section was created after the connection" do
+        let(:section_created_at) { Time.current }
+
+        it_behaves_like "a section left as it is"
+      end
+    end
+
+    context "when the customer no longer pays through Stripe" do
+      let(:customer) do
+        create(:customer, organization:, currency: customer_currency, payment_provider: "gocardless",
+          payment_provider_code: payment_provider.code)
+      end
+
+      it_behaves_like "a stale section skipped with", "not_paying_through_stripe"
     end
 
     context "when the section is a manual section with the same code" do

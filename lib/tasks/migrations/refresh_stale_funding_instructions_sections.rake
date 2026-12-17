@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 # One-off: a customer that moved to another Stripe connection keeps the funding instructions section of the old
-# account, because the sync skips a customer whose section is attached. For each section older than the customer's
-# kept Stripe connection paying by customer_balance, it discards the section and re-runs the sync, which creates a new
-# one from the current account. Dry run by default: nothing is discarded or enqueued.
+# account, because the sync skips a customer whose section is attached and reuses a kept section with the same code.
+# For each section older than the customer's kept Stripe connection, it discards the section and, when the connection
+# pays by customer_balance, re-runs the sync, which creates a new one from the current account. Dry run by default:
+# nothing is discarded or enqueued.
 class RefreshStaleFundingInstructionsSections
-  # Mirrors PaymentProviderCustomers::Stripe::SyncFundingInstructionsService#funding_type_payload
-  SUPPORTED_CURRENCIES = %w[eur usd gbp jpy mxn].freeze
+  SECTION_CODE_PREFIX = "funding_instructions_"
+
+  Match = Data.define(:customer, :stripe_customer, :attached)
 
   def self.call(...) = new(...).call
 
@@ -25,7 +27,7 @@ class RefreshStaleFundingInstructionsSections
   attr_reader :organization_id, :dry_run
 
   def candidate_sections
-    code_prefix = InvoiceCustomSection.sanitize_sql_like("funding_instructions_")
+    code_prefix = InvoiceCustomSection.sanitize_sql_like(SECTION_CODE_PREFIX)
     scope = InvoiceCustomSection.section_type_system_generated.where("code LIKE ?", "#{code_prefix}%")
 
     if organization_id.present?
@@ -36,16 +38,29 @@ class RefreshStaleFundingInstructionsSections
   end
 
   def process(section)
-    customer, stripe_customer = stale_match(section)
-    return unless customer
+    match = stale_match(section)
+    return unless match
 
-    reason = skip_reason(customer, stripe_customer)
-    if reason
-      entry(section, stripe_customer, status: :skipped, reason:)
-    elsif dry_run
-      entry(section, stripe_customer, status: :would_refresh)
+    action = action_for(match)
+    if action[:status] == :skipped || dry_run
+      entry(section, match.stripe_customer, **action)
     else
-      refresh(section, stripe_customer)
+      refresh(section, match.stripe_customer)
+    end
+  end
+
+  # A detached section is not shown on invoices, so it is discarded even when the sync cannot replace it: the next
+  # sync would attach it again. An attached one is kept until the sync can replace it.
+  def action_for(match)
+    syncable = match.stripe_customer.funding_instructions_syncable?
+    reason = skip_reason(match.customer, match.stripe_customer) if syncable
+
+    if syncable && reason.nil?
+      {status: dry_run ? :would_refresh : :refreshed}
+    elsif match.attached
+      {status: :skipped, reason:}
+    else
+      {status: dry_run ? :would_discard : :discarded, reason:}
     end
   end
 
@@ -53,56 +68,64 @@ class RefreshStaleFundingInstructionsSections
   def refresh(section, stripe_customer)
     Customers::LockService.call!(customer: stripe_customer.customer, scope: :funding_instructions) do
       locked_section = InvoiceCustomSection.find_by(id: section.id)
-      customer, locked_stripe_customer = locked_section && stale_match(locked_section)
-      next entry(section, stripe_customer, status: :skipped, reason: :no_longer_stale) unless customer
+      match = locked_section && stale_match(locked_section)
+      next entry(section, stripe_customer, status: :skipped, reason: :no_longer_stale) unless match
 
-      reason = skip_reason(customer, locked_stripe_customer)
-      next entry(section, locked_stripe_customer, status: :skipped, reason:) if reason
+      action = action_for(match)
+      next entry(section, match.stripe_customer, **action) if action[:status] == :skipped
 
       InvoiceCustomSections::DestroyService.call!(invoice_custom_section: locked_section)
-      PaymentProviderCustomers::StripeSyncFundingInstructionsJob.perform_after_commit(locked_stripe_customer)
-      entry(section, locked_stripe_customer, status: :refreshed)
+      if action[:status] == :refreshed
+        PaymentProviderCustomers::StripeSyncFundingInstructionsJob.perform_after_commit(match.stripe_customer)
+      end
+      entry(section, match.stripe_customer, **action)
     end.value
   rescue BaseService::FailedResult, BaseLockService::FailedToAcquireLock => e
     entry(section, stripe_customer, status: :failed, reason: e.message)
   end
 
-  # The attached customer the section was generated for, and its kept connection when created after the section.
-  # A customer has at most one kept Stripe connection (unique index on customer_id and type).
+  # The customer the section was generated for (from its code), and its kept connection when created after the section.
+  # A customer has at most one kept Stripe connection (unique index on customer_id and type). A section attached to the
+  # customer is stale only when the sync can replace it; a detached one would be reattached by the next sync.
   def stale_match(section)
-    attached_customer_ids = Customer::AppliedInvoiceCustomSection.where(invoice_custom_section_id: section.id).select(:customer_id)
-    customer = Customer.where(organization_id: section.organization_id, id: attached_customer_ids)
-      .find { PaymentProviderCustomers::Stripe::SyncFundingInstructionsService.section_code(it) == section.code }
-    return unless customer
+    customer_id = section.code.delete_prefix(SECTION_CODE_PREFIX)
+    customer = Customer.find_by(organization_id: section.organization_id, id: customer_id)
+    return unless customer && sync_service.section_code(customer) == section.code
 
     stripe_customer = PaymentProviderCustomers::StripeCustomer.find_by(organization_id: customer.organization_id, customer_id: customer.id)
-    [customer, stripe_customer] if stripe_customer&.funding_instructions_syncable? && stripe_customer.created_at > section.created_at
+    return unless stripe_customer && stripe_customer.created_at > section.created_at
+
+    attached = Customer::AppliedInvoiceCustomSection.exists?(customer_id: customer.id, invoice_custom_section_id: section.id)
+    return if attached && !stripe_customer.funding_instructions_syncable?
+
+    Match.new(customer:, stripe_customer:, attached:)
   end
 
-  # The checks the sync would fail on
+  # Cases where the sync would fail or call the wrong Stripe account
   def skip_reason(customer, stripe_customer)
     payment_provider = stripe_customer.payment_provider
     currency = (customer.currency || customer.organization.default_currency).downcase
 
-    if payment_provider.nil?
+    if customer.payment_provider != "stripe"
+      :not_paying_through_stripe
+    elsif payment_provider.nil?
       :no_payment_provider
     elsif payment_provider.code != customer.payment_provider_code
+      # The sync uses the connection's account, which is not the one the customer pays through
       :payment_provider_mismatch
-    elsif SUPPORTED_CURRENCIES.exclude?(currency)
+    elsif !sync_service.supported_currency?(currency)
       :unsupported_currency
-    elsif currency == "eur" && !supported_eu_country?(customer)
+    elsif currency == "eur" && !sync_service.eu_bank_transfer_country(customer)
       :unsupported_country
     end
   end
 
-  def supported_eu_country?(customer)
-    countries = [customer.country, customer.billing_entity.country].compact.map(&:upcase)
-    countries.intersect?(PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES)
-  end
+  def sync_service = PaymentProviderCustomers::Stripe::SyncFundingInstructionsService
 
   def entry(section, stripe_customer, status:, reason: nil)
     {
       organization_id: section.organization_id,
+      organization_name: section.organization.name,
       customer_id: stripe_customer.customer_id,
       section_id: section.id,
       stripe_customer_id: stripe_customer.id,
@@ -124,11 +147,15 @@ namespace :migrations do
 
     report = RefreshStaleFundingInstructionsSections.call(organization_id:, dry_run:)
 
-    labels = {would_refresh: "would discard and resync", refreshed: "discarded, sync enqueued"}
+    labels = {
+      would_refresh: "would discard and resync", refreshed: "discarded, sync enqueued",
+      would_discard: "would discard, no sync", discarded: "discarded, no sync"
+    }
     report.each do |entry|
-      status = labels[entry[:status]] || "#{entry[:status]} (#{entry[:reason]})"
-      puts "  organization=#{entry[:organization_id]} customer=#{entry[:customer_id]} section=#{entry[:section_id]} " \
-        "connection=#{entry[:stripe_customer_id]} #{status}"
+      status = labels[entry[:status]] || entry[:status].to_s
+      status += " (#{entry[:reason]})" if entry[:reason]
+      puts "  organization=#{entry[:organization_id]} organization_name=#{entry[:organization_name].inspect} " \
+        "customer=#{entry[:customer_id]} section=#{entry[:section_id]} connection=#{entry[:stripe_customer_id]} #{status}"
     end
 
     totals = report.map { it[:status] }.tally.map { |status, count| "#{status}=#{count}" }.join(" ")
