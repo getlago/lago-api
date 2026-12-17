@@ -17,7 +17,10 @@ RSpec.describe Organization do
       expect(subject).to define_enum_for(:environment).backed_by_column_of_type(:enum).validating
         .with_values(production: "production", sandbox: "sandbox")
       expect(subject).to define_enum_for(:activation_status).backed_by_column_of_type(:enum).validating.with_prefix
-        .with_values(pending_payment_method: "pending_payment_method", active: "active")
+        .with_values(pending_payment_method: "pending_payment_method", active: "active", deactivated: "deactivated")
+      expect(subject).to define_enum_for(:deactivation_reason).backed_by_column_of_type(:enum)
+        .validating(allowing_nil: true).with_prefix(:deactivated_for)
+        .with_values(Organization::DEACTIVATION_REASONS)
       expect(subject).to define_enum_for(:document_numbering).validating
         .with_values(per_customer: 0, per_organization: 1)
     end
@@ -47,6 +50,7 @@ RSpec.describe Organization do
     it do
       expect(subject).to belong_to(:production_organization).class_name("Organization").optional
         .inverse_of(:sandbox_organization)
+      expect(subject).to belong_to(:deactivated_by_user).class_name("User").optional
       expect(subject).to have_one(:sandbox_organization).class_name("Organization")
         .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
       expect(subject).to have_many(:stripe_payment_providers)
@@ -384,6 +388,117 @@ RSpec.describe Organization do
       it "refuses a waiting sandbox in the database, for writes that skip validations" do
         expect { sandbox.update_columns(activation_status: "pending_payment_method") } # rubocop:disable Rails/SkipsModelValidations
           .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+      end
+    end
+
+    describe "of the deactivation" do
+      subject(:organization) { build(:organization, :deactivated, deactivation_reason:, deactivation_note:) }
+
+      let(:deactivation_reason) { "fraud" }
+      let(:deactivation_note) { nil }
+
+      it { is_expected.to be_valid }
+
+      it "accepts a sales-led production organization" do
+        expect(organization.self_serve).to be(false)
+        expect(organization.save).to be(true)
+      end
+
+      context "with the other reason and no note" do
+        let(:deactivation_reason) { "other" }
+        let(:deactivation_note) { " " }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_note: ["value_is_mandatory"])
+        end
+      end
+
+      context "with the other reason and a note" do
+        let(:deactivation_reason) { "other" }
+        let(:deactivation_note) { "Chargeback dispute pending" }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with a note that is too long" do
+        let(:deactivation_note) { "a" * (Organization::DEACTIVATION_NOTE_MAX_LENGTH + 1) }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash.keys).to eq([:deactivation_note])
+        end
+      end
+
+      context "with an unknown reason" do
+        let(:deactivation_reason) { "bored" }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_reason: ["value_is_invalid"])
+        end
+      end
+
+      context "without a reason" do
+        let(:deactivation_reason) { nil }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_reason: ["value_is_mandatory"])
+        end
+      end
+
+      context "with a sandbox" do
+        subject(:organization) do
+          build(:organization, :sandbox, :deactivated, production_organization: create(:organization))
+        end
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with deactivation fields on an active organization" do
+        subject(:organization) { build(:organization, deactivation_reason: "fraud") }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      describe "in the database, for writes that skip validations" do
+        let(:active) { create(:organization) }
+        let(:deactivated) { create(:organization, :deactivated) }
+        let(:sandbox) { create(:organization, :sandbox, production_organization: active) }
+        let(:user) { create(:user) }
+
+        it "refuses a deactivated sandbox" do
+          expect do
+            sandbox.update_columns(activation_status: "deactivated", deactivation_reason: "fraud", deactivated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end.to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+        end
+
+        it "refuses a deactivated organization without a reason" do
+          expect { active.update_columns(activation_status: "deactivated", deactivated_at: Time.current) } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses the other reason without a note" do
+          expect { deactivated.update_columns(deactivation_reason: "other", deactivation_note: "  ") } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses deactivation fields left on an active organization" do
+          expect { deactivated.update_columns(activation_status: "active") } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses a deactivating user on an active organization" do
+          expect { active.update_columns(deactivated_by_user_id: user.id) } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
       end
     end
 
@@ -1097,6 +1212,91 @@ RSpec.describe Organization do
 
     context "without a premium license" do
       it { expect(organization.agent_storefront_enabled?).to be(false) }
+    end
+  end
+
+  describe ".deactivation_locks_sandbox?" do
+    it "is true for fraud, terms_violation and compliance only" do
+      locking = Organization::DEACTIVATION_REASONS.values.select { described_class.deactivation_locks_sandbox?(it) }
+
+      expect(locking).to eq(%w[fraud terms_violation compliance])
+      expect(described_class.deactivation_locks_sandbox?(:fraud)).to be(true)
+      expect(described_class.deactivation_locks_sandbox?(nil)).to be(false)
+    end
+  end
+
+  describe "#deactivated?" do
+    subject(:organization) { build(:organization, :deactivated) }
+
+    include_context "with self-serve enabled"
+
+    it "is true for a deactivated organization" do
+      expect(organization.deactivated?).to be(true)
+    end
+
+    it "is false for an active organization" do
+      expect(build(:organization).deactivated?).to be(false)
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false" do
+        expect(organization.deactivated?).to be(false)
+      end
+    end
+  end
+
+  describe "#sandbox_locked? and #open?" do
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :self_serve) }
+    let(:sandbox) { create(:organization, :self_serve, :sandbox, production_organization: production) }
+
+    it "opens an active production organization and its sandbox" do
+      expect(production.open?).to be(true)
+      expect(sandbox.sandbox_locked?).to be(false)
+      expect(sandbox.open?).to be(true)
+    end
+
+    context "with a production organization waiting for a payment method" do
+      let(:production) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+      it "closes production and keeps the sandbox open" do
+        expect(production.open?).to be(false)
+        expect(sandbox.open?).to be(true)
+      end
+    end
+
+    Organization::DEACTIVATION_REASONS.each_value do |reason|
+      context "with a production organization deactivated for #{reason}" do
+        let(:locks) { %w[fraud terms_violation compliance].include?(reason) }
+
+        before do
+          sandbox
+          production.update!(activation_status: "deactivated", deactivation_reason: reason,
+            deactivation_note: "Reason details", deactivated_at: Time.current)
+        end
+
+        it "closes production, and the sandbox only for the locking reasons" do
+          expect(production.open?).to be(false)
+          expect(production.sandbox_locked?).to be(false)
+          expect(sandbox.reload.activation_status).to eq("active")
+          expect(sandbox.sandbox_locked?).to be(locks)
+          expect(sandbox.open?).to be(!locks)
+        end
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      let(:production) { create(:organization, :self_serve, :deactivated, deactivation_reason: "fraud") }
+
+      it "keeps everything open" do
+        expect(production.open?).to be(true)
+        expect(sandbox.open?).to be(true)
+      end
     end
   end
 end

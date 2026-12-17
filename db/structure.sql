@@ -92,6 +92,7 @@ ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_d53f825a88;
 ALTER TABLE IF EXISTS ONLY public.idempotency_records DROP CONSTRAINT IF EXISTS fk_rails_d4f02c82b2;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS fk_rails_d4abfdb375;
+ALTER TABLE IF EXISTS ONLY public.organizations DROP CONSTRAINT IF EXISTS fk_rails_d49d82c62b;
 ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS fk_rails_d49bc2714c;
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS fk_rails_d384ec1ebf;
 ALTER TABLE IF EXISTS ONLY public.quote_versions DROP CONSTRAINT IF EXISTS fk_rails_d2d917b73a;
@@ -823,6 +824,7 @@ DROP INDEX IF EXISTS public.index_password_resets_on_token;
 DROP INDEX IF EXISTS public.index_organizations_on_slug;
 DROP INDEX IF EXISTS public.index_organizations_on_production_organization_id;
 DROP INDEX IF EXISTS public.index_organizations_on_hmac_key;
+DROP INDEX IF EXISTS public.index_organizations_on_deactivated_by_user_id;
 DROP INDEX IF EXISTS public.index_organizations_on_api_key;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_status;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_created_at;
@@ -1838,6 +1840,7 @@ DROP TYPE IF EXISTS public.payment_type;
 DROP TYPE IF EXISTS public.payment_payable_payment_status;
 DROP TYPE IF EXISTS public.payment_method_types;
 DROP TYPE IF EXISTS public.organization_environment;
+DROP TYPE IF EXISTS public.organization_deactivation_reason;
 DROP TYPE IF EXISTS public.organization_activation_status;
 DROP TYPE IF EXISTS public.order_status;
 DROP TYPE IF EXISTS public.order_form_void_reason;
@@ -2313,7 +2316,22 @@ CREATE TYPE public.order_status AS ENUM (
 
 CREATE TYPE public.organization_activation_status AS ENUM (
     'pending_payment_method',
-    'active'
+    'active',
+    'deactivated'
+);
+
+
+--
+-- Name: organization_deactivation_reason; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.organization_deactivation_reason AS ENUM (
+    'payment_overdue',
+    'fraud',
+    'terms_violation',
+    'compliance',
+    'customer_request',
+    'other'
 );
 
 
@@ -4813,7 +4831,16 @@ CREATE TABLE public.organizations (
     environment public.organization_environment DEFAULT 'production'::public.organization_environment NOT NULL,
     production_organization_id uuid,
     activation_status public.organization_activation_status DEFAULT 'active'::public.organization_activation_status NOT NULL,
-    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR (self_serve AND (environment = 'production'::public.organization_environment)))),
+    deactivation_reason public.organization_deactivation_reason,
+    deactivation_note text,
+    deactivated_at timestamp(6) without time zone,
+    deactivated_by_user_id uuid,
+    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR ((environment = 'production'::public.organization_environment) AND (self_serve OR (activation_status = 'deactivated'::public.organization_activation_status))))),
+    CONSTRAINT check_organizations_on_deactivation CHECK (
+CASE
+    WHEN (activation_status = 'deactivated'::public.organization_activation_status) THEN ((deactivation_reason IS NOT NULL) AND (deactivated_at IS NOT NULL) AND ((deactivation_reason <> 'other'::public.organization_deactivation_reason) OR (btrim(COALESCE(deactivation_note, ''::text)) <> ''::text)))
+    ELSE ((deactivation_reason IS NULL) AND (deactivation_note IS NULL) AND (deactivated_at IS NULL) AND (deactivated_by_user_id IS NULL))
+END),
     CONSTRAINT check_organizations_on_environment_link CHECK ((((environment = 'production'::public.organization_environment) AND (production_organization_id IS NULL)) OR ((environment = 'sandbox'::public.organization_environment) AND (production_organization_id IS NOT NULL)))),
     CONSTRAINT check_organizations_on_invoice_grace_period CHECK ((invoice_grace_period >= 0)),
     CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0)),
@@ -13503,6 +13530,13 @@ CREATE UNIQUE INDEX index_organizations_on_api_key ON public.organizations USING
 
 
 --
+-- Name: index_organizations_on_deactivated_by_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organizations_on_deactivated_by_user_id ON public.organizations USING btree (deactivated_by_user_id);
+
+
+--
 -- Name: index_organizations_on_hmac_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18991,6 +19025,14 @@ ALTER TABLE ONLY public.scim_group_members
 
 
 --
+-- Name: organizations fk_rails_d49d82c62b; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organizations
+    ADD CONSTRAINT fk_rails_d49d82c62b FOREIGN KEY (deactivated_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: wallet_transaction_consumptions fk_rails_d4abfdb375; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19662,6 +19704,10 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261215101551'),
+('20261214130003'),
+('20261214130002'),
+('20261214130001'),
+('20261214130000'),
 ('20261211105954'),
 ('20261211092822'),
 ('20261210171804'),
