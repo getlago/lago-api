@@ -30,6 +30,8 @@ module Types
       field :credit_amount, String, null: false, description: "Credits of the entry, as a decimal in the wallet currency"
       field :credit_amount_cents, GraphQL::Types::BigInt, null: false
       field :currency, Types::CurrencyEnum, null: false
+      field :invoice_requires_successful_payment, Boolean, null: true,
+        description: "For a paid top-up, whether its invoice waits for a successful payment. Null for other entries."
       field :priority, Integer, null: true, method: :spending_priority, description: "Spending priority of an inbound entry. Null for an outbound entry."
       field :purchase_amount_cents, GraphQL::Types::BigInt, null: true
       field :remaining_credit_amount, String, null: true, description: "Credits left to spend, as a decimal in the wallet currency"

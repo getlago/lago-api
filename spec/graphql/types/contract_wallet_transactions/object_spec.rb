@@ -11,7 +11,8 @@ RSpec.describe Types::ContractWalletTransactions::Object do
   let(:contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, code: "ai_credits", currency: "USD") }
   let(:wallet_transaction) do
     create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, credit_amount_cents: 10_000,
-      remaining_credit_amount_cents: 7_500, purchase_amount_cents: 5_000, priority: 10, external_id: "top-up-42")
+      remaining_credit_amount_cents: 7_500, purchase_amount_cents: 5_000, priority: 10, external_id: "top-up-42",
+      invoice_requires_successful_payment: true)
   end
 
   it "has the expected fields with correct types" do
@@ -19,7 +20,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
     expect(subject.fields.keys).to match_array(
       %w[
         id externalId walletId wallet creditAllocationId creditAllocationCode direction status reason allocationType
-        currency purchaseAmountCents creditAmountCents creditAmount remainingCreditAmountCents remainingCreditAmount
+        currency purchaseAmountCents invoiceRequiresSuccessfulPayment creditAmountCents creditAmount remainingCreditAmountCents remainingCreditAmount
         priority invoice metadata settledAt failedAt createdAt updatedAt
       ]
     )
@@ -35,6 +36,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
     expect(subject).to have_field(:allocation_type).of_type("WalletCreditAllocationTriggerEnum")
     expect(subject).to have_field(:currency).of_type("CurrencyEnum!")
     expect(subject).to have_field(:purchase_amount_cents).of_type("BigInt")
+    expect(subject).to have_field(:invoice_requires_successful_payment).of_type("Boolean")
     expect(subject).to have_field(:credit_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:credit_amount).of_type("String!")
     expect(subject).to have_field(:remaining_credit_amount_cents).of_type("BigInt")
@@ -57,6 +59,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
       expect(run_graphql_field("ContractWalletTransaction.creditAmount", wallet_transaction)).to eq("100.00") # 10_000 / 100
       expect(run_graphql_field("ContractWalletTransaction.remainingCreditAmount", wallet_transaction)).to eq("75.00") # 7_500 / 100
       expect(run_graphql_field("ContractWalletTransaction.priority", wallet_transaction)).to eq(10)
+      expect(run_graphql_field("ContractWalletTransaction.invoiceRequiresSuccessfulPayment", wallet_transaction)).to be(true)
       expect(run_graphql_field("ContractWalletTransaction.creditAllocationCode", wallet_transaction)).to be_nil
       expect(run_graphql_field("ContractWalletTransaction.invoice", wallet_transaction)).to be_nil
       expect(run_graphql_field("ContractWalletTransaction.metadata", wallet_transaction)).to be_nil

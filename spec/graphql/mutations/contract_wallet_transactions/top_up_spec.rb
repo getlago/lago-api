@@ -24,7 +24,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
       mutation($input: TopUpContractWalletInput!) {
         topUpContractWallet(input: $input) {
           id externalId walletId direction status reason priority
-          purchaseAmountCents creditAmountCents creditAmount remainingCreditAmountCents
+          purchaseAmountCents invoiceRequiresSuccessfulPayment creditAmountCents creditAmount remainingCreditAmountCents
           metadata { key value }
         }
       }
@@ -72,6 +72,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
       "reason" => "top_up",
       "priority" => 50,
       "purchaseAmountCents" => "5000",
+      "invoiceRequiresSuccessfulPayment" => true,
       "creditAmountCents" => "10000", # 100.00 credits * 100
       "creditAmount" => "100.00",
       "remainingCreditAmountCents" => "0",
@@ -98,7 +99,8 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
           .and not_change(Invoice, :count)
 
         expect(execution["data"]["topUpContractWallet"]).to include(
-          "status" => "settled", "purchaseAmountCents" => "0", "creditAmountCents" => "10000", "remainingCreditAmountCents" => "10000"
+          "status" => "settled", "purchaseAmountCents" => "0", "invoiceRequiresSuccessfulPayment" => nil,
+          "creditAmountCents" => "10000", "remainingCreditAmountCents" => "10000"
         )
       end
     end

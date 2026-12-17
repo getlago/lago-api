@@ -2540,6 +2540,11 @@ type ContractWalletTransaction {
   failedAt: ISO8601DateTime
   id: ID!
   invoice: Invoice
+
+  """
+  For a paid top-up, whether its invoice waits for a successful payment. Null for other entries.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
   metadata: [ItemMetadata!]
 
   """
