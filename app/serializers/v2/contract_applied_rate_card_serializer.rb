@@ -6,12 +6,7 @@ module V2
     expandable :rate_phases, serializer: ::V2::RatePhaseSerializer
 
     def self.collection_options(collection, options)
-      cards = collection.to_a
-      ActiveRecord::Associations::Preloader.new(records: cards, associations: :organization).call
-      histories = cards.group_by(&:organization).each_with_object({}) do |(organization, records), result|
-        result.merge!(ContractRateCardUnitsHistoryQuery.call!(organization:, contract_rate_cards: records).histories)
-      end
-      options.merge(units_histories: histories)
+      options.merge(units_histories: ContractRateCards::UnitsHistory.for_display(collection.to_a))
     end
 
     def serialize
@@ -33,8 +28,9 @@ module V2
 
     def units_state
       @units_state ||= begin
-        history = options[:units_histories]&.fetch(model.id) || ContractRateCards::UnitsHistory.for(model)
-        history.at(model.units_display_time)
+        timestamp = model.units_display_time
+        history = options[:units_histories]&.fetch(model.id) || ContractRateCards::UnitsHistory.for(model, from: timestamp)
+        history.at(timestamp)
       end
     end
 

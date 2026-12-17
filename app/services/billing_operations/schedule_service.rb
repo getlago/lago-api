@@ -47,11 +47,19 @@ module BillingOperations
       terms = ContractRateCardTerm.due_for_reconciliation(timestamp)
         .where(organization_id: customer.organization_id, contracts: {customer_id: customer.id})
         .preload(contract_rate_card: [:organization, {rate_card: [:rates, :product], rate_phases: :rate_override, contract: :customer}])
-      terms.filter_map do |term|
+      terms.filter_map { |term| reconcile_term(term) }
+    end
+
+    # Leave failed terms due for the next clock run without rolling back other cards.
+    def reconcile_term(term)
+      ApplicationRecord.transaction(requires_new: true) do
         card = term.contract_rate_card
         schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule if card.rate_card.rates.any?
         ReconcileScheduledUnitsService.call!(term:, schedule:, timestamp:).operation
       end
+    rescue BaseService::FailedResult, ActiveRecord::RecordInvalid => error
+      Rails.logger.error("Failed to reconcile scheduled units term_id=#{term.id} organization_id=#{term.organization_id} error=#{error.message}")
+      nil
     end
 
     def schedule_card(contract_rate_card, previous_operation, units_history)
