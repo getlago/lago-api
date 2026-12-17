@@ -236,7 +236,7 @@ module Invoices
       def cancel_open_charge
         return unless %w[pending processing].include?(result.payment.payable_payment_status.to_s)
 
-        PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
+        ::PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
       end
 
       def update_invoice_payment_status(payment_status:)
