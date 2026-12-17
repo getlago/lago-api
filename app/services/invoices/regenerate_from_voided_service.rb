@@ -87,7 +87,7 @@ module Invoices
     # Any replacement counts, whatever its status: a failed one is retried and a tax-pending one
     # is finalized later, so a second one would bill the customer twice.
     def already_regenerated?
-      Invoice.where(voided_invoice_id: voided_invoice.id).exists?
+      voided_invoice.organization.invoices.where(voided_invoice_id: voided_invoice.id).exists?
     end
 
     def issuing_date

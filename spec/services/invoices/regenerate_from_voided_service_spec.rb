@@ -506,6 +506,15 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
             end
           end
         end
+
+        context "when an invoice of another organization points at the voided invoice" do
+          before { create(:invoice, organization: create(:organization), voided_invoice_id: voided_invoice.id) }
+
+          it "regenerates the invoice" do
+            expect(regenerate_result).to be_success
+            expect(regenerate_result.invoice.voided_invoice_id).to eq(voided_invoice.id)
+          end
+        end
       end
 
       context "when voided invoice is progressive_billing type" do
