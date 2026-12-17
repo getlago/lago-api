@@ -227,7 +227,7 @@ describe "Events Targeting Wallets Scenarios", transaction: false do
     end
   end
 
-  describe "usage sent to the first wallet until it runs out, then to the next one", :premium do
+  describe "events that name a wallet with less credit than their usage", :premium do
     let(:plan) { create(:plan, organization:, amount_cents: 0) }
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "value") }
 
@@ -249,7 +249,7 @@ describe "Events Targeting Wallets Scenarios", transaction: false do
       charge
     end
 
-    it "leaves the first wallet's overflow due and does not take it from the next wallet" do
+    it "leaves the overflow due and does not take it from the next wallet" do
       jan15 = DateTime.new(2023, 1, 15)
 
       travel_to(jan15) do

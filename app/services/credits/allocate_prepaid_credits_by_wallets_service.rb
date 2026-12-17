@@ -165,7 +165,7 @@ module Credits
       ordered_remaining_amounts
     end
 
-    # The events processor repeats this rule in SQL (FetchTopWalletCode): change both together.
+    # The events processor repeats this rule in SQL (topWalletCodeQuery): change both together. Compared in wallet_spec.rb.
     def applicable_fee?(fee_key:, targets:, types:, wallet:)
       target_wallet_code = fee_key[2]
 
