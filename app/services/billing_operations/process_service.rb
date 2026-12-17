@@ -106,6 +106,7 @@ module BillingOperations
     end
 
     def process_invoice_batch(operations)
+      batch_operations = operations.dup
       invoice = nil
       ActiveRecord::Base.transaction(requires_new: true) do
         operations.select! do |operation|
@@ -133,13 +134,19 @@ module BillingOperations
       # The run keeps each invoice until it ends, while its fees are only needed by its own batch.
       invoice&.association(:fees)&.reset
       invoice
+    ensure
+      # The run also keeps its operations, which only need their card id once their batch is done.
+      batch_operations.each do |operation|
+        operation.association(:segments).reset
+        operation.association(:contract_rate_card).reset
+      end
     end
 
     # Locking reloads each operation and its card, which drops what was preloaded with them.
     def preload_billing_inputs(operations)
       ActiveRecord::Associations::Preloader.new(
         records: operations,
-        associations: {segments: :rate_override, contract_rate_card: [
+        associations: {segments: [], contract_rate_card: [
           :organization,
           :terms,
           {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
@@ -153,41 +160,42 @@ module BillingOperations
       @pricing_units_by_code = codes.any? ? customer.organization.pricing_units.where(code: codes).index_by(&:code) : {}
     end
 
-    # A segment row's rate and a rate card's filter are already loaded through the card and its product.
-    # Loading them through their own paths too would keep a second copy of each until the batch commits.
+    # A segment row's rate and override, and a rate card's filter, are already loaded through the card, its phases
+    # and its product. Loading them through their own paths too would keep a second copy until the batch commits.
     def share_preloaded_records(operations)
       filters_by_product = {}.compare_by_identity
-      unmatched_rows = []
-      unmatched_rate_cards = []
+      unmatched = {rate_card_rate: [], rate_override: [], product_filter: []}
       operations.each do |operation|
         card = operation.contract_rate_card
         rate_card = card.rate_card
         rates = rate_card.rates.index_by(&:id)
+        overrides = card.rate_phases.filter_map(&:rate_override).index_by(&:id)
         operation.segments.each do |row|
-          rate = rates[row.rate_card_rate_id]
-          if rate
-            row.association(:rate_card_rate).target = rate
-          else
-            unmatched_rows << row
-          end
+          share_record(row, :rate_card_rate, rates, unmatched)
+          share_record(row, :rate_override, overrides, unmatched) if row.rate_override_id
         end
 
         next unless rate_card.product_filter_id
 
         filters = filters_by_product[card.product] ||= card.product.filters.index_by(&:id)
-        filter = filters[rate_card.product_filter_id]
-        if filter
-          rate_card.association(:product_filter).target = filter
-        else
-          unmatched_rate_cards << rate_card
-        end
+        share_record(rate_card, :product_filter, filters, unmatched)
       end
 
-      # A discarded rate or filter is no longer listed by its card or product.
-      ActiveRecord::Associations::Preloader.new(records: unmatched_rows, associations: :rate_card_rate).call
+      # A discarded rate, override or filter is no longer listed by its card, phases or product.
+      ActiveRecord::Associations::Preloader.new(records: unmatched[:rate_card_rate], associations: :rate_card_rate).call
+      ActiveRecord::Associations::Preloader.new(records: unmatched[:rate_override], associations: :rate_override).call
       ActiveRecord::Associations::Preloader.new(
-        records: unmatched_rate_cards, associations: {product_filter: {values: :billable_metric_filter}}
+        records: unmatched[:product_filter], associations: {product_filter: {values: :billable_metric_filter}}
       ).call
+    end
+
+    def share_record(owner, name, loaded_by_id, unmatched)
+      record = loaded_by_id[owner[owner.association(name).reflection.foreign_key]]
+      if record
+        owner.association(name).target = record
+      else
+        unmatched[name] << owner
+      end
     end
 
     # An obsolete terminal renewal bills nothing, but still completes and clears its clock.
