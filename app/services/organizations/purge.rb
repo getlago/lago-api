@@ -186,7 +186,7 @@ module Organizations
     PURGED_BY_OWNER = {
       "active_storage_attachments" => "polymorphic: deleted before their owner rows",
       "active_storage_blobs" => "deleted with their file and their last attachment",
-      "active_storage_variant_records" => "not deleted: variants are disabled, and enabling them needs the purge to delete them",
+      "active_storage_variant_records" => "destroyed with their blob by `Blob#destroy!`; none exist while variants are disabled",
       "versions" => "polymorphic: deleted in the batch of their owner row, or by the organization_id of their snapshot"
     }.freeze
 
