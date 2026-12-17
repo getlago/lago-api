@@ -8,7 +8,7 @@ RSpec.describe RealtimeUsage::CompareUsageService, clickhouse: true do
   include_context "with realtime usage availability"
 
   # The feature flag is off: the comparison has to serve anyway.
-  let(:organization) { create(:organization, clickhouse_events_store: true) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: 2.months.ago) }

@@ -66,13 +66,13 @@ RSpec.describe Events::Stores::Provider do
 
   describe "#may_precompute?" do
     subject(:provider) do
-      described_class.new(organization:, billing_context:, serve_current_usage_from_buckets: true)
+      described_class.new(organization:, billing_context:, boundaries: metered_item.boundaries, serve_current_usage_from_buckets: true)
     end
 
     include_context "with realtime usage availability"
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
     end
 
     before { allow(RealtimeUsage::FetchBucketsService).to receive(:call) }
@@ -83,7 +83,7 @@ RSpec.describe Events::Stores::Provider do
     end
 
     context "when the provider was not asked to serve the buckets" do
-      subject(:provider) { described_class.new(organization:, billing_context:) }
+      subject(:provider) { described_class.new(organization:, billing_context:, boundaries: metered_item.boundaries) }
 
       it "is false" do
         expect(provider.may_precompute?).to be(false)
@@ -95,6 +95,7 @@ RSpec.describe Events::Stores::Provider do
         described_class.new(
           organization:,
           billing_context:,
+          boundaries: metered_item.boundaries,
           serve_current_usage_from_buckets: true,
           usage_filters: UsageFilters.new(filter_by_group: {"region" => "us"})
         )
@@ -110,6 +111,7 @@ RSpec.describe Events::Stores::Provider do
         described_class.new(
           organization:,
           billing_context:,
+          boundaries: metered_item.boundaries,
           serve_current_usage_from_buckets: true,
           usage_filters: UsageFilters.new(full_usage: true)
         )
@@ -130,9 +132,35 @@ RSpec.describe Events::Stores::Provider do
       end
     end
 
+    context "when the window opens before the organization is served from the buckets" do
+      before { organization.update!(realtime_usage_serving_starts_at: boundaries[:from_datetime] + 1.second) }
+
+      it "is false, as the buckets may miss the start of the window" do
+        expect(provider.may_precompute?).to be(false)
+      end
+    end
+
+    context "when the window opens as the organization starts being served from the buckets" do
+      before { organization.update!(realtime_usage_serving_starts_at: boundaries[:from_datetime]) }
+
+      it "is true" do
+        expect(provider.may_precompute?).to be(true)
+      end
+    end
+
+    context "without a window" do
+      subject(:provider) do
+        described_class.new(organization:, billing_context:, serve_current_usage_from_buckets: true)
+      end
+
+      it "is false" do
+        expect(provider.may_precompute?).to be(false)
+      end
+    end
+
     context "when realtime usage is enabled for the organization" do
       let(:organization) do
-        create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+        create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
       end
 
       it "is true" do
@@ -144,7 +172,7 @@ RSpec.describe Events::Stores::Provider do
     # write to.
     context "when the organization is on the product events pipeline" do
       let(:organization) do
-        create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
+        create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
       end
 
       before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
@@ -170,7 +198,7 @@ RSpec.describe Events::Stores::Provider do
     include_context "with realtime usage availability"
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
     end
     let(:billable_metric) { create(:sum_billable_metric, organization:) }
     let(:billing_boundaries) { metered_item.boundaries }
@@ -218,7 +246,7 @@ RSpec.describe Events::Stores::Provider do
     end
 
     context "when the organization still reads the postgres events store" do
-      let(:organization) { create(:organization, feature_flags: ["realtime_usage"]) }
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: ["realtime_usage"]) }
 
       it "reads events, because the buckets and the postgres events would disagree" do
         expect(store).to be_a(Events::Stores::PostgresStore)
@@ -262,6 +290,7 @@ RSpec.describe Events::Stores::Provider do
         let(:organization) do
           create(
             :organization,
+            :serving_realtime_usage,
             clickhouse_events_store: true,
             feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
           )
@@ -340,7 +369,7 @@ RSpec.describe Events::Stores::Provider do
 
         context "when the organization does not read the snapshots" do
           let(:organization) do
-            create(:organization, clickhouse_events_store: true,
+            create(:organization, :serving_realtime_usage, clickhouse_events_store: true,
               feature_flags: %w[realtime_usage realtime_usage_recurring_sum skip_recurring_aggregation_snapshots])
           end
 
@@ -581,6 +610,7 @@ RSpec.describe Events::Stores::Provider do
       let(:organization) do
         create(
           :organization,
+          :serving_realtime_usage,
           clickhouse_events_store: true,
           feature_flags: ["realtime_usage"],
           premium_integrations: ["events_targeting_wallets"]
@@ -916,7 +946,7 @@ RSpec.describe Events::Stores::Provider do
     include_context "with realtime usage availability"
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage product_catalog])
     end
     let(:serve_current_usage_from_buckets) { true }
     let(:contract) { create(:contract, organization:) }
@@ -996,6 +1026,38 @@ RSpec.describe Events::Stores::Provider do
 
       it "reads events" do
         expect(store).to be_a(Events::Stores::ClickhouseStore)
+      end
+    end
+
+    context "when the segment opens before the organization is served from the buckets" do
+      before { organization.update!(realtime_usage_serving_starts_at: billing_segment.started_at + 1.second) }
+
+      it "reads events, without asking clickhouse for buckets" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(RealtimeUsage::FetchProductBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "with a contract holding segments opened before and after the buckets cover it" do
+      let(:covered_segment) do
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:,
+          rate_properties: {"amount" => "1"}, started_at: billing_segment.ended_at + 1.second, ended_at: billing_segment.ended_at + 1.month)
+      end
+      let(:covered_item) { Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: covered_segment) }
+      let(:covered_key) { RealtimeUsage::FetchProductBucketsService.segment_key(covered_segment) }
+      let(:prefetched_segments) { [billing_segment, covered_segment] }
+      let(:bucket_set) { Events::Stores::UsageBucketSet.new(totals: {[covered_key, ""] => totals}) }
+      let(:served_segment_keys) { Set[segment_key, covered_key] }
+
+      before do
+        organization.update!(realtime_usage_serving_starts_at: covered_segment.started_at)
+        allow(RealtimeUsage::FetchProductBucketsService).to receive(:call).and_return(fetch_result)
+      end
+
+      it "serves only the later one from the buckets" do
+        expect(store).to be_a(Events::Stores::ClickhouseStore)
+        expect(provider.store_for(metered_item: covered_item, boundaries: covered_item.aggregation_boundaries))
+          .to be_a(Events::Stores::UsageBucketStore)
       end
     end
 

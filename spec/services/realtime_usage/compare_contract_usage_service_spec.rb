@@ -8,7 +8,7 @@ RSpec.describe RealtimeUsage::CompareContractUsageService, clickhouse: {clean_be
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog])
+    create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog])
   end
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
   let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }

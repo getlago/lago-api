@@ -1545,7 +1545,7 @@ RSpec.describe Contracts::CurrentUsageService do
     let(:contract_usage_duration) { Yabeda.realtime_usage.contract_usage_duration }
     let(:report_bucket_served_segments) { true }
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
     end
 
     def create_bucket(bucket:, units:)

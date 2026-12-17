@@ -27,7 +27,7 @@ product_catalog:
   owners: ["@rsempe"]
 
 realtime_usage:
-  description: "Serve count and sum current usage from the pre-aggregated ClickHouse usage buckets instead of aggregating raw events"
+  description: "Ingest the organization's events into the pre-aggregated ClickHouse usage buckets. Current usage is served from them once realtime_usage_serving_starts_at is set on the organization"
   owners: ["@vincent-pochet"]
 
 realtime_usage_recurring_sum:

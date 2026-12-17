@@ -19,6 +19,9 @@ module RealtimeUsage
   # sum on sum rows, the only aggregation type a dynamic charge accepts.
   SUPPORTED_CHARGE_MODELS = %w[standard graduated package volume graduated_percentage dynamic].freeze
 
+  # Covers the delay between adding the flag and the pipeline keeping the organization's events.
+  COVERAGE_MARGIN = 1.hour
+
   FORCED_GATE_KEY = :lago_realtime_usage_forced_gate
 
   # A recurring charge falling back to the events under the forced gate, which the parity
@@ -65,7 +68,28 @@ module RealtimeUsage
       return true if forced_gate?
       return false unless ActiveModel::Type::Boolean.new.cast(ENV["LAGO_REALTIME_USAGE_ENABLED"])
 
-      organization.feature_flag_enabled?(:realtime_usage)
+      organization.feature_flag_enabled?(:realtime_usage) && organization.realtime_usage_serving_starts_at.present?
+    end
+
+    # The buckets of a window opened before the ingestion miss its first events, and nothing in them tells.
+    # The parity comparison runs before serving opens, so it only needs the ingestion to be old enough.
+    def covers?(organization, window_start)
+      covered_from = forced_gate? ? earliest_serving_start(organization) : organization.realtime_usage_serving_starts_at
+
+      covered_from.present? && window_start.present? && window_start >= covered_from
+    end
+
+    # All the charges of a subscription share one window.
+    def covers_current_window?(subscription)
+      window_start = Subscriptions::DatesService
+        .new_instance(subscription, Time.current, current_usage: true)
+        .charges_from_datetime
+
+      covers?(subscription.organization, window_start)
+    end
+
+    def earliest_serving_start(organization)
+      organization.realtime_usage_ingestion_started_at&.+(COVERAGE_MARGIN)
     end
 
     # On top of enabled?, so recurring sums roll back on their own without turning off the buckets

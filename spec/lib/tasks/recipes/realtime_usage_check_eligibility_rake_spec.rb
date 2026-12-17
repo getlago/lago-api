@@ -112,7 +112,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
   end
 
   context "when the kill switch is on and the flag is already enabled" do
-    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
 
     before do
       create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
@@ -125,7 +125,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
   end
 
   context "when the flag is enabled but the kill switch is off" do
-    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
     let(:realtime_usage_enabled) { "false" }
 
     before do

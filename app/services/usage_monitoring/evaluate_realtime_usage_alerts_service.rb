@@ -2,7 +2,8 @@
 
 module UsageMonitoring
   # Evaluates the current usage alerts that the triggered metric codes can move, once the usage buckets
-  # reached the trigger watermark. reason says why nothing was evaluated (:no_alert, or why the wait gave up).
+  # reached the trigger watermark. reason says why nothing was evaluated (:no_alert, :not_covered when the
+  # usage would be read from the events store, or why the wait gave up).
   class EvaluateRealtimeUsageAlertsService < BaseService
     Result = BaseResult[:reason]
 
@@ -20,6 +21,8 @@ module UsageMonitoring
 
       result.reason = if alerts.empty?
         :no_alert
+      elsif !RealtimeUsage.covers_current_window?(subscription)
+        :not_covered
       else
         RealtimeUsage.consistent_reads { evaluate(alerts) }
       end
