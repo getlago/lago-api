@@ -10,7 +10,8 @@
 # exports replace it. A repaired row no longer matches, so a second run leaves it.
 #
 # The usage is computed with the current charges of the plan. A row whose other charges would change,
-# because the plan was edited since for example, is skipped and listed.
+# because the plan was edited since or has a minimum spend (only billed on invoices) for example, is
+# skipped and listed. So is a row left as it was, because no usage is found anymore for example.
 #
 # Invoices are not read again nor changed.
 #
@@ -117,7 +118,13 @@ class DoubleCountedRenewalDailyUsages
       )
       after = charges_summary(DailyUsage.find(daily_usage.id))
 
-      outcome = "skipped_other_charges_changed" if before.except(*charge_ids) != after.except(*charge_ids)
+      outcome = if before.except(*charge_ids) != after.except(*charge_ids)
+        "skipped_other_charges_changed"
+      elsif before == after
+        "skipped_unchanged"
+      else
+        outcome
+      end
       raise ActiveRecord::Rollback if dry_run || outcome.start_with?("skipped")
     end
 

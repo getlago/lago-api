@@ -125,6 +125,21 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
     end
   end
 
+  context "when no usage is found anymore" do
+    before do
+      allow(Invoices::CustomerUsageService).to receive(:call).and_wrap_original do |original, **args|
+        original.call(**args).tap { it.usage.fees = [] }
+      end
+    end
+
+    it "does not report the row as repaired" do
+      output = nil
+      expect { output = run_task }.not_to change { daily_usage.reload.attributes }
+
+      expect(output).to include("Summary: skipped_unchanged=1")
+    end
+  end
+
   context "when FROM_DATE is after the end of the period" do
     let(:env) { super().merge("FROM_DATE" => "2025-03-02") }
 
