@@ -11,7 +11,7 @@ module Resolvers
 
     description "Query the entries of a wallet of a contract"
 
-    argument :wallet_id, ID, required: true, description: "Unique ID of the contract wallet"
+    argument :contract_wallet_id, ID, required: true, description: "Unique ID of the contract wallet"
 
     argument :created_at_from, GraphQL::Types::ISO8601DateTime, required: false
     argument :created_at_to, GraphQL::Types::ISO8601DateTime, required: false
@@ -25,8 +25,8 @@ module Resolvers
 
     type Types::ContractWalletTransactions::Object.collection_type, null: false
 
-    def resolve(wallet_id:, page: nil, limit: nil, **filters)
-      wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: wallet_id)
+    def resolve(contract_wallet_id:, page: nil, limit: nil, **filters)
+      wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: contract_wallet_id)
       return not_found_error(resource: "contract_wallet") unless wallet
 
       result = ::ContractWalletTransactionsQuery.call(

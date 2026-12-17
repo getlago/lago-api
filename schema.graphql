@@ -14692,16 +14692,16 @@ type Query {
   """
   contractWalletConsumptions(
     """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
+
+    """
     Only the consumptions that paid this invoice
     """
     invoiceId: ID
     limit: Int
     page: Int
-
-    """
-    Unique ID of the contract wallet
-    """
-    walletId: ID!
 
     """
     Only the consumptions of this entry: what an inbound entry paid, or what funded an outbound one
@@ -14745,6 +14745,10 @@ type Query {
   Query the entries of a wallet of a contract
   """
   contractWalletTransactions(
+    """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
     createdAtFrom: ISO8601DateTime
     createdAtTo: ISO8601DateTime
     creditAllocationCode: String
@@ -14753,11 +14757,6 @@ type Query {
     page: Int
     reason: ContractWalletTransactionReasonEnum
     status: ContractWalletTransactionStatusEnum
-
-    """
-    Unique ID of the contract wallet
-    """
-    walletId: ID!
   ): ContractWalletTransactionCollection!
 
   """
@@ -18465,6 +18464,7 @@ input TopUpContractWalletInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  contractWalletId: ID!
 
   """
   Credits to add, as a decimal in the wallet currency
@@ -18483,7 +18483,6 @@ input TopUpContractWalletInput {
   Amount invoiced for the credits. Omit or 0 for a free top-up
   """
   purchaseAmountCents: BigInt
-  walletId: ID!
 }
 
 type TransactionMetadata {

@@ -9,7 +9,7 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {walletId: wallet_id, page:, limit:, **filters}
+      variables: {contractWalletId: contract_wallet_id, page:, limit:, **filters}
     )
   end
 
@@ -52,20 +52,20 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
   end
 
   let(:required_permission) { "contracts:view" }
-  let(:wallet_id) { contract_wallet.id }
+  let(:contract_wallet_id) { contract_wallet.id }
   let(:page) { nil }
   let(:limit) { nil }
   let(:filters) { {} }
   let(:query) do
     <<~GQL
       query(
-        $walletId: ID!, $page: Int, $limit: Int,
+        $contractWalletId: ID!, $page: Int, $limit: Int,
         $direction: ContractWalletTransactionDirectionEnum, $status: ContractWalletTransactionStatusEnum,
         $reason: ContractWalletTransactionReasonEnum, $creditAllocationCode: String,
         $createdAtFrom: ISO8601DateTime, $createdAtTo: ISO8601DateTime
       ) {
         contractWalletTransactions(
-          walletId: $walletId, page: $page, limit: $limit,
+          contractWalletId: $contractWalletId, page: $page, limit: $limit,
           direction: $direction, status: $status, reason: $reason, creditAllocationCode: $creditAllocationCode,
           createdAtFrom: $createdAtFrom, createdAtTo: $createdAtTo
         ) {
@@ -264,7 +264,7 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
       create_list(:catalog_wallet_transaction, 2, organization:, catalog_wallet: tied_wallet, created_at: 1.hour.ago.change(usec: 0))
     end
 
-    let(:wallet_id) { tied_wallet.id }
+    let(:contract_wallet_id) { tied_wallet.id }
 
     it "orders them by id descending, as REST" do
       expect(collection_ids).to eq(tied_entries.map(&:id).sort.reverse)
@@ -347,7 +347,7 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
   end
 
   context "when the wallet does not exist" do
-    let(:wallet_id) { SecureRandom.uuid }
+    let(:contract_wallet_id) { SecureRandom.uuid }
 
     it "returns a not found error" do
       expect_not_found(execution, details: {contractWallet: ["not_found"]})
@@ -361,7 +361,7 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
       end
     end
 
-    let(:wallet_id) { deleted_wallet.id }
+    let(:contract_wallet_id) { deleted_wallet.id }
 
     it "returns a not found error" do
       expect_not_found(execution, details: {contractWallet: ["not_found"]})
@@ -371,7 +371,7 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
   context "when the wallet belongs to another organization" do
     let_it_be(:foreign_entry) { create(:catalog_wallet_transaction) }
 
-    let(:wallet_id) { foreign_entry.catalog_wallet_id }
+    let(:contract_wallet_id) { foreign_entry.catalog_wallet_id }
 
     it "returns a not found error" do
       expect_not_found(execution, details: {contractWallet: ["not_found"]})

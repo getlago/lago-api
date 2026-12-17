@@ -17,8 +17,8 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
   end
   let(:top_up_min_amount_cents) { nil }
   let(:top_up_max_amount_cents) { nil }
-  let(:wallet_id) { contract_wallet.id }
-  let(:input) { {walletId: wallet_id, externalId: "top-up-42", creditAmount: "100.00", purchaseAmountCents: 5_000} }
+  let(:contract_wallet_id) { contract_wallet.id }
+  let(:input) { {contractWalletId: contract_wallet_id, externalId: "top-up-42", creditAmount: "100.00", purchaseAmountCents: 5_000} }
   let(:mutation) do
     <<~GQL
       mutation($input: TopUpContractWalletInput!) {
@@ -90,7 +90,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
 
   [["is 0", {purchaseAmountCents: 0}], ["is omitted", {}]].each do |description, purchase|
     context "when the purchase amount #{description}" do
-      let(:input) { {walletId: wallet_id, externalId: "top-up-42", creditAmount: "100.00", **purchase} }
+      let(:input) { {contractWalletId: contract_wallet_id, externalId: "top-up-42", creditAmount: "100.00", **purchase} }
 
       it "settles the entry into the wallet without an invoice" do
         expect { execution }
@@ -211,7 +211,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
   end
 
   context "when the wallet does not exist" do
-    let(:wallet_id) { SecureRandom.uuid }
+    let(:contract_wallet_id) { SecureRandom.uuid }
 
     it "returns a not found error" do
       expect_not_found(execution, details: {contractWallet: ["not_found"]})
@@ -220,7 +220,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
 
   context "when the wallet belongs to another organization" do
     let(:other_wallet) { create(:catalog_wallet) }
-    let(:wallet_id) { other_wallet.id }
+    let(:contract_wallet_id) { other_wallet.id }
 
     it "returns a not found error and writes nothing" do
       expect { execution }.not_to change(CatalogWalletTransaction, :count)

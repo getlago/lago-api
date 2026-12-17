@@ -11,7 +11,7 @@ module Resolvers
 
     description "Query the consumptions of a wallet of a contract: the credits its inbound entries paid to its outbound ones"
 
-    argument :wallet_id, ID, required: true, description: "Unique ID of the contract wallet"
+    argument :contract_wallet_id, ID, required: true, description: "Unique ID of the contract wallet"
 
     argument :invoice_id, ID, required: false, description: "Only the consumptions that paid this invoice"
     argument :wallet_transaction_id, ID, required: false,
@@ -22,8 +22,8 @@ module Resolvers
 
     type Types::ContractWalletConsumptions::Object.collection_type, null: false
 
-    def resolve(wallet_id:, wallet_transaction_id: nil, invoice_id: nil, page: nil, limit: nil)
-      wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: wallet_id)
+    def resolve(contract_wallet_id:, wallet_transaction_id: nil, invoice_id: nil, page: nil, limit: nil)
+      wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: contract_wallet_id)
       return not_found_error(resource: "contract_wallet") unless wallet
 
       result = ::ContractWalletConsumptionsQuery.call(

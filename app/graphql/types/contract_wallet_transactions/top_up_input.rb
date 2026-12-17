@@ -6,7 +6,7 @@ module Types
       graphql_name "TopUpContractWalletInput"
       description "Top up contract wallet input arguments"
 
-      argument :wallet_id, ID, required: true
+      argument :contract_wallet_id, ID, required: true
 
       argument :credit_amount, String, required: true, description: "Credits to add, as a decimal in the wallet currency"
       argument :external_id, String, required: true

@@ -16,8 +16,8 @@ module Mutations
       input_object_class Types::ContractWalletTransactions::TopUpInput
       type Types::ContractWalletTransactions::Object
 
-      def resolve(wallet_id:, **args)
-        contract_wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: wallet_id)
+      def resolve(contract_wallet_id:, **args)
+        contract_wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: contract_wallet_id)
 
         if contract_wallet
           # Unsent arguments stay absent and an explicit null stays nil, so the service answers as REST does.

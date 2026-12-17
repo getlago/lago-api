@@ -75535,7 +75535,7 @@
               "description": "Query the consumptions of a wallet of a contract: the credits its inbound entries paid to its outbound ones",
               "args": [
                 {
-                  "name": "walletId",
+                  "name": "contractWalletId",
                   "description": "Unique ID of the contract wallet",
                   "type": {
                     "kind": "NON_NULL",
@@ -75731,7 +75731,7 @@
               "description": "Query the entries of a wallet of a contract",
               "args": [
                 {
-                  "name": "walletId",
+                  "name": "contractWalletId",
                   "description": "Unique ID of the contract wallet",
                   "type": {
                     "kind": "NON_NULL",
@@ -97000,7 +97000,7 @@
           "fields": null,
           "inputFields": [
             {
-              "name": "walletId",
+              "name": "contractWalletId",
               "description": null,
               "type": {
                 "kind": "NON_NULL",
