@@ -131,11 +131,10 @@ RSpec.describe Wallet do
   describe "events processor query" do
     let_it_be(:organization) { create(:organization) }
     let_it_be(:customer, refind: true) { create(:customer, organization:) }
-    let_it_be(:plan) { create(:plan, organization:, amount_currency: "EUR") }
+    let_it_be(:plan, refind: true) { create(:plan, organization:, amount_currency: "EUR") }
     let_it_be(:subscription) { create(:subscription, customer:, organization:, plan:) }
     let_it_be(:metric) { create(:billable_metric, organization:) }
     let_it_be(:other_metric) { create(:billable_metric, organization:) }
-    let_it_be(:charge) { create(:standard_charge, organization:, plan:, billable_metric: metric) }
 
     let(:go_query) do
       <<~SQL.squish
@@ -164,6 +163,7 @@ RSpec.describe Wallet do
       "The wallet rule changed. Make the same change in topWalletCodeQuery (events-processor/models/wallets.go in " \
         "getlago/lago), then copy the new query here."
     end
+    let(:charge) { create(:standard_charge, organization:, plan:, billable_metric: metric) }
     let(:invoice) { create(:invoice, customer:, organization:, currency: "EUR", taxes_amount_cents: 0, total_amount_cents: 100) }
     let(:fee) do
       create(:charge_fee, invoice:, subscription:, organization:, charge:,
