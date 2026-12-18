@@ -155,6 +155,26 @@ describe Invoices::FinalizeCreditPurchaseService do
     end
   end
 
+  context "when the customer is linked to an accounting integration" do
+    let(:sync_invoices) { true }
+    let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices:) }
+
+    before { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+
+    it "syncs the invoice to the accounting integration" do
+      expect { result }
+        .to have_enqueued_job_after_commit(Integrations::Aggregator::Invoices::CreateJob).exactly(:once).with(invoice:)
+    end
+
+    context "when the integration does not sync invoices" do
+      let(:sync_invoices) { false }
+
+      it "does not sync the invoice" do
+        expect { result }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
+      end
+    end
+  end
+
   context "when the customer is linked to HubSpot" do
     let(:hubspot_integration) { create(:hubspot_integration, organization:) }
 

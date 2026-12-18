@@ -117,8 +117,7 @@ class CreditNote < ApplicationRecord
   end
 
   def should_sync_credit_note?
-    finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes } &&
-      !invoice.product_catalog?
+    finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes }
   end
 
   def voidable?

@@ -85,8 +85,7 @@ class Payment < ApplicationRecord
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
-      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_payments } &&
-      !payable.product_catalog?
+      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_payments }
   end
 
   def payment_provider_type
@@ -139,7 +138,7 @@ class Payment < ApplicationRecord
     integration = customer.integration_customers.accounting_kind.first&.integration
 
     succeeded? && integration.is_a?(Integrations::QuickbooksIntegration) && integration.sync_payments &&
-      payable.invoices.all? { |invoice| invoice.finalized? && !invoice.product_catalog? }
+      payable.invoices.all?(&:finalized?)
   end
 
   def validate_payment_request_succeeded

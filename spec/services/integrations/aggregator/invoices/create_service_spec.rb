@@ -379,16 +379,53 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
   end
 
   describe "#call" do
-    context "when the invoice is a product catalog invoice" do
+    context "when the invoice is a contract invoice" do
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
+      let(:fee_sub) { nil }
+      let(:minimum_commitment_fee) { nil }
+      let(:charge_fee) { nil }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+      let(:product) { contract_rate_card.rate_card.product }
+      let(:product_fee) do
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          subscription: nil,
+          fee_type: :product,
+          invoiceable: product,
+          contract:,
+          contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        )
+      end
+
       before do
-        invoice.update!(invoice_type: :contract, status: :finalized)
+        create(
+          :netsuite_mapping,
+          integration:,
+          mappable_type: "Product",
+          mappable_id: product.id,
+          settings: {external_id: "p1", external_account_code: "p11", external_name: ""}
+        )
+        product_fee
         allow(lago_client).to receive(:post_with_response)
       end
 
-      it "does not send it to the integration" do
+      it "builds the payload and stops on the product fee, which has no accounting item yet" do
         result = service_call
 
-        expect(result).to be_success
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NonRetryableFailure)
+        expect(result.error.code).to eq("invalid_mapping")
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "customer.accounting_provider_error",
+          customer,
+          provider: "netsuite",
+          provider_code: integration.code,
+          provider_error: {message: "Invalid mapping", error_code: "invalid_mapping"}
+        ).exactly(:once)
         expect(lago_client).not_to have_received(:post_with_response)
       end
     end
@@ -1248,15 +1285,6 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
           expect_non_retryable_failure(result, "invoice_lookup_failed", "QuickBooks invoice lookup failed")
           expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-invoice"), anything)
-        end
-      end
-
-      context "when the invoice is a product catalog invoice" do
-        before { invoice.update!(invoice_type: :contract) }
-
-        it "does not send it" do
-          expect(service_call).to be_success
-          expect(lago_client).not_to have_received(:post_with_response)
         end
       end
 
