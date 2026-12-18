@@ -31,7 +31,7 @@ module EInvoices
       end
 
       def allowances
-        if credit_note.before_tax_wallet?
+        if credit_note.cumulative_rounding?
           credit_note.total_adjustment_amount_cents
         else
           credit_note.precise_adjustment_amount_cents
@@ -42,7 +42,7 @@ module EInvoices
         rates = credit_note.items.each_with_object(Hash.new(0)) do |item, sums|
           sums[item.fee.taxes_rate] += item_allowance(item)
         end.sort.to_h
-        if credit_note.before_tax_wallet?
+        if credit_note.cumulative_rounding?
           rates.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, rates.values)).to_h
         else
           rates
@@ -52,7 +52,7 @@ module EInvoices
       private
 
       def tax_amounts_by_rate(grouped_items, basis_amounts)
-        if credit_note.before_tax_wallet? && grouped_items.many?
+        if credit_note.cumulative_rounding? && grouped_items.many?
           # A fee's combined rate may differ from the individual tax components.
           booked = credit_note.applied_taxes.group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) }
           if (booked.keys - grouped_items.keys).empty? && booked.values.sum == credit_note.taxes_amount_cents
@@ -76,9 +76,9 @@ module EInvoices
         items.sum { |item| credit_note.line_amount_cents(item) }
       end
 
-      # Match the credit note's split on wallet invoices, preserving the original coupon-only calculation.
+      # Use the same proportions as the note for split invoices and before-tax wallets.
       def item_allowance(item)
-        if credit_note.before_tax_wallet?
+        if credit_note.cumulative_rounding?
           item.credited_portion(item.fee.precise_coupons_amount_cents) + item.precise_wallet_adjustment_amount_cents
         elsif item.fee.amount_cents.zero?
           0.to_d

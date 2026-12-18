@@ -43,7 +43,7 @@ class CreditNoteItem < ApplicationRecord
   # Retain the requested precision for the API. Only a void carries fractional
   # wallet shares forward to a second note.
   def proration_amount_cents
-    if amount_cents != precise_amount_cents && credit_note&.before_tax_wallet? && !credit_note.invoice.voided?
+    if amount_cents != precise_amount_cents && credit_note&.prorate_whole_cents?
       amount_cents.to_d
     else
       precise_amount_cents

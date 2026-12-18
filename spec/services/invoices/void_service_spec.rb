@@ -435,6 +435,78 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when splitting an invoice with a coupon on the subscription only", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:subscription) { create(:subscription, customer:, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :subscription, status: :finalized,
+            payment_status: :pending, version_number: 3, currency: "EUR", total_paid_amount_cents: 0,
+            fees_amount_cents: 300, sub_total_excluding_taxes_amount_cents: 300, coupons_amount_cents: 0, taxes_amount_cents: 0)
+        end
+
+        before do
+          create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          create(:charge_fee, invoice:, subscription:, amount_cents: 200, precise_amount_cents: 200, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          coupon = create(:coupon, organization:, amount_cents: discount, allowed_fee_types: ["subscription"])
+          create(:applied_coupon, coupon:, customer:, amount_cents: discount)
+          Credits::AppliedCouponsService.call!(invoice: invoice.reload)
+          Invoices::ComputeAmountsFromFees.call!(invoice:).invoice.save!
+        end
+
+        [[80, 114], [60, 130]].each do |coupon, requested|
+          context "with a #{coupon} cent coupon and a #{requested} cent credit" do
+            let(:discount) { coupon }
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "splits the original fees and discount without gaining or losing a cent" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([requested, 300 - discount - requested])
+              expect(notes.last).to be_voided
+              expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(discount)
+              invoice.fees.each do |fee|
+                items = notes.flat_map(&:items).select { it.fee_id == fee.id }
+                expect(items.sum(&:precise_amount_cents)).to eq(fee.amount_cents)
+                expect(items.sum(&:amount_cents)).to eq(fee.amount_cents)
+              end
+            end
+          end
+        end
+      end
+
+      context "when splitting fees at different VAT rates", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :one_off, status: :finalized,
+            payment_status: :pending, version_number: 3, total_paid_amount_cents: 0)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: 10} }
+
+        [[5, 20], [20, 5]].each do |rates|
+          context "with the #{rates.first}% fee first" do
+            before do
+              rates.each_with_index do |rate, index|
+                tax = create(:tax, organization:, rate:)
+                fee = create(:fee, invoice:, amount_cents: 22, precise_amount_cents: 22, created_at: invoice.created_at + index.seconds)
+                Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+                fee.save!
+              end
+              Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+            end
+
+            it "preserves the invoice VAT regardless of which fee gets the rounding cent" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              # 22 × 5% + 22 × 20% = 5.5 cents, rounded once on the invoice.
+              expect(notes.map(&:total_amount_cents)).to eq([10, 22 + 22 + 6 - 10])
+              expect(notes.sum(&:taxes_amount_cents)).to eq(6)
+            end
+          end
+        end
+      end
+
       context "when the requested share leaves fractional cents on several fees", :premium do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:) }

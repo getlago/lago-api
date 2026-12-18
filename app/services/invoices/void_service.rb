@@ -152,83 +152,37 @@ module Invoices
     end
 
     def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      invoice.reload
-      create_voided_credit_note_for_remaining_amount! if credit_remaining?
+      available = invoice.creditable_amount_cents
+      return unless available.positive?
 
-      requested_credit_note_result
+      items = invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        {fee_id: fee.id, amount_cents: amount} if amount.positive?
+      end
+      total = CreditNotes::EstimateService.call!(invoice:, items:, invoice_void: true).credit_note.total_amount_cents
+      requested = credit_amount + refund_amount
+
+      if requested.positive?
+        credit_items, items = CreditNotes::ItemAmount.split(items, requested:, total:)
+        create_credit_note!(items: credit_items, credit: credit_amount, refund: refund_amount)
+      end
+
+      return if requested >= available
+
+      remainder = create_credit_note!(items:, credit: total - requested)
+      CreditNotes::VoidService.call!(credit_note: remainder)
     end
 
-    def credit_remaining?
-      return invoice.creditable_amount_cents.round.positive? unless invoice.prepaid_credit_before_tax_amount_cents.positive?
-
-      # Several fees can still owe a fraction even when each has exhausted its whole cents.
-      invoice.sub_total_including_taxes_amount_cents > invoice.credit_notes.sum(:total_amount_cents)
-    end
-
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
-    end
-
-    def create_requested_credit_note!
+    def create_credit_note!(items:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
         context: :invoice_void,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
-    end
-
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: remaining_items
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
-      if invoice.prepaid_credit_before_tax_amount_cents.positive?
-        credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
-          .group(:fee_id).sum(:precise_amount_cents)
-      end
-
-      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
-        amount = fee.creditable_amount_cents
-        # A wallet can leave a fractional balance on a fee with no whole cents left.
-        precise = credited ? fee.amount_cents - credited.fetch(fee.id, 0.to_d) : amount.to_d
-        next unless precise.positive?
-
-        {fee_id: fee.id, amount_cents: CreditNotes::ItemAmount.new(amount, precise)}
-      end
-    end
-
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents
-      return [] if base_total.zero?
-
-      shares = base_items.map do |item|
-        (item[:amount_cents].precise_cents * requested_amount_cents / base_total).round(CreditNote::DB_PRECISION_SCALE)
-      end
-      cents = Integrations::Aggregator::Taxes::Allocation.round_shares(shares)
-      base_items.each_with_index.map do |item, index|
-        {fee_id: item[:fee_id], amount_cents: CreditNotes::ItemAmount.new(cents[index], shares[index])}
-      end
-    end
-
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+        items:
+      ).credit_note
     end
   end
 end

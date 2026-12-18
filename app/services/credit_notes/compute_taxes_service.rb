@@ -4,10 +4,9 @@ module CreditNotes
   class ComputeTaxesService < BaseService
     Result = BaseResult[:credit_note, :coupons_adjustment_amount_cents]
 
-    def initialize(credit_note:, adjust_rounding: false, invoice_void: false)
+    def initialize(credit_note:, adjust_rounding: false)
       @credit_note = credit_note
       @adjust_rounding = adjust_rounding
-      @invoice_void = invoice_void
 
       super()
     end
@@ -32,11 +31,15 @@ module CreditNotes
 
     private
 
-    attr_reader :credit_note, :adjust_rounding, :invoice_void
+    attr_reader :credit_note, :adjust_rounding
+
+    def fixed_void_amount?
+      credit_note.invoice_void && (credit_note.credited? || credit_note.refunded?)
+    end
 
     def coupon_adjustment(taxes_result)
       coupon = taxes_result.coupons_adjustment_amount_cents
-      return coupon.round unless credit_note.before_tax_wallet? && coupon.positive?
+      return coupon.round unless credit_note.cumulative_rounding? && coupon.positive?
       return credit_note.wallet_credit_amounts.coupon unless credit_note.invoice.voided?
 
       available = credit_note.total_adjustment_amount_cents
@@ -49,14 +52,14 @@ module CreditNotes
     end
 
     def assign_tax_amounts(taxes_result)
-      if credit_note.before_tax_wallet? && credit_note.invoice.applied_taxes.many?
+      if credit_note.cumulative_rounding? && credit_note.invoice.applied_taxes.many?
         amounts = cumulative_tax_amounts(taxes_result.applied_taxes)
         credit_note.taxes_amount_cents = amounts.sum
         return amounts
       end
 
-      credit_note.taxes_amount_cents = if credit_note.before_tax_wallet?
-        wallet_taxes_amount_cents
+      credit_note.taxes_amount_cents = if credit_note.cumulative_rounding?
+        cumulative_taxes_amount_cents
       else
         if adjust_rounding
           credit_note.precise_taxes_amount_cents -= credit_note.invoice.credit_notes.sum(&:taxes_rounding_adjustment)
@@ -73,8 +76,8 @@ module CreditNotes
         key = [tax.tax_code, tax.tax_rate]
         [targets[key] - credited.fetch(key, 0), 0.to_d].max
       end
-      if invoice_void
-        Integrations::Aggregator::Taxes::Allocation.call(wallet_taxes_amount_cents, due)
+      if fixed_void_amount?
+        Integrations::Aggregator::Taxes::Allocation.call(cumulative_taxes_amount_cents, due)
       else
         Integrations::Aggregator::Taxes::Allocation.round_shares(due)
       end
@@ -92,7 +95,7 @@ module CreditNotes
         next unless tax
 
         key = [tax.tax_code, tax.tax_rate]
-        targets[key] = if invoice_void
+        targets[key] = if fixed_void_amount?
           # A void splits the entire remaining invoice. Weight its fixed VAT by the
           # cents left per rate so neither note can exceed what was booked.
           rows.sum(&:last)
@@ -129,7 +132,7 @@ module CreditNotes
         credit_note_id: credit_note.preceding_credit_notes.select(:id)).group(:tax_code, :tax_rate).sum(:amount_cents)
     end
 
-    def wallet_taxes_amount_cents
+    def cumulative_taxes_amount_cents
       return 0 if credit_note.precise_taxes_amount_cents.zero?
 
       previous = credit_note.preceding_credit_notes
@@ -139,7 +142,7 @@ module CreditNotes
 
       precise = previous.sum(:precise_taxes_amount_cents)
       amount = (precise + credit_note.precise_taxes_amount_cents).round - precise.round
-      if invoice_void
+      if fixed_void_amount?
         # A void starts with a fixed gross credit. Rounding both halves up would
         # otherwise change the customer's requested credit by a cent.
         requested = credit_note.credit_amount_cents + credit_note.refund_amount_cents

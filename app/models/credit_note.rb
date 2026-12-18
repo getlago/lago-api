@@ -140,6 +140,21 @@ class CreditNote < ApplicationRecord
     invoice.prepaid_credit_before_tax_amount_cents.positive?
   end
 
+  # A normal API request can also target a voided invoice. Only the void service
+  # splits its balance. Once issued, use the stored amounts for the document.
+  attr_accessor :invoice_void
+
+  def cumulative_rounding?
+    return true if before_tax_wallet?
+    return false if invoice.version_number < Invoice::COUPON_BEFORE_VAT_VERSION
+
+    invoice_void || (issued_amounts? && invoice.voided?)
+  end
+
+  def prorate_whole_cents?
+    before_tax_wallet? && !invoice.voided?
+  end
+
   # Estimates and previews have no sequence yet. Issued notes keep their original position.
   def preceding_credit_notes
     if sequential_id
@@ -149,26 +164,23 @@ class CreditNote < ApplicationRecord
     end
   end
 
-  # Estimates, previews and saved notes must count the current items exactly once.
-  def credits_remaining_taxable_fees?
-    amounts = credited_amounts_including_items
+  def credits_remaining_amount?(estimate: false)
+    return credits_remaining_taxable_fees? if cumulative_rounding?
 
-    invoice.fees.all? do |fee|
-      next true unless fee.taxable?
-      # An untaxed fee cannot absorb the last tax cent, but a fractional tax can round to zero.
-      next true if fee.taxes_amount_cents.zero? && fee.taxes_precise_amount_cents.zero?
-
-      # Fractions left across several fees can still carry a cent of tax.
-      amounts.fetch(fee.id, 0) >= fee.amount_cents
+    # During issuance the current items already count against the invoice.
+    if estimate
+      items.sum(&:precise_amount_cents) == invoice.fees.sum(&:creditable_amount_cents)
+    else
+      invoice.creditable_amount_cents.zero?
     end
   end
 
+  def taxes_for_total_amount_cents
+    cumulative_rounding? ? taxes_amount_cents : precise_taxes_amount_cents
+  end
+
   def sub_total_including_taxes_amount_cents
-    if before_tax_wallet?
-      sub_total_excluding_taxes_amount_cents + taxes_amount_cents
-    else
-      sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
-    end
+    sub_total_excluding_taxes_amount_cents + taxes_for_total_amount_cents
   end
 
   def precise_wallet_adjustment_amount_cents
@@ -178,9 +190,9 @@ class CreditNote < ApplicationRecord
     items.sum(&:precise_wallet_adjustment_amount_cents)
   end
 
-  # Wallet adjustments reconcile against the whole cents booked on each line.
+  # Reconcile adjustments against the cents assigned to each line.
   def line_amount_cents(item)
-    if before_tax_wallet?
+    if cumulative_rounding?
       item.amount_cents
     else
       item.precise_amount_cents
@@ -215,14 +227,12 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    return (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round unless before_tax_wallet?
+    return (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round unless cumulative_rounding?
 
     # During creation the note is already finalized when the total is adjusted for rounding.
-    if finalized? && total_amount_cents.positive? && !will_save_change_to_total_amount_cents?
-      return total_amount_cents - taxes_amount_cents
-    end
+    return total_amount_cents - taxes_amount_cents if issued_amounts?
 
-    if before_tax_wallet? && invoice.coupons_amount_cents.positive? && !invoice.voided?
+    if prorate_whole_cents? && invoice.coupons_amount_cents.positive?
       return wallet_credit_amounts.subtotal
     end
 
@@ -248,10 +258,28 @@ class CreditNote < ApplicationRecord
 
   private
 
+  def issued_amounts?
+    finalized? && total_amount_cents.positive? && !will_save_change_to_total_amount_cents?
+  end
+
+  # Estimates, previews and saved notes must count the current items exactly once.
+  def credits_remaining_taxable_fees?
+    amounts = credited_amounts_including_items
+
+    invoice.fees.all? do |fee|
+      next true unless fee.taxable?
+      # An untaxed fee cannot absorb the last tax cent, but a fractional tax can round to zero.
+      next true if fee.taxes_amount_cents.zero? && fee.taxes_precise_amount_cents.zero?
+
+      # Fractions left across several fees can still carry a cent of tax.
+      amounts.fetch(fee.id, 0) >= fee.amount_cents
+    end
+  end
+
   # A void carries fractions into its second note. Ordinary credits exhaust a fee
   # in whole cents, just like Fee#creditable_amount_cents.
   def credited_amount_column
-    (before_tax_wallet? && !invoice.voided?) ? :amount_cents : :precise_amount_cents
+    prorate_whole_cents? ? :amount_cents : :precise_amount_cents
   end
 
   def previously_credited_amounts

@@ -25,7 +25,7 @@ module Integrations
             # A partial note can inherit a rounding cent from earlier credits. Split its
             # booked subtotal over the lines the provider will actually receive.
             def line_amounts(groups)
-              unless credit_note.before_tax_wallet?
+              unless credit_note.cumulative_rounding?
                 return groups.map { |items| items.sum(&:sub_total_excluding_taxes_amount_cents).round }
               end
 
