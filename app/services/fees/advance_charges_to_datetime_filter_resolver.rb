@@ -48,29 +48,20 @@ module Fees
     def product_fees
       return Fee.none if metered_items.empty?
 
-      organization = metered_items.first.billing_segment.organization
-      use_scheduled_cutoff = organization.product_catalog_enabled? && organization.feature_flag_enabled?(:late_payment_recovery)
-
       metered_items
-        .map { |metered_item| product_fee_relation(metered_item, use_scheduled_cutoff:) }
+        .map { |metered_item| product_fee_relation(metered_item) }
         .reduce { |relation, item_relation| relation.or(item_relation) }
     end
 
-    def product_fee_relation(metered_item, use_scheduled_cutoff:)
+    def product_fee_relation(metered_item)
       segment = metered_item.billing_segment
-      fees = eligible_product_fees(metered_item)
+      started_at = segment.started_at.iso8601(6)
+      ended_at = segment.ended_at.iso8601(6)
 
-      if use_scheduled_cutoff
-        # The fee keeps its original end even when a rate change or termination shortens the segment.
-        fees.where(succeeded_at: ..segment.billing_at)
-          .where("(fees.properties ->> 'charges_from_datetime')::timestamptz BETWEEN ? AND ?",
-            segment.started_at.iso8601(6), segment.ended_at.iso8601(6))
-      else
-        fees.where("fees.succeeded_at <= ?", segment.ended_at)
-          .where("(fees.properties ->> 'charges_from_datetime')::timestamp >= ?", segment.started_at)
-          .where("(fees.properties ->> 'charges_to_datetime') IS NULL OR " \
-            "(fees.properties ->> 'charges_to_datetime')::timestamp <= ?", segment.ended_at)
-      end
+      # The fee keeps its original end even when a rate change or termination shortens the segment.
+      eligible_product_fees(metered_item)
+        .where(succeeded_at: ..segment.billing_at)
+        .where("(fees.properties ->> 'charges_from_datetime')::timestamptz BETWEEN ? AND ?", started_at, ended_at)
     end
 
     def eligible_product_fees(metered_item)

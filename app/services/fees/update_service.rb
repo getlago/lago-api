@@ -50,8 +50,7 @@ module Fees
       fee.refunded_at = fee.payment_refunded? ? Time.current : nil
       fee.save!
 
-      if fee.organization.product_catalog_enabled? && contract_advance? && fee.payment_succeeded? &&
-          !repeated_success && fee.organization.feature_flag_enabled?(:late_payment_recovery)
+      if fee.organization.product_catalog_enabled? && contract_advance? && fee.payment_succeeded? && !repeated_success
         BillingOperations::ScheduleLatePaymentService.call!(fee:)
       end
     end

@@ -215,8 +215,8 @@ RSpec.describe BillingOperation do
           billing_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
           billing_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
-        create(:billing_operation, organization:, contract_rate_card: card, action_type: "regroup_paid_fees",
-          reason: :late_payment, billing_at: timestamp + 1.second, coverage_started_at: started_at, coverage_ended_at: ended_at)
+        create(:billing_operation, organization:, contract_rate_card: card, action_type: "regroup_paid_fees", reason: :late_payment,
+          billing_at: timestamp + 1.second, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, billing_at: timestamp + 1.day,
           processed_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, billing_at: timestamp + 1.day,

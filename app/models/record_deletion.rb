@@ -5,6 +5,7 @@ class RecordDeletion < ApplicationRecord
   TRACKED_TABLES = %w[
     fees fees_taxes invoice_subscriptions invoices_taxes credit_notes_taxes
     billing_entities_taxes customers_taxes rate_cards_taxes plans_taxes contract_rate_cards_terms
+    commitments commitments_taxes
   ].freeze
 
   belongs_to :organization

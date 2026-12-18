@@ -123,7 +123,6 @@ RSpec.describe Fees::UpdateService do
       include_examples "a standalone advance fee write"
 
       context "with a saved periodic regroup", transaction: false do
-        let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
         let(:start_at) { Time.utc(2026, 1, 1) }
         let(:end_at) { Time.utc(2026, 2, 1) }
         let(:billing_at) { end_at }
@@ -147,7 +146,7 @@ RSpec.describe Fees::UpdateService do
         end
 
         context "when the product catalog is disabled" do
-          let(:organization) { create(:organization, feature_flags: ["late_payment_recovery"]) }
+          let(:organization) { create(:organization, feature_flags: []) }
           let(:fee) { fees.first }
           let(:payment_status) { "succeeded" }
 
@@ -158,21 +157,6 @@ RSpec.describe Fees::UpdateService do
 
             expect(fee.reload).to have_attributes(payment_status: "succeeded", succeeded_at: billing_at + 1.minute)
             expect(BillingOperations::ScheduleLatePaymentService).not_to have_received(:call!)
-            expect(card.billing_operations.late_payment).to be_empty
-          end
-        end
-
-        context "without the late-payment rollout flag" do
-          let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
-          let(:fee) { fees.first }
-          let(:payment_status) { "succeeded" }
-
-          it "records a late payment without scheduling a recovery" do
-            travel_to(billing_at + 1.minute) do
-              expect { expect(result).to be_success }.not_to have_enqueued_job(BillingOperations::ProcessJob)
-              expect(fee.reload).to have_attributes(payment_status: "succeeded", succeeded_at: Time.current)
-            end
-
             expect(card.billing_operations.late_payment).to be_empty
           end
         end
@@ -250,7 +234,6 @@ RSpec.describe Fees::UpdateService do
       end
 
       context "when recovery scheduling fails" do
-        let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
         let(:initial_status) { :pending }
         let(:payment_status) { "succeeded" }
         let(:failure) { BaseResult.new.service_failure!(code: "invalid_billing_schedule", message: "Invalid interval") }

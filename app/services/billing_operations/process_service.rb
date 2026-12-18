@@ -82,8 +82,10 @@ module BillingOperations
     end
 
     def invoice_group_key(operation)
+      return operation.id if operation.late_payment?
+
       contract = operation.contract_rate_card.contract
-      return operation.id if operation.late_payment? || !contract.consolidate_invoice
+      return operation.id unless contract.consolidate_invoice
 
       [
         operation.billing_at.in_time_zone(customer.applicable_timezone).to_date,

@@ -540,6 +540,7 @@ RSpec.describe Resolvers::ContractUsagesResolver do
     before do
       ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
       organization.update!(clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       create(:contract_rate_card, organization:, contract:, rate_card:,
         effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
       create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"),

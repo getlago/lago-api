@@ -19,6 +19,19 @@ module RealtimeUsage
   # sum on sum rows, the only aggregation type a dynamic charge accepts.
   SUPPORTED_CHARGE_MODELS = %w[standard graduated package volume graduated_percentage dynamic].freeze
 
+  # Covers the delay between adding the flag and the pipeline keeping the organization's events.
+  COVERAGE_MARGIN = 1.hour
+
+  # The longest current usage window of each plan interval, plus 2 days: the customer timezone and a timezone
+  # change (up to 26 hours) can move its start before the period's.
+  LONGEST_CURRENT_WINDOWS = {
+    "weekly" => 9.days,
+    "monthly" => 33.days,
+    "quarterly" => 94.days,
+    "semiannual" => 186.days,
+    "yearly" => 368.days
+  }.freeze
+
   FORCED_GATE_KEY = :lago_realtime_usage_forced_gate
 
   # A recurring charge falling back to the events under the forced gate, which the parity
@@ -37,8 +50,8 @@ module RealtimeUsage
       end
     end
 
-    # Opens the flag and the kill switch for the duration of the block. Reserved for the parity
-    # comparison, which has to exercise the bucket path on an organization the flag is off for;
+    # Opens serving and the kill switch for the duration of the block. Reserved for the parity
+    # comparison, which has to exercise the bucket path on an organization that only ingests;
     # production callers never open it.
     def with_forced_gate
       raise "RealtimeUsage gate already forced" if forced_gate?
@@ -65,7 +78,47 @@ module RealtimeUsage
       return true if forced_gate?
       return false unless ActiveModel::Type::Boolean.new.cast(ENV["LAGO_REALTIME_USAGE_ENABLED"])
 
-      organization.feature_flag_enabled?(:realtime_usage)
+      organization.feature_flag_enabled?(:realtime_usage) && organization.realtime_usage_serving_starts_at.present?
+    end
+
+    # The buckets of a window opened before the ingestion miss its first events, and nothing in them tells.
+    # The parity comparison runs before serving opens, so it only needs the ingestion to be old enough.
+    def covers?(organization, window_start)
+      covered_from = covered_from(organization)
+
+      covered_from.present? && window_start.present? && window_start >= covered_from
+    end
+
+    # All the charges of a subscription share one window. Its start costs queries on the invoices, which every alert
+    # trigger and wallet refresh would pay, so it is not computed when it cannot open before the covered date: it never
+    # opens before the subscription started, nor longer ago than the plan's longest window.
+    def covers_current_window?(subscription)
+      covered_from = covered_from(subscription.organization)
+      return false if covered_from.nil?
+      return true if subscription.started_at && covered_from <= subscription.started_at
+
+      longest_window = LONGEST_CURRENT_WINDOWS[subscription.plan.interval]
+      return true if longest_window && covered_from <= Time.current - longest_window
+
+      window_start = Subscriptions::DatesService
+        .new_instance(subscription, Time.current, current_usage: true)
+        .charges_from_datetime
+
+      covers?(subscription.organization, window_start)
+    end
+
+    # A serving date set before the ingestion was old enough, by hand or before a recovery was recorded, would serve the
+    # windows the buckets miss: the later of the two dates wins.
+    def covered_from(organization)
+      earliest = earliest_serving_start(organization)
+      return earliest if forced_gate?
+
+      serving_starts_at = organization.realtime_usage_serving_starts_at
+      [serving_starts_at, earliest].max if serving_starts_at && earliest
+    end
+
+    def earliest_serving_start(organization)
+      organization.realtime_usage_ingestion_started_at&.+(COVERAGE_MARGIN)
     end
 
     # On top of enabled?, so recurring sums roll back on their own without turning off the buckets

@@ -14,7 +14,7 @@ RSpec.describe Resolvers::RealtimeUsage::DimensionNamesResolver, clickhouse: {cl
     GQL
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:membership) { create(:membership, organization:) }
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:) }

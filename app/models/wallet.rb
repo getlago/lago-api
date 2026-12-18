@@ -70,6 +70,7 @@ class Wallet < ApplicationRecord
   validate :validate_paid_top_up_max_greater_than_or_equal_min
   validate :validate_unique_code_per_customer, if: :code_changed?
 
+  # The events processor repeats this order in SQL (topWalletCodeQuery): change both together. Compared in wallet_spec.rb.
   def self.in_application_order
     order(:priority, arel_table[:expiration_at].asc.nulls_last, :created_at)
   end

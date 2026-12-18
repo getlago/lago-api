@@ -31,7 +31,7 @@ module V2
         credit_amount: credits(model.credit_amount_cents, currency),
         remaining_credit_amount_cents: model.remaining_credit_amount_cents,
         remaining_credit_amount: model.remaining_credit_amount_cents&.then { credits(it, currency) },
-        priority: model.inbound? ? model.priority : nil
+        priority: model.spending_priority
       }
     end
 
