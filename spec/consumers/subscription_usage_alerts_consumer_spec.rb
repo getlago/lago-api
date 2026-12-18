@@ -8,7 +8,7 @@ RSpec.describe SubscriptionUsageAlertsConsumer do
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_alerts])
+    create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_alerts])
   end
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:) }
@@ -108,7 +108,7 @@ RSpec.describe SubscriptionUsageAlertsConsumer do
   end
 
   context "without the realtime_usage_alerts flag" do
-    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
 
     it "leaves the subscription to the sweep" do
       consumer.consume
@@ -188,7 +188,7 @@ RSpec.describe SubscriptionUsageAlertsConsumer do
     end
 
     context "with a subscription of an organization the lane is off for" do
-      let(:other_organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+      let(:other_organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
       let(:other_subscription) { create(:subscription, organization: other_organization) }
 
       before do

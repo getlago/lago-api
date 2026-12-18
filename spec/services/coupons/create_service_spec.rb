@@ -416,13 +416,16 @@ RSpec.describe Coupons::CreateService do
 
         before { CurrentContext.source = "api" }
 
-        it "creates a coupon with both limitations" do
-          result = create_service.call
+        it "returns an error and creates nothing" do
+          result = nil
 
-          expect(result).to be_success
-          expect(result.coupon.limited_plans).to eq(true)
-          expect(result.coupon.plans).to eq([plan])
-          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
         end
       end
 
@@ -444,13 +447,30 @@ RSpec.describe Coupons::CreateService do
 
         before { CurrentContext.source = "graphql" }
 
-        it "creates the coupon with both limitations" do
+        it "returns an error and creates nothing" do
+          result = nil
+
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
+        end
+      end
+
+      context "when combined with an empty plan list in api context" do
+        let(:applies_to) { {plan_codes: [], fee_types: ["subscription"]} }
+
+        before { CurrentContext.source = "api" }
+
+        it "creates a coupon limited to the fee types only" do
           result = create_service.call
 
           expect(result).to be_success
-          expect(result.coupon.limited_billable_metrics).to eq(true)
-          expect(result.coupon.billable_metrics).to eq([billable_metric])
-          expect(result.coupon.allowed_fee_types).to eq(["charge", "subscription"])
+          expect(result.coupon.limited_plans).to eq(false)
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
         end
       end
     end

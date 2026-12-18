@@ -55,6 +55,20 @@ RSpec.describe Subscriptions::CreateService do
       expect(subscription.payment_method_type).to eq("provider")
     end
 
+    context "when the organization is pending deletion" do
+      let(:organization) { create(:organization, deletion_requested_at: Time.current) }
+      let(:plan) { create(:plan, amount_cents: 100, organization:, amount_currency: "EUR") }
+      let(:customer) { create(:customer, organization:, currency: "EUR") }
+
+      it "refuses the subscription" do
+        result = create_service.call
+
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_pending_deletion")
+        expect(customer.subscriptions).to be_empty
+      end
+    end
+
     context "when payment method is attached" do
       let(:payment_method) { create(:payment_method, organization:, customer:) }
       let(:params) do

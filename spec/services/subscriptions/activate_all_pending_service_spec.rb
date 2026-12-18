@@ -30,6 +30,32 @@ RSpec.describe Subscriptions::ActivateAllPendingService, clickhouse: true do
         .with(an_instance_of(Subscription), "subscription.started").exactly(3).times
     end
 
+    context "with a pending subscription of an organization pending deletion" do
+      let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+      let(:closed_subscription) do
+        create(
+          :subscription,
+          :pending,
+          customer: create(:customer, organization: closed_organization),
+          plan: create(:plan, organization: closed_organization),
+          subscription_at: timestamp
+        )
+      end
+      let(:live_subscription) { create(:subscription, :pending, subscription_at: timestamp) }
+
+      before do
+        closed_subscription
+        live_subscription
+      end
+
+      it "activates the subscriptions of the other organizations only" do
+        activate_service.call
+
+        expect(closed_subscription.reload).to be_pending
+        expect(live_subscription.reload).to be_active
+      end
+    end
+
     context "when plan is pay in advance has fixed charges" do
       let_it_be(:plan, refind: true) { create(:plan, pay_in_advance: true) }
       let(:fixed_charge_1) { create(:fixed_charge, plan:) }

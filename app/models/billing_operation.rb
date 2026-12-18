@@ -45,7 +45,7 @@ class BillingOperation < ApplicationRecord
       .order(:target_cycle_started_at, :billing_at, :id)
   }
   scope :to_cancel_on_termination, ->(timestamp:, effective_end:, include_renewals:) {
-    future = pending.where("billing_at > ?", timestamp)
+    future = pending.where.not(reason: :late_payment).where("billing_at > ?", timestamp)
     if include_renewals
       renewals = pending.periodic.where(action_type: ADVANCE_RENEWALS)
       future.or(renewals.where("coverage_ended_at > ?", effective_end))

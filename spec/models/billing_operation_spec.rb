@@ -210,8 +210,8 @@ RSpec.describe BillingOperation do
           billing_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
           billing_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
-        create(:billing_operation, organization:, contract_rate_card: card, reason: :late_payment,
-          billing_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
+        create(:billing_operation, organization:, contract_rate_card: card, action_type: "regroup_paid_fees", reason: :late_payment,
+          billing_at: timestamp + 1.second, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, billing_at: timestamp + 1.day,
           processed_at: timestamp, coverage_started_at: started_at, coverage_ended_at: ended_at)
         create(:billing_operation, organization:, contract_rate_card: card, billing_at: timestamp + 1.day,
@@ -220,7 +220,7 @@ RSpec.describe BillingOperation do
         create(:billing_operation, billing_at: timestamp + 1.day)
       end
 
-      it "selects future pending work and due renewals extending beyond coverage end on this card only" do
+      it "selects future pending work except late payments, and due renewals extending beyond coverage end on this card only" do
         expect(operations).to match_array([future, renewal])
       end
 

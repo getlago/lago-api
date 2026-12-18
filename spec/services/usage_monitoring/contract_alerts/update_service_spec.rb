@@ -83,7 +83,8 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   {
     code: "new_code",
     alert_type: "usage_units",
-    scope: [{type: "contract", product_code: "llm_tokens"}]
+    scope: [{type: "contract", product_code: "llm_tokens"}],
+    window: {type: "lifetime"}
   }.each do |field, value|
     context "with #{field}" do
       let(:params) { {name: "Renamed"}.merge(field => value) }
@@ -97,13 +98,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   end
 
   context "with several fields that cannot be changed" do
-    let(:params) { {code: "new_code", alert_type: "usage_units", scope: []} }
+    let(:params) { {code: "new_code", alert_type: "usage_units", scope: [], window: {type: "contract_interval"}} }
 
     it "returns value_cannot_be_changed on each" do
       expect(result.error.messages).to eq({
         code: ["value_cannot_be_changed"],
         alert_type: ["value_cannot_be_changed"],
-        scope: ["value_cannot_be_changed"]
+        scope: ["value_cannot_be_changed"],
+        window: ["value_cannot_be_changed"]
       })
     end
   end

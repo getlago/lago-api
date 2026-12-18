@@ -19,6 +19,7 @@ require "rails_helper"
 # | 80 units, clock refresh   | 30_000        | 8_000         | 30_000 - 8_000 = 22_000 | yes: top-up queued   |
 # | -80 units, top-up runs    | 30_000        | 8_000 - 8_000 | 30_000                  | no: nothing bought   |
 # | or 8 units, top-up runs   | 30_000        | 8_000 + 800   | 30_000 - 8_800 = 21_200 | yes: 7_000 for 5_500 |
+# | purchase invoice paid     | 37_000        | 8_800         | 37_000 - 8_800 = 28_200 | no                   |
 #
 # Free credit allocation: threshold 5_000, credit 3_000, purchase 0
 # | Step                      | balance_cents | usage | ongoing_balance_cents | <= 5_000?         |
@@ -28,13 +29,15 @@ require "rails_helper"
 # | refresh after the settle  | 13_000        | 8_000 | 5_000                 | yes: settle 3_000 |
 # | refresh after the settle  | 16_000        | 8_000 | 8_000                 | no                |
 #
-# Paid credit allocation: threshold 5_000, credit 6_000, purchase 4_500, waits for payment,
-# Stripe customer with a default card, the charge stays processing
+# Paid credit allocation: threshold 5_000, credit 6_000, purchase 4_500, its invoice finalized
+# before or after the payment, Stripe customer with a default card, the charge is processing at first
 # | Step                      | balance_cents | usage  | ongoing_balance_cents          | <= 5_000?                                        |
 # |---------------------------|---------------|--------|--------------------------------|--------------------------------------------------|
 # | 100 of credit settled     | 10_000        | 0      | 10_000                         | no                                               |
 # | 80 units, clock refresh   | 10_000        | 8_000  | 2_000 + 0 pending              | yes: pending 6_000, invoice 4_500 charged        |
 # | 50 more units, clock      | 10_000        | 13_000 | -3_000 + 6_000 pending = 3_000 | yes, but an automatic top-up is pending: nothing |
+# | or the charge succeeds    | 16_000        | 8_000  | 8_000                          | no                                               |
+# | 10 more units, clock      | 16_000        | 9_000  | 7_000                          | no                                               |
 describe "Contract wallet ongoing balance" do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "cw-customer") }
@@ -128,7 +131,9 @@ describe "Contract wallet ongoing balance" do
     travel_to(at) do
       api_call do
         post_with_token(organization, "/api/v2/contracts/cw-contract/wallets/cw-credits/transactions",
-          {wallet_transaction: {credit_amount:, purchase_amount_cents:, external_id: "cw-purchase-0123456789"}})
+          {wallet_transaction: {
+            credit_amount:, purchase_amount_cents:, invoice_requires_successful_payment: true, external_id: "cw-purchase-0123456789"
+          }})
       end
     end
   end
@@ -165,7 +170,7 @@ describe "Contract wallet ongoing balance" do
     setup_stripe_for(customer:)
     stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+\z})
       .and_return(status: 200, body: get_stripe_fixtures("customer_retrieve_response.json"))
-    stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+/payment_methods/[^/]+\z})
+    stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/(customers/[^/]+/)?payment_methods/[^/]+\z})
       .and_return(status: 200, body: get_stripe_fixtures("retrieve_payment_method_response.json"))
     stub_request(:post, payment_intents_url).and_return do
       {
@@ -176,13 +181,21 @@ describe "Contract wallet ongoing balance" do
   end
 
   def fail_purchase_charge(invoice, at)
+    receive_purchase_event(invoice, at, "payment_intent.payment_failed", "requires_payment_method")
+  end
+
+  def succeed_purchase_charge(invoice, at)
+    receive_purchase_event(invoice, at, "payment_intent.succeeded", "succeeded")
+  end
+
+  def receive_purchase_event(invoice, at, type, status)
     travel_to(at) do
       PaymentProviders::Stripe::HandleEventService.call!(
         organization:,
         event_json: {
-          id: "evt_purchase_failed", object: "event", type: "payment_intent.payment_failed",
+          id: "evt_purchase", object: "event", type:,
           data: {object: {
-            id: invoice.payments.sole.provider_payment_id, object: "payment_intent", status: "requires_payment_method",
+            id: invoice.payments.sole.provider_payment_id, object: "payment_intent", status:, payment_method: "pm_acme",
             metadata: {lago_invoice_id: invoice.id, lago_customer_id: customer.id}
           }}
         }.to_json
@@ -197,11 +210,11 @@ describe "Contract wallet ongoing balance" do
     end[:wallet_transactions].select { it[:allocation_type] == "ongoing_balance" }
   end
 
-  def create_paid_credit_allocation
+  def create_paid_credit_allocation(invoice_requires_successful_payment: true)
     create(
       :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet, code: "cw-purchase",
       threshold_amount_cents: 5_000, credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
-      invoice_requires_successful_payment: true, priority: 20
+      invoice_requires_successful_payment:, priority: 20
     )
   end
 
@@ -350,6 +363,7 @@ describe "Contract wallet ongoing balance" do
     def run_threshold_top_up
       travel_to(Time.zone.parse("2027-01-10 12:07:00")) do
         perform_enqueued_jobs(only: CatalogWallets::ThresholdTopUp::CreateJob)
+        perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob)
       end
     end
 
@@ -372,17 +386,24 @@ describe "Contract wallet ongoing balance" do
     context "with more usage" do
       let(:late_quantity) { 8 }
 
-      it "buys the credit once, without waiting for the next clock run" do
+      it "buys the credit once, without waiting for the next clock run, then adds it at the payment" do
         run_threshold_top_up
 
-        expect(automatic_entries.sole).to have_attributes(status: "settled", credit_amount_cents: 7_000)
+        expect(automatic_entries.sole).to have_attributes(status: "pending", credit_amount_cents: 7_000)
         expect(purchase_invoices.sole).to have_attributes(status: "finalized", fees_amount_cents: 5_500)
+        expect(wallet.reload.balance_cents).to eq(30_000) # no credit until the payment
 
         run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:10:00"))
 
+        # credit - 88 units at $1, at or below the threshold
+        expect(fetch_contract_wallet).to include(balance_cents: 30_000, ongoing_balance_cents: 30_000 - 8_800)
+        expect(automatic_entries.reload.count).to eq(1)
+
+        travel_to(Time.zone.parse("2027-01-10 13:00:00")) { create_payment(customer, purchase_invoices.sole, 5_500) }
+
         # credit + purchase - 88 units at $1
         expect(fetch_contract_wallet).to include(balance_cents: 30_000 + 7_000, ongoing_balance_cents: 37_000 - 8_800)
-        expect(automatic_entries.reload.count).to eq(1)
+        expect(automatic_entries.reload.sole).to be_settled
       end
     end
   end
@@ -471,7 +492,10 @@ describe "Contract wallet ongoing balance" do
 
   context "with a free ongoing-balance credit allocation", :premium do
     let(:transaction_keys) do
-      %i[reason allocation_type status credit_amount_cents purchase_amount_cents credit_allocation_code lago_invoice_id]
+      %i[
+        reason allocation_type status credit_amount_cents purchase_amount_cents invoice_requires_successful_payment
+        credit_allocation_code lago_invoice_id
+      ]
     end
 
     before do
@@ -493,11 +517,13 @@ describe "Contract wallet ongoing balance" do
       )
       expect(fetch_contract_wallet_transactions.map { it.slice(*transaction_keys) }).to match_array([
         {reason: "credit_allocation", allocation_type: "ongoing_balance", status: "settled", credit_amount_cents: 3_000,
-         purchase_amount_cents: 0, credit_allocation_code: "cw-refill", lago_invoice_id: nil},
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: "cw-refill",
+         lago_invoice_id: nil},
         {reason: "credit_allocation", allocation_type: "ongoing_balance", status: "settled", credit_amount_cents: 3_000,
-         purchase_amount_cents: 0, credit_allocation_code: "cw-refill", lago_invoice_id: nil},
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: "cw-refill",
+         lago_invoice_id: nil},
         {reason: "top_up", allocation_type: nil, status: "settled", credit_amount_cents: 10_000,
-         purchase_amount_cents: 0, credit_allocation_code: nil, lago_invoice_id: nil}
+         purchase_amount_cents: 0, invoice_requires_successful_payment: nil, credit_allocation_code: nil, lago_invoice_id: nil}
       ])
     end
   end
@@ -515,7 +541,7 @@ describe "Contract wallet ongoing balance" do
       ongoing_balance_entry = fetch_contract_wallet_transactions.select { it[:allocation_type] == "ongoing_balance" }.sole
       expect(ongoing_balance_entry).to include(
         reason: "credit_allocation", status: "pending", credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
-        credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
+        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
       )
       expect(customer.invoices.credit_purchase.sole).to have_attributes(
         id: ongoing_balance_entry[:lago_invoice_id], total_amount_cents: 4_500, currency: "USD", status: "open"
@@ -551,6 +577,72 @@ describe "Contract wallet ongoing balance" do
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(customer.invoices.credit_purchase.order(:created_at).pluck(:status, :total_amount_cents))
         .to eq([["closed", 4_500], ["open", 4_500]])
+      expect(a_request(:post, payment_intents_url)).to have_been_made.twice
+    end
+  end
+
+  context "with a paid ongoing-balance credit allocation whose invoice is finalized before its payment", :premium do
+    let(:purchase_invoices) { customer.invoices.credit_purchase.order(:created_at) }
+
+    before do
+      stub_stripe_charges
+      create_paid_credit_allocation(invoice_requires_successful_payment: false)
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "creates one pending entry with its finalized invoice, and no second one at a later refresh" do
+      expect(automatic_top_ups.sole).to include(
+        status: "pending", credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
+        invoice_requires_successful_payment: false, lago_invoice_id: purchase_invoices.sole.id
+      )
+      expect(purchase_invoices.sole).to have_attributes(status: "finalized", payment_status: "pending", total_amount_cents: 4_500)
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
+
+      create_usage("cw-contract", Time.zone.parse("2027-01-12 12:00:00"), 50)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-12 12:05:00"))
+
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: -3_000) # 10_000 - 13_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending])
+      expect(a_request(:post, payment_intents_url).with(body: hash_including("amount" => "4500", "currency" => "usd")))
+        .to have_been_made.once
+    end
+
+    it "adds the credits once when the charge succeeds" do
+      succeed_purchase_charge(purchase_invoices.sole, Time.zone.parse("2027-01-10 13:00:00"))
+
+      expect(fetch_contract_wallet).to include(
+        balance_cents: 16_000, # 10_000 + 6_000
+        ongoing_balance_cents: 8_000 # 16_000 - 8_000
+      )
+
+      create_usage("cw-contract", Time.zone.parse("2027-01-12 12:00:00"), 10)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-12 12:05:00"))
+
+      expect(fetch_contract_wallet).to include(balance_cents: 16_000, ongoing_balance_cents: 7_000) # 16_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[settled])
+    end
+
+    it "tops the wallet up again an hour after its charge fails" do
+      failed_at = Time.zone.parse("2027-01-10 13:00:00")
+      fail_purchase_charge(purchase_invoices.sole, failed_at)
+
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+      expect(wallet.reload.balance_cents).to eq(10_000)
+      expect(purchase_invoices.sole).to have_attributes(status: "finalized", payment_status: "failed")
+
+      travel_to(failed_at + 59.minutes) { perform_enqueued_jobs(at: Time.current) }
+
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+
+      travel_to(failed_at + 1.hour) do
+        perform_enqueued_jobs(at: Time.current)
+        perform_all_enqueued_jobs
+      end
+
+      expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
+      expect(purchase_invoices.pluck(:status, :total_amount_cents)).to eq([["finalized", 4_500], ["finalized", 4_500]])
       expect(a_request(:post, payment_intents_url)).to have_been_made.twice
     end
   end

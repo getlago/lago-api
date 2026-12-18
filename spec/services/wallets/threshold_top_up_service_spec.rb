@@ -71,6 +71,22 @@ RSpec.describe Wallets::ThresholdTopUpService do
       end
     end
 
+    context "when the organization is pending deletion" do
+      let(:wallet) do
+        create(
+          :wallet,
+          customer: create(:customer, organization: create(:organization, deletion_requested_at: Time.current)),
+          credits_balance: 10.0,
+          credits_ongoing_balance: 5.5,
+          paid_top_up_min_amount_cents:
+        )
+      end
+
+      it "does not top up the wallet" do
+        expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+      end
+    end
+
     context "when rule requires successful payment" do
       let(:recurring_transaction_rule) do
         create(

@@ -42,6 +42,22 @@ describe ContractWalletConsumptionsQuery, type: :query do
     expect(result.wallet_consumptions).to eq([top_up_paying_invoice, grant_paying_invoice, top_up_voided])
   end
 
+  context "when consumptions share a creation time" do
+    let(:filters) { {contract_wallet_id: tied_contract_wallet.id} }
+    let(:tied_contract_wallet) { create(:catalog_wallet, organization:) }
+    let(:tied_consumptions) do
+      tied_top_up = create(:catalog_wallet_transaction, organization:, catalog_wallet: tied_contract_wallet)
+      create_list(:catalog_wallet_consumption, 2, organization:, inbound_transaction: tied_top_up,
+        created_at: Time.zone.parse("2026-10-05 10:00:00"))
+    end
+
+    before { tied_consumptions }
+
+    it "orders them by id descending" do
+      expect(result.wallet_consumptions).to eq(tied_consumptions.sort_by(&:id).reverse)
+    end
+  end
+
   context "without a wallet" do
     let(:filters) { {} }
 
