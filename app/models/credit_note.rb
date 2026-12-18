@@ -147,10 +147,10 @@ class CreditNote < ApplicationRecord
     items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents
   end
 
-  # At exactly half a cent either neighbour is valid. Round towards the allocated net.
+  # Earlier notes may have taken the rounding cent. Keep the booked net when
+  # it is either neighbour of the precise amount.
   def round_subtotal(precise)
-    net = total_amount_cents - taxes_amount_cents
-    precise.round(half: (net < precise) ? :down : :up).to_i
+    (total_amount_cents - taxes_amount_cents).clamp(precise.floor, precise.ceil)
   end
 
   def precise_total

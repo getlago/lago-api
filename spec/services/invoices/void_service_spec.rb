@@ -272,6 +272,16 @@ RSpec.describe Invoices::VoidService do
 
               before { payment_intent }
 
+              context "when the requested credit is invalid", :premium do
+                let(:params) { {generate_credit_note: true, credit_amount: 1} }
+
+                it "rejects the request before expiring the link" do
+                  expect(void_service.call.error.messages).to eq({credit_refund_amount: ["total_amount_exceeds_invoice_amount"]})
+                  expect(payment_intent.reload).to be_active
+                  expect(invoice.reload).to be_finalized
+                end
+              end
+
               it "expires the payment link, so it cannot settle the failed top-up" do
                 void_service.call
 
@@ -475,29 +485,42 @@ RSpec.describe Invoices::VoidService do
           include_examples "a balanced split"
         end
 
-        ["0.4", "0.5"].each do |share|
-          context "when an earlier note credited #{share} cents on each of two fees" do
+        [
+          # Fee amounts, precise credit per fee, number of earlier notes, credit booked per note.
+          [[100, 100], "0.4", 1, 1],
+          [[100, 100], "0.5", 1, 1],
+          [[1, 1], "0.5", 1, 1],
+          [[100], "1.4", 2, 1],
+          [[100], "1.6", 2, 2],
+          [[3], "1.4", 2, 1]
+        ].each do |amounts, share, count, booked|
+          context "when #{share} cents per fee were credited #{count} time(s) on #{amounts}" do
+            remaining = amounts.sum - count * booked
+
             before do
-              items = Array.new(2) do
-                fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100,
+              items = amounts.map do |amount|
+                fee = create(:fee, invoice:, amount_cents: amount, precise_amount_cents: amount,
                   taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
                 {fee_id: fee.id, amount_cents: share}
               end
               Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
-              note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1, items:).credit_note
-              CreditNotes::VoidService.call!(credit_note: note)
+              count.times do
+                note = CreditNotes::CreateService.call!(invoice: invoice.reload, reason: :other, credit_amount_cents: booked, items:).credit_note
+                CreditNotes::VoidService.call!(credit_note: note)
+              end
               invoice.reload
             end
 
-            [0, 100].each do |credit|
+            [0, amounts.sum / 2, remaining].uniq.each do |credit|
               context "with #{credit} cents requested" do
                 let(:requested) { credit }
 
-                it "settles the outstanding balance without inventing a coupon or losing fee fractions" do
+                it "settles the booked balance and preserves the precise fee amounts" do
                   expect(void_service.call).to be_success
                   notes = invoice.credit_notes.order(:sequential_id)
-                  expect(notes.map(&:total_amount_cents)).to eq([1, requested, 2 * 100 - 1 - requested].reject(&:zero?))
-                  expect(notes.last).to be_voided
+                  expect(notes.map(&:total_amount_cents)).to eq([booked] * count + [requested, remaining - requested].reject(&:zero?))
+                  expect(notes.sum(&:balance_amount_cents)).to eq(requested)
+                  expect(notes.last.voided?).to eq(requested < remaining)
                   expect(notes.map(&:coupons_adjustment_amount_cents)).to all(eq(0))
                   expect(notes.map(&:sub_total_excluding_taxes_amount_cents)).to eq(notes.map(&:total_amount_cents))
                   invoice.fees.each do |fee|
@@ -505,6 +528,17 @@ RSpec.describe Invoices::VoidService do
                     expect(fee.credit_note_items.sum(:precise_amount_cents)).to eq(fee.amount_cents)
                   end
                 end
+              end
+            end
+
+            context "when the request exceeds the outstanding balance" do
+              let(:requested) { remaining + 1 }
+
+              it "leaves the invoice and its earlier notes untouched" do
+                result = nil
+                expect { result = void_service.call }.not_to change(CreditNote, :count)
+                expect(result.error.messages).to eq({credit_refund_amount: ["total_amount_exceeds_invoice_amount"]})
+                expect(invoice.reload).to be_finalized
               end
             end
           end

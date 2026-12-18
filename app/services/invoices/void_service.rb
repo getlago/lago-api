@@ -21,12 +21,8 @@ module Invoices
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
       return result.forbidden_failure! unless generate_credit_note_allowed?
-      unless valid_credit_note_amounts?
-        return result.single_validation_failure!(
-          field: :credit_refund_amount,
-          error_code: "total_amount_exceeds_invoice_amount"
-        )
-      end
+      # Reject invalid top-up requests before expiring their payment links.
+      return invalid_credit_note_amounts if generate_credit_note && invoice.credit? && !valid_credit_note_amounts?(0)
 
       if (expiry_error = expire_top_up_payment_links)
         return result.service_failure!(code: "payment_link_expiration_failed", message: expiry_error)
@@ -34,6 +30,11 @@ module Invoices
 
       invoice.with_lock do
         return result.not_allowed_failure!(code: "not_voidable") if invoice.voided?
+
+        if generate_credit_note
+          balance = credit_note_balance
+          return invalid_credit_note_amounts unless valid_credit_note_amounts?(balance)
+        end
 
         invoice.void!
         flag_lifetime_usage_for_refresh
@@ -47,7 +48,7 @@ module Invoices
         # when generate_credit_note, we count the wallet value on the creditable value
         # so we don't need to recredit the wallet
         if generate_credit_note
-          create_credit_notes!
+          create_credit_notes!(balance) if balance.positive?
         else
           invoice.wallet_transactions.outbound.each do |wallet_transaction|
             WalletTransactions::RecreditService.call!(wallet_transaction:) if wallet_transaction.wallet.active?
@@ -141,24 +142,28 @@ module Invoices
       end
     end
 
-    def valid_credit_note_amounts?
-      return true unless generate_credit_note
-
-      return false if credit_amount > invoice.creditable_amount_cents
-      return false if refund_amount > invoice.refundable_amount_cents
-      return false if (credit_amount + refund_amount) > invoice.creditable_amount_cents
-
-      true
+    def valid_credit_note_amounts?(balance)
+      credit_amount <= balance && credit_amount + refund_amount <= balance && refund_amount <= invoice.refundable_amount_cents
     end
 
-    def create_credit_notes!
-      return unless invoice.creditable_amount_cents.positive?
+    def invalid_credit_note_amounts
+      result.single_validation_failure!(field: :credit_refund_amount, error_code: "total_amount_exceeds_invoice_amount")
+    end
 
+    # Subtract earlier notes once, at their booked totals. Their individual
+    # items can round in either direction and are only used to split the balance.
+    def credit_note_balance
+      return 0 if invoice.credit? || !invoice.supports_credit_notes?
+
+      tax = invoice.applied_taxes.empty? ? 0 : invoice.taxes_amount_cents
+      fees_total = invoice.fees.sum(&:sub_total_excluding_taxes_amount_cents).round + tax
+      invoice.remaining_invoice_amount_cents(limit: fees_total)
+    end
+
+    def create_credit_notes!(total)
       items = remaining_items
       estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
       tax = remaining_tax_amount_cents
-      subtotal = estimate.sub_total_excluding_taxes_amount_cents
-      total = [invoice.remaining_invoice_amount_cents, subtotal + tax].min
       requested = credit_amount + refund_amount
       remaining_net = total - tax
 
@@ -166,7 +171,7 @@ module Invoices
         net = (remaining_net.to_d * requested / total).round
         # A previous note may already have taken a rounding cent. Progressive billing
         # credits can reduce the invoice independently of the amounts on its fees.
-        base = invoice.progressive_billing_credit_amount_cents.positive? ? subtotal : remaining_net
+        base = invoice.progressive_billing_credit_amount_cents.positive? ? estimate.sub_total_excluding_taxes_amount_cents : remaining_net
         credit, items = split_items(items, net, base)
         create_credit_note!(items: credit, net:, credit: credit_amount, refund: refund_amount)
         remaining_net -= net
