@@ -6,6 +6,17 @@ RSpec.describe Fees::DestroyService do
   subject(:destroy_service) { described_class.new(fee:) }
 
   describe "#call" do
+    context "with a standalone advance product fee" do
+      subject(:result) { described_class.call(fee:) }
+
+      include_examples "a standalone advance fee write"
+
+      it "discards the uninvoiced fee" do
+        expect(result).to be_success
+        expect(fee.reload).to be_discarded
+      end
+    end
+
     context "when fee is nil" do
       let(:fee) { nil }
 

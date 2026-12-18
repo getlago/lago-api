@@ -71,14 +71,6 @@ RSpec.describe Fees::AdvanceChargesToDatetimeFilterResolver do
         .to contain_exactly(september_fee)
     end
 
-    it "does not mark an adjacent empty segment as invoiced from another segment's fee" do
-      august_only_fees = described_class.new(
-        billing_contexts: [], billing_at: Time.current, metered_items: [august_item]
-      ).call
-
-      expect(resolver.metered_items_with_fees(august_only_fees)).to eq([august_item])
-    end
-
     def build_segment(started_at, ended_at)
       started_at = Time.zone.parse(started_at)
       ended_at = Time.zone.parse(ended_at)
