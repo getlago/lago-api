@@ -1057,6 +1057,24 @@ RSpec.describe Customers::UpsertFromApiService do
       end
     end
 
+    context "when creating a customer with a code that matches no connection and no provider customer" do
+      let(:create_args) do
+        {
+          external_id: SecureRandom.uuid,
+          name: "Foo Bar",
+          billing_configuration: {
+            payment_provider: "stripe",
+            payment_provider_code: "unknown_code"
+          }
+        }
+      end
+
+      it "creates the customer as today" do
+        expect(result).to be_success
+        expect(result.customer.name).to eq("Foo Bar")
+      end
+    end
+
     context "when payment provider exists" do
       before { create(:stripe_provider, organization:, code: "stripe_1") }
 
@@ -1430,6 +1448,237 @@ RSpec.describe Customers::UpsertFromApiService do
             expect(result).to be_success
 
             expect(payment_method.reload).to be_discarded
+          end
+        end
+      end
+
+      context "when sending a payment provider code that matches no connection" do
+        let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+        let(:external_id) { SecureRandom.uuid }
+        let(:customer) do
+          create(
+            :customer,
+            organization:,
+            external_id:,
+            name: "Before",
+            payment_provider: "stripe",
+            payment_provider_code: "stripe_1"
+          )
+        end
+        let(:stripe_customer) do
+          create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1")
+        end
+        let(:create_args) do
+          {
+            external_id:,
+            name: "After",
+            billing_configuration: {
+              payment_provider: "stripe",
+              payment_provider_code: "unknown_code",
+              provider_customer_id: "cus_1"
+            }
+          }
+        end
+
+        before do
+          stripe_customer
+          allow(Stripe::Customer).to receive(:update).and_return(BaseService::Result.new)
+        end
+
+        it "fails and leaves the customer unchanged" do
+          expect(result).to be_failure
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+
+          customer.reload
+          expect(customer.name).to eq("Before")
+          expect(customer.payment_provider_code).to eq("stripe_1")
+        end
+
+        it "sends no webhook and produces no activity log" do
+          expect(result).to be_failure
+
+          expect(SendWebhookJob).not_to have_been_enqueued.with("customer.updated", customer)
+          expect(Utils::ActivityLog).not_to have_produced("customer.updated").after_commit.with(customer)
+        end
+
+        context "when the customer has no provider customer" do
+          let(:stripe_customer) { nil }
+
+          context "without sync_with_provider nor provider_customer_id" do
+            let(:create_args) do
+              {
+                external_id:,
+                name: "After",
+                billing_configuration: {
+                  payment_provider: "stripe",
+                  payment_provider_code: "unknown_code"
+                }
+              }
+            end
+
+            it "fails and leaves the customer unchanged" do
+              expect(result).to be_failure
+              expect(result.error).to be_a(BaseService::ValidationFailure)
+              expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+
+              customer.reload
+              expect(customer.name).to eq("Before")
+              expect(customer.payment_provider_code).to eq("stripe_1")
+              expect(SendWebhookJob).not_to have_been_enqueued.with("customer.updated", customer)
+            end
+          end
+
+          context "with provider_customer_id" do
+            it "fails and leaves the customer unchanged" do
+              expect(result).to be_failure
+              expect(result.error).to be_a(BaseService::ValidationFailure)
+              expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+
+              customer.reload
+              expect(customer.name).to eq("Before")
+              expect(customer.payment_provider_code).to eq("stripe_1")
+              expect(customer.stripe_customer).to be_nil
+              expect(SendWebhookJob).not_to have_been_enqueued.with("customer.updated", customer)
+            end
+          end
+        end
+
+        context "when the code belongs to a connection of another provider type" do
+          before { create(:gocardless_provider, organization:, code: "unknown_code") }
+
+          it "fails and leaves the customer unchanged" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+            expect(customer.reload.name).to eq("Before")
+          end
+        end
+
+        context "when resending the stored code that matches no connection" do
+          let(:customer) do
+            create(
+              :customer,
+              organization:,
+              external_id:,
+              name: "Before",
+              payment_provider: "stripe",
+              payment_provider_code: "ghost_code"
+            )
+          end
+          let(:stripe_customer) { nil }
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {
+                payment_provider: "stripe",
+                payment_provider_code: "ghost_code"
+              }
+            }
+          end
+
+          it "updates the customer as today" do
+            expect(result).to be_success
+            expect(result.customer.name).to eq("After")
+            expect(result.customer.payment_provider_code).to eq("ghost_code")
+          end
+
+          context "when sending a blank code" do
+            let(:create_args) do
+              {
+                external_id:,
+                name: "After",
+                billing_configuration: {
+                  payment_provider: "stripe",
+                  payment_provider_code: ""
+                }
+              }
+            end
+
+            it "saves the customer as today" do
+              expect(result).to be_success
+              expect(result.customer.name).to eq("After")
+              expect(result.customer.payment_provider_code).to eq("")
+            end
+          end
+        end
+
+        context "when switching the provider type and resending the stored code" do
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {
+                payment_provider: "gocardless",
+                payment_provider_code: "stripe_1"
+              }
+            }
+          end
+
+          it "saves the provider as sent" do
+            expect(result).to be_success
+            expect(result.customer.name).to eq("After")
+            expect(result.customer.payment_provider).to eq("gocardless")
+            expect(result.customer.payment_provider_code).to eq("stripe_1")
+          end
+        end
+
+        context "when removing the payment provider with a code" do
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {
+                payment_provider: nil,
+                payment_provider_code: "unknown_code"
+              }
+            }
+          end
+
+          it "removes the provider as today" do
+            expect(result).to be_success
+            expect(result.customer.name).to eq("After")
+            expect(result.customer.payment_provider).to be_nil
+            expect(result.customer.payment_provider_code).to be_nil
+            expect(stripe_customer.reload).to be_discarded
+          end
+        end
+
+        context "when sending the code without payment_provider" do
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {
+                payment_provider_code: "unknown_code"
+              }
+            }
+          end
+
+          it "keeps the stored provider as today" do
+            expect(result).to be_success
+            expect(result.customer.name).to eq("After")
+            expect(result.customer.payment_provider).to eq("stripe")
+            expect(result.customer.payment_provider_code).to eq("stripe_1")
+          end
+        end
+
+        context "when sending a payment_provider outside the supported list" do
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {
+                payment_provider: "foo",
+                payment_provider_code: "unknown_code"
+              }
+            }
+          end
+
+          it "clears the provider as today" do
+            expect(result).to be_success
+            expect(result.customer.name).to eq("After")
+            expect(result.customer.payment_provider).to be_nil
           end
         end
       end
