@@ -444,9 +444,10 @@ RSpec.describe RealtimeUsage do
   end
 
   describe ".buckets_complete_from" do
-    subject(:complete_from) { described_class.buckets_complete_from(subscription) }
+    subject(:complete_from) { described_class.buckets_complete_from(subscription, charges) }
 
     let(:started_at) { Time.zone.parse("2026-12-01 10:00:00") }
+    let(:charges) { [build_stubbed(:standard_charge, created_at: started_at - 1.month)] }
     let(:subscription) do
       build_stubbed(:subscription, started_at:, created_at: started_at, usage_dimensions_changed_at: started_at + 20.minutes)
     end
@@ -470,6 +471,16 @@ RSpec.describe RealtimeUsage do
 
       it "starts from the later of its creation and start, plus one hour" do
         expect(complete_from).to eq(started_at + 3.hours + 15.minutes) # 12:00 + 1 h + 15 min
+      end
+    end
+
+    context "when a charge was created after the change" do
+      let(:charges) do
+        [build_stubbed(:standard_charge, created_at: started_at - 1.month), build_stubbed(:standard_charge, created_at: started_at + 2.hours)]
+      end
+
+      it "starts from the latest charge creation" do
+        expect(complete_from).to eq(started_at + 2.hours + 15.minutes) # 12:00 + 15 min lands on a wall
       end
     end
   end
