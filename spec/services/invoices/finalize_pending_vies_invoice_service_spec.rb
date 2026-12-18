@@ -239,6 +239,52 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 2_500)
         end
 
+        context "with a wallet taxed on purchase" do
+          let(:wallet) do
+            create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
+          end
+
+          context "when a credit note was drafted before the check" do
+            let(:note) { create(:credit_note, :draft, customer:, invoice:, credit_amount_cents: 3_000, total_amount_cents: 3_000) }
+
+            before do
+              [fee_subscription, fee_charge].each do |fee|
+                create(:credit_note_item, credit_note: note, fee:, amount_cents: fee.amount_cents, precise_amount_cents: fee.amount_cents)
+              end
+            end
+
+            it "issues the recalculated credit once when taxes are ready" do
+              expect do
+                finalize_service.call.raise_if_error!
+                described_class.call!(invoice: invoice.reload)
+              end.to have_enqueued_job(SendWebhookJob).with("credit_note.created", note).once
+
+              expect(note.reload).to have_attributes(status: "finalized", balance_amount_cents: 3_000 - 2_500)
+            end
+          end
+
+          it "taxes only the amount left after the wallet payment" do
+            create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 20))
+
+            expect(finalize_service.call.invoice).to have_attributes(taxes_amount_cents: 100, total_amount_cents: 500 + 100)
+            expect(fee_subscription.reload.taxes_amount_cents).to be_zero
+            expect(fee_charge.reload.applied_taxes.sole.amount_cents).to eq(100) # 20% of the remaining 500
+          end
+
+          it "spends at finalization and ignores a second worker holding a stale invoice" do
+            stale = Invoice.find(invoice.id)
+            expect { finalize_service.call }.to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice).once
+            expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 2_500,
+              prepaid_credit_amount_cents: 0, total_amount_cents: 500)
+            number = invoice.number
+
+            expect { described_class.call!(invoice: stale) }.not_to change(CatalogWalletTransaction.outbound, :count)
+            expect(invoice.reload.number).to eq(number)
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice).once
+            expect(wallet.transactions.outbound.count).to eq(1)
+          end
+        end
+
         it "pays the invoice from the contract wallet once the VIES check is done" do
           finalize_service.call
 

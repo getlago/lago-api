@@ -17,7 +17,8 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.draft?
 
-      ActiveRecord::Base.transaction do
+      # A failed fee match must also restore the original items when the caller owns a transaction.
+      ActiveRecord::Base.transaction(requires_new: invoice.contract?) do
         invoice.update!(ready_to_be_refreshed: false) if invoice.ready_to_be_refreshed?
         old_total_amount_cents = invoice.total_amount_cents
         product_catalog_invoice = product_catalog_invoice?
@@ -79,13 +80,48 @@ module Invoices
 
     def refresh_product_catalog_fees!
       segments_by_operation = resolve_segments_by_operation
+      # Keep the original fees in memory while detaching the items from the rows about to be destroyed.
+      items = invoice_credit_note_items.order("credit_note.sequential_id", :id).to_a
+      if items.any?
+        invoice_credit_note_items.where(id: items.map(&:id)).update_all(fee_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        invoice.fees.reload
+      end
       reset_product_catalog_invoice_values!
 
-      BillingOperations::ComputeInvoiceService.call!(
+      calculation = BillingOperations::ComputeInvoiceService.call!(
         invoice:,
         segments_by_operation:,
         context: billing_segment_context
       )
+      if items.any?
+        reattach_credit_note_items(items)
+        if context != :finalize && !invoice.tax_pending?
+          CreditNotes::ProcessDraftsService.call!(invoice:, finalize: false)
+        end
+      end
+      calculation
+    end
+
+    def reattach_credit_note_items(items)
+      fees = invoice.fees.group_by { |fee| contract_fee_key(fee) }
+      credited = Hash.new(0.to_d)
+      items.each do |item|
+        matches = item.fee && fees[contract_fee_key(item.fee)]
+        unless matches&.one?
+          result.single_validation_failure!(field: :fees, error_code: "credit_note_fee_not_matched").raise_if_error!
+        end
+
+        fee = matches.first
+        amount = item.credited_portion(fee.amount_cents)
+        previous = credited[fee.id]
+        credited[fee.id] += amount
+        item.update!(fee:, amount_cents: credited[fee.id].round - previous.round, precise_amount_cents: amount)
+      end
+    end
+
+    def contract_fee_key(fee)
+      [fee.contract_rate_card_id, fee.rate_card_rate_id, fee.grouped_by, fee.true_up_parent_fee_id.present?,
+        fee.properties.values_at("from_datetime", "to_datetime", "charges_from_datetime", "charges_to_datetime")]
     end
 
     def refresh_subscription_fees!(refresh_data)

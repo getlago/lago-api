@@ -432,6 +432,51 @@ RSpec.describe Invoices::RefreshDraftService do
         expect(invoice.fees.sole).to have_attributes(invoiceable: product, amount_cents: 7_500)
       end
 
+      context "when the price of a partially credited fee changes" do
+        let(:note) { create(:credit_note, :draft, customer:, invoice:, credit_amount_cents: 3_750, total_amount_cents: 3_750) }
+        let(:item) { create(:credit_note_item, credit_note: note, fee: invoice.fees.sole, amount_cents: 3_750, precise_amount_cents: 3_750) }
+
+        before do
+          described_class.call!(invoice:)
+          item
+          rate_card_rate.update!(rate_properties: {"amount" => "10.00"})
+        end
+
+        it "preserves the credited fraction across repeated refreshes" do
+          2.times { described_class.call!(invoice: invoice.reload) }
+
+          expect(item.reload.amount_cents).to eq(5 * 1_000 / 2) # Half of five units at $10.
+          expect(note.reload.balance_amount_cents).to eq(item.amount_cents)
+        end
+
+        context "with two halves and a new price that leaves an odd cent" do
+          let(:second) { create(:credit_note, :draft, customer:, invoice:, credit_amount_cents: 3_750, total_amount_cents: 3_750) }
+
+          before do
+            create(:credit_note_item, credit_note: second, fee: item.fee, amount_cents: 3_750, precise_amount_cents: 3_750)
+            rate_card_rate.update!(rate_properties: {"amount" => "10.01"})
+          end
+
+          it "allocates the rounding cent only once across the items" do
+            described_class.call!(invoice: invoice.reload)
+            expect(invoice.reload.fees.sole.creditable_amount_cents).to be_zero
+            expect(item.reload.amount_cents).to eq((5 * 1_001).div(2) + 1) # The first half gets the rounding cent.
+            expect(note.reload.balance_amount_cents + second.reload.balance_amount_cents).to eq(5 * 1_001)
+          end
+        end
+
+        it "rolls back instead of moving a credit to a different usage group" do
+          original = item.fee
+          original.update!(grouped_by: {"region" => "EU"})
+
+          result = described_class.call(invoice: invoice.reload)
+
+          expect(result.error.messages[:fees]).to include("credit_note_fee_not_matched")
+          expect(item.reload.fee_id).to eq(original.id)
+          expect(invoice.reload.fees.sole).to eq(original)
+        end
+      end
+
       context "with multiple billing segments" do
         let(:second_product) { create(:product, :fixed, organization:) }
         let(:second_rate_card) { create(:rate_card, organization:, product: second_product, currency: "USD") }

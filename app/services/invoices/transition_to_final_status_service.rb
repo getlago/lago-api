@@ -21,11 +21,14 @@ module Invoices
       # A purchase is finalized by Invoices::FinalizeCreditPurchaseService.
       return result if invoice.credit_purchase?
 
+      # Contract drafts can finish here later, after the provider or VIES returns.
+      finalize_notes = invoice.draft? || (invoice.contract? && invoice.pending?)
       if should_finalize_invoice?
         Invoices::FinalizeService.call!(invoice: invoice)
       else
         invoice.status = :closed
       end
+      CreditNotes::ProcessDraftsService.call!(invoice:, finalize: true) if finalize_notes
 
       result
     end

@@ -35,6 +35,13 @@ module CatalogWallets
       return result unless contract_wallets?
 
       ActiveRecord::Base.transaction do
+        # Other invoices take the credit-note lock before paying after tax. Keep that order
+        # when this invoice also needs the wallet lock before applying credit notes.
+        if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
+          # PostgreSQL holds the credit-note lock until the surrounding transaction ends, even after this block returns.
+          Customers::LockService.call!(customer_id: invoice.customer_id, scope: :credit_note) { nil }
+        end
+
         # Entries are picked by what they have left, so the pick and the debits share the ledger's lock.
         Customers::LockService.call(customer_id: invoice.customer_id, scope: :catalog_wallet) do
           record_coverage(earlier_debits.presence || spend)
