@@ -1051,6 +1051,39 @@ RSpec.describe Subscription do
     end
   end
 
+  describe "#assign_overridden_plan" do
+    let(:subscription) { create(:subscription) }
+    let(:overridden_plan) { create(:plan, parent: subscription.plan) }
+
+    it "records the switch to the overridden plan" do
+      freeze_time do
+        subscription.assign_overridden_plan(overridden_plan)
+
+        expect(subscription.plan).to eq(overridden_plan)
+        expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+      end
+    end
+
+    context "when the subscription is already on that plan" do
+      let(:subscription) { create(:subscription, usage_dimensions_changed_at: 1.day.ago) }
+
+      it "keeps usage_dimensions_changed_at" do
+        expect { subscription.assign_overridden_plan(subscription.plan) }
+          .not_to change(subscription, :usage_dimensions_changed_at)
+      end
+    end
+
+    context "when the subscription has not started" do
+      let(:subscription) { create(:subscription, :pending) }
+
+      it "leaves usage_dimensions_changed_at empty" do
+        subscription.assign_overridden_plan(overridden_plan)
+
+        expect(subscription.usage_dimensions_changed_at).to be_nil
+      end
+    end
+  end
+
   describe "#mark_as_active!" do
     subject(:subscription) { create(:subscription, :pending) }
 
