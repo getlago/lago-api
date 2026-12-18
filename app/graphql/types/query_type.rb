@@ -114,6 +114,12 @@ module Types
     field :plan, resolver: Resolvers::PlanResolver
     field :plan_applied_rate_card, resolver: Resolvers::PlanAppliedRateCardResolver
     field :plan_applied_rate_cards, resolver: Resolvers::PlanAppliedRateCardsResolver
+    field :plan_wallet, resolver: Resolvers::PlanWalletResolver
+    field :plan_wallet_alert, resolver: Resolvers::PlanWallets::AlertResolver
+    field :plan_wallet_alerts, resolver: Resolvers::PlanWallets::AlertsResolver
+    field :plan_wallet_credit_allocation, resolver: Resolvers::PlanWallets::CreditAllocationResolver
+    field :plan_wallet_credit_allocations, resolver: Resolvers::PlanWallets::CreditAllocationsResolver
+    field :plan_wallets, resolver: Resolvers::PlanWalletsResolver
     field :plans, resolver: Resolvers::PlansResolver
     field :pricing_unit, resolver: Resolvers::PricingUnitResolver
     field :pricing_units, resolver: Resolvers::PricingUnitsResolver

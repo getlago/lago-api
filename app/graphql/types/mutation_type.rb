@@ -39,6 +39,18 @@ module Types
     field :update_plan_applied_rate_card, mutation: Mutations::PlanAppliedRateCards::Update
     field :update_rate_phase, mutation: Mutations::RatePhases::Update
 
+    field :create_plan_wallet, mutation: Mutations::PlanWallets::Create
+    field :destroy_plan_wallet, mutation: Mutations::PlanWallets::Destroy
+    field :update_plan_wallet, mutation: Mutations::PlanWallets::Update
+
+    field :create_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Create
+    field :destroy_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Destroy
+    field :update_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Update
+
+    field :create_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Create
+    field :destroy_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Destroy
+    field :update_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Update
+
     field :create_charge, mutation: Mutations::Charges::Create
     field :create_contract, mutation: Mutations::Contracts::Create
     field :create_contract_alert, mutation: Mutations::Contracts::Alerts::Create
