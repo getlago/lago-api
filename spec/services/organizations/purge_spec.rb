@@ -130,6 +130,29 @@ RSpec.describe Organizations::Purge do
     expect(owners.reject { declared.include?(it.table_name) }.map(&:name)).to eq([])
   end
 
+  it "lists every ClickHouse table that stores rows of an organization", clickhouse: true do
+    listed = described_class::CLICKHOUSE_TABLES.keys
+
+    # Self-hosted, as migrated in the test database: Kafka tables and materialized views store nothing.
+    self_hosted = Clickhouse::BaseRecord.connection.select_values(<<~SQL)
+      SELECT DISTINCT table FROM system.columns
+      WHERE database = currentDatabase() AND name = 'organization_id'
+        AND table IN (SELECT name FROM system.tables WHERE database = currentDatabase() AND engine NOT IN ('Kafka', 'MaterializedView'))
+    SQL
+
+    # Cloud: every table its scripts create, after their renames and drops.
+    cloud = Rails.root.glob("db/clickhouse_migrate/cloud/*.sql").sort.each_with_object(Set.new) do |file, tables|
+      sql = file.read
+      tables.merge(sql.scan(/CREATE TABLE (?:IF NOT EXISTS )?(?:\w+\.)?(\w+)/i).flatten)
+      sql.scan(/RENAME TABLE (?:\w+\.)?(\w+) TO (?:\w+\.)?(\w+)/i).each { |from, to| tables.delete(from) << to }
+      tables.subtract(sql.scan(/DROP TABLE (?:IF EXISTS )?(?:\w+\.)?(\w+)/i).flatten)
+    end
+
+    expect(self_hosted - listed).to eq([])
+    expect(cloud.to_a - listed).to eq([])
+    expect(listed - self_hosted - cloud.to_a).to eq([])
+  end
+
   def indexed?(table, columns, predicates: [nil])
     indexes.any? do |index_table, index_columns, predicate|
       index_table == table && index_columns.first(columns.size) == columns && predicates.include?(predicate)

@@ -7145,7 +7145,10 @@ CREATE TABLE public.organization_deletion_requests (
     deleted_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL
+    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL,
+    disconnected_at timestamp(6) without time zone,
+    clickhouse_started_at timestamp(6) without time zone,
+    clickhouse_purged_at timestamp(6) without time zone
 );
 
 
@@ -20068,6 +20071,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261218105820'),
 ('20261218101149'),
 ('20261218101148'),
 ('20261217122606'),

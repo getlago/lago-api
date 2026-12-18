@@ -35,21 +35,24 @@ end
 # Table name: organization_deletion_requests
 # Database name: primary
 #
-#  id                   :uuid             not null, primary key
-#  attempts             :integer          default(0), not null
-#  deleted_counts       :jsonb            not null
-#  failed_at            :datetime
-#  last_error           :jsonb
-#  purge_at             :datetime         not null
-#  purged_at            :datetime
-#  reason               :text             not null
-#  started_at           :datetime
-#  status               :enum             default("pending"), not null
-#  versions_cursors     :jsonb            not null
-#  created_at           :datetime         not null
-#  updated_at           :datetime         not null
-#  organization_id      :uuid             not null
-#  requested_by_user_id :uuid
+#  id                    :uuid             not null, primary key
+#  attempts              :integer          default(0), not null
+#  clickhouse_purged_at  :datetime
+#  clickhouse_started_at :datetime
+#  deleted_counts        :jsonb            not null
+#  disconnected_at       :datetime
+#  failed_at             :datetime
+#  last_error            :jsonb
+#  purge_at              :datetime         not null
+#  purged_at             :datetime
+#  reason                :text             not null
+#  started_at            :datetime
+#  status                :enum             default("pending"), not null
+#  versions_cursors      :jsonb            not null
+#  created_at            :datetime         not null
+#  updated_at            :datetime         not null
+#  organization_id       :uuid             not null
+#  requested_by_user_id  :uuid
 #
 # Indexes
 #
