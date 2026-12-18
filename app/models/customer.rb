@@ -447,6 +447,25 @@ class Customer < ApplicationRecord
     end
   end
 
+  def default_connection(category)
+    connections = connections_for(category)
+    connections.one? ? connections.first : connections.detect(&:is_default?)
+  end
+
+  def connections_for(category)
+    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
+      payment_provider_customers.to_a
+    else
+      integration_customers.select { it.category == category.to_s }
+    end
+  end
+
+  def connection_snapshot
+    BillingObjectConnection::CATEGORIES.values.index_with do |category|
+      default_connection(category)
+    end
+  end
+
   def address_changed?
     ADDRESS_FIELDS.any? { |field| send(:"#{field}_changed?") }
   end
