@@ -77,8 +77,16 @@ module BillingOperations
           currency:,
           charge_model_result:,
           applied_pricing_unit:,
-          true_up: ::Fees::AmountsService::TrueUp.new(minimum_amount_cents: billing_segment.prorated_min_amount_cents)
+          true_up:
         )
+      end
+
+      def true_up
+        if billing_segment.prepaid_units
+          ::Fees::AmountsService::TrueUp.none
+        else
+          ::Fees::AmountsService::TrueUp.new(minimum_amount_cents: billing_segment.prorated_min_amount_cents)
+        end
       end
 
       def currency
@@ -93,13 +101,29 @@ module BillingOperations
       end
 
       def units
-        @units ||= billing_segment.units || contract_rate_card.initial_units
+        @units ||= full_units - billing_segment.prepaid_units.to_d
+      end
+
+      def full_units
+        @full_units ||= billing_segment.units&.to_d ||
+          ContractRateCards::UnitsHistory.for(contract_rate_card, from: billing_segment.started_at).units_at(billing_segment.started_at) || 0.to_d
       end
 
       def charge_model_result
-        @charge_model_result ||= ChargeModels::Factory.new_instance(
+        @charge_model_result ||= begin
+          priced = price(full_units)
+          if billing_segment.prepaid_units
+            ::Fees::AmountsService::Prepaid.new(priced:, prepaid: price(billing_segment.prepaid_units.to_d), units:).apply
+          else
+            priced
+          end
+        end
+      end
+
+      def price(quantity)
+        ChargeModels::Factory.new_instance(
           pricing_structure: ChargeModels::PricingStructure.from_billing_segment(billing_segment),
-          aggregation_result:,
+          aggregation_result: aggregation_result(quantity),
           period_ratio: billing_segment.elapsed_period_ratio,
           calculate_projected_usage: false
         ).apply
@@ -116,12 +140,12 @@ module BillingOperations
         )
       end
 
-      def aggregation_result
-        prorated_units = units * billing_segment.proration_ratio
+      def aggregation_result(quantity)
+        prorated_units = quantity * billing_segment.proration_ratio
         BillableMetrics::Aggregations::BaseService::Result.new.tap do |aggregation_result|
           aggregation_result.aggregation = prorated_units
           aggregation_result.current_usage_units = prorated_units
-          aggregation_result.full_units_number = units
+          aggregation_result.full_units_number = quantity
           aggregation_result.count = 1
           aggregation_result.precise_total_amount_cents = 0
           aggregation_result.options = {running_total: []}

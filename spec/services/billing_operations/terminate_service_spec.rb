@@ -66,7 +66,7 @@ RSpec.describe BillingOperations::TerminateService do
 
       expect(result.billing_operations.map(&:contract_rate_card_id)).to match_array([contract_rate_card.id, *other_cards.map(&:id)])
       expect(queries.grep(/FROM "billing_operations" WHERE .*billing_at > /).size).to eq(1)
-      expect(queries.grep(/FROM "billing_operations" WHERE .*"reason" = /).size).to eq(1)
+      expect(queries.grep(/FROM "billing_operations" WHERE .*"reason" = /).size).to eq(2) # Final operations and units history.
     end
 
     context "when a card's final operation was already saved" do
@@ -211,6 +211,20 @@ RSpec.describe BillingOperations::TerminateService do
 
     context "with advance billing" do
       let(:billing_timing) { "advance" }
+
+      context "with a pending units change from a previous cycle" do
+        let(:timestamp) { Time.utc(2026, 2, 15) }
+
+        it "keeps the original coverage and saved segments" do
+          change = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+            action_type: "reconcile_advance_coverage", billing_at: started_at + 1.day, target_cycle_started_at: started_at)
+          segment = change.segments.sole
+
+          expect(result).to be_success
+          expect(change.reload).to have_attributes(cancelled_at: nil, coverage_ended_at: cursor)
+          expect(change.segments.sole).to eq(segment)
+        end
+      end
 
       it "restores unbilled coverage from its start rather than keeping a later renewal" do
         expect(result.billing_operations).to be_empty

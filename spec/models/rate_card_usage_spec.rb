@@ -49,6 +49,19 @@ RSpec.describe RateCardUsage do
     expect(usage.obligation).to eq(obligation)
   end
 
+  context "with a fixed rate card" do
+    let(:product) { build_stubbed(:product, :fixed) }
+    let(:rate_card) { build_stubbed(:rate_card, product:) }
+    let(:contract_rate_card) { build_stubbed(:contract_rate_card, rate_card:) }
+
+    it "reports active units from the covering segment while retaining all fees" do
+      usage_segments.first.billing_segment.units = 8
+      usage_segments.last.billing_segment.units = 2
+      expect(usage).to have_attributes(units: 2, amount_cents: 350)
+      expect(usage.quantity_totals[:units]).to eq(2)
+    end
+  end
+
   it "exposes the complete coverage" do
     expect(usage).to have_attributes(
       started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1, 0, 0, Rational(123455, 1_000_000))

@@ -137,8 +137,7 @@ class Contract < ApplicationRecord
     return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
 
     operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
-    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
-    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+    operations.pending.processable.none? &&
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
