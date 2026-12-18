@@ -5435,7 +5435,8 @@ CREATE TABLE public.subscriptions (
     cancellation_reason public.subscription_cancellation_reasons,
     purchase_order_number character varying,
     billing_anchor_date date,
-    payment_term jsonb
+    payment_term jsonb,
+    usage_dimensions_changed_at timestamp(6) without time zone
 );
 
 
@@ -20247,6 +20248,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261222161254'),
 ('20261221175203'),
 ('20261221111941'),
+('20261218140440'),
 ('20261218101149'),
 ('20261218101148'),
 ('20261217122606'),

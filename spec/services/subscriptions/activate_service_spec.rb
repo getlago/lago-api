@@ -20,6 +20,17 @@ RSpec.describe Subscriptions::ActivateService do
       end
     end
 
+    context "when activated after its start" do
+      let(:timestamp) { 5.minutes.ago }
+
+      it "records when started_at was written, not the start" do
+        freeze_time do
+          expect(result.subscription.started_at).to eq(timestamp)
+          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        end
+      end
+    end
+
     it "sends a subscription.started webhook" do
       result
 
@@ -174,9 +185,12 @@ RSpec.describe Subscriptions::ActivateService do
     end
 
     it "evaluates rules and marks the subscription as incomplete" do
-      expect(result.subscription).to be_incomplete
-      expect(result.subscription.started_at).to be_present
-      expect(subscription.activation_rules.sole).to be_pending
+      freeze_time do
+        expect(result.subscription).to be_incomplete
+        expect(result.subscription.started_at).to be_present
+        expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        expect(subscription.activation_rules.sole).to be_pending
+      end
     end
 
     it "emits fixed charge events" do
@@ -626,6 +640,17 @@ RSpec.describe Subscriptions::ActivateService do
       end
     end
 
+    context "when billed after the upgrade date" do
+      let(:timestamp) { 30.minutes.ago }
+
+      it "records when started_at was written, not the upgrade date" do
+        freeze_time do
+          expect(result.subscription.started_at).to eq(timestamp)
+          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        end
+      end
+    end
+
     it "enqueues Hubspot::CreateJob for the new subscription" do
       result
 
@@ -902,6 +927,17 @@ RSpec.describe Subscriptions::ActivateService do
       freeze_time do
         expect(result.subscription).to be_active
         expect(result.subscription.started_at).to eq(timestamp)
+      end
+    end
+
+    context "when billed after the downgrade date" do
+      let(:timestamp) { 30.minutes.ago }
+
+      it "records when started_at was written, not the downgrade date" do
+        freeze_time do
+          expect(result.subscription.started_at).to eq(timestamp)
+          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        end
       end
     end
 

@@ -406,6 +406,15 @@ RSpec.describe Subscription do
         expect(subscription.activated_at).to be_nil
       end
     end
+
+    it "records when started_at was written, not the start" do
+      freeze_time do
+        subscription.mark_as_incomplete!(1.hour.ago)
+
+        expect(subscription.started_at).to eq(1.hour.ago)
+        expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+      end
+    end
   end
 
   describe "#pending_rules?" do
@@ -1056,17 +1065,28 @@ RSpec.describe Subscription do
       end
     end
 
-    context "when subscription was incomplete (already has started_at)" do
-      subject(:subscription) { create(:subscription, :incomplete) }
+    it "records when started_at was written, not the start" do
+      freeze_time do
+        subscription.mark_as_active!(1.hour.ago)
 
-      it "preserves started_at and sets activated_at" do
+        expect(subscription.started_at).to eq(1.hour.ago)
+        expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+      end
+    end
+
+    context "when subscription was incomplete (already has started_at)" do
+      subject(:subscription) { create(:subscription, :incomplete, usage_dimensions_changed_at: 1.day.ago) }
+
+      it "preserves started_at and usage_dimensions_changed_at and sets activated_at" do
         original_started_at = subscription.started_at
+        original_changed_at = subscription.usage_dimensions_changed_at
 
         freeze_time do
           expect { subscription.mark_as_active! }
             .to change(subscription, :status).from("incomplete").to("active")
 
           expect(subscription.started_at).to eq(original_started_at)
+          expect(subscription.usage_dimensions_changed_at).to eq(original_changed_at)
           expect(subscription.activated_at).to eq(Time.current)
         end
       end

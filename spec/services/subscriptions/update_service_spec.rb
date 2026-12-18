@@ -853,6 +853,24 @@ RSpec.describe Subscriptions::UpdateService do
           expect(subscription.plan.parent_id).to eq(plan.id)
         end
 
+        it "records the switch to the new plan's charges" do
+          freeze_time do
+            update_service.call
+
+            expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+          end
+        end
+
+        context "when the subscription is pending" do
+          let(:subscription) { create(:subscription, :pending, plan:) }
+
+          it "leaves usage_dimensions_changed_at empty" do
+            update_service.call
+
+            expect(subscription.reload.usage_dimensions_changed_at).to be_nil
+          end
+        end
+
         context "when plan_overrides params are invalid" do
           let(:params) do
             {
@@ -882,6 +900,14 @@ RSpec.describe Subscriptions::UpdateService do
 
             expect(subscription.plan.name).to eq("new name")
             expect(subscription.plan_id).to eq(plan.id)
+          end
+
+          context "when the subscription already switched to it" do
+            let(:subscription) { create(:subscription, plan:, usage_dimensions_changed_at: 1.day.ago) }
+
+            it "keeps usage_dimensions_changed_at, as the charges are unchanged" do
+              expect { update_service.call }.not_to change { subscription.reload.usage_dimensions_changed_at }
+            end
           end
 
           context "when Plans::UpdateService fails" do
