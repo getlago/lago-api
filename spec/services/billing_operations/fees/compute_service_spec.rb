@@ -74,6 +74,16 @@ RSpec.describe BillingOperations::Fees::ComputeService do
           expect(result.fee.amount_cents).to eq(12_000)
         end
 
+        [7, 0].each do |saved_units|
+          context "when the segment has #{saved_units} saved units" do
+            before { billing_segment.units = saved_units }
+
+            it "prices the saved quantity" do
+              expect(result.fee).to have_attributes(units: saved_units, amount_cents: saved_units * 3_000)
+            end
+          end
+        end
+
         context "when configured units are zero and a minimum applies" do
           let(:units) { 0 }
           let(:min_amount_cents) { 1_000 }
