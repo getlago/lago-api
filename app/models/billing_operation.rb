@@ -12,6 +12,8 @@ class BillingOperation < ApplicationRecord
   ACTION_TYPES = (PERIODIC_ACTIONS.keys + ["reconcile_advance_coverage"]).index_by(&:to_sym).freeze
   ADVANCE_RENEWALS = ACTION_TYPES.values_at(:renew_fixed_advance, :renew_recurring_metered_advance).freeze
 
+  UNITS_ADJUSTMENT_REASONS = %w[contract_units_change contract_termination].freeze
+
   REASONS = {
     contract_activation: "contract_activation",
     periodic_continuation: "periodic_continuation",
@@ -67,9 +69,11 @@ class BillingOperation < ApplicationRecord
   }
   scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
   scope :units_changes, -> { where(action_type: "reconcile_advance_coverage", reason: "contract_units_change") }
-  scope :advance_coverage, -> { fixed_advance_renewals.or(units_changes) }
+  # A termination replacement is billable, but only the original change belongs in units history.
+  scope :units_adjustments, -> { where(action_type: "reconcile_advance_coverage", reason: UNITS_ADJUSTMENT_REASONS) }
+  scope :advance_coverage, -> { fixed_advance_renewals.or(units_adjustments) }
   scope :missing_coverage, -> { where(coverage_started_at: nil).or(where(coverage_ended_at: nil)) }
-  scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_changes) }
+  scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_adjustments) }
   scope :earliest_per_contract_rate_card, -> {
     select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
       .reorder(:contract_rate_card_id, :billing_at,
@@ -82,8 +86,8 @@ class BillingOperation < ApplicationRecord
   validates :coverage_ended_at, comparison: {greater_than: :coverage_started_at}, if: -> { coverage_started_at.present? && coverage_ended_at.present? }
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
-  validates :units, numericality: {greater_than_or_equal_to: 0}, if: :units_change?
-  validate :validate_units_change_immutability, if: :persisted_units_change?
+  validates :units, numericality: {greater_than_or_equal_to: 0}, if: :units_adjustment?
+  validate :validate_units_adjustment_immutability, if: :persisted_units_adjustment?
 
   def self.latest_periodic_by_card(cards, organization_id:, through:)
     history = cards.group_by(&:periodic_billing_action).filter_map do |action_type, group|
@@ -102,10 +106,14 @@ class BillingOperation < ApplicationRecord
 
   # A failed scheduling pass may have rolled back a renewal due before this change.
   def waiting_for_renewal?(first_in_batch: nil)
-    return false unless units_change?
+    return false unless units_adjustment?
     return false if first_in_batch&.action_type == "renew_fixed_advance" && first_in_batch.cycle_coverage_window.cover?(billing_at)
 
     contract_rate_card.needs_reconciliation? && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= billing_at
+  end
+
+  def units_adjustment?
+    action_type == "reconcile_advance_coverage" && reason.in?(UNITS_ADJUSTMENT_REASONS)
   end
 
   def units_change?
@@ -114,12 +122,12 @@ class BillingOperation < ApplicationRecord
 
   private
 
-  def persisted_units_change?
+  def persisted_units_adjustment?
     persisted? && action_type_in_database == "reconcile_advance_coverage" &&
-      reason_in_database == "contract_units_change"
+      reason_in_database.in?(UNITS_ADJUSTMENT_REASONS)
   end
 
-  def validate_units_change_immutability
+  def validate_units_adjustment_immutability
     %w[units billing_at target_cycle_started_at contract_rate_card_id customer_id organization_id action_type reason].each do |attribute|
       errors.add(attribute, :readonly) if will_save_change_to_attribute?(attribute)
     end

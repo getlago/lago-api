@@ -10,7 +10,8 @@ RSpec.describe BillingOperations::ProcessPendingService do
   let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
   let(:product) { create(:product, :fixed, organization:) }
   let(:billing_timing) { "advance" }
-  let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:, proration: true) }
+  let(:proration) { true }
+  let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:, proration:) }
   let(:rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"}) }
   let(:timestamp) { Time.utc(2026, 1, 20) }
   let(:cursor) { Time.utc(2026, 1, 1) }
@@ -99,24 +100,88 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2, 2])
   end
 
-  it "replans dependent changes when termination replaces a pending renewal" do
-    contract.update!(status: :terminated, terminated_at: timestamp)
-    BillingOperations::TerminateService.call!(contract:, timestamp:)
+  context "when termination shortens a pending adjustment" do
+    let(:replacement) { card.billing_operations.where(action_type: "reconcile_advance_coverage", reason: :contract_termination).sole }
 
-    expect(periodic.reload.cancelled_at).to eq(timestamp)
-    expect(change.reload.segments.sole).to have_attributes(units: 10, prepaid_units: 8, ended_at: timestamp)
-    expect(result.invoices.map(&:total_amount_cents)).to eq([15_200, 1_000])
-    expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
-  end
+    def terminate
+      contract.update!(status: :terminated, terminated_at: timestamp)
+      BillingOperations::TerminateService.call!(contract:, timestamp:)
+    end
 
-  it "shortens a pending increase at termination even when the renewal was already billed" do
-    renewal = described_class.call!(customer:, timestamp: renewal_at).invoices.sole
-    contract.update!(status: :terminated, terminated_at: timestamp)
-    BillingOperations::TerminateService.call!(contract:, timestamp:)
+    it "bills the replacement renewal and adjustment once even after a retry" do
+      termination = terminate
+      BillingOperations::TerminateService.call!(contract:, timestamp:)
 
-    expect(result.invoices.sole.total_amount_cents).to eq(1_000) # 2 extra units for 5 days.
-    expect(change.reload.segments.sole).to have_attributes(started_at: change_time, ended_at: timestamp)
-    expect(renewal.reload.total_amount_cents).to eq(24_800)
+      expect(periodic.reload.cancelled_at).to eq(timestamp)
+      expect(change.reload.cancelled_at).to eq(timestamp)
+      expect(termination.billing_operations).to include(replacement)
+      expect(replacement.segments.sole).to have_attributes(units: 10, prepaid_units: 8, ended_at: timestamp)
+      expect(result.invoices.map(&:total_amount_cents)).to eq([15_200, 1_000]) # 8 units for 19 days, then 2 extra for 5 days.
+      expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    it "bills only the extra units when the renewal was already billed" do
+      renewal = described_class.call!(customer:, timestamp: renewal_at).invoices.sole
+      terminate
+
+      expect(result.invoices.sole.total_amount_cents).to eq(1_000) # 2 extra units for 5 days.
+      expect(change.reload.segments.sole.ended_at).to eq(Time.utc(2026, 2, 1))
+      expect(replacement.reload).to have_attributes(processed_at: timestamp, invoice_id: result.invoices.sole.id)
+      expect(replacement.segments.sole).to have_attributes(started_at: change_time, ended_at: timestamp)
+      expect(renewal.reload.total_amount_cents).to eq(24_800)
+    end
+
+    context "when the price changed after the increase was saved" do
+      before do
+        described_class.call!(customer:, timestamp: renewal_at)
+        create(:rate_card_rate, organization:, rate_card:, effective_from: change_time - 1.day, rate_properties: {"amount" => "62"})
+      end
+
+      it "prices the increase at the original rate" do
+        terminate
+
+        expect(result.invoices.sole.total_amount_cents).to eq(1_000) # 2 units × 3100 cents × 5/31.
+        expect(replacement.segments.sole.rate_card_rate).to eq(rate)
+      end
+    end
+
+    context "without proration" do
+      let(:proration) { false }
+
+      it "charges the extra units once at the full price" do
+        terminate
+
+        expect(result.invoices.map(&:total_amount_cents)).to eq([24_800, 6_200]) # 8 × 3100, then 2 × 3100.
+      end
+    end
+
+    context "when the renewal and increase started together" do
+      let(:change_time) { renewal_at }
+
+      it "does not bill the increase a second time when the new renewal already includes it" do
+        terminate
+
+        expect(result.invoices.sole.total_amount_cents).to eq(19_000) # 10 units for 19 days.
+        expect(replacement.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+      end
+    end
+
+    context "when two increases are still pending" do
+      let(:later) do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
+          units: 12, billing_at: Time.utc(2026, 1, 16), target_cycle_started_at: cycle_start)
+      end
+
+      before { later }
+
+      it "counts the first replacement as prepaid coverage without adding any units history" do
+        terminate
+
+        expect(card.units_changes).to eq([change, later])
+        expect(result.invoices.map(&:total_amount_cents)).to eq([15_200, 1_000, 800]) # 8 × 19 days, 2 × 5 days, 2 × 4 days.
+        expect(card.billing_operations.pending).to be_empty
+      end
+    end
   end
 
   context "with two increases on the same day and no due renewal" do

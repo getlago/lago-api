@@ -69,7 +69,7 @@ module BillingOperations
     end
 
     def previous_operations
-      changes = operation.reconciliations.units_changes.where(cancelled_at: nil, billing_at: ...operation.billing_at).unscope(:order)
+      changes = operation.reconciliations.units_adjustments.where(cancelled_at: nil, billing_at: ...operation.billing_at).unscope(:order)
       previous_renewals.or(changes)
     end
 
@@ -109,8 +109,13 @@ module BillingOperations
     end
 
     def adjustment_inputs(segment, coverage)
-      {units: history.units_at(segment.started_at), prepaid_units: coverage.units,
-       proration_ratio: obligation.terms.prorated ? adjustment_ratio(segment, coverage.renewal) : 1.to_d}
+      ratio = obligation.terms.prorated ? adjustment_ratio(segment, coverage.renewal) : 1.to_d
+      if operation.contract_termination?
+        # The new renewal can already include the increase. Never lose coverage recorded on the original.
+        {units: segment.units, prepaid_units: [segment.prepaid_units, coverage.units].max, proration_ratio: ratio}
+      else
+        {units: history.units_at(segment.started_at), prepaid_units: coverage.units, proration_ratio: ratio}
+      end
     end
 
     def adjustment_ratio(segment, coverage)

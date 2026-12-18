@@ -265,8 +265,8 @@ module Contracts
     # Advance amounts include the base purchase and extra coverage bought in this window.
     def advance_usage_segments(card, obligation, billing_segments, history)
       operations = @advance_operations.fetch([card.id, obligation.cycle.started_at], [])
-      base_rows = operations.reject(&:units_change?).flat_map(&:segments)
-      adjustments = operations.select(&:units_change?).flat_map do |operation|
+      base_rows = operations.reject(&:units_adjustment?).flat_map(&:segments)
+      adjustments = operations.select(&:units_adjustment?).flat_map do |operation|
         operation.contract_rate_card = card
         BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: @pricing_units_by_code).billing_segments
       end

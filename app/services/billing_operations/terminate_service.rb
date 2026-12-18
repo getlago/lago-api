@@ -36,7 +36,8 @@ module BillingOperations
           schedule_due_renewals(contract_rate_card, clock.schedule) if renewal_cancelled && clock.schedule
 
           if (changes = units_changes[contract_rate_card.id])
-            ReplanUnitsChangesService.call!(changes:, schedule: clock.schedule, timestamp:)
+            replacements = ReplanUnitsChangesService.call!(changes:, schedule: clock.schedule, timestamp:)
+            billing_operations.concat(replacements.billing_operations)
           end
         end
       end
@@ -79,7 +80,7 @@ module BillingOperations
       BillingOperation.units_changes.due_for_processing(timestamp)
         .where(organization_id: contract.organization_id, contract_rate_card_id: advance_cards.map(&:id))
         .where("coverage_ended_at > ?", effective_end)
-        .order(:billing_at).group_by(&:contract_rate_card_id)
+        .select(:id, :organization_id, :contract_rate_card_id).group_by(&:contract_rate_card_id)
     end
 
     def schedule_due_renewals(contract_rate_card, schedule)

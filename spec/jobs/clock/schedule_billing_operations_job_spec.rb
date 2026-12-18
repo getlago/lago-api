@@ -70,14 +70,23 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
 
   context "when a units change is the only due work" do
     let(:billing_at) { 1.minute.ago }
+    let(:reason) { :contract_units_change }
 
     before do
       create(:billing_operation, organization:, customer: future_customer, contract_rate_card: future_rate_card,
-        action_type: "reconcile_advance_coverage", reason: :contract_units_change, billing_at:)
+        action_type: "reconcile_advance_coverage", reason:, billing_at:)
     end
 
     it "schedules the customer once" do
       expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(future_customer.id).once
+    end
+
+    context "when only a replacement is due on a terminated contract" do
+      let(:reason) { :contract_termination }
+
+      before { future_contract.update!(status: :terminated, terminated_at: Time.current) }
+
+      it { expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(future_customer.id).once }
     end
 
     context "when the change is in the future" do
