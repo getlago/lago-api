@@ -466,13 +466,12 @@ RSpec.describe Organizations::PurgeService do
     subject(:result) { described_class.call(organization:, time_budget:, batch_size: 1) }
 
     # Tables whose first factory does not give a row of the default organization on its own, or reuses an integration
-    # code that an earlier table already took. `billing_segments` has no model.
+    # code that an earlier table already took.
     let(:seeds) do
       {
         "agent_free_credit_grants" => ->(organization) {
           create(:agent_free_credit_grant, registration: Agents::Registration.find_by(organization:) || create(:agent_registration))
         },
-        "billing_segments" => ->(organization) { insert_billing_segment(organization) },
         "charges" => ->(_) { create(:standard_charge) },
         "entitlement_subscription_feature_removals" => ->(_) {
           create(:subscription_feature_removal, entitlement_feature_id: create(:feature).id)
@@ -582,18 +581,6 @@ RSpec.describe Organizations::PurgeService do
       raise "#{table} has no factory" if names.empty?
 
       names.min_by { [(it.to_s == table.singularize) ? 0 : 1, it.to_s] }
-    end
-
-    def insert_billing_segment(organization)
-      card = create(:contract_rate_card, organization:)
-      rate = create(:rate_card_rate, organization:, rate_card: card.rate_card)
-      binds = [organization.id, card.contract_id, card.contract.customer_id, card.id, rate.id]
-
-      ActiveRecord::Base.connection.exec_insert(<<~SQL, "Spec", binds)
-        INSERT INTO billing_segments (organization_id, contract_id, customer_id, contract_rate_card_id, rate_card_rate_id,
-          currency, billing_at, started_at, ended_at, cycle_started_at, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, 'EUR', now(), now(), now() + interval '1 month', now(), now(), now())
-      SQL
     end
 
     def count(table, organization)
