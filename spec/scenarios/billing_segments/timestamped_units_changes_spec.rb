@@ -188,8 +188,13 @@ describe "Billing timestamped contract units changes" do
         # The original 8 units stay billed. The extra 2 units cover 10 of the 30 days.
         expect(customer.invoices.pluck(:total_amount_cents)).to match_array([8_000, 667])
         change = contract_rate_card.units_changes.sole
-        expect(change.coverage_ended_at).to eq(terminated_at)
-        expect(change.segments.sole).to have_attributes(ended_at: terminated_at, units: 10, prepaid_units: 8)
+        expect(change).to have_attributes(cancelled_at: terminated_at, invoice_id: nil, coverage_ended_at: Time.utc(2026, 10, 1))
+        expect(change.segments.sole.ended_at).to eq(Time.utc(2026, 10, 1))
+
+        replacement = contract_rate_card.billing_operations.where(action_type: "reconcile_advance_coverage", reason: :contract_termination).sole
+        expect(replacement).to have_attributes(billing_at: change.billing_at, coverage_ended_at: terminated_at)
+        expect(replacement.invoice.total_amount_cents).to eq(667)
+        expect(replacement.segments.sole).to have_attributes(ended_at: terminated_at, units: 10, prepaid_units: 8)
       end
     end
 
