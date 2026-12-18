@@ -75,6 +75,7 @@ module CreditNotes
             credit_note.offset_amount_cents,
           balance_amount_cents: credit_note.credit_amount_cents
         )
+        reconcile_allocated_amounts if items_attr.first&.key?(:allocated_amount_cents)
         CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:)
 
         next if context == :preview
@@ -199,7 +200,7 @@ module CreditNotes
         item = credit_note.items.new(
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
-          amount_cents: amount_cents.round,
+          amount_cents: item_attr.fetch(:allocated_amount_cents) { amount_cents.round },
           precise_amount_cents: amount_cents,
           amount_currency: invoice.currency
         )
@@ -207,6 +208,22 @@ module CreditNotes
 
         item.save! unless context == :preview
       end
+    end
+
+    # Rounding both halves of a split independently can book the same cent twice.
+    def reconcile_allocated_amounts
+      subtotal = credit_note.sub_total_excluding_taxes_amount_cents
+      if credit_note.precise_coupons_adjustment_amount_cents.positive?
+        credit_note.coupons_adjustment_amount_cents = credit_note.items.sum(&:amount_cents) - subtotal
+      end
+
+      return unless credit_note.applied_taxes.one?
+
+      tax = credit_note.total_amount_cents - subtotal
+      return unless tax >= 0 && (tax - credit_note.taxes_amount_cents).abs == 1
+
+      credit_note.taxes_amount_cents = tax
+      credit_note.applied_taxes.first.update!(amount_cents: tax)
     end
 
     def parse_item_amount_cents(value)

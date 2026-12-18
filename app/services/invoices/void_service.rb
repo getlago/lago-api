@@ -152,80 +152,60 @@ module Invoices
     end
 
     def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
+      requested = credit_amount + refund_amount
+      return if invoice.creditable_amount_cents.round.zero?
 
-      requested_credit_note_result
+      items = remaining_credit_note_items
+      estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+      if requested.positive?
+        credit_items, items = split_credit_note_items(items, estimate, requested)
+        create_credit_note!(items: credit_items, credit: credit_amount, refund: refund_amount)
+        return unless invoice.reload.creditable_amount_cents.round.positive?
+      end
+
+      remainder = create_credit_note!(items:, credit: estimate.total_amount_cents - requested)
+      CreditNotes::VoidService.call!(credit_note: remainder)
     end
 
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
-    end
-
-    def create_requested_credit_note!
+    def create_credit_note!(items:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
+        items:
+      ).credit_note
     end
 
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
+    def remaining_credit_note_items
       invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
-
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
+        amount = fee.creditable_amount_cents
+        {fee_id: fee.id, amount_cents: amount} if amount.positive?
       end
     end
 
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      estimate = estimate_credit_note(invoice:, items: base_items)
-      return [] if estimate.total_amount_cents.zero?
+    def split_credit_note_items(items, estimate, requested)
+      total = estimate.total_amount_cents
+      return [[], items] if total.zero?
 
-      # Taxes and discounts need the unrounded share of each fee.
-      weights = base_items.pluck(:amount_cents)
-      amounts = if estimate.precise_taxes_amount_cents.zero? && estimate.precise_coupons_adjustment_amount_cents.zero?
-        Integrations::Aggregator::Taxes::Allocation.call(requested_amount_cents, weights)
-      else
-        weights.map { |amount| amount.to_d * requested_amount_cents / estimate.total_amount_cents }
+      # Split the requested cents between net and VAT before prorating the gross fees.
+      net = estimate.sub_total_excluding_taxes_amount_cents
+      if estimate.applied_taxes.one? && net.positive? && estimate.taxes_amount_cents.positive?
+        requested, = Integrations::Aggregator::Taxes::Allocation.call(requested, [net, estimate.taxes_amount_cents])
+        total = net
       end
 
-      base_items.zip(amounts).map { |item, amount| item.merge(amount_cents: amount) }
-    end
+      weights = items.pluck(:amount_cents)
+      gross = weights.sum.to_d * requested / total
+      amounts = Integrations::Aggregator::Taxes::Allocation.call(gross, weights)
 
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
-
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
-      end
+      items.zip(amounts).map do |item, amount|
+        base = item.fetch(:amount_cents)
+        share = (base.to_d * requested / total).round(CreditNote::DB_PRECISION_SCALE)
+        [item.merge(amount_cents: share, allocated_amount_cents: amount),
+          item.merge(amount_cents: base - share, allocated_amount_cents: base - amount)]
+      end.transpose
     end
   end
 end
