@@ -8,6 +8,15 @@ class CreditNote < ApplicationRecord
 
   DB_PRECISION_SCALE = 5
 
+  DisplayItem = Data.define(:item, :amount_cents) do
+    delegate_missing_to :item
+
+    def amount
+      Money.new(amount_cents, amount_currency)
+    end
+  end
+  ExportAmounts = Data.define(:lines, :discount, :taxes, :total)
+
   # NOTE: Status of the credit part
   # - available: a credit amount remain available
   # - consumed: the credit amount was totaly consumed
@@ -145,6 +154,28 @@ class CreditNote < ApplicationRecord
 
   def issued_on_void?
     persisted? && invoice.voided_at? && created_at >= invoice.voided_at
+  end
+
+  # Earlier notes may have rounded each fee independently. Balance the displayed
+  # lines against the note without changing how much was consumed on each fee.
+  def display_items(lines = items)
+    return lines if new_record?
+
+    gross = total_amount_cents - taxes_amount_cents + coupons_adjustment_amount_cents
+    return lines if lines.sum(&:amount_cents) == gross || !issued_on_void?
+
+    ordered = lines.sort_by { |item| [item.created_at, item.id] }
+    amounts = Integrations::Aggregator::Taxes::Allocation.by_group(gross, ordered.map { |item| [item] })
+    ordered.zip(amounts).map { |item, cents| DisplayItem.new(item, cents) }
+  end
+
+  # A void settles booked cents. Other exports keep the original fractional amounts.
+  def export_amounts(lines)
+    if issued_on_void?
+      ExportAmounts.new(display_items(lines).index_with(&:amount_cents), coupons_adjustment_amount_cents, taxes_amount_cents, total_amount_cents)
+    else
+      ExportAmounts.new(lines.index_with(&:precise_amount_cents), precise_coupons_adjustment_amount_cents, precise_taxes_amount_cents, precise_total)
+    end
   end
 
   def precise_sub_total_excluding_taxes_amount_cents

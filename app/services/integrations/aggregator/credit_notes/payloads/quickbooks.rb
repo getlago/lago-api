@@ -153,35 +153,32 @@ module Integrations
             end
           end
 
-          # Lago rounds the subtotal once from precise amounts (CreditNote#sub_total_excluding_taxes_amount_cents),
-          # so the item and coupon amounts rounded one by one can miss it by a cent. Each line is rounded from its
-          # precise amount so the lines add up to that subtotal.
           def lines
             @lines ||= begin
-              precise_lines = credit_note.items.order(created_at: :asc).map { |credit_note_item| item_line(credit_note_item) }
-              precise_lines << coupon_line if credit_note.precise_coupons_adjustment_amount_cents.positive?
-
+              amounts = credit_note.export_amounts(credit_note.items.order(:created_at, :id))
+              precise_lines = amounts.lines.map { |item, amount| item_line(item, amount) }
+              precise_lines << coupon_line(amounts.discount) if amounts.discount.positive?
               round_to(precise_lines, precise_lines.sum { |line| line["precise_amount_cents"] }.round)
             end
           end
 
-          def item_line(credit_note_item)
+          def item_line(credit_note_item, amount)
             mapped_item = item(credit_note_item)
 
             {
               "item_id" => mapped_item["external_id"],
               "description" => mapped_item["description"],
-              "precise_amount_cents" => BigDecimal(credit_note_item.precise_amount_cents.to_s)
+              "precise_amount_cents" => amount
             }
           end
 
-          def coupon_line
+          def coupon_line(discount)
             raise failure("invalid_mapping") unless coupon_item
 
             {
               "item_id" => coupon_item.external_id,
               "description" => "Coupons",
-              "precise_amount_cents" => -BigDecimal(credit_note.precise_coupons_adjustment_amount_cents.to_s)
+              "precise_amount_cents" => -discount
             }
           end
 

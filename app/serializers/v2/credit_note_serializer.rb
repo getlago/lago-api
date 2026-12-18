@@ -42,7 +42,7 @@ module V2
     private
 
     def items
-      model.items.sort_by { [it.created_at, it.id] }
+      model.display_items.sort_by { [it.created_at, it.id] }
     end
 
     def applied_taxes

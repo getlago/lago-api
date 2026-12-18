@@ -59,7 +59,7 @@ module V1
 
     def items
       ::CollectionSerializer.new(
-        model.items.sort_by(&:created_at),
+        model.display_items.sort_by(&:created_at),
         ::V1::CreditNoteItemSerializer,
         collection_name: "items"
       ).serialize

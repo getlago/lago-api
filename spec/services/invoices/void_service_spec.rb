@@ -529,6 +529,7 @@ RSpec.describe Invoices::VoidService do
                   expect(notes.last.voided?).to eq(requested < remaining)
                   expect(notes.map(&:coupons_adjustment_amount_cents)).to all(eq(0))
                   expect(notes.map(&:sub_total_excluding_taxes_amount_cents)).to eq(notes.map(&:total_amount_cents))
+                  notes.drop(count).each { |note| expect(note.display_items.sum(&:amount_cents)).to eq(note.total_amount_cents) }
                   invoice.fees.each do |fee|
                     expect(fee.credit_note_items.sum(:amount_cents)).to eq(fee.amount_cents)
                     expect(fee.credit_note_items.sum(:precise_amount_cents)).to eq(fee.amount_cents)
@@ -547,6 +548,34 @@ RSpec.describe Invoices::VoidService do
                 expect(invoice.reload).to be_finalized
               end
             end
+          end
+        end
+
+        context "when a previous note rounded two half cents up" do
+          let(:requested) { 100 + 100 - 1 }
+          let(:subscription) { create(:subscription, customer:, organization:) }
+
+          before do
+            items = %i[fee charge_fee].map do |type|
+              fee = create(type, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 0, taxes_rate: 0)
+              {fee_id: fee.id, amount_cents: "0.5"}
+            end
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+            note = CreditNotes::CreateService.call!(invoice:, credit_amount_cents: 1, items:).credit_note
+            CreditNotes::VoidService.call!(credit_note: note)
+          end
+
+          it "shows the same 199 cents on the APIs and PDF without changing the fee balances" do
+            expect(void_service.call).to be_success
+            note = invoice.reload.credit_notes.order(:sequential_id).last
+            v1 = V1::CreditNoteSerializer.new(note, includes: [:items]).serialize
+            v2 = V2::CreditNoteSerializer.new(note, includes: [:items]).serialize
+            expect(v1[:items].pluck(:amount_cents)).to match_array([99, 100])
+            expect(v2[:items].pluck(:amount_cents)).to eq(v1[:items].pluck(:amount_cents))
+            expect(run_graphql_field("CreditNote.items", note).map(&:amount_cents)).to match_array([99, 100])
+            expect(CreditNoteDetailsHelper.new(note).rows.map(&:formatted_amount)).to match_array(["€0.99", "€1.00"])
+            expect(note.items.map(&:amount_cents)).to eq([99, 99])
+            expect(note.items.sum(&:precise_amount_cents)).to eq(requested)
           end
         end
 
@@ -693,6 +722,20 @@ RSpec.describe Invoices::VoidService do
             expect(remainder.precise_taxes_amount_cents).to eq((100 - 10 * BigDecimal("1.4")) * 20 / 100)
             expect(notes.sum(&:precise_taxes_amount_cents)).to eq(20)
           end
+
+          it "reports the booked 90 cents plus 20 cents VAT in UBL and CII" do
+            expect(void_service.call).to be_success
+            credit_note = invoice.reload.credit_notes.order(:sequential_id).last
+            ubl = Nokogiri::XML(EInvoices::CreditNotes::Ubl::CreateService.call!(credit_note:).xml).remove_namespaces!
+            cii = Nokogiri::XML(EInvoices::CreditNotes::Cii::CreateService.call!(credit_note:).xml).remove_namespaces!
+            expect(ubl.at_xpath("//LegalMonetaryTotal/LineExtensionAmount").text).to eq("-0.90")
+            expect(ubl.at_xpath("//TaxTotal/TaxAmount").text).to eq("-0.20")
+            expect(ubl.at_xpath("//TaxSubtotal/TaxableAmount").text).to eq("-0.90")
+            expect(ubl.at_xpath("//TaxInclusiveAmount").text).to eq("-1.10")
+            expect(ubl.at_xpath("//PayableAmount").text).to eq("-1.10")
+            expect(cii.xpath("//LineTotalAmount").map(&:text)).to eq(["-0.90", "-0.90"])
+            expect(cii.at_xpath("//GrandTotalAmount").text).to eq("-1.10")
+          end
         end
 
         [[5, 20], [20, 5]].each do |rates|
@@ -727,6 +770,16 @@ RSpec.describe Invoices::VoidService do
                 note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 22 + 4,
                   items: [{fee_id: fees.fetch(rates.index(20)).id, amount_cents: 22}]).credit_note
                 CreditNotes::VoidService.call!(credit_note: note)
+              end
+
+              it "exports the remaining cent at each rate even though only one fee is left" do
+                result = described_class.call(invoice:, params: {generate_credit_note: true})
+                expect(result).to be_success
+                credit_note = invoice.reload.credit_notes.order(:sequential_id).last
+                xml = EInvoices::CreditNotes::Ubl::CreateService.call!(credit_note:).xml
+                taxes = Nokogiri::XML(xml).remove_namespaces!.xpath("//TaxSubtotal")
+                expect(taxes.to_h { |tax| [tax.at_xpath(".//Percent").text, tax.at_xpath("TaxAmount").text] })
+                  .to eq("5.00" => "-0.01", "20.00" => "-0.01")
               end
 
               [0, 5, 6, 10, 12, 23].each do |credit|
@@ -819,6 +872,9 @@ RSpec.describe Invoices::VoidService do
             notes = invoice.reload.credit_notes.order(:sequential_id)
             expect(notes.map(&:coupons_adjustment_amount_cents)).to eq([50, 200 - 50])
             expect(notes.map(&:total_amount_cents)).to eq([100 - 50, 300 - 150])
+            ubl = Nokogiri::XML(EInvoices::CreditNotes::Ubl::CreateService.call!(credit_note: notes.last).xml).remove_namespaces!
+            expect(ubl.at_xpath("//ChargeTotalAmount").text).to eq("1.50")
+            expect(ubl.at_xpath("//PayableAmount").text).to eq("-1.50")
           end
 
           context "when earlier notes leave a positive balance but the precise net rounds to zero" do

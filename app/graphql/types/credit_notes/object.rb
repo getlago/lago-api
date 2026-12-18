@@ -45,7 +45,7 @@ module Types
       field :billing_entity, Types::BillingEntities::Object, null: false
       field :customer, Types::Customers::Object, null: false
       field :invoice, Types::Invoices::Object
-      field :items, [Types::CreditNoteItems::Object], null: false
+      field :items, [Types::CreditNoteItems::Object], null: false, method: :display_items
 
       field :can_be_voided, Boolean, null: false, method: :voidable? do
         description "Check if credit note can be voided"
