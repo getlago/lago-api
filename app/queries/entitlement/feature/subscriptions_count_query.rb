@@ -22,7 +22,8 @@ module Entitlement
         ActiveRecord::Base.sanitize_sql_array([
           subscriptions_count_sql,
           filters.feature_ids,
-          organization.id
+          organization.id,
+          filters.feature_ids
         ])
       end
 
@@ -37,30 +38,55 @@ module Entitlement
                 entitlement_entitlements
               WHERE
                 plan_id IS NOT NULL
+                AND deleted_at IS NULL
                 AND entitlement_feature_id IN (?)
             ),
-            plan_subscriptions AS (
-              SELECT
-                coalesce(plans.parent_id, plan_id) AS plan_id,
-                count(*)
-              FROM
-                subscriptions
-                INNER JOIN plans ON plans.id = subscriptions.plan_id
-              WHERE
-                plans.deleted_at IS NULL
-                AND plans.organization_id = ?
+            eligible_subscriptions AS NOT MATERIALIZED (
+              SELECT subscriptions.id, COALESCE(plans.parent_id, plans.id) AS plan_id
+              FROM subscriptions
+              JOIN plans ON plans.id = subscriptions.plan_id
+              WHERE subscriptions.organization_id = ?
+                AND plans.organization_id = subscriptions.organization_id
+                AND plans.deleted_at IS NULL
                 AND subscriptions.status IN (0, 1)
-              GROUP BY
-                coalesce(plans.parent_id, plan_id)
+            ),
+            plan_subscriptions AS (
+              SELECT plan_id, COUNT(*) AS count
+              FROM eligible_subscriptions
+              GROUP BY plan_id
+            ),
+            feature_counts AS (
+              -- Start with the shared plan counts, then adjust only the subscriptions with overrides.
+              SELECT plan_features.entitlement_feature_id, plan_subscriptions.count
+              FROM plan_features
+              JOIN plan_subscriptions USING (plan_id)
+
+              UNION ALL
+
+              SELECT removals.entitlement_feature_id, -1
+              FROM entitlement_subscription_feature_removals AS removals
+              JOIN eligible_subscriptions ON eligible_subscriptions.id = removals.subscription_id
+              JOIN plan_features ON plan_features.plan_id = eligible_subscriptions.plan_id
+                AND plan_features.entitlement_feature_id = removals.entitlement_feature_id
+              WHERE removals.deleted_at IS NULL
+
+              UNION ALL
+
+              SELECT grants.entitlement_feature_id, 1
+              FROM entitlement_entitlements AS grants
+              JOIN eligible_subscriptions ON eligible_subscriptions.id = grants.subscription_id
+              WHERE grants.deleted_at IS NULL
+                AND grants.entitlement_feature_id IN (?)
+                AND NOT EXISTS (
+                  SELECT 1 FROM plan_features
+                  WHERE plan_features.plan_id = eligible_subscriptions.plan_id
+                    AND plan_features.entitlement_feature_id = grants.entitlement_feature_id
+                )
             )
-          SELECT
-            plan_features.entitlement_feature_id AS feature_id,
-            SUM(plan_subscriptions.count) AS count
-          FROM
-            plan_features
-            INNER JOIN plan_subscriptions ON plan_features.plan_id = plan_subscriptions.plan_id
-          GROUP BY
-            plan_features.entitlement_feature_id
+          SELECT entitlement_feature_id AS feature_id, SUM(count)::bigint AS count
+          FROM feature_counts
+          GROUP BY entitlement_feature_id
+          HAVING SUM(count) > 0
         SQL
       end
     end

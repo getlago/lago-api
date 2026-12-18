@@ -49,8 +49,7 @@ module Entitlement
     def subscriptions_count
       return @subscriptions_count if defined?(@subscriptions_count)
 
-      base_scope = Subscription.joins(:plan).where(status: [:active, :pending])
-      base_scope.where(plan: plans).or(base_scope.where(plan: {parent: plans})).count
+      SubscriptionsCountQuery.call(organization:, filters: {feature_ids: [id]}).fetch(id, 0)
     end
   end
 end
