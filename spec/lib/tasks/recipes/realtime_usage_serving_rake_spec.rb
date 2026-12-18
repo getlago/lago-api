@@ -70,10 +70,41 @@ RSpec.describe "recipes:realtime_usage serving tasks", :premium, clickhouse: {cl
     context "when the pipeline recovered from a gap" do
       let(:recovery) { "2026-12-12 08:00:00" }
 
-      it "serves from one hour after the recovery" do
+      before { stub_stdin(organization.id, "y", recovery, "y", date, "y") }
+
+      it "records the recovery as the start of the ingestion and serves from one hour after it" do
         expect { invoke }.to output.to_stdout
 
-        expect(organization.reload.realtime_usage_serving_starts_at).to eq(Time.utc(2026, 12, 12, 9))
+        expect(organization.reload).to have_attributes(
+          realtime_usage_ingestion_started_at: Time.utc(2026, 12, 12, 8),
+          realtime_usage_serving_starts_at: Time.utc(2026, 12, 12, 9)
+        )
+      end
+
+      context "when serving is not opened" do
+        before { stub_stdin(organization.id, "y", recovery, "y", date, "n") }
+
+        it "keeps the recovery recorded, for the parity comparison" do
+          expect { invoke }.to raise_error(SystemExit).and output.to_stderr.and output.to_stdout
+
+          expect(organization.reload).to have_attributes(
+            realtime_usage_ingestion_started_at: Time.utc(2026, 12, 12, 8),
+            realtime_usage_serving_starts_at: nil
+          )
+        end
+      end
+
+      context "when the recovery is not recorded" do
+        before { stub_stdin(organization.id, "y", recovery, "n") }
+
+        it "changes nothing" do
+          expect { invoke }.to raise_error(SystemExit).and output.to_stderr.and output.to_stdout
+
+          expect(organization.reload).to have_attributes(
+            realtime_usage_ingestion_started_at: ingestion_started_at,
+            realtime_usage_serving_starts_at: nil
+          )
+        end
       end
 
       context "with an event received before the recovery and dated after it" do

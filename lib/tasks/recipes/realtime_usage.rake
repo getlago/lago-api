@@ -63,6 +63,12 @@ namespace :recipes do
         abort "Refused: the recovery time #{complete_since.iso8601} is before the ingestion started, or in the future."
       end
       puts "  buckets complete since: #{complete_since.iso8601}"
+      if complete_since != ingestion_started_at
+        # Saved before serving opens, so the parity comparison run after a gap starts from it too.
+        TaskPrompt.confirm!("Record #{complete_since.iso8601} as the start of the ingestion? (y/n): ")
+        realtime_usage_update_dates(organization, ingestion_started_at:, realtime_usage_ingestion_started_at: complete_since)
+        ingestion_started_at = complete_since
+      end
       earliest = (complete_since + RealtimeUsage::COVERAGE_MARGIN).ceil
 
       latest_ahead = realtime_usage_latest_event_dated_ahead(organization, earliest)
@@ -81,7 +87,7 @@ namespace :recipes do
       end
       TaskPrompt.confirm!("Serve the windows opened from #{serving_starts_at.iso8601}? (y/n): ")
 
-      realtime_usage_update_serving_date(organization, serving_starts_at, ingestion_started_at:)
+      realtime_usage_update_dates(organization, ingestion_started_at:, realtime_usage_serving_starts_at: serving_starts_at)
       puts "DONE. Earlier windows keep reading the events store."
     end
 
@@ -94,8 +100,9 @@ namespace :recipes do
 
       TaskPrompt.confirm!("Read every window from the events store? (y/n): ")
 
-      realtime_usage_update_serving_date(organization, nil, ingestion_started_at: organization.realtime_usage_ingestion_started_at)
-      puts "DONE. After a pipeline gap, give its recovery time to recipes:realtime_usage:open_serving."
+      realtime_usage_update_dates(organization, ingestion_started_at: organization.realtime_usage_ingestion_started_at,
+        realtime_usage_serving_starts_at: nil)
+      puts "DONE. After a pipeline gap, record its recovery time with recipes:realtime_usage:open_serving before comparing usage."
     end
 
     desc "Report the share of an organization's open usage windows the usage buckets cover, over a random sample"
@@ -380,13 +387,13 @@ def realtime_usage_latest_event_dated_ahead(organization, earliest)
   latest if latest && latest >= earliest
 end
 
-def realtime_usage_update_serving_date(organization, serving_starts_at, ingestion_started_at:)
+def realtime_usage_update_dates(organization, ingestion_started_at:, **dates)
   organization.with_lock do
     if organization.realtime_usage_ingestion_started_at != ingestion_started_at
       abort "The ingestion was restarted or stopped meanwhile: run the task again."
     end
 
-    organization.update!(realtime_usage_serving_starts_at: serving_starts_at)
+    organization.update!(**dates)
   end
   ApiKeys::CacheService.expire_all_cache(organization)
 end
