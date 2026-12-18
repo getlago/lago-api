@@ -102,7 +102,7 @@ module Subscriptions
         if units_only_plan_overrides_change?
           apply_units_only_plan_overrides
         elsif params.key?(:plan_overrides)
-          subscription.assign_overridden_plan(handle_plan_override.plan)
+          subscription.plan = handle_plan_override.plan
         end
 
         if params.key?(:usage_thresholds)

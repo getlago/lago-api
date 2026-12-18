@@ -18,8 +18,7 @@ module Subscriptions
             params:,
             subscription:
           )
-          subscription.assign_overridden_plan(override_result.plan)
-          subscription.save!
+          subscription.update!(plan: override_result.plan)
           override_result.plan
         end
       end
