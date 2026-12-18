@@ -27,7 +27,7 @@ RSpec.describe Mutations::Integrations::Xero::Create, :premium do
   end
 
   before do
-    stub_nango_connections
+    stub_nango_connections(tags: {"organization_id" => membership.organization.id})
     membership.organization.update!(premium_integrations: ["xero"])
   end
 

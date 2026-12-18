@@ -36,6 +36,15 @@ RSpec.describe Entitlement::ContractEntitlementsQuery do
       expect(result).to be_success
       expect(result.entitlements).to match_array([seats_plan_row, storage_contract_row])
     end
+
+    context "with a page" do
+      subject(:result) { described_class.call(organization:, pagination: {page: 2, limit: 1}, filters: {contract_id: contract.id}) }
+
+      it "returns the page of the granting rows, newest first" do
+        expect(result.entitlements).to eq([seats_plan_row])
+        expect(result.entitlements.total_count).to eq(2)
+      end
+    end
   end
 
   context "with a contract without a catalog plan" do

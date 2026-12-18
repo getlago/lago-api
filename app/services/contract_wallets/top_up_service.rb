@@ -7,6 +7,7 @@ module ContractWallets
     Result = BaseResult[:wallet_transaction, :replayed]
 
     MAX_EXTERNAL_ID_LENGTH = 255
+    BOOLEANS = CatalogWalletCreditAllocations::ValidateParamsService::BOOLEANS
 
     def initialize(contract_wallet:, params:)
       @contract_wallet = contract_wallet
@@ -38,7 +39,8 @@ module ContractWallets
 
       return invalid_failure(:purchase_amount_cents) unless valid_purchase_amount?
       return invalid_failure(:priority, meta: {min: 1, max: CatalogWalletSettings::LOWEST_PRIORITY}) unless valid_priority?
-      return invalid_failure(:ignore_top_up_limits) unless valid_ignore_top_up_limits?
+      return invalid_failure(:ignore_top_up_limits) unless valid_boolean?(:ignore_top_up_limits)
+      return invalid_failure(:invoice_requires_successful_payment) unless valid_boolean?(:invoice_requires_successful_payment)
       return invalid_failure(:metadata) if malformed_metadata?(metadata)
 
       # Same lock order as Contracts::TerminateService and CatalogWallets::Ledger: contract, customer, wallet.
@@ -120,9 +122,19 @@ module ContractWallets
           purchase_amount_cents:,
           priority:,
           ignore_top_up_limits: ignore_top_up_limits?,
-          metadata: sorted_metadata
+          metadata: sorted_metadata,
+          **digested_payment_setting
         }.to_json
       )
+    end
+
+    # Empty unless it changes the top-up, so that a retry still matches a digest stored before this field was read.
+    def digested_payment_setting
+      if !free? && invoice_requires_successful_payment?
+        {invoice_requires_successful_payment: true}
+      else
+        {}
+      end
     end
 
     def metadata
@@ -147,7 +159,11 @@ module ContractWallets
     end
 
     def ignore_top_up_limits?
-      params[:ignore_top_up_limits] == true
+      BOOLEANS[params[:ignore_top_up_limits]] == true
+    end
+
+    def invoice_requires_successful_payment?
+      BOOLEANS[params[:invoice_requires_successful_payment]] == true
     end
 
     def valid_purchase_amount?
@@ -159,8 +175,8 @@ module ContractWallets
       priority.is_a?(Integer) && priority.between?(1, CatalogWalletSettings::LOWEST_PRIORITY)
     end
 
-    def valid_ignore_top_up_limits?
-      [nil, true, false].include?(params[:ignore_top_up_limits])
+    def valid_boolean?(field)
+      params[field].nil? || BOOLEANS.key?(params[field])
     end
 
     def below_minimum?
@@ -203,8 +219,8 @@ module ContractWallets
         purchase_amount_cents:,
         priority:,
         remaining_credit_amount_cents: 0,
-        # A paid top-up waits for its payment; a free one has no payment to wait for.
-        invoice_requires_successful_payment: free? ? nil : true
+        # A free top-up has no invoice, so the setting does not apply to it.
+        invoice_requires_successful_payment: free? ? nil : invoice_requires_successful_payment?
       )
     end
   end

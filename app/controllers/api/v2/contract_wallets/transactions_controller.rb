@@ -9,7 +9,9 @@ module Api
         include Api::CatalogWalletParams
 
         FILTERS = %i[direction status reason credit_allocation_code].freeze
-        TOP_UP_PARAMS = %i[credit_amount purchase_amount_cents priority ignore_top_up_limits external_id metadata].freeze
+        TOP_UP_PARAMS = %i[
+          credit_amount purchase_amount_cents priority ignore_top_up_limits invoice_requires_successful_payment external_id metadata
+        ].freeze
         VOID_PARAMS = %i[credit_amount external_id].freeze
 
         cursor_paginated_index(CatalogWalletTransaction)

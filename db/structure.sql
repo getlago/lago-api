@@ -70,6 +70,7 @@ ALTER TABLE IF EXISTS ONLY public.integration_collection_mappings DROP CONSTRAIN
 ALTER TABLE IF EXISTS ONLY public.product_categories DROP CONSTRAINT IF EXISTS fk_rails_e13d306a35;
 ALTER TABLE IF EXISTS ONLY public.plan_rate_cards DROP CONSTRAINT IF EXISTS fk_rails_e05bca64df;
 ALTER TABLE IF EXISTS ONLY public.customer_metadata DROP CONSTRAINT IF EXISTS fk_rails_dfac602b2c;
+ALTER TABLE IF EXISTS ONLY public.organization_deletion_requests DROP CONSTRAINT IF EXISTS fk_rails_df6b04f8b2;
 ALTER TABLE IF EXISTS ONLY public.credit_note_items DROP CONSTRAINT IF EXISTS fk_rails_dea748e529;
 ALTER TABLE IF EXISTS ONLY public.quotes DROP CONSTRAINT IF EXISTS fk_rails_de7694c307;
 ALTER TABLE IF EXISTS ONLY public.coupon_targets DROP CONSTRAINT IF EXISTS fk_rails_de6b3c3138;
@@ -831,6 +832,9 @@ DROP INDEX IF EXISTS public.index_organizations_on_slug;
 DROP INDEX IF EXISTS public.index_organizations_on_production_organization_id;
 DROP INDEX IF EXISTS public.index_organizations_on_hmac_key;
 DROP INDEX IF EXISTS public.index_organizations_on_api_key;
+DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_status_and_purge_at;
+DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_requested_by_user_id;
+DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_organization_id;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_status;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_created_at;
 DROP INDEX IF EXISTS public.index_orders_on_order_form_id;
@@ -1256,6 +1260,7 @@ DROP INDEX IF EXISTS public.index_add_ons_on_organization_id;
 DROP INDEX IF EXISTS public.index_add_ons_on_deleted_at;
 DROP INDEX IF EXISTS public.index_active_storage_variant_records_uniqueness;
 DROP INDEX IF EXISTS public.index_active_storage_blobs_on_key;
+DROP INDEX IF EXISTS public.index_active_storage_blobs_on_finance_exports;
 DROP INDEX IF EXISTS public.index_active_storage_attachments_uniqueness;
 DROP INDEX IF EXISTS public.index_active_storage_attachments_on_blob_id;
 DROP INDEX IF EXISTS public.index_active_metric_filters;
@@ -1354,7 +1359,7 @@ DROP INDEX IF EXISTS public.idx_contract_recurring_snapshots_on_product_filter_i
 DROP INDEX IF EXISTS public.idx_contract_recurring_snapshots_on_organization_id;
 DROP INDEX IF EXISTS public.idx_contract_recurring_snapshots_on_billable_metric_id;
 DROP INDEX IF EXISTS public.idx_contract_recurring_snapshots_by_period;
-DROP INDEX IF EXISTS public.idx_contract_alerts_scope_with_filters_unique;
+DROP INDEX IF EXISTS public.idx_contract_alerts_scope_window_unique;
 DROP INDEX IF EXISTS public.idx_contract_alerts_code_unique;
 DROP INDEX IF EXISTS public.idx_contract_activity_unique;
 DROP INDEX IF EXISTS public.idx_contract_activities_enqueued_per_org;
@@ -1463,6 +1468,7 @@ ALTER TABLE IF EXISTS ONLY public.payment_methods DROP CONSTRAINT IF EXISTS paym
 ALTER TABLE IF EXISTS ONLY public.payment_intents DROP CONSTRAINT IF EXISTS payment_intents_pkey;
 ALTER TABLE IF EXISTS ONLY public.password_resets DROP CONSTRAINT IF EXISTS password_resets_pkey;
 ALTER TABLE IF EXISTS ONLY public.organizations DROP CONSTRAINT IF EXISTS organizations_pkey;
+ALTER TABLE IF EXISTS ONLY public.organization_deletion_requests DROP CONSTRAINT IF EXISTS organization_deletion_requests_pkey;
 ALTER TABLE IF EXISTS ONLY public.orders DROP CONSTRAINT IF EXISTS orders_pkey;
 ALTER TABLE IF EXISTS ONLY public.order_forms DROP CONSTRAINT IF EXISTS order_forms_pkey;
 ALTER TABLE IF EXISTS ONLY public.memberships DROP CONSTRAINT IF EXISTS memberships_pkey;
@@ -1626,6 +1632,7 @@ DROP TABLE IF EXISTS public.payment_providers;
 DROP TABLE IF EXISTS public.payment_methods;
 DROP TABLE IF EXISTS public.payment_intents;
 DROP TABLE IF EXISTS public.password_resets;
+DROP TABLE IF EXISTS public.organization_deletion_requests;
 DROP TABLE IF EXISTS public.orders;
 DROP TABLE IF EXISTS public.order_forms;
 DROP TABLE IF EXISTS public.memberships;
@@ -1848,6 +1855,7 @@ DROP TYPE IF EXISTS public.payment_type;
 DROP TYPE IF EXISTS public.payment_payable_payment_status;
 DROP TYPE IF EXISTS public.payment_method_types;
 DROP TYPE IF EXISTS public.organization_environment;
+DROP TYPE IF EXISTS public.organization_deletion_request_status;
 DROP TYPE IF EXISTS public.organization_activation_status;
 DROP TYPE IF EXISTS public.order_status;
 DROP TYPE IF EXISTS public.order_form_void_reason;
@@ -2311,6 +2319,18 @@ CREATE TYPE public.order_status AS ENUM (
 CREATE TYPE public.organization_activation_status AS ENUM (
     'pending_payment_method',
     'active'
+);
+
+
+--
+-- Name: organization_deletion_request_status; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.organization_deletion_request_status AS ENUM (
+    'pending',
+    'purging',
+    'purged',
+    'failed'
 );
 
 
@@ -4779,6 +4799,7 @@ CREATE TABLE public.organizations (
     environment public.organization_environment DEFAULT 'production'::public.organization_environment NOT NULL,
     production_organization_id uuid,
     activation_status public.organization_activation_status DEFAULT 'active'::public.organization_activation_status NOT NULL,
+    deletion_requested_at timestamp(6) without time zone,
     CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR (self_serve AND (environment = 'production'::public.organization_environment)))),
     CONSTRAINT check_organizations_on_environment_link CHECK ((((environment = 'production'::public.organization_environment) AND (production_organization_id IS NULL)) OR ((environment = 'sandbox'::public.organization_environment) AND (production_organization_id IS NOT NULL)))),
     CONSTRAINT check_organizations_on_invoice_grace_period CHECK ((invoice_grace_period >= 0)),
@@ -6998,6 +7019,29 @@ CREATE TABLE public.orders (
 
 
 --
+-- Name: organization_deletion_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organization_deletion_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    status public.organization_deletion_request_status DEFAULT 'pending'::public.organization_deletion_request_status NOT NULL,
+    purge_at timestamp(6) without time zone NOT NULL,
+    requested_by_user_id uuid,
+    reason text NOT NULL,
+    started_at timestamp(6) without time zone,
+    purged_at timestamp(6) without time zone,
+    failed_at timestamp(6) without time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_error jsonb,
+    deleted_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL
+);
+
+
+--
 -- Name: password_resets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8951,6 +8995,14 @@ ALTER TABLE ONLY public.orders
 
 
 --
+-- Name: organization_deletion_requests organization_deletion_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_deletion_requests
+    ADD CONSTRAINT organization_deletion_requests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: organizations organizations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9816,10 +9868,10 @@ CREATE UNIQUE INDEX idx_contract_alerts_code_unique ON public.usage_monitoring_c
 
 
 --
--- Name: idx_contract_alerts_scope_with_filters_unique; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_contract_alerts_scope_window_unique; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_contract_alerts_scope_with_filters_unique ON public.usage_monitoring_contract_alerts USING btree (organization_id, contract_external_id, alert_type, product_id, product_filter_id, with_product_filters) NULLS NOT DISTINCT WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX idx_contract_alerts_scope_window_unique ON public.usage_monitoring_contract_alerts USING btree (organization_id, contract_external_id, alert_type, window_type, product_id, product_filter_id, with_product_filters) NULLS NOT DISTINCT WHERE (deleted_at IS NULL);
 
 
 --
@@ -10510,6 +10562,13 @@ CREATE INDEX index_active_storage_attachments_on_blob_id ON public.active_storag
 --
 
 CREATE UNIQUE INDEX index_active_storage_attachments_uniqueness ON public.active_storage_attachments USING btree (record_type, record_id, name, blob_id);
+
+
+--
+-- Name: index_active_storage_blobs_on_finance_exports; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_active_storage_blobs_on_finance_exports ON public.active_storage_blobs USING btree (created_at) WHERE ((filename)::text ~~ '%_finance_export.csv'::text);
 
 
 --
@@ -13485,6 +13544,27 @@ CREATE INDEX index_orders_on_organization_id_and_created_at ON public.orders USI
 --
 
 CREATE INDEX index_orders_on_organization_id_and_status ON public.orders USING btree (organization_id, status);
+
+
+--
+-- Name: index_organization_deletion_requests_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_organization_deletion_requests_on_organization_id ON public.organization_deletion_requests USING btree (organization_id);
+
+
+--
+-- Name: index_organization_deletion_requests_on_requested_by_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organization_deletion_requests_on_requested_by_user_id ON public.organization_deletion_requests USING btree (requested_by_user_id);
+
+
+--
+-- Name: index_organization_deletion_requests_on_status_and_purge_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organization_deletion_requests_on_status_and_purge_at ON public.organization_deletion_requests USING btree (status, purge_at);
 
 
 --
@@ -19200,6 +19280,14 @@ ALTER TABLE ONLY public.credit_note_items
 
 
 --
+-- Name: organization_deletion_requests fk_rails_df6b04f8b2; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_deletion_requests
+    ADD CONSTRAINT fk_rails_df6b04f8b2 FOREIGN KEY (requested_by_user_id) REFERENCES public.users(id);
+
+
+--
 -- Name: customer_metadata fk_rails_dfac602b2c; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19695,7 +19783,12 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261217152740'),
+('20261216164422'),
+('20261216164018'),
+('20261215134531'),
 ('20261215101551'),
+('20261211165146'),
+('20261211165143'),
 ('20261211164549'),
 ('20261211164548'),
 ('20261211164547'),

@@ -26,6 +26,7 @@ module V2
         allocation_type: model.allocation_type,
         currency:,
         purchase_amount_cents: model.purchase_amount_cents,
+        invoice_requires_successful_payment: model.invoice_requires_successful_payment,
         credit_amount_cents: model.credit_amount_cents,
         credit_amount: credits(model.credit_amount_cents, currency),
         remaining_credit_amount_cents: model.remaining_credit_amount_cents,

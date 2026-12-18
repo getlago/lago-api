@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Integrations::Hubspot::CreateService do
   include_context "with mocked security logger"
 
-  before { stub_nango_connections }
+  before { stub_nango_connections(tags: {"organization_id" => organization.id}) }
 
   let(:organization) { create_default(:organization) }
   let(:membership) { create(:membership) }
@@ -60,12 +60,11 @@ RSpec.describe Integrations::Hubspot::CreateService do
         end
 
         context "without validation errors" do
-          it "tags the Nango connection with the organization" do
+          it "reads the Nango connection without writing its tags" do
             service_call
 
-            expect(
-              a_request(:patch, %r{api\.nango\.dev/connections/}).with(body: {tags: {organization_id: organization.id}}.to_json)
-            ).to have_been_made.once
+            expect(a_request(:get, %r{api\.nango\.dev/connections/})).to have_been_made.at_least_once
+            expect(a_request(:patch, %r{api\.nango\.dev/connections/})).not_to have_been_made
           end
 
           it "creates an integration" do
@@ -119,6 +118,22 @@ RSpec.describe Integrations::Hubspot::CreateService do
       before do
         organization.update!(premium_integrations: ["hubspot"])
         stub_nango_connections(tags: {"organization_id" => create(:organization).id})
+      end
+
+      it "refuses the connection without creating the integration" do
+        result = nil
+
+        expect { result = service_call }.not_to change(Integrations::BaseIntegration, :count)
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("connection_not_owned")
+      end
+    end
+
+    context "when the Nango connection has no organization tag", :premium do
+      before do
+        organization.update!(premium_integrations: ["hubspot"])
+        stub_nango_connections(tags: {})
       end
 
       it "refuses the connection without creating the integration" do

@@ -19,12 +19,15 @@ module Invoices
 
       ActiveRecord::Base.transaction do
         with_credit_purchase_lock(invoice, wallet_transaction) do
-          next unless finalizable?(wallet_transaction)
+          if finalizable?(wallet_transaction)
+            # The purchase keeps the dates its taxes were computed with: no re-dating at payment.
+            Invoices::FinalizeService.call!(invoice:)
+            enqueue_finalization_effects
+          end
 
-          # The purchase keeps the dates its taxes were computed with: no re-dating at payment.
-          Invoices::FinalizeService.call!(invoice:)
-          CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
-          enqueue_finalization_effects
+          if invoice.finalized? && invoice.payment_succeeded?
+            CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+          end
         end
       end
 
@@ -38,7 +41,7 @@ module Invoices
     def finalizable?(wallet_transaction)
       if invoice.open?
         !invoice.tax_pending? && wallet_transaction.pending? &&
-          (invoice.payment_succeeded? || wallet_transaction.settles_at_finalization?)
+          (invoice.payment_succeeded? || wallet_transaction.finalizes_before_payment?)
       elsif invoice.closed?
         # A late payment after a refusal; a purchase closed by its taxes has no succeeded payment.
         wallet_transaction.failed? && invoice.payment_succeeded?
@@ -68,7 +71,7 @@ module Invoices
         PaymentReceipts::CreateJob.perform_after_commit(succeeded_payment)
       end
 
-      # Only a purchase that settles at finalization gets here unpaid.
+      # Only a purchase finalized before its payment gets here unpaid.
       if !invoice.payment_succeeded?
         Invoices::Payments::CreateService.call_async(invoice:)
       end

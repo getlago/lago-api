@@ -2607,8 +2607,8 @@ RSpec.describe Invoice do
     end
   end
 
-  describe "#credit_purchase_settles_at_finalization?" do
-    subject(:credit_purchase_settles_at_finalization?) { invoice.credit_purchase_settles_at_finalization? }
+  describe "#credit_purchase_finalizes_before_payment?" do
+    subject(:credit_purchase_finalizes_before_payment?) { invoice.credit_purchase_finalizes_before_payment? }
 
     let(:invoice) { create(:invoice, :credit_purchase, status: :open) }
     let(:invoice_requires_successful_payment) { false }
@@ -2645,7 +2645,7 @@ RSpec.describe Invoice do
     end
 
     context "without an entry" do
-      subject(:credit_purchase_settles_at_finalization?) { other_invoice.credit_purchase_settles_at_finalization? }
+      subject(:credit_purchase_finalizes_before_payment?) { other_invoice.credit_purchase_finalizes_before_payment? }
 
       let(:other_invoice) { create(:invoice, :credit_purchase, status: :open) }
 

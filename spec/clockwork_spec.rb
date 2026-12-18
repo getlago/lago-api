@@ -28,6 +28,27 @@ describe Clockwork do
     end
   end
 
+  describe "schedule:purge_organizations" do
+    let(:job) { "schedule:purge_organizations" }
+    let(:start_time) { Time.zone.parse("1 Apr 2022 00:01:00") }
+    let(:end_time) { Time.zone.parse("1 Apr 2022 01:01:00") }
+
+    it "enqueues a purge organizations job" do
+      Clockwork::Test.run(
+        file: clock_file,
+        start_time:,
+        end_time:,
+        tick_speed: 1.second
+      )
+
+      expect(Clockwork::Test).to be_ran_job(job)
+      expect(Clockwork::Test.times_run(job)).to eq(1)
+
+      Clockwork::Test.block_for(job).call
+      expect(Clock::PurgeOrganizationsJob).to have_been_enqueued
+    end
+  end
+
   describe "schedule:bill_customers" do
     let(:job) { "schedule:bill_customers" }
     let(:start_time) { Time.zone.parse("1 Apr 2022 00:01:00") }
@@ -350,6 +371,27 @@ describe Clockwork do
     end
   end
 
+  describe "schedule:terminate_organizations_billing" do
+    let(:job) { "schedule:terminate_organizations_billing" }
+    let(:start_time) { Time.zone.parse("1 Apr 2022 00:00:00") }
+    let(:end_time) { Time.zone.parse("1 Apr 2022 01:00:00") }
+
+    it "enqueues a terminate organizations billing job" do
+      Clockwork::Test.run(
+        file: clock_file,
+        start_time:,
+        end_time:,
+        tick_speed: 1.minute
+      )
+
+      expect(Clockwork::Test).to be_ran_job(job)
+      expect(Clockwork::Test.times_run(job)).to eq(1)
+
+      Clockwork::Test.block_for(job).call
+      expect(Clock::TerminateOrganizationsBillingJob).to have_been_enqueued
+    end
+  end
+
   describe "schedule:execute_scheduled_orders" do
     let(:job) { "schedule:execute_scheduled_orders" }
     let(:start_time) { Time.zone.parse("1 Apr 2022 00:30:00") }
@@ -431,6 +473,27 @@ describe Clockwork do
 
       Clockwork::Test.block_for(job).call
       expect(Clock::X402SignInNoncesCleanupJob).to have_been_enqueued
+    end
+  end
+
+  describe "schedule:clean_finance_exports" do
+    let(:job) { "schedule:clean_finance_exports" }
+    let(:start_time) { Time.zone.parse("1 Apr 2022 00:01:00") }
+    let(:end_time) { Time.zone.parse("2 Apr 2022 00:00:00") }
+
+    it "enqueues a clean finance exports job" do
+      Clockwork::Test.run(
+        file: clock_file,
+        start_time:,
+        end_time:,
+        tick_speed: 1.minute
+      )
+
+      expect(Clockwork::Test).to be_ran_job(job)
+      expect(Clockwork::Test.times_run(job)).to eq(1)
+
+      Clockwork::Test.block_for(job).call
+      expect(Clock::FinanceExportsCleanupJob).to have_been_enqueued
     end
   end
 

@@ -70,6 +70,23 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
       end
     end
 
+    context "when the organization is pending deletion" do
+      let(:interval) { :weekly }
+      let(:current_date) do
+        DateTime.parse("20 Jun 2022").prev_occurring(created_at.strftime("%A").downcase.to_sym)
+      end
+      let(:closed_customer) { create(:customer, organization: create(:organization, deletion_requested_at: Time.current)) }
+      let(:wallet) do
+        create(:wallet, customer: closed_customer, created_at:, credits_ongoing_balance: 50, paid_top_up_min_amount_cents: 200_00)
+      end
+
+      it "does not top up its wallets" do
+        travel_to(current_date) do
+          expect { create_interval_transactions_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
+    end
+
     context "when recurring transactions should be created weekly" do
       let(:interval) { :weekly }
 
