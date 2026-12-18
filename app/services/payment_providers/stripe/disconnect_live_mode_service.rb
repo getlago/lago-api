@@ -19,8 +19,9 @@ module PaymentProviders
         if disconnect
           deliver_error_webhook(action: "payment_provider.disconnect_live_mode", message: ERROR_MESSAGE, code: ERROR_CODE)
         end
-        # On every run: a later live event or job retry deletes an endpoint left by a failed delete.
-        unregister_webhook
+        # On every run: a later live event or job retry deletes an endpoint left by a failed delete. It stops Stripe from
+        # sending live events to the sandbox.
+        PaymentProviders::Stripe::UnregisterWebhookService.call!(payment_provider)
         result
       end
 
@@ -48,22 +49,6 @@ module PaymentProviders
           .joins(invoice: :customer)
           .where(customers: {id: payment_provider.customers.select(:id)})
           .update_all(status: :expired, expires_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-      end
-
-      # Stops Stripe from sending live events to the sandbox. An endpoint already gone or a key Stripe refuses has
-      # nothing left to delete; other errors raise, so the job fails with the endpoint still to delete.
-      def unregister_webhook
-        return if payment_provider.webhook_id.blank?
-
-        begin
-          ::Stripe::WebhookEndpoint.delete(payment_provider.webhook_id, {}, {api_key:})
-        rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError
-          return
-        rescue ::Stripe::InvalidRequestError => e
-          raise unless e.http_status == 404
-        end
-
-        payment_provider.update!(webhook_id: nil)
       end
     end
   end

@@ -2,9 +2,9 @@
 
 module Integrations
   module Aggregator
-    # NOTE: Links a Nango connection to the organization of the integration, through the `organization_id`
-    #       tag of the connection. A connection created through a connect session already carries the tag,
-    #       any other connection gets it here. A connection linked to a different organization is refused.
+    # NOTE: Checks that a Nango connection belongs to the organization of the integration, through the
+    #       `organization_id` tag that the connect session gives to the connection. A connection without the
+    #       tag, or linked to a different organization, is refused.
     #
     #       The response of GET /connections also carries the OAuth credentials: nothing from it but the
     #       tags may reach a result, a log or an error tracker, and neither may the connection id.
@@ -15,11 +15,12 @@ module Integrations
       REFUSED_LOG = "Nango connection claim refused"
       LOOKUP_FAILURE_LOG = "Nango connection claim failed"
 
-      # dry_run: reads the connection without writing the tag. check_shared: false skips the scan of the
-      # other organizations' integrations, for the backfill, which finds the shared connection ids itself.
-      def initialize(integration:, dry_run: false, check_shared: true)
+      # backfill: tags a connection without an organization instead of refusing it, for the integrations that
+      # already exist. It skips the scan of the other organizations' integrations: the rake task finds the
+      # shared connection ids itself. dry_run: reads the connection without writing the tag.
+      def initialize(integration:, backfill: false, dry_run: false)
+        @backfill = backfill
         @dry_run = dry_run
-        @check_shared = check_shared
 
         super(integration:)
       end
@@ -31,12 +32,14 @@ module Integrations
       def call
         result.claimed = false
         return result if integration.connection_id.blank?
-        return refused("used_by_another_organization") if check_shared && used_by_another_organization?
+        return refused("used_by_another_organization") if !backfill && used_by_another_organization?
 
         tags = connection_tags
         owner = tags[ORGANIZATION_TAG]
 
         if owner.blank?
+          return refused("not_tagged") unless backfill
+
           tag_connection(tags) unless dry_run
           result.claimed = true
         elsif owner != integration.organization_id
@@ -63,7 +66,7 @@ module Integrations
 
       private
 
-      attr_reader :dry_run, :check_shared
+      attr_reader :backfill, :dry_run
 
       # A flagged QuickBooks integration must still be checked.
       def realm_id_mismatch_blocked?

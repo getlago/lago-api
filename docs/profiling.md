@@ -61,7 +61,7 @@ lago exec api ci/profile_specs.sh requests
 
 The categories are `requests`, `graphql-mutations`, `services`, `models`, `serializers`, `scenarios`, `jobs`, `graphql` (GraphQL specs except mutations), and `other` (remaining directories and top-level specs). Manual integrations and opt-in `billing_scale` examples are excluded.
 
-For `jobs`, set `LAGO_DISABLE_SEGMENT=false` to load the stub analytics client and use a fresh Redis database for uniqueness locks. For `other`, set `LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC=realtime_usage_triggers` and `LAGO_REALTIME_USAGE_ALERTS_ENABLED=true` to load both consumer groups.
+For `jobs`, set `LAGO_DISABLE_SEGMENT=false` to load the stub analytics client and use a fresh Redis database for uniqueness locks. For `other`, set `LAGO_KAFKA_REALTIME_USAGE_TRIGGERS_TOPIC=realtime_usage_triggers`, `LAGO_KAFKA_REALTIME_CONTRACT_USAGE_TRIGGERS_TOPIC=realtime_contract_usage_triggers` and `LAGO_REALTIME_USAGE_ALERTS_ENABLED=true` to load both consumer groups.
 
 Find `summary.txt` and the detailed reports under `tmp/test_prof/<category>/`. The script saves available reports even when specs fail and returns a nonzero exit status on failure.
 

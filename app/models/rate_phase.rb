@@ -67,6 +67,7 @@ end
 #  index_rate_phases_on_plan_rate_card_id_and_code          (plan_rate_card_id,code) UNIQUE WHERE ((plan_rate_card_id IS NOT NULL) AND (deleted_at IS NULL))
 #  index_rate_phases_on_plan_rate_card_id_and_position      (plan_rate_card_id,position) UNIQUE WHERE ((plan_rate_card_id IS NOT NULL) AND (deleted_at IS NULL))
 #  index_rate_phases_on_rate_override_id                    (rate_override_id) UNIQUE WHERE ((rate_override_id IS NOT NULL) AND (deleted_at IS NULL))
+#  index_rate_phases_on_rate_override_id_all                (rate_override_id) WHERE (rate_override_id IS NOT NULL)
 #
 # Foreign Keys
 #

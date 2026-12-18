@@ -117,7 +117,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
   def grant_entry
     {
       direction: "inbound", status: "settled", reason: "credit_allocation", allocation_type: "billing_cycle",
-      credit_allocation_code: "monthly-grant", credit_amount_cents: 10_000
+      credit_allocation_code: "monthly-grant", invoice_requires_successful_payment: nil, credit_amount_cents: 10_000
     }
   end
 
@@ -254,7 +254,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
         [grant_entry] * 3 + [
           {
             direction: "outbound", status: "settled", reason: "invoice_application", allocation_type: nil,
-            credit_allocation_code: nil, credit_amount_cents: 250 * 100
+            credit_allocation_code: nil, invoice_requires_successful_payment: nil, credit_amount_cents: 250 * 100
           }
         ]
       )

@@ -70,7 +70,7 @@ module Invoices
         ).call!
 
         payment_status = payment_result.payment.payable_payment_status
-        update_invoice_payment_status(payment_status:)
+        record_charge_status(payment_status:)
 
         Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if result.payment.should_sync_payment?
 
@@ -94,7 +94,7 @@ module Invoices
 
         deliver_error_webhook(e) unless skip_error_webhook?(e)
 
-        update_invoice_payment_status(payment_status: invoice_payment_status_after(e))
+        record_charge_status(payment_status: invoice_payment_status_after(e))
 
         raise RetriableError if e.result.should_retry
 
@@ -215,6 +215,28 @@ module Invoices
         else
           failure.result.payment.payable_payment_status
         end
+      end
+
+      # The invoice can be paid another way while the provider is answering: only a success may follow that.
+      def record_charge_status(payment_status:)
+        if payment_status.to_s == "succeeded"
+          update_invoice_payment_status(payment_status:)
+        else
+          invoice.with_lock("FOR NO KEY UPDATE") do
+            if invoice.payment_succeeded?
+              cancel_open_charge
+            else
+              update_invoice_payment_status(payment_status:)
+            end
+          end
+        end
+      end
+
+      # Settling the invoice asks for this cancellation too, but often before the charge has its provider id.
+      def cancel_open_charge
+        return unless %w[pending processing].include?(result.payment.payable_payment_status.to_s)
+
+        ::PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
       end
 
       def update_invoice_payment_status(payment_status:)

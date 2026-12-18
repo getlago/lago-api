@@ -27,7 +27,7 @@ product_catalog:
   owners: ["@rsempe"]
 
 realtime_usage:
-  description: "Serve count and sum current usage from the pre-aggregated ClickHouse usage buckets instead of aggregating raw events"
+  description: "Ingest the organization's events into the pre-aggregated ClickHouse usage buckets. Current usage is served from them once realtime_usage_serving_starts_at is set on the organization"
   owners: ["@vincent-pochet"]
 
 realtime_usage_recurring_sum:
@@ -109,3 +109,11 @@ contract_alerts:
 omit_large_invoice_webhook_fees:
   description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]
+
+contract_lifetime_alerts:
+  description: "Accept the lifetime window on contract alerts (alerts v2), until lifetime alerts are released"
+  owners: ["@lovrocolic"]
+
+top_prio_wallet_stamping:
+  description: "The events processor sets the target wallet of events sent without one to the customer's first wallet (by priority, in the currency of the plan, not expired, ongoing balance above zero) that can pay for the metric, for non-recurring count and sum metrics only"
+  owners: ["@annvelents"]

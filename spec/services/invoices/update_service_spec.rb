@@ -403,14 +403,38 @@ RSpec.describe Invoices::UpdateService do
         let(:invoice_status) { :finalized }
         let(:update_args) { {payment_status: "failed"} }
 
-        it "does not enqueue ResolveCreditPurchasePaymentJob" do
-          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
         end
 
         it "keeps the invoice finalized with a failed payment" do
           result
 
           expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "failed")
+        end
+
+        context "when payment_status is succeeded" do
+          let(:update_args) { {payment_status: "succeeded"} }
+
+          it "enqueues ResolveCreditPurchasePaymentJob" do
+            expect { result }
+              .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+          end
+        end
+      end
+
+      context "when the purchase is voided" do
+        let(:invoice_status) { :voided }
+
+        %w[succeeded failed].each do |payment_status|
+          context "when payment_status is #{payment_status}" do
+            let(:update_args) { {payment_status:} }
+
+            it "does not enqueue ResolveCreditPurchasePaymentJob" do
+              expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+            end
+          end
         end
       end
     end

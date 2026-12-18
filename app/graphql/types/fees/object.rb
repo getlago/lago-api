@@ -14,6 +14,7 @@ module Types
       field :charge, Types::Charges::Object, null: true
       field :contract, Types::Contracts::Object, null: true
       field :contract_rate_card, Types::ContractAppliedRateCards::Object, null: true
+      field :contract_wallet_transaction, Types::ContractWalletTransactions::Object, null: true
       field :currency, Types::CurrencyEnum, null: false
       field :description, String, null: true
       field :fixed_charge, Types::FixedCharges::Object, null: true
@@ -68,6 +69,13 @@ module Types
         object.invoiceable if object.credit?
       end
 
+      # Behind the same flags as the contract wallet queries.
+      def contract_wallet_transaction
+        if object.credit_purchase? && catalog_wallets_enabled?
+          dataloader.with(Sources::ActiveRecordAssociation, :invoiceable).load(object)
+        end
+      end
+
       def invoice_is_regeneration
         dataloader.with(Sources::ActiveRecordAssociation, :invoice).load(object)&.voided_invoice_id.present?
       end
@@ -109,6 +117,13 @@ module Types
           filter: Types::Fees::PresentationBreakdownBuilder::ALL,
           filter_breakdown: Types::Fees::PresentationBreakdownBuilder::DISPLAY_IN_INVOICE
         )
+      end
+
+      private
+
+      def catalog_wallets_enabled?
+        organization = dataloader.with(Sources::ActiveRecordAssociation, :organization).load(object)
+        organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
       end
     end
   end

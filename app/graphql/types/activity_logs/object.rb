@@ -6,9 +6,6 @@ module Types
       graphql_name "ActivityLog"
       description "Base activity log"
 
-      # Wallet templates, contract wallets and the credit allocations of both have no GraphQL type yet, so the union cannot resolve them.
-      RESOURCE_TYPES_WITHOUT_OBJECT = %w[PlanWallet CatalogWallet CatalogWalletCreditAllocation PlanWalletCreditAllocation].freeze
-
       field :activity_id, ID, null: false
       field :activity_object, GraphQL::Types::JSON
       field :activity_object_changes, GraphQL::Types::JSON
@@ -23,12 +20,19 @@ module Types
       field :resource, Types::ActivityLogs::ResourceObject
       field :user_email, String
 
-      def user_email
-        object.user&.email
-      end
+      # Wallets v2 records answer only where their own queries do, behind the same flags.
+      CATALOG_WALLET_RESOURCE_TYPES = %w[PlanWallet CatalogWallet PlanWalletCreditAllocation CatalogWalletCreditAllocation].freeze
 
       def resource
-        object.resource unless RESOURCE_TYPES_WITHOUT_OBJECT.include?(object.resource_type)
+        if CATALOG_WALLET_RESOURCE_TYPES.include?(object.resource_type) && !catalog_wallets_enabled?(object.organization)
+          nil
+        else
+          object.resource
+        end
+      end
+
+      def user_email
+        object.user&.email
       end
 
       # TODO: remove this once we have a proper way to handle JSON in Clickhouse
@@ -46,6 +50,12 @@ module Types
       # https://github.com/PNixx/clickhouse-activerecord/pull/192
       def activity_object_changes
         object.activity_object_changes.transform_values { |v| JSON.parse(v) }
+      end
+
+      private
+
+      def catalog_wallets_enabled?(organization)
+        organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
       end
     end
   end

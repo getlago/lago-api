@@ -57,6 +57,94 @@ RSpec.describe DailyUsages::FillHistoryService do
       end
     end
 
+    context "when the day already has a daily usage" do
+      let(:now) { Time.zone.parse("2024-12-20 12:00:00") }
+      let(:wrong_usage) { {"amount_cents" => 999, "total_amount_cents" => 999, "taxes_amount_cents" => 0, "charges_usage" => []} }
+      let(:existing_daily_usage) do
+        create(
+          :daily_usage,
+          organization:,
+          customer:,
+          subscription:,
+          external_subscription_id: subscription.external_id,
+          from_datetime: Time.zone.parse("2024-10-01 00:00:00"),
+          to_datetime: Time.zone.parse("2024-10-31 23:59:59"),
+          usage_date: from_date,
+          usage: wrong_usage,
+          usage_diff: wrong_usage,
+          created_at: Time.zone.parse("2024-10-16 00:10:00"),
+          updated_at: Time.zone.parse("2024-10-16 00:10:00")
+        )
+      end
+
+      before do
+        create(:standard_charge, plan:, billable_metric:, properties: {amount: "1"})
+        create(
+          :event,
+          organization:,
+          external_subscription_id: subscription.external_id,
+          code: billable_metric.code,
+          timestamp: Time.zone.parse("2024-10-10 10:00:00"),
+          created_at: Time.zone.parse("2024-10-10 10:00:00")
+        )
+        existing_daily_usage
+      end
+
+      # Timecop, as travel_to would override the time frozen by the service
+      around { |example| Timecop.freeze(Time.zone.parse("2024-12-20 12:00:00")) { example.run } }
+
+      it "skips the day" do
+        expect { call_service }.not_to change { existing_daily_usage.reload.attributes }
+      end
+
+      context "with update_existing" do
+        let(:service) { described_class.new(subscription:, from_date:, to_date:, update_existing: true) }
+
+        it "updates the daily usage in place, even without events on that day" do
+          expect { call_service }.not_to change(DailyUsage, :count)
+
+          existing_daily_usage.reload
+          expect(existing_daily_usage.usage["amount_cents"]).to eq(100)
+          expect(existing_daily_usage.usage_diff["amount_cents"]).to eq(100)
+          expect(existing_daily_usage.created_at).to eq(Time.zone.parse("2024-10-16 00:10:00"))
+          expect(existing_daily_usage.updated_at).to eq(now)
+        end
+
+        it "computes the diff against the previous daily usage of the period" do
+          described_class.call!(subscription:, from_date: Date.parse("2024-10-10"), to_date: Date.parse("2024-10-10"))
+
+          call_service
+
+          expect(existing_daily_usage.reload.usage["amount_cents"]).to eq(100)
+          expect(existing_daily_usage.usage_diff["amount_cents"]).to eq(0)
+        end
+
+        context "when no usage is found anymore for the day" do
+          before { Event.where(organization_id: organization.id).delete_all }
+
+          it "empties the daily usage, so that the next day's diff is computed against it" do
+            expect { call_service }.not_to change(DailyUsage, :count)
+
+            existing_daily_usage.reload
+            expect(existing_daily_usage.usage).to include("amount_cents" => 0, "charges_usage" => [])
+            expect(existing_daily_usage.usage_diff["amount_cents"]).to eq(0)
+            expect(existing_daily_usage.updated_at).to eq(now)
+          end
+        end
+
+        context "when the subscription was terminated after the day" do
+          before { subscription.update!(status: :terminated, terminated_at: Time.zone.parse("2024-12-10 10:00:00")) }
+
+          it "stops at to_date and does not use the terminating invoice" do
+            expect { call_service }.not_to have_enqueued_job(DailyUsages::FillFromInvoiceJob)
+
+            expect(DailyUsage.pluck(:usage_date)).to eq([to_date])
+            expect(existing_daily_usage.reload.usage["amount_cents"]).to eq(100)
+          end
+        end
+      end
+    end
+
     context "when there is no usage at all" do
       before { create(:standard_charge, plan:, billable_metric:) }
 
@@ -300,6 +388,14 @@ RSpec.describe DailyUsages::FillHistoryService do
 
       it "returns the terminated_at date" do
         expect(subject).to eq(subscription.terminated_at.to_date)
+      end
+
+      context "when to_date is before the termination" do
+        let(:to_date) { Time.zone.today - 1.week }
+
+        it "returns the to_date date" do
+          expect(subject).to eq(to_date)
+        end
       end
     end
 

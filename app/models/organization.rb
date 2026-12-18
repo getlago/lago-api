@@ -242,6 +242,7 @@ class Organization < ApplicationRecord
   # No path deletes an organization today; a future one gets an error instead of the foreign key's exception.
   has_one :sandbox_organization, class_name: "Organization", foreign_key: :production_organization_id,
     inverse_of: :production_organization, dependent: :restrict_with_error
+  has_one :deletion_request, class_name: "OrganizationDeletionRequest", inverse_of: :organization
 
   has_many :invoice_custom_sections
   has_many :manual_invoice_custom_sections, -> { where(section_type: "manual") }, class_name: "InvoiceCustomSection"
@@ -249,6 +250,9 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
+  # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
+  # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
+  scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -294,6 +298,7 @@ class Organization < ApplicationRecord
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
   validate :validate_activation_status, if: :activation_status_pending_payment_method?
 
+  before_save :track_realtime_usage_ingestion, if: :will_save_change_to_feature_flags?
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
 
@@ -433,6 +438,12 @@ class Organization < ApplicationRecord
     effective_activation_status == ACTIVATION_STATUSES[:pending_payment_method]
   end
 
+  # Set on a production and its sandbox by the deletion request, so the REST gate reads it from the API key cache.
+  # The request itself is the organization's `deletion_request`, kept on the production only.
+  def pending_deletion?
+    deletion_requested_at.present?
+  end
+
   private
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
@@ -477,6 +488,17 @@ class Organization < ApplicationRecord
     errors.add(:activation_status, :invalid) unless self_serve? && production?
   end
 
+  # The pipeline reads the flag when it processes an event, so the buckets miss everything sent before it was added.
+  # Serving is opened separately: adding the flag back must not serve the gap. A serving date saved along with the flag
+  # is kept, as RealtimeUsage.covers? never serves before the ingestion is an hour old.
+  def track_realtime_usage_ingestion
+    was_ingesting, ingesting = feature_flags_change_to_be_saved.map { Array(it).include?("realtime_usage") }
+    return if was_ingesting == ingesting
+
+    self.realtime_usage_ingestion_started_at = ingesting ? Time.current : nil
+    self.realtime_usage_serving_starts_at = nil unless ingesting && will_save_change_to_realtime_usage_serving_starts_at?
+  end
+
   def set_hmac_key
     loop do
       self.hmac_key = SecureRandom.uuid
@@ -497,51 +519,54 @@ end
 # Table name: organizations
 # Database name: primary
 #
-#  id                            :uuid             not null, primary key
-#  activation_status             :enum             default("active"), not null
-#  address_line1                 :string
-#  address_line2                 :string
-#  api_key                       :string
-#  audit_logs_period             :integer          default(30)
-#  authentication_methods        :string           default(["email_password", "google_oauth"]), not null, is an Array
-#  city                          :string
-#  clickhouse_events_store       :boolean          default(FALSE), not null
-#  country                       :string
-#  custom_aggregation            :boolean          default(FALSE)
-#  customer_portal_locked_fields :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
-#  default_currency              :string           default("USD"), not null
-#  document_locale               :string           default("en"), not null
-#  document_number_prefix        :string
-#  document_numbering            :integer          default("per_customer"), not null
-#  document_url_expiration_days  :integer          default(30), not null
-#  email                         :string
-#  email_settings                :string           default([]), not null, is an Array
-#  environment                   :enum             default("production"), not null
-#  eu_tax_management             :boolean          default(FALSE)
-#  feature_flags                 :string           default([]), not null, is an Array
-#  finalize_zero_amount_invoice  :boolean          default(TRUE), not null
-#  hmac_key                      :string           not null
-#  invoice_footer                :text
-#  invoice_grace_period          :integer          default(0), not null
-#  legal_name                    :string
-#  legal_number                  :string
-#  logo                          :string
-#  max_wallets                   :integer
-#  name                          :string           not null
-#  net_payment_term              :integer          default(0), not null
-#  pagination_max_page_size      :integer
-#  premium_integrations          :string           default([]), not null, is an Array
-#  self_serve                    :boolean          default(FALSE), not null
-#  slug                          :string           not null
-#  state                         :string
-#  tax_identification_number     :string
-#  timezone                      :string           default("UTC"), not null
-#  vat_rate                      :float            default(0.0), not null
-#  webhook_url                   :string
-#  zipcode                       :string
-#  created_at                    :datetime         not null
-#  updated_at                    :datetime         not null
-#  production_organization_id    :uuid
+#  id                                  :uuid             not null, primary key
+#  activation_status                   :enum             default("active"), not null
+#  address_line1                       :string
+#  address_line2                       :string
+#  api_key                             :string
+#  audit_logs_period                   :integer          default(30)
+#  authentication_methods              :string           default(["email_password", "google_oauth"]), not null, is an Array
+#  city                                :string
+#  clickhouse_events_store             :boolean          default(FALSE), not null
+#  country                             :string
+#  custom_aggregation                  :boolean          default(FALSE)
+#  customer_portal_locked_fields       :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
+#  default_currency                    :string           default("USD"), not null
+#  deletion_requested_at               :datetime
+#  document_locale                     :string           default("en"), not null
+#  document_number_prefix              :string
+#  document_numbering                  :integer          default("per_customer"), not null
+#  document_url_expiration_days        :integer          default(30), not null
+#  email                               :string
+#  email_settings                      :string           default([]), not null, is an Array
+#  environment                         :enum             default("production"), not null
+#  eu_tax_management                   :boolean          default(FALSE)
+#  feature_flags                       :string           default([]), not null, is an Array
+#  finalize_zero_amount_invoice        :boolean          default(TRUE), not null
+#  hmac_key                            :string           not null
+#  invoice_footer                      :text
+#  invoice_grace_period                :integer          default(0), not null
+#  legal_name                          :string
+#  legal_number                        :string
+#  logo                                :string
+#  max_wallets                         :integer
+#  name                                :string           not null
+#  net_payment_term                    :integer          default(0), not null
+#  pagination_max_page_size            :integer
+#  premium_integrations                :string           default([]), not null, is an Array
+#  realtime_usage_ingestion_started_at :datetime
+#  realtime_usage_serving_starts_at    :datetime
+#  self_serve                          :boolean          default(FALSE), not null
+#  slug                                :string           not null
+#  state                               :string
+#  tax_identification_number           :string
+#  timezone                            :string           default("UTC"), not null
+#  vat_rate                            :float            default(0.0), not null
+#  webhook_url                         :string
+#  zipcode                             :string
+#  created_at                          :datetime         not null
+#  updated_at                          :datetime         not null
+#  production_organization_id          :uuid
 #
 # Indexes
 #
