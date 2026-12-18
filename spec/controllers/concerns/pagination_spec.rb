@@ -106,16 +106,25 @@ RSpec.describe Pagination do
     subject(:result) { instance.pagination_metadata(records, key:, organization_id:, params: query_params) }
 
     let(:query_params) { {"per_page" => "10", "page" => "10", "status" => "active"}.with_indifferent_access }
-    let(:records) { double("records", total_count: 105, current_page: 10, limit_value: 10) }
+    let(:records) { double("records", current_page: 10, limit_value: 10) }
 
     before do
+      travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
       instance._count_total(key: "invoices", organization_id:, params: query_params.merge("page" => "1")) { 99 }
       instance.params = ActionController::Parameters.new(query_params)
+      travel(1.minute)
+
+      # The count takes 3 seconds.
+      allow(records).to receive(:total_count) do
+        travel(3.seconds)
+        105
+      end
     end
 
-    it "re-calculates from records" do
+    it "re-calculates from records, stamped with the time the count started" do
       expect(result["total_count"]).to eq(105)
       expect(result["total_pages"]).to eq(11)
+      expect(result["total_count_cached_at"]).to eq("2026-12-15T10:01:00Z")
     end
   end
 

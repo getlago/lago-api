@@ -452,14 +452,16 @@ RSpec.describe Api::V1::EventsController do
       let(:params) { {page: 1, per_page: 2} }
 
       before do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         create_list(:event, 2, organization:)
         get_with_token(organization, "/api/v1/events", params)
         Event.where(organization_id: organization.id).where.not(id: event.id).update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        travel(1.minute)
       end
 
       it "counts again on a short page" do
         subject
-        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil, total_count_cached_at: "2026-12-15T10:01:00Z")
       end
     end
 

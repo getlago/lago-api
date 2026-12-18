@@ -120,7 +120,9 @@ module Pagination
     cached_count, cached_at = Rails.cache.read(cache_key)
     return [cached_count, cached_at] if cached_count.to_i > page_size * page_number && !_short_page?(records)
 
-    entry = [yield, Time.current.utc.iso8601]
+    # Read before counting: a record created while a slow count runs must not look older than the count.
+    counted_at = Time.current.utc.iso8601
+    entry = [yield, counted_at]
     Rails.cache.write(cache_key, entry, expires_in: ttl)
     entry
   end
