@@ -339,6 +339,31 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with a has_plan filter" do
+      let!(:standalone) { create(:contract, organization:, customer:) }
+
+      it "returns only contracts with a plan when true" do
+        get_with_token(organization, "/api/v2/contracts?has_plan=true")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contracts].map { |c| c[:lago_id] }).to eq([contract.id])
+      end
+
+      it "returns only standalone contracts when false" do
+        get_with_token(organization, "/api/v2/contracts?has_plan=false")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contracts].map { |c| c[:lago_id] }).to eq([standalone.id])
+      end
+
+      it "returns a validation error for a value that is not a boolean" do
+        get_with_token(organization, "/api/v2/contracts?has_plan=bogus")
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "has_plan", meta: {}}])
+      end
+    end
+
     context "with a search term" do
       let!(:matching) { create(:contract, organization:, external_id: "needle-1") }
 

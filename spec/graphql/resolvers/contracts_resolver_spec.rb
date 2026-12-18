@@ -114,6 +114,48 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
+  context "with a has_plan filter" do
+    let(:query) do
+      <<~GQL
+        query($hasPlan: Boolean) {
+          contracts(limit: 5, hasPlan: $hasPlan) {
+            collection { id }
+          }
+        }
+      GQL
+    end
+
+    let!(:plan_contract) do
+      create(:contract, organization:, catalog_plan: create(:catalog_plan, organization:))
+    end
+
+    context "when true" do
+      let(:variables) { {hasPlan: true} }
+
+      it "returns only contracts with a plan" do
+        expect(execution["data"]["contracts"]["collection"].map { it["id"] }).to eq([plan_contract.id])
+      end
+    end
+
+    context "when false" do
+      let(:variables) { {hasPlan: false} }
+
+      it "returns only standalone contracts" do
+        expect(execution["data"]["contracts"]["collection"].map { it["id"] })
+          .to match_array([active_contract.id, pending_contract.id])
+      end
+    end
+
+    context "when null" do
+      let(:variables) { {hasPlan: nil} }
+
+      it "does not filter" do
+        expect(execution["data"]["contracts"]["collection"].map { it["id"] })
+          .to match_array([active_contract.id, pending_contract.id, plan_contract.id])
+      end
+    end
+  end
+
   context "with a search term" do
     let(:variables) { {searchTerm: "needle"} }
     let!(:matching_contract) { create(:contract, organization:, external_id: "needle-1") }

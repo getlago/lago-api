@@ -66,7 +66,7 @@ module Api
       end
 
       def index
-        filters = params.permit(:plan_code, :external_customer_id, :external_id, :has_rate_overrides, billing_entity_ids: [])
+        filters = params.permit(:plan_code, :external_customer_id, :external_id, :has_rate_overrides, :has_plan, billing_entity_ids: [])
           .to_h.merge(date_range_filters)
         filters[:status] = Array.wrap(params[:status]).compact_blank.presence
 
