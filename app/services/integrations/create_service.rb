@@ -20,7 +20,7 @@ module Integrations
 
     private
 
-    # Links the Nango connection to the organization. Returns the failed result, or nil on success.
+    # Checks that the Nango connection belongs to the organization. Returns the failed result, or nil on success.
     # The integration is validated first, so no Nango call is made for an invalid one.
     def claim_connection_failure(integration)
       return result.record_validation_failure!(record: integration) unless integration.valid?

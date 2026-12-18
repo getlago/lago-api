@@ -29,11 +29,15 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     include_examples "requires API permission", "plan", "read"
 
-    it "lists the entitlements of the catalog plan, newest first", :bullet do
-      request
+    # In a context of its own: the :bullet hook registers on the group of the example, so it would reach
+    # the paging examples, whose pages can leave the values preload unused.
+    context "with N+1 query detection" do
+      it "lists the entitlements of the catalog plan, newest first", :bullet do
+        request
 
-      expect(response).to have_http_status(:success)
-      expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body, sso_body])
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(meta: {next_cursor: nil, prev_cursor: nil}, plan_entitlements: [seats_body, sso_body])
+      end
     end
 
     context "with two values on an entitlement" do

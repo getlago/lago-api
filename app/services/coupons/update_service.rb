@@ -37,7 +37,7 @@ module Coupons
           return result.not_found_failure!(resource: "billable_metrics")
         end
 
-        if billable_metrics.present? && plans.present?
+        if [plans, billable_metrics, fee_types].count(&:present?) > 1
           return result.not_allowed_failure!(code: "only_one_limitation_type_per_coupon_allowed")
         end
 
@@ -53,7 +53,16 @@ module Coupons
           coupon.limited_plans = plan_identifiers.present?
         end
 
-        coupon.allowed_fee_types = fee_types || [] if limitations.key?(:fee_types)
+        if limitations.key?(:fee_types)
+          coupon.allowed_fee_types = fee_types || []
+        elsif plans.present? || billable_metrics.present?
+          coupon.allowed_fee_types = []
+        end
+
+        if fee_types.present?
+          coupon.limited_plans = false
+          coupon.limited_billable_metrics = false
+        end
 
         coupon.code = params[:code] if params.key?(:code)
         coupon.coupon_type = params[:coupon_type] if params.key?(:coupon_type)

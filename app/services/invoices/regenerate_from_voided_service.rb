@@ -24,6 +24,12 @@ module Invoices
       return result.single_validation_failure!(field: :unit_amount_cents, error_code: "value_is_out_of_range") if unit_amount_out_of_range?
 
       ActiveRecord::Base.transaction do
+        # Locked before the subscription locks, so a concurrent request for the same invoice is
+        # refused below once the first replacement commits, instead of timing out on those locks.
+        voided_invoice.lock!
+        return result.forbidden_failure!(code: "status_not_voided") unless voided_invoice.voided? # rubocop:disable Rails/TransactionExitStatement
+        return result.forbidden_failure!(code: "invoice_already_regenerated") if already_regenerated? # rubocop:disable Rails/TransactionExitStatement
+
         lock_progressive_billing_subscriptions
         create_regenerated_invoice
         create_invoice_subscriptions
@@ -77,6 +83,12 @@ module Invoices
     attr_reader :voided_invoice, :fees_params, :purchase_order_number
 
     delegate :customer, to: :voided_invoice
+
+    # Any replacement counts, whatever its status: a failed one is retried and a tax-pending one
+    # is finalized later, so a second one would bill the customer twice.
+    def already_regenerated?
+      voided_invoice.organization.invoices.where(voided_invoice_id: voided_invoice.id).exists?
+    end
 
     def issuing_date
       @issuing_date ||= Time.current.in_time_zone(customer.applicable_timezone).to_date

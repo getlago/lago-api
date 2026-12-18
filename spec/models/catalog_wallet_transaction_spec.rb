@@ -247,23 +247,23 @@ describe CatalogWalletTransaction do
     end
   end
 
-  describe "#settles_at_finalization?" do
+  describe "#finalizes_before_payment?" do
     subject(:transaction) { build(:catalog_wallet_transaction, :pending, invoice_requires_successful_payment:) }
 
     let(:invoice_requires_successful_payment) { false }
 
-    it { is_expected.to be_settles_at_finalization }
+    it { is_expected.to be_finalizes_before_payment }
 
     context "when the entry has no payment to wait for" do
       let(:invoice_requires_successful_payment) { nil }
 
-      it { is_expected.not_to be_settles_at_finalization }
+      it { is_expected.not_to be_finalizes_before_payment }
     end
 
     context "when the invoice must be paid first" do
       let(:invoice_requires_successful_payment) { true }
 
-      it { is_expected.not_to be_settles_at_finalization }
+      it { is_expected.not_to be_finalizes_before_payment }
     end
   end
 
@@ -282,6 +282,16 @@ describe CatalogWalletTransaction do
 
     it "returns false for a paid billing-cycle grant" do
       expect(build(:catalog_wallet_transaction, :billing_cycle_grant, purchase_amount_cents: 4_200)).not_to be_automatic_paid
+    end
+  end
+
+  describe "#spending_priority" do
+    it "returns the priority of an inbound entry" do
+      expect(build(:catalog_wallet_transaction, priority: 10).spending_priority).to eq(10)
+    end
+
+    it "returns nil for an outbound entry" do
+      expect(build(:catalog_wallet_transaction, :invoice_application).spending_priority).to be_nil
     end
   end
 end

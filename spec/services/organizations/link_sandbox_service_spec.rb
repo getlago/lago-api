@@ -81,6 +81,30 @@ RSpec.describe Organizations::LinkSandboxService do
       result.error&.code
     end
 
+    it "refuses a production pending deletion" do
+      production.update!(deletion_requested_at: Time.current)
+
+      expect(refusal).to eq("organization_pending_deletion")
+      expect(target.reload).to be_production
+    end
+
+    it "refuses a target pending deletion" do
+      target.update!(deletion_requested_at: Time.current)
+
+      expect(refusal).to eq("organization_pending_deletion")
+      expect(target.reload).to be_production
+    end
+
+    it "refuses a deletion requested while it waited for the row locks" do
+      allow(production).to receive(:lock!).and_wrap_original do |original, *args|
+        Organization.where(id: production.id).update_all(deletion_requested_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        original.call(*args)
+      end
+
+      expect(refusal).to eq("organization_pending_deletion")
+      expect(target.reload).to be_production
+    end
+
     it "refuses a production that is a sandbox" do
       production.update!(environment: "sandbox", production_organization: create(:organization))
 

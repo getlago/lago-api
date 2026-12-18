@@ -24,6 +24,18 @@ describe PlanWalletsQuery, type: :query do
     expect(result.plan_wallets).to eq([plan_wallet, other_plan_wallet, older_plan_wallet])
   end
 
+  context "when wallet templates share a creation time" do
+    let(:filters) { {plan_id: tied_plan.id} }
+    let(:tied_plan) { create(:catalog_plan, organization:) }
+    let(:tied_plan_wallets) { create_list(:plan_wallet, 2, organization:, catalog_plan: tied_plan, created_at: Time.zone.parse("2026-10-04 10:00:00")) }
+
+    before { tied_plan_wallets }
+
+    it "orders them by id descending" do
+      expect(result.plan_wallets).to eq(tied_plan_wallets.sort_by(&:id).reverse)
+    end
+  end
+
   context "when filtering by plan_id" do
     let(:filters) { {plan_id: catalog_plan.id} }
 

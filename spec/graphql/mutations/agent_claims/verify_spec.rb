@@ -66,6 +66,15 @@ RSpec.describe Mutations::AgentClaims::Verify, :premium do
     end
   end
 
+  context "when the organization is pending deletion" do
+    let(:organization) { create(:organization, premium_integrations: %w[agent_storefront], deletion_requested_at: Time.current) }
+
+    it "returns organization_pending_deletion" do
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "organization_pending_deletion")
+      expect(customer.reload.email).to be_nil
+    end
+  end
+
   it "takes five verifications per claim code, then refuses" do
     5.times do
       input = {storefrontId: storefront.id, claimCode: "ABCD-2345", verificationCode: "000000"}

@@ -148,7 +148,7 @@ module Invoices
 
     def handle_credit_purchase_payment(payment_status)
       return unless invoice.credit_purchase?
-      return unless invoice.open? || invoice.closed?
+      return unless invoice.open? || invoice.closed? || invoice.finalized?
 
       if %i[succeeded failed].include?(payment_status.to_sym)
         Invoices::ResolveCreditPurchasePaymentJob.perform_after_commit(invoice, payment_status.to_sym)

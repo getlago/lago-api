@@ -220,6 +220,9 @@ RSpec.configure do |config|
     Rails.cache = previous_cache
   end
 
+  # Knapsack runs many files in one process: state set by one example must not reach the next file.
+  config.after { CurrentContext.reset }
+
   config.around do |example|
     # Important to set the strategy in this block as otherwise the cleaning will always use the transaction strategy
     strategy = if example.metadata[:transaction] == false

@@ -8,7 +8,7 @@ RSpec.describe WalletRefreshTriggersConsumer do
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+    create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
   end
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
@@ -147,7 +147,7 @@ RSpec.describe WalletRefreshTriggersConsumer do
   end
 
   context "when the organization does not read the clickhouse events store" do
-    let(:organization) { create(:organization, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: ["realtime_usage"]) }
 
     it "does not refresh" do
       consumer.consume
