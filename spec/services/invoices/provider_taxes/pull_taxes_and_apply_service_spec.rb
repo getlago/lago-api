@@ -528,6 +528,110 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             v1_wallet
           end
 
+          context "when all contract fees are zero" do
+            let(:fixed_product_fee) { create_contract_fee(fixed_rate, 0) }
+            let(:usage_product_fee) { create_contract_fee(usage_rate, 0) }
+            let(:body) do
+              response = JSON.parse(super())
+              response["succeededInvoices"].sole["fees"] = []
+              response.to_json
+            end
+
+            it "reports a zero line without spending wallet credit" do
+              expect(pull_taxes_service.call.invoice).to have_attributes(status: "finalized", total_amount_cents: 0)
+              expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(hash_including("amount_cents" => 0))
+              expect(wallet.transactions.outbound).to be_empty
+            end
+          end
+
+          context "with a second wallet taxed on purchase" do
+            let(:credit) { 2_000 }
+            let(:before_wallet) do
+              create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: credit, tax_application: "tax_on_purchase")
+            end
+            let(:body) do
+              response = JSON.parse(super())
+              response["succeededInvoices"].first["fees"].shift
+              response.to_json
+            end
+
+            before { create(:catalog_wallet_transaction, organization:, catalog_wallet: before_wallet, credit_amount_cents: credit) }
+
+            it "reports only the uncovered fee and pays it with the after-tax wallet" do
+              stale = Invoice.find(invoice.id)
+              expect(pull_taxes_service.call.invoice).to have_attributes(status: "finalized", prepaid_credit_amount_cents: 0,
+                prepaid_credit_before_tax_amount_cents: 2_000, prepaid_credit_after_tax_amount_cents: 1_150,
+                taxes_amount_cents: 150, total_amount_cents: 0)
+              expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(
+                hash_including("item_id" => usage_product_fee.id, "amount_cents" => 1_000)
+              )
+              expect(fixed_product_fee.reload.precise_wallet_coverage_before_tax_amount_cents).to eq(2_000)
+              expect(usage_product_fee.reload.precise_wallet_coverage_after_tax_amount_cents).to eq(1_150)
+              expect { described_class.call!(invoice: stale) }.not_to change(CatalogWalletTransaction.outbound, :count)
+              expect(WebMock).to have_requested(:post, endpoint).once
+            end
+
+            context "when only part of the second fee is covered" do
+              let(:credit) { 2_500 }
+              let(:body) do
+                response = JSON.parse(super())
+                fee = response["succeededInvoices"].first["fees"].sole
+                fee["amount_cents"] = 500
+                fee["tax_amount_cents"] = 75
+                fee["tax_breakdown"].sole["tax_amount"] = 75
+                response.to_json
+              end
+
+              it "reports the remaining 500 cents and pays them plus 15% after tax" do
+                expect(pull_taxes_service.call.invoice).to have_attributes(prepaid_credit_before_tax_amount_cents: 2_500,
+                  taxes_amount_cents: 75, prepaid_credit_after_tax_amount_cents: 575, total_amount_cents: 0)
+                expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(
+                  hash_including("item_id" => usage_product_fee.id, "amount_cents" => 500)
+                )
+              end
+            end
+
+            context "when new credit covers all fees by the time the job runs" do
+              let(:credit) { 3_000 }
+
+              it "skips the provider even with an after-tax wallet" do
+                expect(pull_taxes_service.call.invoice).to have_attributes(status: "finalized", taxes_amount_cents: 0,
+                  total_amount_cents: 0, prepaid_credit_before_tax_amount_cents: 3_000, prepaid_credit_after_tax_amount_cents: 0)
+                expect(nango_action_payloads).to be_empty
+                expect(wallet.reload.balance_cents).to eq(3_000)
+              end
+            end
+
+            context "when the provider rejects the invoice" do
+              let(:failure) { Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json").read }
+
+              before { stub_nango_action({status: 200, body: failure}, {status: 200, body:}) }
+
+              it "rolls back coverage and the ledger, then spends once on retry" do
+                expect { pull_taxes_service.call }.not_to change(CatalogWalletTransaction.outbound, :count)
+                expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed", prepaid_credit_before_tax_amount_cents: 0)
+                expect(fixed_product_fee.reload.precise_wallet_coverage_before_tax_amount_cents).to be_zero
+                expect(before_wallet.reload.balance_cents).to eq(credit)
+
+                Invoices::RetryService.call!(invoice:)
+                expect(described_class.call!(invoice:).invoice).to have_attributes(status: "finalized", total_amount_cents: 0)
+                expect(before_wallet.transactions.outbound.count).to eq(1)
+                expect(wallet.transactions.outbound.count).to eq(1)
+              end
+            end
+
+            context "when the provider times out" do
+              before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
+
+              it "keeps the original invoice and balance for the job retry" do
+                expect { pull_taxes_service.call }.to raise_error(Integrations::Aggregator::TimeoutError)
+                expect(invoice.reload).to have_attributes(status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+                expect(before_wallet.reload.balance_cents).to eq(credit)
+                expect(before_wallet.transactions.outbound).to be_empty
+              end
+            end
+          end
+
           it "pays the invoice from the contract wallet once the provider's taxes are in, not from v1 wallets" do
             result = pull_taxes_service.call
 
