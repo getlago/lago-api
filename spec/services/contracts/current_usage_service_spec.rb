@@ -1272,6 +1272,16 @@ RSpec.describe Contracts::CurrentUsageService do
             billing_at: Time.utc(2027, 2, 1), target_cycle_started_at: Time.utc(2027, 2, 1))
         end
 
+        it "counts a pending increase only once when viewing usage before termination" do
+          record_change(10, 15)
+          ended_at = Time.utc(2027, 2, 22)
+          contract.update!(status: :terminated, terminated_at: ended_at)
+          BillingOperations::TerminateService.call!(contract:, timestamp: ended_at)
+
+          # 8 units for 21 days and another 2 for 7 days, at 1000 cents per 28 days.
+          expect(result.rate_card_usages.sole).to have_attributes(units: 10, amount_cents: 6_500)
+        end
+
         it "excludes late-payment renewals from prepaid coverage and current usage" do
           late_payment = create(:billing_operation, organization:, customer:, contract_rate_card:, reason: :late_payment,
             billing_at: Time.utc(2027, 1, 31), target_cycle_started_at: Time.utc(2027, 2, 1))

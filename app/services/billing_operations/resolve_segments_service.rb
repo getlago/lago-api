@@ -13,7 +13,7 @@ module BillingOperations
 
     def call
       result.billing_segments = operation.segments.filter_map do |row|
-        if operation.units_change?
+        if operation.units_adjustment?
           if row.units.nil? || row.prepaid_units.nil?
             return result.single_validation_failure!(field: :operation, error_code: "missing_saved_units")
           end

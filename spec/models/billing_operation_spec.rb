@@ -73,6 +73,29 @@ RSpec.describe BillingOperation do
       end
     end
 
+    describe ".units_adjustments" do
+      let(:change) { create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage") }
+      let(:replacement) do
+        create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+          reason: :contract_termination, billing_at: change.billing_at)
+      end
+      let(:final_close) { create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "close_fixed_arrears", reason: :contract_termination) }
+
+      before do
+        replacement
+        final_close
+      end
+
+      it "keeps the original as the only units change and bills the replacement as an adjustment" do
+        expect(described_class.units_changes).to eq([change])
+        expect(described_class.units_adjustments).to contain_exactly(change, replacement)
+        expect(described_class.advance_coverage).to contain_exactly(change, replacement)
+        expect(replacement).to be_units_adjustment
+        expect(replacement).not_to be_units_change
+        expect(final_close).not_to be_units_adjustment
+      end
+    end
+
     describe ".reconciliation_sources" do
       subject(:sources) { contract_rate_card.billing_operations.reconciliation_sources(at:) }
 

@@ -8,7 +8,7 @@ module BillingOperations
 
     def call
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
-        if due_units_changes?
+        if due_units_adjustments?
           # Materialize any renewal that an adjustment depends on before selecting the batch.
           schedule_due_operations
           super()
@@ -22,8 +22,8 @@ module BillingOperations
 
     private
 
-    def due_units_changes?
-      Customer.with_due_billing_operations(timestamp, operations: BillingOperation.units_changes).exists?(customer.id)
+    def due_units_adjustments?
+      Customer.with_due_billing_operations(timestamp, operations: BillingOperation.units_adjustments).exists?(customer.id)
     end
 
     def action_types
@@ -35,7 +35,7 @@ module BillingOperations
       attempted_ids = Set.new
       MAX_PASSES.times do
         operations = due_operations.reject do |operation|
-          attempted_ids.include?(operation.id) || (!operation.units_change? && seen_periodic_cards.include?(operation.contract_rate_card_id))
+          attempted_ids.include?(operation.id) || (!operation.units_adjustment? && seen_periodic_cards.include?(operation.contract_rate_card_id))
         end
         operations.reject!(&:waiting_for_renewal?) if @scheduling_failed
         break if operations.empty?
@@ -43,11 +43,11 @@ module BillingOperations
         operations.concat(same_day_operations(operations, seen_periodic_cards))
         operations.each do |operation|
           attempted_ids << operation.id
-          seen_periodic_cards << operation.contract_rate_card_id unless operation.units_change?
+          seen_periodic_cards << operation.contract_rate_card_id unless operation.units_adjustment?
         end
         process_invoice_groups(operations)
-        pending_changes = due_units_changes?
-        break unless pending_changes || operations.any?(&:units_change?)
+        pending_changes = due_units_adjustments?
+        break unless pending_changes || operations.any?(&:units_adjustment?)
 
         schedule_due_operations if pending_changes && !@scheduling_failed
       end
@@ -74,21 +74,21 @@ module BillingOperations
       following.group_by(&:contract_rate_card_id).flat_map do |card_id, candidates|
         first = by_card.fetch(card_id)
         day_end = first.billing_at.in_time_zone(customer.applicable_timezone).end_of_day
-        has_periodic = !first.units_change? || seen_periodic_cards.include?(card_id)
+        has_periodic = !first.units_adjustment? || seen_periodic_cards.include?(card_id)
         candidates.take_while do |operation|
           # The first operation already loaded the card, contract and product for this group.
           operation.contract_rate_card = first.contract_rate_card
           next false if @scheduling_failed && operation.waiting_for_renewal?(first_in_batch: first)
-          next false if !operation.units_change? && has_periodic
+          next false if !operation.units_adjustment? && has_periodic
 
-          has_periodic ||= !operation.units_change?
+          has_periodic ||= !operation.units_adjustment?
           operation.billing_at <= day_end && invoice_kind(operation) == invoice_kind(first)
         end
       end
     end
 
     def handle_batch_failure(batch, error)
-      changes, periodic = batch.partition(&:units_change?)
+      changes, periodic = batch.partition(&:units_adjustment?)
       return super if changes.empty? || periodic.empty?
 
       # The mixed transaction rolled back. Retry renewals first. A failed
