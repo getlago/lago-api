@@ -612,6 +612,47 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
               expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
             end
 
+            context "with a coupon spread across the fees and two wallets, one limited to the billable metric" do
+              let(:applied_coupon) do
+                build(:applied_coupon, customer:, amount_cents: 1, amount_currency: plan.amount_currency)
+              end
+              let(:limited_wallet) do
+                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 1)
+              end
+              let(:unlimited_wallet) do
+                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
+              end
+              let(:wallet_transactions) { {} }
+
+              before do
+                create(:wallet_target, wallet: limited_wallet, billable_metric:)
+                unlimited_wallet
+
+                allow(Credits::AllocatePrepaidCreditsByWalletsService).to receive(:call!).and_wrap_original do |method, **args|
+                  method.call(**args).tap { wallet_transactions.merge!(it.wallet_transactions) }
+                end
+              end
+
+              it "applies whole cents of prepaid credit that pay the invoice total", transaction: false do
+                travel_to(timestamp) do
+                  result = described_class.call(customer:, subscriptions:, applied_coupons: [applied_coupon])
+
+                  expect(result).to be_success
+                  # The 1-cent coupon splits 6/2538 and 2532/2538 between the subscription and charge fees.
+                  expect(result.invoice.coupons_amount_cents).to eq(1)
+                  expect(result.invoice.fees.map(&:precise_coupons_amount_cents)).to all(satisfy { it != it.round })
+                  # Limited wallet, charge fee with its 50% tax: (2532 - 2532/2538) * 1.5 = 3796.50355, plus the
+                  # 0.5 that reconciles the 3805.5 caps with the 3806 invoice total: 3797.00355, rounded to 3797.
+                  # Unlimited wallet, subscription fee: (6 - 6/2538) * 1.5 = 8.99645, running total 3806.0 - 3797 = 9.
+                  expect(wallet_transactions.map { |wallet, cents| [wallet.id, cents] })
+                    .to eq([[limited_wallet.id, 3797], [unlimited_wallet.id, 9]])
+                  expect(result.invoice.prepaid_credit_amount_cents).to eq(3806) # 3797 + 9
+                  expect(result.invoice.prepaid_credit_amount_cents).to eq(result.invoice.sub_total_including_taxes_amount_cents)
+                  expect(result.invoice.total_amount_cents).to eq(0)
+                end
+              end
+            end
+
             context "with provider taxes on a charge split by grouped_by" do
               let(:integration) { create(:anrok_integration, organization:) }
               let(:endpoint) { "https://api.nango.dev/action/trigger" }
