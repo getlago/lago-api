@@ -2046,6 +2046,23 @@ RSpec.describe BillingOperations::ProcessService do
         expect(customer.invoices).to eq([invoice])
       end
 
+      context "when another recovery already invoiced the matching fee" do
+        let(:invoice) do
+          create(:invoice, organization:, customer:, billing_entity: original_entity, currency: "USD",
+            invoice_type: :advance_charges, status: :finalized, payment_status: :succeeded)
+        end
+        let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes, invoice:) }
+
+        it "completes without an invoice or a change to the periodic clock" do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+          expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+          expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+          expect(customer.invoices).to eq([invoice])
+          expect(paid_fee.reload.invoice_id).to eq(invoice.id)
+        end
+      end
+
       context "with a periodic regroup in the same consolidation group" do
         let(:consolidate_invoice) { true }
         let(:periodic_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
@@ -2082,15 +2099,17 @@ RSpec.describe BillingOperations::ProcessService do
         before do
           create(:billing_operation_segment, billing_operation: second_operation, rate_card_rate: rate)
           other_issuer_fee
+          contract.update!(purchase_order_number: "PO-2")
         end
 
-        it "recovers one issuer per operation" do
+        it "uses each fee's original issuer and the contract's current purchase order" do
           first_invoice = result.invoices.sole
           expect(result.has_more_operations).to be(true)
           second_invoice = described_class.call!(customer:, timestamp:).invoices.sole
 
           expect([first_invoice, second_invoice].map { [it.billing_entity, it.fees.to_a] })
             .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [other_issuer_fee]]])
+          expect([first_invoice, second_invoice]).to all(have_attributes(purchase_order_number: "PO-2"))
           expect([operation.reload.invoice_id, second_operation.reload.invoice_id]).to match_array([first_invoice.id, second_invoice.id])
         end
       end
