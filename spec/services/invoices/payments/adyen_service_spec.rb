@@ -214,6 +214,31 @@ RSpec.describe Invoices::Payments::AdyenService do
           ready_for_payment_processing: false
         )
       end
+
+      context "when the invoice snapshotted another connection with multi_connection" do
+        let(:other_provider) { create(:adyen_provider, organization:, code: "adyen_2") }
+        let(:adyen_customer) { create(:adyen_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          organization.enable_feature_flag!(:multi_connection)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: adyen_customer)
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            provider_payment_id: "ch_123456",
+            status: "succeeded",
+            metadata: {lago_invoice_id: invoice.id, payment_type: "one-time"}
+          )
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: adyen_customer.id
+          )
+        end
+      end
     end
 
     context "when the one time payment references an invoice of another organization" do

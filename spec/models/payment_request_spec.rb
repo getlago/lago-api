@@ -122,6 +122,62 @@ RSpec.describe PaymentRequest do
     end
   end
 
+  describe "payment connection" do
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+    let(:payment_request) { create(:payment_request, organization:, customer:, invoices:) }
+    let(:stripe_us) { create(:stripe_provider, organization:, code: "stripe_us") }
+    let(:gocardless) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
+    let(:stripe_us_customer) { create(:stripe_customer, customer:, payment_provider: stripe_us) }
+    let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless) }
+    let(:first_invoice) { create(:invoice, organization:, customer:) }
+    let(:second_invoice) { create(:invoice, organization:, customer:) }
+
+    before do
+      stripe_us_customer
+      gocardless_customer
+    end
+
+    context "when the invoices have a snapshot" do
+      let(:invoices) { [first_invoice, second_invoice] }
+
+      before do
+        create(:invoice_connection, invoice: first_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+        create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+      end
+
+      it "returns the connection of the invoices" do
+        expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
+        expect(payment_request.payment_provider).to eq(gocardless)
+        expect(payment_request.payment_provider_type).to eq("gocardless")
+        expect(payment_request.payment_provider_code).to eq("gocardless_eu")
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "ignores the snapshots and returns the connection of the customer's payment provider" do
+          expect(payment_request.payment_provider_customer).to eq(stripe_us_customer)
+          expect(payment_request.payment_provider).to eq(stripe_us)
+          expect(payment_request.payment_provider_type).to eq("stripe")
+          expect(payment_request.payment_provider_code).to eq("stripe_us")
+        end
+      end
+    end
+
+    context "when the invoices have no snapshot" do
+      let(:invoices) { [first_invoice] }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
+
+      it "returns the customer's default connection" do
+        expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
+        expect(payment_request.payment_provider).to eq(gocardless)
+        expect(payment_request.payment_provider_type).to eq("gocardless")
+        expect(payment_request.payment_provider_code).to eq("gocardless_eu")
+      end
+    end
+  end
+
   describe "#increment_payment_attempts!" do
     let(:payment_request) { create :payment_request }
 

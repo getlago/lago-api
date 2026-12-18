@@ -8,7 +8,7 @@ RSpec.describe PaymentRequests::Payments::StripeService do
   let(:billing_entity) { organization.default_billing_entity }
   let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:) }
   let(:stripe_customer) {
-    create(:stripe_customer, customer:, payment_method_id: stripe_payment_method_id)
+    create(:stripe_customer, customer:, payment_provider: stripe_payment_provider, payment_method_id: stripe_payment_method_id)
   }
   let(:stripe_payment_method_id) { "pm_123456" }
   let(:code) { "stripe_1" }
@@ -582,6 +582,26 @@ RSpec.describe PaymentRequests::Payments::StripeService do
         expect(invoice_1.ready_for_payment_processing).to eq(false)
         expect(invoice_2.reload).to be_payment_succeeded
         expect(invoice_2.ready_for_payment_processing).to eq(false)
+      end
+
+      context "when the invoices snapshotted another connection with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:customer) { create(:customer, organization:, payment_provider_code: code) }
+        let(:other_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+        let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          invoices.each do |invoice|
+            create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
+          end
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: stripe_customer.id
+          )
+        end
       end
 
       context "when payment request is not found" do

@@ -121,6 +121,46 @@ RSpec.describe PaymentRequests::CreateService, :premium do
       end
     end
 
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:first_invoice) do
+        create(:invoice, customer:, organization:, payment_overdue: true, total_amount_cents: 200, total_paid_amount_cents: 100)
+      end
+      let(:second_invoice) do
+        create(:invoice, customer:, organization:, payment_overdue: true, total_amount_cents: 500, total_paid_amount_cents: 200)
+      end
+      let(:stripe_customer) { create(:stripe_customer, customer:) }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, is_default: false) }
+
+      context "when the invoices are collected through different payment connections" do
+        before do
+          stripe_customer
+          create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+        end
+
+        it "returns a forbidden failure" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("invoices_have_different_payment_connections")
+        end
+      end
+
+      context "when the invoices are collected through the same payment connection" do
+        before do
+          stripe_customer
+          create(:invoice_connection, invoice: first_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+          create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+        end
+
+        it "creates the payment request" do
+          expect(create_service.call).to be_success
+        end
+      end
+    end
+
     context "when invoices are not ready for payment processing" do
       before { first_invoice.update!(ready_for_payment_processing: false) }
 

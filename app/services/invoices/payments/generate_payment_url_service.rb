@@ -5,11 +5,9 @@ module Invoices
     class GeneratePaymentUrlService < BaseService
       Result = BaseResult[:payment_url]
 
-      include Customers::PaymentProviderFinder
-
       def initialize(invoice:)
         @invoice = invoice
-        @provider = invoice&.customer&.payment_provider&.to_s
+        @provider = invoice&.payment_provider_type&.to_s
 
         super
       end
@@ -52,15 +50,12 @@ module Invoices
 
       attr_reader :invoice, :provider
 
-      delegate :customer, to: :invoice
-
       def current_payment_provider_customer
-        @current_payment_provider_customer ||= customer.payment_provider_customers
-          .find_by(payment_provider_id: current_payment_provider.id)
+        @current_payment_provider_customer ||= invoice.payment_provider_customer
       end
 
       def current_payment_provider
-        @current_payment_provider ||= payment_provider(customer)
+        @current_payment_provider ||= invoice.payment_provider
       end
 
       def stripe_shared_payment_token_only?

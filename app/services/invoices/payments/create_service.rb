@@ -5,8 +5,6 @@ module Invoices
     class CreateService < BaseService
       Result = BaseResult[:invoice, :payment, :payment_provider]
 
-      include Customers::PaymentProviderFinder
-
       # Delay the first auto-payment for hosted-checkout customers so their manual payment settles first.
       CHECKOUT_AUTO_PAYMENT_DELAY = ENV.fetch("LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS", 10.minutes.to_i).to_i.seconds
 
@@ -127,7 +125,7 @@ module Invoices
       delegate :customer, to: :invoice
 
       def provider
-        @provider ||= invoice.customer.payment_provider&.to_sym
+        @provider ||= invoice.payment_provider_type&.to_sym
       end
 
       # Delay the first auto-payment for orgs using hosted checkout so it can't race a manual checkout
@@ -192,7 +190,7 @@ module Invoices
       end
 
       def current_payment_provider
-        @current_payment_provider ||= payment_provider(customer)
+        @current_payment_provider ||= invoice.payment_provider
       end
 
       # Unlike `provider`, which can be the type named by the job when it was enqueued, this is the type
@@ -202,8 +200,7 @@ module Invoices
       end
 
       def current_payment_provider_customer
-        @current_payment_provider_customer ||= customer.payment_provider_customers
-          .find_by(payment_provider_id: current_payment_provider.id)
+        @current_payment_provider_customer ||= invoice.payment_provider_customer
       end
 
       # A retried failure leaves the invoice awaiting payment. Recording it as

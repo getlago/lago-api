@@ -6,7 +6,7 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
   let_it_be(:organization) { create_default(:organization) }
   let(:customer) { create(:customer, payment_provider_code: code) }
   let(:adyen_payment_provider) { create(:adyen_provider, organization:, code:) }
-  let(:adyen_customer) { create(:adyen_customer, customer:) }
+  let(:adyen_customer) { create(:adyen_customer, customer:, payment_provider: adyen_payment_provider) }
   let(:adyen_client) { instance_double(Adyen::Client) }
   let(:payments_api) { Adyen::PaymentsApi.new(adyen_client, 70) }
   let(:checkout) { Adyen::Checkout.new(adyen_client, 70) }
@@ -415,6 +415,34 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
 
         expect(invoice_1.total_paid_amount_cents).to eq(invoice_1.total_amount_cents)
         expect(invoice_2.total_paid_amount_cents).to eq(invoice_2.total_amount_cents)
+      end
+
+      context "when the invoices snapshotted another connection with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:customer) { create(:customer, organization:, payment_provider_code: code) }
+        let(:other_provider) { create(:adyen_provider, organization:, code: "adyen_2") }
+        let(:adyen_customer) { create(:adyen_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          [invoice_1, invoice_2].each do |invoice|
+            create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: adyen_customer)
+          end
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            provider_payment_id:,
+            status:,
+            metadata: {lago_payable_id: payment_request.id, lago_payable_type: "PaymentRequest", payment_type: "one-time"}
+          )
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: adyen_customer.id
+          )
+        end
       end
     end
   end
