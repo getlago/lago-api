@@ -435,6 +435,74 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when splitting a partial credit and the voided remainder", :premium do
+        let(:invoice) { create(:invoice, status: :finalized, payment_status: :pending, version_number: 3) }
+        let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+        context "when two fees have equal fractional remainders" do
+          let(:fees) do
+            [50, 10, 40].map.with_index do |amount, index|
+              create(:fee, invoice:, amount_cents: amount, precise_amount_cents: amount, created_at: invoice.created_at + index.seconds)
+            end
+          end
+
+          before do
+            fees
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+          end
+
+          # 15% gives 7.5, 1.5 and 6. At 29%, 11.6 has priority over both half cents.
+          {15 => [8, 1, 6], 29 => [14, 3, 12]}.each do |amount, shares|
+            context "with a credit of #{amount} cents" do
+              let(:requested) { amount }
+
+              it "allocates the requested cents and voids the exact remainder" do
+                expect(void_service.call).to be_success
+                credit, remainder = invoice.reload.credit_notes.order(:sequential_id)
+                expect(credit.balance_amount_cents).to eq(requested)
+                expect(credit.items.pluck(:fee_id, :amount_cents).to_h).to eq(fees.map(&:id).zip(shares).to_h)
+                expect(remainder).to be_voided
+                expect(remainder.total_amount_cents).to eq(100 - requested)
+                fees.each do |fee|
+                  expect(fee.credit_note_items.sum(:precise_amount_cents)).to eq(fee.amount_cents)
+                end
+              end
+            end
+          end
+        end
+
+        context "when the fee includes tax" do
+          let(:requested) { 5 }
+
+          before do
+            create(:tax, :applied_to_billing_entity, organization: invoice.organization, rate: 10)
+            create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100)
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+          end
+
+          it "keeps the fractional fee share so tax does not increase the credit" do
+            expect(void_service.call).to be_success
+            expect(invoice.reload.credit_notes.order(:sequential_id).pluck(:total_amount_cents)).to eq([requested, 100 + 10 - requested])
+          end
+        end
+
+        context "when a coupon reduces the fee" do
+          let(:requested) { 37 }
+
+          before do
+            create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100, precise_coupons_amount_cents: 25)
+            create(:credit, invoice:, amount_cents: 25)
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+          end
+
+          it "prorates the gross fee using the discounted amount" do
+            expect(void_service.call).to be_success
+            credit = invoice.reload.credit_notes.find_by!(credit_status: :available)
+            expect(credit.items.sole.precise_amount_cents).to eq((100.to_d * requested / (100 - 25)).round(CreditNote::DB_PRECISION_SCALE))
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }

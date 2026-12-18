@@ -189,7 +189,7 @@ module Invoices
     end
 
     def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
+      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
         next unless fee.creditable_amount_cents.positive?
 
         {
@@ -201,17 +201,18 @@ module Invoices
 
     def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
       base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
-      return [] if base_total.zero?
+      estimate = estimate_credit_note(invoice:, items: base_items)
+      return [] if estimate.total_amount_cents.zero?
 
-      ratio = requested_amount_cents.to_f / base_total
-
-      base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
-        }
+      # Taxes and discounts need the unrounded share of each fee.
+      weights = base_items.pluck(:amount_cents)
+      amounts = if estimate.precise_taxes_amount_cents.zero? && estimate.precise_coupons_adjustment_amount_cents.zero?
+        Integrations::Aggregator::Taxes::Allocation.call(requested_amount_cents, weights)
+      else
+        weights.map { |amount| amount.to_d * requested_amount_cents / estimate.total_amount_cents }
       end
+
+      base_items.zip(amounts).map { |item, amount| item.merge(amount_cents: amount) }
     end
 
     def estimate_credit_note(invoice:, items:)
