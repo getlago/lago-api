@@ -28,7 +28,7 @@ module V2
     ].freeze
 
     def serialize
-      {
+      payload = {
         lago_id: model.id,
         lago_invoice_id: model.invoice_id,
         fee_type: model.fee_type,
@@ -76,6 +76,8 @@ module V2
         pricing_unit_details:,
         payment_status: model.payment_status
       }
+      payload[:wallet_coverage_before_tax_amount_cents] = model.precise_wallet_coverage_before_tax_amount_cents.round if model.product?
+      payload
     end
 
     private
