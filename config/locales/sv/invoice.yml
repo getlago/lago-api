@@ -97,6 +97,8 @@ sv:
     powered_by: Genererad av
     prepaid_credit_invoice: Förskottsfaktura
     prepaid_credits: Förbetald kontobalans
+    prepaid_credits_after_tax: Förbetalda krediter efter skatt
+    prepaid_credits_before_tax: Förbetalda krediter före skatt
     prepaid_credits_with_value: Förbetald kontobalans - %{wallet_name}
     progressive_billing_credit: Redan fakturerad användning
     purchase_order_number: Inköpsordernummer

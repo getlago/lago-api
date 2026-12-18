@@ -97,6 +97,8 @@ it:
     powered_by: Elaborato da
     prepaid_credit_invoice: Fattura anticipata
     prepaid_credits: Crediti prepagati
+    prepaid_credits_after_tax: Crediti prepagati dopo le imposte
+    prepaid_credits_before_tax: Crediti prepagati prima delle imposte
     prepaid_credits_with_value: Crediti prepagati - %{wallet_name}
     progressive_billing_credit: Uso già fatturato
     purchase_order_number: Numero d'ordine d'acquisto
