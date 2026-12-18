@@ -22,6 +22,8 @@ module PaymentRequests
             PaymentRequests::Payments::GocardlessService
           when "moneyhash"
             PaymentRequests::Payments::MoneyhashService
+          when "whop"
+            PaymentRequests::Payments::WhopService
           else
             raise(NotImplementedError)
           end
