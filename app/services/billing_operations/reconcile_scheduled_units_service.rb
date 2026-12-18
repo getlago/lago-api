@@ -6,7 +6,8 @@ module BillingOperations
   class ReconcileScheduledUnitsService < BaseService
     Result = BaseResult[:operation]
 
-    def initialize(term:, schedule:, timestamp:)
+    def initialize(term:, schedule:, timestamp:, from: nil)
+      @from = from
       @term = term
       @schedule = schedule
       @timestamp = timestamp
@@ -15,7 +16,7 @@ module BillingOperations
 
     def call
       boundary = schedule&.next_segment_start(after_date: term.effective_date)
-      if boundary && boundary <= timestamp
+      if boundary && (from..timestamp).cover?(boundary)
         reconcile(boundary)
         return result if result.failure?
 
@@ -27,7 +28,7 @@ module BillingOperations
 
     private
 
-    attr_reader :term, :schedule, :timestamp
+    attr_reader :term, :schedule, :timestamp, :from
 
     delegate :contract_rate_card, to: :term
 
