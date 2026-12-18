@@ -290,6 +290,42 @@ RSpec.describe CreditNotes::CreateFromTermination do
             fee: subscription_fee
           })
         end
+
+        context "when the customer timezone is ahead of UTC" do
+          let(:customer_timezone) { "Europe/Paris" }
+
+          it "refunds the full unused amount" do
+            # Terminated on Oct 15 in Paris: 15 days used (Oct 1-15), 16 unused (Oct 16-31) at €1.00 a day
+            # Used: €15.00 + 20% tax = €18.00, available for refund: €37.20 - €18.00 = €19.20
+            # Refund: min(€19.20, €19.20 total creditable) = €19.20, nothing left to credit
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 19_20,
+              credit_amount_cents: 0,
+              fee: subscription_fee
+            })
+          end
+        end
+
+        context "when the customer timezone is behind UTC" do
+          let(:customer_timezone) { "America/Los_Angeles" }
+
+          it "refunds the full unused amount" do
+            # Terminated on Oct 15 in Los Angeles: 15 days used (Oct 1-15), 16 unused (Oct 16-31) at €1.00 a day
+            # Used: €15.00 + 20% tax = €18.00, available for refund: €37.20 - €18.00 = €19.20
+            # Refund: min(€19.20, €19.20 total creditable) = €19.20, nothing left to credit
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 19_20,
+              credit_amount_cents: 0,
+              fee: subscription_fee
+            })
+          end
+        end
       end
 
       context "when invoice is partially paid" do
