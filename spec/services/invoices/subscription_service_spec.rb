@@ -899,12 +899,14 @@ RSpec.describe Invoices::SubscriptionService do
     end
 
     context "when creating invoice for partner" do
-      let(:customer) { create(:customer, :with_salesforce_integration, :with_hubspot_integration, organization:, account_type: "partner") }
+      let(:customer) { create(:customer, organization:, account_type: "partner") }
       let(:salesforce_service) { instance_double(Integrations::Aggregator::Invoices::CreateService) }
       let(:hubspot_service) { instance_double(Integrations::Aggregator::Invoices::Hubspot::CreateService) }
       let(:result) { Integrations::Aggregator::Invoices::CreateService::Result.new }
 
       before do
+        create(:salesforce_customer, customer:)
+        create(:hubspot_customer, customer:, is_default: false)
         allow(Integrations::Aggregator::Invoices::CreateService).to receive(:new).and_return(salesforce_service)
         allow(salesforce_service).to receive(:call).and_return(result)
         allow(Integrations::Aggregator::Invoices::Hubspot::CreateService).to receive(:new).and_return(hubspot_service)

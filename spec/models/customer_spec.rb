@@ -30,8 +30,8 @@ RSpec.describe Customer do
   it { is_expected.to have_one(:anrok_customer) }
   it { is_expected.to have_one(:xero_customer) }
   it { is_expected.to have_one(:quickbooks_customer) }
-  it { is_expected.to have_one(:hubspot_customer) }
-  it { is_expected.to have_one(:salesforce_customer) }
+  it { is_expected.to have_one(:hubspot_customer).class_name("IntegrationCustomers::HubspotCustomer").order(%i[created_at id]) }
+  it { is_expected.to have_one(:salesforce_customer).class_name("IntegrationCustomers::SalesforceCustomer").order(%i[created_at id]) }
 
   it { is_expected.to have_one(:default_payment_method) }
   it { is_expected.to have_one(:pending_vies_check) }
@@ -1709,6 +1709,55 @@ RSpec.describe Customer do
     context "with a blank code" do
       it "returns the default connection of the category" do
         expect(customer.integration_connection("accounting", "")).to eq(default_connection)
+      end
+    end
+  end
+
+  describe "#legacy_crm_customer" do
+    subject(:method_call) { customer.legacy_crm_customer(type) }
+
+    let(:customer) { create(:customer) }
+    let(:type) { IntegrationCustomers::HubspotCustomer }
+
+    context "without a CRM connection" do
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "when the connection of the type is the default one" do
+      let!(:hubspot_customer) { create(:hubspot_customer, customer:) }
+
+      before { create(:salesforce_customer, customer:, is_default: false) }
+
+      it "returns it" do
+        expect(method_call).to eq(hubspot_customer)
+      end
+    end
+
+    context "when the connection of the type is not the default one" do
+      let!(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
+
+      before { create(:salesforce_customer, customer:) }
+
+      it "returns it" do
+        expect(method_call).to eq(hubspot_customer)
+      end
+    end
+
+    context "when only another CRM type is connected" do
+      before { create(:salesforce_customer, customer:) }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "when another customer has a connection of the type" do
+      before { create(:hubspot_customer, customer: create(:customer, organization: customer.organization)) }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
       end
     end
   end

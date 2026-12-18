@@ -147,7 +147,7 @@ module Types
       end
 
       def external_salesforce_integration_id
-        integration_customer = object.customer&.integration_customers&.salesforce_kind&.first
+        integration_customer = object.salesforce_integration_customer
 
         return nil unless integration_customer
 
@@ -160,7 +160,7 @@ module Types
       end
 
       def external_hubspot_integration_id
-        integration_customer = object.customer&.integration_customers&.hubspot_kind&.first
+        integration_customer = object.hubspot_integration_customer
 
         return nil unless integration_customer
 

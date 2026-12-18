@@ -27,7 +27,7 @@ RSpec.describe Integrations::Aggregator::Subscriptions::Hubspot::UpdateService d
   let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
 
   let_it_be(:organization) { create(:organization) }
-  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:customer, refind: true) { create(:customer, organization:) }
   let_it_be(:plan) { create(:plan, organization:) }
 
   before do
