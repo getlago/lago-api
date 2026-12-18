@@ -86,6 +86,7 @@ RSpec.describe Api::V2::CreditNotesController do
     before { credit_notes }
 
     include_examples "requires API permission", "credit_note", "read"
+    it_behaves_like "a v2 credit note list with wallet adjustments"
 
     it "returns a cursor page" do
       request
