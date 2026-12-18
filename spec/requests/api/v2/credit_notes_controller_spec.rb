@@ -12,6 +12,8 @@ RSpec.describe Api::V2::CreditNotesController do
 
   before { organization.enable_feature_flag!(:product_catalog) }
 
+  it_behaves_like "a contract credit note with a wallet adjustment", "/api/v2/credit_notes"
+
   describe "GET /api/v2/credit_notes/:id" do
     subject(:request) { get_with_token(organization, "/api/v2/credit_notes/#{credit_note.id}") }
 
@@ -84,6 +86,7 @@ RSpec.describe Api::V2::CreditNotesController do
     before { credit_notes }
 
     include_examples "requires API permission", "credit_note", "read"
+    it_behaves_like "a v2 credit note list with wallet adjustments"
 
     it "returns a cursor page" do
       request

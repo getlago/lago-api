@@ -18,6 +18,7 @@ module V1
           taxes_rate: model.taxes_rate
         }
 
+        payload[:wallet_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
         payload.merge!(items)
         payload.merge!(applied_taxes)
 

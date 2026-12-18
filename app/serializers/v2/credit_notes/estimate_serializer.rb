@@ -7,7 +7,7 @@ module V2
       expandable :applied_taxes, serializer: ::V2::CreditNotes::AppliedTaxSerializer
 
       def serialize
-        {
+        payload = {
           lago_invoice_id: model.invoice_id,
           invoice_number: model.invoice.number,
           currency: model.currency,
@@ -18,6 +18,9 @@ module V2
           max_creditable_amount_cents: model.credit_amount_cents,
           max_refundable_amount_cents: model.refund_amount_cents
         }
+
+        payload[:wallet_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
+        payload
       end
     end
   end
