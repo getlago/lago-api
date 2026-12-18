@@ -55,6 +55,33 @@ RSpec.describe Subscriptions::CreateService do
       expect(subscription.payment_method_type).to eq("provider")
     end
 
+    it "records when started_at was written" do
+      freeze_time do
+        expect(create_service.call.subscription.usage_dimensions_changed_at).to eq(Time.current)
+      end
+    end
+
+    context "when the subscription is backdated" do
+      let(:subscription_at) { 5.days.ago }
+
+      it "records the write time, not the backdated start" do
+        freeze_time do
+          subscription = create_service.call.subscription
+
+          expect(subscription.started_at).to eq(subscription_at)
+          expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+        end
+      end
+    end
+
+    context "when the subscription starts in the future" do
+      let(:subscription_at) { 5.days.from_now }
+
+      it "leaves usage_dimensions_changed_at empty" do
+        expect(create_service.call.subscription.usage_dimensions_changed_at).to be_nil
+      end
+    end
+
     context "when the organization is pending deletion" do
       let(:organization) { create(:organization, deletion_requested_at: Time.current) }
       let(:plan) { create(:plan, amount_cents: 100, organization:, amount_currency: "EUR") }
