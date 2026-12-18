@@ -582,6 +582,47 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#invoice_name" do
+    subject(:invoice_name) { contract.invoice_name }
+
+    let(:contract) { build(:contract, name:, catalog_plan:, code: "acme-annual") }
+    let(:name) { nil }
+    let(:catalog_plan) { nil }
+
+    context "with a name" do
+      let(:name) { "Platform" }
+      let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: "Growth plan") }
+
+      it { is_expected.to eq("Platform") }
+    end
+
+    context "with a plan and no name" do
+      let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: "Growth plan") }
+
+      it { is_expected.to eq("Growth plan") }
+
+      context "when the plan has no invoice display name" do
+        let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: nil) }
+
+        it { is_expected.to eq("Growth") }
+      end
+    end
+
+    context "without a plan" do
+      context "with a name" do
+        let(:name) { "Platform" }
+
+        it { is_expected.to eq("Platform") }
+      end
+
+      context "without a name" do
+        let(:name) { "" }
+
+        it { is_expected.to eq("acme-annual") }
+      end
+    end
+  end
+
   describe "#default_rate_card_lifecycle" do
     it "seeds the window and anchor from the contract" do
       customer = create(:customer, timezone: "America/Los_Angeles")

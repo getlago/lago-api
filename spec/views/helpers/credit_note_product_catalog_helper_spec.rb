@@ -149,6 +149,23 @@ RSpec.describe CreditNoteProductCatalogHelper do
       end
     end
 
+    context "with a contract without a plan or a name" do
+      let(:contract) { create(:contract, organization:, customer:, name: nil, code: "acme-annual", purchase_order_number: "PO-42") }
+
+      it "titles the block with the contract code" do
+        expect(block.title).to eq("acme-annual - #{I18n.t("credit_note.document_name")} #{credit_note.number} - PO-42")
+      end
+    end
+
+    context "with a plan-based contract without a name" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, name: "Growth", invoice_display_name: "Growth plan") }
+      let(:contract) { create(:contract, organization:, customer:, name: nil, catalog_plan:, code: "acme-annual", purchase_order_number: "PO-42") }
+
+      it "titles the block with the plan" do
+        expect(block.title).to eq("Growth plan - #{I18n.t("credit_note.document_name")} #{credit_note.number} - PO-42")
+      end
+    end
+
     context "with multiple contracts" do
       let(:second_contract) { create(:contract, organization:, customer:, name: "Annual") }
       let(:second_fee) { product_fee(product:, amount_cents: 200, fee_contract: second_contract) }
@@ -163,6 +180,17 @@ RSpec.describe CreditNoteProductCatalogHelper do
           "Platform - #{I18n.t("credit_note.document_name")} #{credit_note.number} - PO-42"
         ])
         expect(blocks.map { it.sections.sum(&:amount_cents) }).to eq([125, 350])
+      end
+
+      context "when the other contract has no plan and no name" do
+        let(:second_contract) { create(:contract, organization:, customer:, name: nil, code: "zeta") }
+
+        it "orders it by its code" do
+          expect(described_class.contract_blocks(credit_note).map(&:title)).to eq([
+            "Platform - #{I18n.t("credit_note.document_name")} #{credit_note.number} - PO-42",
+            "zeta - #{I18n.t("credit_note.document_name")} #{credit_note.number}"
+          ])
+        end
       end
     end
 

@@ -59,7 +59,7 @@ class ProductCatalogHierarchyHelper
 
   # The order of the PDF, shared with the invoice page. The id breaks ties so equal names keep one order.
   def self.contract_sort_key(contract)
-    [contract_name(contract).to_s.downcase, contract.id]
+    [contract.invoice_name.to_s.downcase, contract.id]
   end
 
   def self.section_sort_key(category)
@@ -74,9 +74,5 @@ class ProductCatalogHierarchyHelper
     items.sort_by { it.name.downcase }
   end
 
-  def self.contract_name(contract)
-    contract.name.presence || contract.catalog_plan&.invoice_display_name.presence || contract.catalog_plan&.name
-  end
-
-  private_class_method :sections, :product_groups, :by_period, :sort_by_name, :contract_name
+  private_class_method :sections, :product_groups, :by_period, :sort_by_name
 end
