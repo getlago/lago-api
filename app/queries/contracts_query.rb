@@ -9,11 +9,14 @@ class ContractsQuery < BaseQuery
     :status,
     :billing_entity_ids,
     :has_rate_overrides,
+    :has_plan,
     :created_at_from,
     :created_at_to
   ]
 
   def call
+    return result unless validate_filters.success?
+
     contracts = base_scope
     contracts = apply_consistent_ordering(contracts)
 
@@ -23,6 +26,7 @@ class ContractsQuery < BaseQuery
     contracts = with_status(contracts) if filters.status.present?
     contracts = with_billing_entity_ids(contracts) if filters.billing_entity_ids.present?
     contracts = with_rate_overrides(contracts) unless has_rate_overrides_filter.nil?
+    contracts = with_has_plan(contracts) unless has_plan_filter.nil?
     contracts = with_date_range(contracts, :created_at)
 
     result.contracts = paginate(contracts)
@@ -32,6 +36,10 @@ class ContractsQuery < BaseQuery
   end
 
   private
+
+  def filters_contract
+    @filters_contract ||= Queries::ContractsQueryFiltersContract.new
+  end
 
   def base_scope
     scope = Contract.where(organization:)
@@ -140,5 +148,21 @@ class ContractsQuery < BaseQuery
 
   def has_rate_overrides_filter
     filters.has_rate_overrides
+  end
+
+  # A standalone contract has no plan.
+  def with_has_plan(scope)
+    if has_plan_filter
+      scope.where.not(catalog_plan_id: nil)
+    else
+      scope.where(catalog_plan_id: nil)
+    end
+  end
+
+  # The value coerced by the filters contract, so that it reads "false" or "0"
+  # the way the validation accepted it, and an empty string as no filter.
+  def has_plan_filter
+    @coerced_filters ||= filters_contract.call(filters.to_h).to_h
+    @coerced_filters[:has_plan]
   end
 end
