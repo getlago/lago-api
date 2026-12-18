@@ -435,6 +435,41 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when the requested share leaves fractional cents on several fees", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:params) { {generate_credit_note: true, credit_amount: 29} }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: coverage.zero? ? :one_off : :contract,
+            status: :finalized, payment_status: :pending, version_number: 3,
+            fees_amount_cents: 100 + 3 * coverage, prepaid_credit_before_tax_amount_cents: 3 * coverage,
+            sub_total_excluding_taxes_amount_cents: 100, taxes_amount_cents: 0, taxes_rate: 0,
+            sub_total_including_taxes_amount_cents: 100, total_amount_cents: 100)
+        end
+
+        before do
+          [50, 10, 40].each do |net|
+            create(coverage.zero? ? :fee : :product_fee, invoice:, amount_cents: net + coverage, precise_amount_cents: net + coverage,
+              precise_wallet_coverage_before_tax_amount_cents: coverage, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          end
+        end
+
+        [0, 10].each do |wallet|
+          context "with #{wallet} cents of before-tax coverage per fee" do
+            let(:coverage) { wallet }
+
+            it "credits 29 cents and voids exactly the other 71" do
+              expect(void_service.call).to be_success
+              credit, remainder = invoice.credit_notes.order(:sequential_id)
+              expect(credit.credit_amount_cents).to eq(29)
+              expect(remainder).to be_voided
+              expect(remainder.total_amount_cents).to eq(100 - 29)
+              expect(credit.items.sum(:amount_cents) + remainder.items.sum(:amount_cents)).to eq(invoice.fees_amount_cents)
+            end
+          end
+        end
+      end
+
       context "when a contract wallet paid before tax", :premium do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:) }
@@ -512,6 +547,37 @@ RSpec.describe Invoices::VoidService do
                 .to eq(invoice.applied_taxes.pluck(:tax_rate, :amount_cents).to_h)
             end
           end
+        end
+      end
+
+      context "when three VAT rates round in different directions after wallet coverage", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            version_number: 3, prepaid_credit_before_tax_amount_cents: 3 * 10, total_paid_amount_cents: 0)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: invoice.total_amount_cents - 1} }
+
+        before do
+          # VAT of 1.6, 5.5 and 444.4 cents books 2, 6 and 444 cents respectively.
+          [[5, 32], [10, 55], [20, 2222]].each do |rate, net|
+            tax = create(:tax, organization:, rate:)
+            fee = create(:product_fee, invoice:, subscription: nil, amount_cents: net + 10, precise_amount_cents: net + 10,
+              precise_wallet_coverage_before_tax_amount_cents: 10)
+            Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+            fee.save!
+          end
+          Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+        end
+
+        it "credits all the booked VAT without moving a cent between rates" do
+          expect(void_service.call).to be_success
+          credit, remainder = invoice.credit_notes.order(:sequential_id)
+          expect(credit.total_amount_cents).to eq(invoice.total_amount_cents - 1)
+          expect(credit.applied_taxes.order(:tax_rate).pluck(:tax_rate, :amount_cents)).to eq([[5, 2], [10, 6], [20, 444]])
+          expect(remainder).to be_voided
+          expect(remainder).to have_attributes(total_amount_cents: 1, taxes_amount_cents: 0)
         end
       end
 

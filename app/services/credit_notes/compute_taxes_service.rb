@@ -73,15 +73,11 @@ module CreditNotes
         key = [tax.tax_code, tax.tax_rate]
         [targets[key] - credited.fetch(key, 0), 0.to_d].max
       end
-      # A void fixes the first note's total. The second takes the exact balance per rate.
-      return Integrations::Aggregator::Taxes::Allocation.call(wallet_taxes_amount_cents, due) if invoice_void
-
-      # Only the rates on this note can absorb rounding. Keep whole cents
-      # already due to each rate and share out just the fractional remainder.
-      whole = due.map(&:floor)
-      fractions = due.map(&:frac)
-      extra = Integrations::Aggregator::Taxes::Allocation.call(fractions.sum.round, fractions)
-      whole.zip(extra).map(&:sum)
+      if invoice_void
+        Integrations::Aggregator::Taxes::Allocation.call(wallet_taxes_amount_cents, due)
+      else
+        Integrations::Aggregator::Taxes::Allocation.round_shares(due)
+      end
     end
 
     def cumulative_tax_targets
@@ -96,7 +92,11 @@ module CreditNotes
         next unless tax
 
         key = [tax.tax_code, tax.tax_rate]
-        targets[key] = if tax.provider_tax?
+        targets[key] = if invoice_void
+          # A void splits the entire remaining invoice. Weight its fixed VAT by the
+          # cents left per rate so neither note can exceed what was booked.
+          rows.sum(&:last)
+        elsif tax.provider_tax?
           rows.sum(0.to_d) do |row, booked|
             gross = fees.fetch(row.fee_id).amount_cents
             gross.positive? ? booked.to_d * amounts.fetch(row.fee_id, 0) / gross : 0

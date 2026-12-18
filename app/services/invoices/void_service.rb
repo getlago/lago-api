@@ -203,22 +203,13 @@ module Invoices
           .group(:fee_id).sum(:precise_amount_cents)
       end
 
-      fees = invoice.fees
-      fees = fees.sort_by { |fee| [fee.created_at, fee.id] } if credited
-      fees.filter_map do |fee|
+      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
         amount = fee.creditable_amount_cents
-        if credited
-          # Subtract each share at its own precision. Rounding the remainder again
-          # would count a half cent twice or lose it at the fee's credit limit.
-          remaining = fee.amount_cents - credited.fetch(fee.id, 0.to_d)
-          next unless remaining.positive?
+        # A wallet can leave a fractional balance on a fee with no whole cents left.
+        precise = credited ? fee.amount_cents - credited.fetch(fee.id, 0.to_d) : amount.to_d
+        next unless precise.positive?
 
-          amount = CreditNotes::ItemAmount.new(amount, remaining)
-        else
-          next unless amount.positive?
-        end
-
-        {fee_id: fee.id, amount_cents: amount}
+        {fee_id: fee.id, amount_cents: CreditNotes::ItemAmount.new(amount, precise)}
       end
     end
 
@@ -227,20 +218,12 @@ module Invoices
       base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents
       return [] if base_total.zero?
 
-      running = 0.to_d
-      base_items.map do |item|
-        base = item[:amount_cents]
-        if base.is_a?(CreditNotes::ItemAmount)
-          # Round the cumulative gross once per line, so two 12.5-cent shares book 25 cents.
-          precise = (base.precise_cents * requested_amount_cents / base_total).round(CreditNote::DB_PRECISION_SCALE)
-          cents = (running + precise).round - running.round
-          running += precise
-          amount = CreditNotes::ItemAmount.new(cents, precise)
-        else
-          amount = base.to_d * requested_amount_cents / base_total
-        end
-
-        {fee_id: item[:fee_id], amount_cents: amount}
+      shares = base_items.map do |item|
+        (item[:amount_cents].precise_cents * requested_amount_cents / base_total).round(CreditNote::DB_PRECISION_SCALE)
+      end
+      cents = Integrations::Aggregator::Taxes::Allocation.round_shares(shares)
+      base_items.each_with_index.map do |item, index|
+        {fee_id: item[:fee_id], amount_cents: CreditNotes::ItemAmount.new(cents[index], shares[index])}
       end
     end
 

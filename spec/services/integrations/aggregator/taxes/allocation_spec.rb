@@ -5,6 +5,18 @@ require "rails_helper"
 RSpec.describe Integrations::Aggregator::Taxes::Allocation do
   subject(:allocated) { described_class.call(total, weights) }
 
+  describe ".round_shares" do
+    it "assigns the two remaining cents to the largest fractions" do
+      # 29% of 50, 10 and 40 cents. Rounding each line separately would give 30.
+      shares = %w[14.5 2.9 11.6].map(&:to_d)
+      expect(described_class.round_shares(shares)).to eq([14, 3, 12])
+    end
+
+    it "breaks equal fractions in input order without moving whole cents" do
+      expect(described_class.round_shares(%w[12.5 12.5 0].map(&:to_d))).to eq([13, 12, 0])
+    end
+  end
+
   describe ".by_group" do
     subject(:allocated) { described_class.by_group(5, groups) }
 
