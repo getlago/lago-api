@@ -23,7 +23,11 @@ module Resolvers
         plan_wallet = ::PlanWallet.where(organization: current_organization).find_by(id: plan_wallet_id)
 
         if plan_wallet
-          ::V2::CatalogWalletCreditAllocationSerializer.listed(plan_wallet.credit_allocations).page(page).per(limit)
+          ::PlanWalletCreditAllocationsQuery.call(
+            organization: current_organization,
+            filters: {plan_wallet_id: plan_wallet.id},
+            pagination: {page:, limit:}
+          ).credit_allocations
         else
           not_found_error(resource: "plan_wallet")
         end
