@@ -81,8 +81,8 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
         end
       end
 
-      it "uses the fee id without dashes, in the given order" do
-        expect(body[:transaction][:items].pluck(:id)).to eq(fees.map { |fee| fee.id.delete("-") })
+      it "uses the fee id, in the given order" do
+        expect(body[:transaction][:items].pluck(:id)).to eq(fees.map(&:id))
         expect(body[:transaction][:items].pluck(:unit_price).map(&:json)).to eq(%w[100.0 50.0 30.0])
       end
     end

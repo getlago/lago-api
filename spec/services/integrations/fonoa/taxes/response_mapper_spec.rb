@@ -235,7 +235,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
 
       it "raises amount_mismatch with the rounding message and reports I3" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit") { |e| expect(e.code).to eq("amount_mismatch") }
         expect(Sentry).to have_received(:capture_message)
           .with(kind_of(String), level: :warning, extra: {check: "I3", invoice_id: invoice.id, integration_id: integration.id})
       end
@@ -251,7 +251,39 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
 
       it "raises amount_mismatch" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
+      end
+    end
+
+    context "when a breakdown entry has no rate" do
+      let(:response_items) do
+        [
+          response_item("1", net: 100, tax: 20, breakdown: [{"type" => "indirect", "tax_type" => "VAT", "name" => "TVA", "rate" => nil, "amount" => BigDecimal("20")}]),
+          response_item("2", net: 50, tax: 10),
+          response_item("3", net: 30, tax: 6)
+        ]
+      end
+
+      it "raises amount_mismatch and reports I4" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax breakdown entries must have a rate and a name") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect(Sentry).to have_received(:capture_message)
+          .with(kind_of(String), level: :warning, extra: {check: "I4", invoice_id: invoice.id, integration_id: integration.id})
+      end
+    end
+
+    context "when a breakdown entry has neither a name nor a tax type" do
+      let(:response_items) do
+        [
+          response_item("1", net: 100, tax: 20, breakdown: [{"type" => "indirect", "tax_type" => nil, "name" => "", "rate" => BigDecimal("0.2"), "amount" => BigDecimal("20")}]),
+          response_item("2", net: 50, tax: 10),
+          response_item("3", net: 30, tax: 6)
+        ]
+      end
+
+      it "raises amount_mismatch and reports I4" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax breakdown entries must have a rate and a name") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect(Sentry).to have_received(:capture_message)
+          .with(kind_of(String), level: :warning, extra: {check: "I4", invoice_id: invoice.id, integration_id: integration.id})
       end
     end
 
@@ -295,7 +327,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         let(:line_tax) { "6.24" }
 
         it "raises amount_mismatch" do
-          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
         end
       end
     end
@@ -330,7 +362,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         end
 
         it "raises amount_mismatch" do
-          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
         end
       end
     end
