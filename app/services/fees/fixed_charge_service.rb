@@ -52,7 +52,7 @@ module Fees
 
     def already_billed?
       # Check if fee exists on current invoice
-      return true if invoice.fees.fixed_charge.exists?(fixed_charge_id: fixed_charge.id)
+      return true if invoice.fees.fixed_charge.exists?(fixed_charge:, subscription:)
 
       # For pay_in_advance fixed charges, check if already billed in a previous invoice
       # for the same billing period (prevents double-billing when trial ends)
