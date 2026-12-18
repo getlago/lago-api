@@ -1,0 +1,20 @@
+{
+  "id": "msg_Lago1234567890",
+  "api_version": "v1",
+  "api_version_date": "2026-11-25",
+  "timestamp": "2026-12-10T12:00:00.000Z",
+  "type": "payment.succeeded",
+  "account_id": "biz_Lago1234567890",
+  "data": {
+    "id": "pay_Lago1234567890",
+    "status": "paid",
+    "currency": "usd",
+    "total": {"amount": "100.00", "currency": "usd", "decimals": 2, "display_decimals": 2},
+    "metadata": {
+      "lago_payment_id": "LAGO_PAYMENT_ID",
+      "lago_payable_id": "LAGO_PAYABLE_ID",
+      "lago_payable_type": "Invoice",
+      "lago_organization_id": "LAGO_ORGANIZATION_ID"
+    }
+  }
+}
