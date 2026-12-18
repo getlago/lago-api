@@ -21,16 +21,7 @@ module EInvoices
         basis_amounts = grouped_items.map do |tax_rate, items|
           line_total_cents(items) - adjustments.fetch(tax_rate, 0)
         end
-        booked_amounts = if credit_note.invoice.provider_taxes?
-          Integrations::Aggregator::Taxes::Allocation.by_group(
-            credit_note.taxes_amount_cents, grouped_items.values,
-            amount: ->(item) { item.credited_portion(item.fee.taxes_amount_cents) },
-            precise_amount: ->(item) { item.credited_portion(item.fee.taxes_precise_amount_cents) }
-          )
-        else
-          precise_amounts = grouped_items.keys.zip(basis_amounts).map { |rate, basis| basis * rate.to_d / 100 }
-          Integrations::Aggregator::Taxes::Allocation.call(credit_note.taxes_amount_cents, precise_amounts)
-        end
+        booked_amounts = tax_amounts_by_rate(grouped_items, basis_amounts)
 
         grouped_items.each_with_index do |(tax_rate, items), index|
           tax_category = tax_category_code(type: items.first.fee.fee_type, tax_rate: tax_rate)
@@ -41,7 +32,7 @@ module EInvoices
 
       def allowances
         if credit_note.before_tax_wallet?
-          line_total_cents.round - credit_note.sub_total_excluding_taxes_amount_cents
+          credit_note.total_adjustment_amount_cents
         else
           credit_note.precise_adjustment_amount_cents
         end
@@ -59,6 +50,27 @@ module EInvoices
       end
 
       private
+
+      def tax_amounts_by_rate(grouped_items, basis_amounts)
+        if credit_note.before_tax_wallet? && grouped_items.many?
+          # A fee's combined rate may differ from the individual tax components.
+          booked = credit_note.applied_taxes.group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) }
+          if (booked.keys - grouped_items.keys).empty? && booked.values.sum == credit_note.taxes_amount_cents
+            return grouped_items.keys.map { |rate| booked.fetch(rate, 0) }
+          end
+        end
+
+        if credit_note.invoice.provider_taxes?
+          Integrations::Aggregator::Taxes::Allocation.by_group(
+            credit_note.taxes_amount_cents, grouped_items.values,
+            amount: ->(item) { item.credited_portion(item.fee.taxes_amount_cents) },
+            precise_amount: ->(item) { item.credited_portion(item.fee.taxes_precise_amount_cents) }
+          )
+        else
+          precise_amounts = grouped_items.keys.zip(basis_amounts).map { |rate, basis| basis * rate.to_d / 100 }
+          Integrations::Aggregator::Taxes::Allocation.call(credit_note.taxes_amount_cents, precise_amounts)
+        end
+      end
 
       def line_total_cents(items = credit_note.items)
         items.sum { |item| credit_note.line_amount_cents(item) }

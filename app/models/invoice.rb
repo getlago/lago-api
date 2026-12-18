@@ -452,6 +452,9 @@ class Invoice < ApplicationRecord
   def available_to_credit_amount_cents
     if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
       0
+    elsif prepaid_credit_before_tax_amount_cents.positive?
+      # Wallet notes round net and tax cumulatively. Prorating their combined total again can lose a cent.
+      remaining_invoice_amount_cents
     else
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
     end

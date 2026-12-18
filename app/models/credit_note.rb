@@ -178,19 +178,22 @@ class CreditNote < ApplicationRecord
     items.sum(&:precise_wallet_adjustment_amount_cents)
   end
 
-  # A void splits whole cents between two notes. Re-rounding the precise shares
-  # independently can make the lines disagree with the gross amount.
+  # Wallet adjustments reconcile against the whole cents booked on each line.
   def line_amount_cents(item)
-    if invoice.voided? && before_tax_wallet?
+    if before_tax_wallet?
       item.amount_cents
     else
       item.precise_amount_cents
     end
   end
 
+  def total_adjustment_amount_cents
+    items.sum { |item| line_amount_cents(item) }.round - sub_total_excluding_taxes_amount_cents
+  end
+
   def wallet_adjustment_amount_cents
     if precise_wallet_adjustment_amount_cents.positive?
-      items.sum { |item| line_amount_cents(item) }.round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
+      total_adjustment_amount_cents - coupons_adjustment_amount_cents
     else
       0
     end
@@ -230,16 +233,23 @@ class CreditNote < ApplicationRecord
 
   private
 
+  # A void carries fractions into its second note. Ordinary credits exhaust a fee
+  # in whole cents, just like Fee#creditable_amount_cents.
+  def credited_amount_column
+    (before_tax_wallet? && !invoice.voided?) ? :amount_cents : :precise_amount_cents
+  end
+
   def previously_credited_amounts
     return {} if sequential_id == 1
 
     @previously_credited_amounts ||= CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
-      .group(:fee_id).sum(:precise_amount_cents)
+      .group(:fee_id).sum(credited_amount_column)
   end
 
   def credited_amounts_including_items
     amounts = previously_credited_amounts.dup
-    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item.precise_amount_cents }
+    column = credited_amount_column
+    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item[column] }
     amounts
   end
 

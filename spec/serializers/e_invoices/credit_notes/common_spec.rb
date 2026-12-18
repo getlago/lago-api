@@ -41,6 +41,28 @@ RSpec.describe EInvoices::CreditNotes::Common do
       expect(document.at_xpath(basis_path).text).to eq("-2.34") # -(292 - 58 wallet)
     end
 
+    context "when the #{format} remainder has a rounding cent assigned to the higher rate" do
+      let(:invoice) { create(:invoice, status: :voided, prepaid_credit_before_tax_amount_cents: 20) }
+      let(:credit_note) do
+        create(:credit_note, invoice:, customer: invoice.customer, taxes_amount_cents: 18, total_amount_cents: 180 + 18)
+      end
+
+      before do
+        # Both 90-cent bases have half-cent VAT. The first note already rounded the 5% rate up.
+        [[5, 4], [15, 14]].each do |rate, booked|
+          fee = create(:fee, invoice:, amount_cents: 110, precise_amount_cents: 110,
+            precise_wallet_coverage_before_tax_amount_cents: 10, taxes_rate: rate)
+          create(:credit_note_item, credit_note:, fee:, amount_cents: 99, precise_amount_cents: 99)
+          create(:credit_note_applied_tax, credit_note:, tax_rate: rate, amount_cents: booked)
+        end
+      end
+
+      it "uses the VAT booked on the note for each rate" do
+        document = xml_document(format) { |xml| serializer.serialize(xml:, credit_note: credit_note.reload) }
+        expect(document.xpath(subtotal_path).map(&:text)).to eq(%w[-0.04 -0.14])
+      end
+    end
+
     context "with #{format} serialization and multiple native tax rates" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, credit_note:) } }
 

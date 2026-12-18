@@ -479,6 +479,42 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when a before-tax wallet payment leaves two VAT rates", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: 220, prepaid_credit_before_tax_amount_cents: 20, sub_total_excluding_taxes_amount_cents: 200,
+            taxes_amount_cents: 20, sub_total_including_taxes_amount_cents: 220, total_amount_cents: 220)
+        end
+
+        before do
+          [5, 15].each_with_index do |rate, index|
+            tax = create(:tax, organization:, rate:)
+            # Each rate applies to exactly 110 - 10 = 100 cents.
+            fee = create(:product_fee, invoice:, subscription: nil, amount_cents: 110, precise_amount_cents: 110,
+              precise_wallet_coverage_before_tax_amount_cents: 10, taxes_amount_cents: rate, taxes_precise_amount_cents: rate,
+              taxes_rate: rate, created_at: invoice.created_at + index.seconds)
+            create(:fee_applied_tax, fee:, tax:, amount_cents: rate, precise_amount_cents: rate)
+          end
+          Invoices::ApplyTaxesService.call!(invoice: invoice.reload).invoice.save!
+        end
+
+        [23, 112].each do |requested|
+          context "with a requested credit of #{requested} cents" do
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "reverses the booked VAT per rate across both notes" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([requested, 220 - requested])
+              expect(notes.flat_map(&:applied_taxes).group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) })
+                .to eq(invoice.applied_taxes.pluck(:tax_rate, :amount_cents).to_h)
+            end
+          end
+        end
+      end
+
       context "when a before-tax wallet payment leaves fractional credits across multiple fees", :premium do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:) }
