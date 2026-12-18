@@ -2214,6 +2214,11 @@ type Contract {
   skipInvoiceCustomSections: Boolean!
   startedAt: ISO8601DateTime
   status: ContractStatusEnum!
+
+  """
+  Whether the contract follows its plan
+  """
+  syncFromPlan: Boolean!
   terminatedAt: ISO8601DateTime
   updatedAt: ISO8601DateTime!
 }
@@ -14754,7 +14759,7 @@ type Query {
   """
   Query contracts of an organization
   """
-  contracts(billingEntityIds: [ID!], externalCustomerId: String, externalId: String, hasRateOverrides: Boolean, limit: Int, page: Int, planCode: String, searchTerm: String, status: [ContractStatusEnum!]): ContractCollection!
+  contracts(billingEntityIds: [ID!], externalCustomerId: String, externalId: String, hasRateOverrides: Boolean, limit: Int, page: Int, planCode: String, searchTerm: String, status: [ContractStatusEnum!], syncFromPlan: Boolean): ContractCollection!
 
   """
   Query a single coupon of an organization

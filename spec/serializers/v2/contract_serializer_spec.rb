@@ -38,6 +38,7 @@ RSpec.describe V2::ContractSerializer do
       external_customer_id: customer.external_id,
       name: "Annual deal",
       plan_code: "enterprise",
+      sync_from_plan: true,
       status: "terminated",
       consolidate_invoice: false,
       purchase_order_number: "PO-42",
@@ -161,7 +162,7 @@ RSpec.describe V2::ContractSerializer do
       let(:catalog_plan) { nil }
 
       it "renders it as null" do
-        expect(payload).to eq(flat_payload.merge(plan_code: nil, plan: nil))
+        expect(payload).to eq(flat_payload.merge(plan_code: nil, sync_from_plan: false, plan: nil))
       end
     end
   end

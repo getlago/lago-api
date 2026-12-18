@@ -821,6 +821,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               external_customer_id: "acme",
               name: "Acme 2023",
               plan_code: nil,
+              sync_from_plan: false,
               status: "active",
               consolidate_invoice: true,
               purchase_order_number: "PO-42",
