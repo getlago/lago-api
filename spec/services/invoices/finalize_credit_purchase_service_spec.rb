@@ -449,13 +449,41 @@ describe Invoices::FinalizeCreditPurchaseService do
     let(:invoice_requires_successful_payment) { false }
 
     it_behaves_like "a finalized purchase"
-    it_behaves_like "a settled entry"
+
+    it "leaves the entry pending" do
+      expect { result }
+        .to not_change { wallet.reload.balance_cents }.from(5_000)
+        .and not_change { wallet_transaction.reload.attributes }
+
+      expect(wallet_transaction).to be_pending
+    end
 
     it "requests the payment once the transaction commits" do
       expect { result }
         .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
         .exactly(:once)
         .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+    end
+
+    context "when the organization issues receipts", :premium do
+      let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+
+      it "updates no payment reference and creates no receipt" do
+        expect { result }
+          .to not_have_enqueued_job(PaymentProviders::UpdatePaymentReferenceJob)
+          .and not_have_enqueued_job(PaymentReceipts::CreateJob)
+      end
+    end
+
+    context "when the payment succeeded before the finalization" do
+      let(:payment_status) { :succeeded }
+
+      it_behaves_like "a finalized purchase"
+      it_behaves_like "a settled entry"
+
+      it "requests no payment" do
+        expect { result }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
     end
 
     context "when the taxes are pending" do

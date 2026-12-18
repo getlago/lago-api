@@ -6,6 +6,7 @@ describe Invoices::FinalizeCreditPurchaseJob do
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
+  let(:payment_status) { :pending }
   let(:invoice) do
     create(
       :invoice,
@@ -14,7 +15,7 @@ describe Invoices::FinalizeCreditPurchaseJob do
       organization:,
       billing_entity: organization.default_billing_entity,
       customer:,
-      payment_status: :pending,
+      payment_status:,
       tax_status: :succeeded,
       fees_amount_cents: 8_000,
       sub_total_excluding_taxes_amount_cents: 8_000,
@@ -42,18 +43,7 @@ describe Invoices::FinalizeCreditPurchaseJob do
   end
 
   describe "#perform" do
-    it "finalizes the purchase, settles the entry and requests the payment" do
-      expect { described_class.perform_now(invoice) }
-        .to have_enqueued_job(Invoices::Payments::CreateJob)
-        .with(invoice:, payment_provider: :stripe, payment_method_params: {})
-        .exactly(:once)
-
-      expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "pending")
-      expect(wallet_transaction.reload).to be_settled
-      expect(wallet.reload.balance_cents).to eq(15_000)
-    end
-
-    context "when the job runs again" do
+    shared_examples "a purchase finalized by an earlier run" do
       before { described_class.perform_now(invoice) }
 
       it "changes nothing" do
@@ -63,6 +53,33 @@ describe Invoices::FinalizeCreditPurchaseJob do
           .and not_change { wallet.reload.balance_cents }
           .and not_have_enqueued_job
       end
+    end
+
+    it "finalizes the purchase, leaves the entry pending and requests the payment" do
+      expect { described_class.perform_now(invoice) }
+        .to have_enqueued_job(Invoices::Payments::CreateJob)
+        .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+        .exactly(:once)
+
+      expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "pending")
+      expect(wallet_transaction.reload).to be_pending
+      expect(wallet.reload.balance_cents).to eq(5_000)
+    end
+
+    it_behaves_like "a purchase finalized by an earlier run"
+
+    context "when the purchase is paid before the job runs" do
+      let(:payment_status) { :succeeded }
+
+      it "finalizes the purchase and settles the entry without requesting a payment" do
+        expect { described_class.perform_now(invoice) }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+
+        expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "succeeded")
+        expect(wallet_transaction.reload).to be_settled
+        expect(wallet.reload.balance_cents).to eq(15_000) # 5_000 + the 10_000 credits
+      end
+
+      it_behaves_like "a purchase finalized by an earlier run"
     end
   end
 

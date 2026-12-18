@@ -1022,6 +1022,122 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice is paid by hand while the provider is answering", :premium do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100) }
+      let(:charge_status) { "failed" }
+      let(:refusal_reason) { nil }
+      let(:manual_amount_cents) { 100 }
+
+      before do
+        charge = nil
+
+        allow(provider_class).to receive(:new) do |payment:, **|
+          charge = payment
+          provider_service
+        end
+
+        allow(provider_service).to receive(:call!) do
+          Payments::ManualCreateService.call!(
+            organization:, params: {invoice_id: invoice.id, amount_cents: manual_amount_cents, reference: "wire-1"}
+          )
+          ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+          charge.update!(provider_payment_id: "pi_1", status: charge_status, payable_payment_status: charge_status)
+
+          provider_result = provider_class::Result.new
+          provider_result.payment = charge
+          provider_result.error_message = refusal_reason
+          provider_result.error_code = "card_declined" if refusal_reason
+          raise BaseService::ServiceFailure.new(provider_result, code: "card_declined", error_message: refusal_reason) if refusal_reason
+
+          provider_result
+        end
+      end
+
+      shared_examples "a charge that leaves the invoice paid" do
+        it "keeps the invoice paid and reports no failed payment" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+          expect(Invoices::PrepaidCreditJob).not_to have_been_enqueued
+          expect(Subscriptions::ActivationRules::Payment::ResolveJob).not_to have_been_enqueued
+          expect(PaymentProviders::CancelPaymentJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the provider returns the refusal" do
+        it_behaves_like "a charge that leaves the invoice paid"
+      end
+
+      context "when the provider raises the refusal" do
+        let(:refusal_reason) { "card declined" }
+
+        it_behaves_like "a charge that leaves the invoice paid"
+
+        context "when the invoice is a credit invoice" do
+          let(:invoice) { create(:invoice, :credit, :open, customer:, organization:, total_amount_cents: 100) }
+          let(:wallet) { create(:wallet, customer:, organization:) }
+          let(:wallet_transaction) { create(:wallet_transaction, wallet:, invoice:, source: :manual, status: :pending) }
+
+          before { create(:fee, fee_type: :credit, invoice:, invoiceable: wallet_transaction) }
+
+          it_behaves_like "a charge that leaves the invoice paid"
+        end
+
+        context "when the invoice is payment-gated" do
+          let(:subscription) do
+            create(:subscription, :incomplete, :with_activation_rules,
+              activation_rules_config: [{type: "payment", timeout_hours: 48, status: "pending"}],
+              customer:, organization:)
+          end
+          let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 100, status: :open) }
+
+          before { create(:invoice_subscription, invoice:, subscription:) }
+
+          it_behaves_like "a charge that leaves the invoice paid"
+        end
+
+        context "when the invoice is only partly paid by hand" do
+          let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 100, invoice_type: :one_off) }
+          let(:manual_amount_cents) { 30 }
+
+          it "marks the invoice payment as failed" do
+            create_service.call
+
+            expect(invoice.reload).to have_attributes(
+              payment_status: "failed", total_paid_amount_cents: 30, ready_for_payment_processing: true
+            )
+            expect(Invoices::UpdateFeesPaymentStatusJob).to have_been_enqueued.with(invoice)
+          end
+        end
+      end
+
+      context "when a new charge of a failed invoice is left processing" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, payment_status: :failed)
+        end
+        let(:charge_status) { "processing" }
+
+        it "keeps the invoice paid and cancels the charge" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          expect(PaymentProviders::CancelPaymentJob)
+            .to have_been_enqueued.with(invoice.payments.find_by(provider_payment_id: "pi_1")).once
+        end
+      end
+
+      context "when the charge succeeds too" do
+        let(:charge_status) { "succeeded" }
+
+        it "counts both payments" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
+        end
+      end
+    end
+
     context "when a payment exists" do
       let(:payment) do
         create(

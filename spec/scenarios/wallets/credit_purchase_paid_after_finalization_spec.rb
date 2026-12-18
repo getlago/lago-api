@@ -12,21 +12,14 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   let(:purchased_at) { Time.zone.parse("2026-12-02 10:00:00") }
   let(:paid_at) { Time.zone.parse("2026-12-05 10:00:00") }
 
-  # No flow leaves a finalized purchase unpaid yet: these records stand in for a top-up.
-  let(:invoice) do
-    create(
-      :invoice, :credit_purchase, organization:, customer:, currency: "EUR", status: :finalized, number: "ACM-8924-001-001",
-      issuing_date: purchased_at.to_date, payment_due_date: purchased_at.to_date, ready_for_payment_processing: true,
-      fees_amount_cents: 8_000, taxes_amount_cents: 1_600, total_amount_cents: 9_600 # 8_000 + 20% of the wallet tax
-    )
-  end
+  # No API route builds this purchase yet: the builder stands in for its top-up caller.
+  let(:invoice) { Invoices::CreateCreditPurchaseService.call!(wallet_transaction:).invoice }
   let(:wallet_transaction) do
     create(
-      :catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, invoice:,
+      :catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet,
       invoice_requires_successful_payment: false, purchase_amount_cents: 8_000, credit_amount_cents: 10_000
     )
   end
-  let(:fee) { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 8_000, taxes_amount_cents: 1_600) }
 
   around do |example|
     travel_to(purchased_at)
@@ -47,8 +40,7 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   end
 
   def purchase_credits
-    fee
-    Invoices::Payments::CreateService.call_async(invoice:)
+    invoice
     perform_all_enqueued_jobs
   end
 
@@ -96,11 +88,11 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
         status: "finalized",
         number: "ACM-8924-001-001", # the number given at finalization
         issuing_date: "2026-12-02", # the purchase date, three days before the payment
-        total_amount_cents: 9_600,
+        total_amount_cents: 9_600, # 8_000 + 20% of the wallet tax
         payment_status: "succeeded"
       )
       expect(webhooks_sent.pluck(:webhook_type)).to include("invoice.payment_status_updated")
-      expect(webhooks_sent.pluck(:webhook_type)).not_to include("invoice.paid_credit_added")
+      expect(webhooks_sent.pluck(:webhook_type).count("invoice.paid_credit_added")).to eq(1) # at finalization only
     end
   end
 
