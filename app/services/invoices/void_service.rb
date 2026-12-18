@@ -163,15 +163,17 @@ module Invoices
       subtotal = estimate.sub_total_excluding_taxes_amount_cents
       total = [invoice.remaining_invoice_amount_cents, subtotal + tax].min
       requested = credit_amount + refund_amount
+      remaining_net = total - tax
 
       if requested.positive?
-        net = ((total - tax).to_d * requested / total).round
+        net = (remaining_net.to_d * requested / total).round
         credit, items = split_items(items, net, subtotal)
-        create_credit_note!(items: credit, credit: credit_amount, refund: refund_amount)
+        create_credit_note!(items: credit, net:, credit: credit_amount, refund: refund_amount)
+        remaining_net -= net
       end
 
       if requested < total
-        remainder = create_credit_note!(items:, credit: total - requested)
+        remainder = create_credit_note!(items:, net: remaining_net, credit: total - requested)
         CreditNotes::VoidService.call!(credit_note: remainder)
       end
 
@@ -199,14 +201,14 @@ module Invoices
       end.transpose
     end
 
-    def create_credit_note!(items:, credit:, refund: 0)
+    def create_credit_note!(items:, net:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: credit,
         refund_amount_cents: refund,
-        context: :invoice_void,
+        allocated_subtotal_cents: net,
         items:
       ).credit_note
     end

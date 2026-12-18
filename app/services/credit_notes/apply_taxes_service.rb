@@ -2,12 +2,11 @@
 
 module CreditNotes
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts, :remaining_tax_amounts]
+    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
 
-    def initialize(invoice:, items:, invoice_void: false)
+    def initialize(invoice:, items:)
       @invoice = invoice
       @items = items
-      @invoice_void = invoice_void
 
       super
     end
@@ -23,7 +22,6 @@ module CreditNotes
       @indexed_items = index_items_by_invoice_tax
       return result unless @indexed_items
 
-      result.remaining_tax_amounts = remaining_tax_amounts if invoice_void
       indexed_items.each do |tax_key, entry|
         invoice_applied_tax = entry[:invoice_applied_tax]
         precise_base_amount_cents = base_amounts.fetch(tax_key) * taxes_base_rate(invoice_applied_tax)
@@ -54,26 +52,11 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :items, :invoice_void
+    attr_reader :invoice, :items
 
     delegate :organization, to: :invoice
 
     attr_reader :indexed_items
-
-    def remaining_tax_amounts
-      credited = CreditNote::AppliedTax.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
-        .group(:tax_code, :tax_rate).sum(:amount_cents)
-
-      remaining = invoice.applied_taxes.to_h do |tax|
-        key = tax_key(tax)
-        booked = booked_tax_by_key_and_fee.fetch(key, {}).values.sum
-        due = [booked - credited.fetch(key, 0), 0].max
-        # A previous note can exhaust a fee but leave a rounding cent at its rate.
-        indexed_items[key] ||= {invoice_applied_tax: tax, items: []} if due.positive?
-        [key, due]
-      end
-      remaining.values_at(*indexed_items.keys)
-    end
 
     def build_applied_tax(invoice_applied_tax, base_amount_cents:, tax_amount_cents:)
       CreditNote::AppliedTax.new(
