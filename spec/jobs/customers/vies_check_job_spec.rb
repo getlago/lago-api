@@ -34,6 +34,26 @@ RSpec.describe Customers::ViesCheckJob do
     expect(Customers::ViesCheckService).to have_received(:call).with(customer:)
   end
 
+  context "when the tax identification number changes during the check" do
+    let(:new_number) { "IE9999999W" }
+
+    before do
+      allow_any_instance_of(Valvat).to receive(:exists?) do # rubocop:disable RSpec/AnyInstance
+        Customer.find(customer.id).update!(tax_identification_number: new_number)
+        create(:pending_vies_check, customer:, tax_identification_number: new_number, attempts_count: 0)
+        vies_response
+      end
+    end
+
+    it "does not apply the result and checks the current number again" do
+      expect { described_class.perform_now(customer) }
+        .to have_enqueued_job(described_class).with(customer)
+
+      expect(Customers::ApplyTaxesService).not_to have_received(:call)
+      expect(customer.reload.pending_vies_check.tax_identification_number).to eq(new_number)
+    end
+  end
+
   context "when ViesCheckService returns a tax code" do
     it "applies the tax code" do
       described_class.perform_now(customer)

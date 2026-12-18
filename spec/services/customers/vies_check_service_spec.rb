@@ -150,6 +150,16 @@ RSpec.describe Customers::ViesCheckService do
             expect(customer.reload.pending_vies_check).to be_nil
           end
         end
+
+        context "when the pending_vies_check holds another number" do
+          let(:pending_check) { create(:pending_vies_check, customer:, tax_identification_number: "IE9999999W") }
+
+          before { pending_check }
+
+          it "keeps the pending check of the other number" do
+            expect { vies_check_service.call }.not_to change(PendingViesCheck, :count)
+          end
+        end
       end
 
       context "with a different country from the billing_entity one" do

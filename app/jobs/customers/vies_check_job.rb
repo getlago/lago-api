@@ -4,6 +4,9 @@ module Customers
   class ViesCheckJob < ApplicationJob
     RETRY_DELAYS = [5.minutes, 5.minutes, 10.minutes, 20.minutes, 40.minutes].freeze
     MAX_RETRY_DELAY = 1.hour
+    # A check enqueued for a new number while this one runs is dropped by the runtime lock,
+    # so the current number is checked again once this job has released it.
+    RECHECK_DELAY = 30.seconds
 
     queue_as :default
 
@@ -18,13 +21,21 @@ module Customers
     unique :until_and_while_executing, on_conflict: :log
 
     def perform(customer)
+      checked_number = customer.tax_identification_number
       vies_check_result = Customers::ViesCheckService.call(customer:)
 
       if vies_check_result.success?
-        Customers::ApplyTaxesService.call(
-          customer: customer,
-          tax_codes: [vies_check_result.tax_code]
-        )
+        # with_lock reloads the customer: a number saved during the check makes this result stale.
+        applied = customer.with_lock do
+          next false if customer.tax_identification_number != checked_number
+
+          Customers::ApplyTaxesService.call(
+            customer: customer,
+            tax_codes: [vies_check_result.tax_code]
+          )
+          true
+        end
+        return ViesCheckJob.set(wait: RECHECK_DELAY).perform_later(customer) unless applied
 
         # Finalize any invoices that were blocked by VIES
         enqueue_pending_invoice_finalization(customer)

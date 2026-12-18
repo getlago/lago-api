@@ -92,8 +92,10 @@ module Customers
       pending_check
     end
 
+    # Only the pending check of the number that was looked up: a save during the check may
+    # have replaced it with a pending check of the customer's new number.
     def delete_pending_vies_check_if_exists
-      customer.pending_vies_check&.destroy!
+      PendingViesCheck.where(customer:, tax_identification_number: customer.tax_identification_number).destroy_all
     end
   end
 end
