@@ -1092,7 +1092,229 @@ RSpec.describe Plans::UpdateService do
           it "does not enqueue the job for updating charge" do
             expect do
               plans_service.call
-            end.not_to have_enqueued_job(Charges::DestroyChildrenJob)
+            end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+          end
+        end
+
+        context "when the cascaded attributes of the charge are unchanged" do
+          let(:charge_args) do
+            {
+              id: existing_charge.id,
+              billable_metric_id: sum_billable_metric.id,
+              charge_model: "standard",
+              properties: {amount: "300"}
+            }
+          end
+          let(:update_args) { {charges: [charge_args]} }
+
+          it "does not enqueue the job for updating charge" do
+            expect do
+              plans_service.call
+            end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+          end
+
+          context "when the group keys were changed earlier without a cascade" do
+            let(:existing_charge) do
+              create(
+                :standard_charge,
+                plan:,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", pricing_group_keys: ["region"]}
+              )
+            end
+            let(:charge_args) { super().merge(properties: {amount: "300", pricing_group_keys: ["region"]}) }
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "250", pricing_group_keys: ["cloud"]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "brings them to the child and keeps its own price" do
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) { plans_service.call }
+
+              expect(child_charge.reload.properties).to eq("amount" => "250", "pricing_group_keys" => ["region"])
+            end
+
+            it "does not enqueue the job again once the child has them" do
+              child_charge.update!(properties: {amount: "250", pricing_group_keys: ["region"]})
+
+              expect { plans_service.call }.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
+          context "when the group keys were removed earlier without a cascade" do
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "250", pricing_group_keys: ["region"], presentation_group_keys: [{value: "region"}]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "removes them from the child and keeps its own price" do
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) { plans_service.call }
+
+              expect(child_charge.reload.properties).to eq("amount" => "250")
+            end
+          end
+
+          context "when a child has the group keys under the legacy name" do
+            let(:existing_charge) do
+              create(
+                :standard_charge,
+                plan:,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", pricing_group_keys: ["region"]}
+              )
+            end
+            let(:charge_args) { super().merge(properties: {amount: "300", pricing_group_keys: ["region"]}) }
+            let(:child_charge) do
+              create(
+                :standard_charge,
+                plan: child_plan,
+                parent: existing_charge,
+                billable_metric: sum_billable_metric,
+                properties: {amount: "300", grouped_by: ["region"]}
+              )
+            end
+
+            before { create(:subscription, plan: child_plan) }
+
+            it "renames them, so the child receives the next price change" do
+              new_price_args = {
+                cascade_updates: true,
+                charges: [charge_args.merge(properties: {amount: "400", pricing_group_keys: ["region"]})]
+              }
+
+              perform_enqueued_jobs(only: [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob]) do
+                plans_service.call
+                described_class.call(plan: Plan.find(plan.id), params: new_price_args)
+              end
+
+              expect(child_charge.reload.properties).to eq("amount" => "400", "pricing_group_keys" => ["region"])
+            end
+          end
+
+          context "when another charge changes and a third one is added" do
+            let(:changed_charge) { create(:standard_charge, plan:, billable_metric: sum_billable_metric, properties: {amount: "10"}) }
+            let(:update_args) do
+              {
+                charges: [
+                  charge_args,
+                  {
+                    id: changed_charge.id,
+                    billable_metric_id: sum_billable_metric.id,
+                    charge_model: "standard",
+                    properties: {amount: "20"}
+                  },
+                  {
+                    billable_metric_id: sum_billable_metric.id,
+                    charge_model: "standard",
+                    properties: {amount: "30"}
+                  }
+                ]
+              }
+            end
+
+            it "cascades only the changed charge and the new one" do
+              plans_service.call
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.once
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.with(
+                params: hash_including("properties" => {"amount" => "20"}),
+                old_parent_attrs: hash_including("id" => changed_charge.id),
+                old_parent_applied_pricing_unit_attrs: nil
+              )
+              expect(Charges::CreateChildrenJob).to have_been_enqueued.once
+            end
+          end
+
+          context "when only the invoice display name and the taxes change" do
+            let(:charge_args) { super().merge(invoice_display_name: "Renamed charge", tax_codes: [tax1.code]) }
+
+            it "does not enqueue the job for updating charge" do
+              expect do
+                plans_service.call
+              end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
+          context "when the properties change" do
+            let(:charge_args) { super().merge(properties: {amount: "400"}) }
+
+            it "enqueues the job for updating charge" do
+              expect do
+                plans_service.call
+              end.to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
+          context "when only accepts_target_wallet changes", :premium do
+            let!(:existing_charge) { create(:standard_charge, plan:, billable_metric: sum_billable_metric, properties: {amount: "300"}) }
+            let(:charge_args) { super().merge(accepts_target_wallet: true) }
+
+            before { organization.update!(premium_integrations: ["events_targeting_wallets"]) }
+
+            it "enqueues the job for updating charge" do
+              expect do
+                plans_service.call
+              end.to have_enqueued_job(Charges::UpdateChildrenJob)
+            end
+          end
+
+          context "when only the filters change" do
+            let(:charge_args) do
+              super().merge(
+                filters: [
+                  {
+                    invoice_display_name: "Card filter",
+                    properties: {amount: "90"},
+                    values: {billable_metric_filter.key => ["card"]}
+                  }
+                ]
+              )
+            end
+
+            it "enqueues the filter cascade job only" do
+              plans_service.call
+
+              expect(ChargeFilters::CascadeJob).to have_been_enqueued
+              expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
+            end
+          end
+
+          context "with an applied pricing unit" do
+            before { create(:applied_pricing_unit, pricing_unitable: existing_charge, conversion_rate: 1.1) }
+
+            context "when the conversion rate is unchanged" do
+              let(:charge_args) { super().merge(applied_pricing_unit: {conversion_rate: 1.1}) }
+
+              it "does not enqueue the job for updating charge" do
+                expect do
+                  plans_service.call
+                end.not_to have_enqueued_job(Charges::UpdateChildrenJob)
+              end
+            end
+
+            context "when the conversion rate changes" do
+              let(:charge_args) { super().merge(applied_pricing_unit: {conversion_rate: 2.5}) }
+
+              it "enqueues the job for updating charge" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(Charges::UpdateChildrenJob)
+              end
+            end
           end
         end
       end
@@ -2022,6 +2244,81 @@ RSpec.describe Plans::UpdateService do
             expect do
               plans_service.call
             end.to have_enqueued_job(FixedCharges::DestroyChildrenJob).exactly(1).times
+          end
+
+          context "when the cascaded attributes of the fixed charge are unchanged" do
+            let(:fixed_charge_to_update) { create(:fixed_charge, plan:, units: 1, add_on:, properties: {amount: "150"}) }
+            let(:fixed_charges_args) do
+              [
+                {
+                  id: fixed_charge_to_update.id,
+                  add_on_id: add_on.id,
+                  charge_model: "standard",
+                  invoice_display_name: "renamed fixed charge",
+                  units: 1,
+                  properties: {amount: "150"},
+                  tax_codes: [tax1.code]
+                }
+              ]
+            end
+
+            it "does not schedule the job to update fixed_charges of children plans" do
+              expect do
+                plans_service.call
+              end.not_to have_enqueued_job(FixedCharges::CascadePlanUpdateJob)
+            end
+
+            context "when a child missed an earlier code change" do
+              let(:fixed_charges_args) { [super().first.merge(code: fixed_charge_to_update.code)] }
+
+              before do
+                create(:subscription, plan: child_plan)
+                create(:fixed_charge, plan: child_plan, add_on:, parent: fixed_charge_to_update, code: "old_code")
+              end
+
+              it "schedules job to update fixed_charges of children plans" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(FixedCharges::CascadePlanUpdateJob).exactly(1).times
+              end
+            end
+
+            context "when only the price changes" do
+              let(:fixed_charges_args) { [super().first.merge(properties: {amount: "200"})] }
+
+              it "schedules job to update fixed_charges of children plans" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(FixedCharges::CascadePlanUpdateJob).exactly(1).times
+              end
+            end
+
+            context "when another fixed charge is added" do
+              let(:fixed_charges_args) do
+                super() + [{add_on_id: add_on.id, charge_model: "standard", units: 3, properties: {amount: "50"}}]
+              end
+
+              it "sends only the new fixed charge to the children plans" do
+                plans_service.call
+
+                expect(FixedCharges::CascadePlanUpdateJob).to have_been_enqueued.once
+                expect(FixedCharges::CascadePlanUpdateJob).to have_been_enqueued.with(
+                  plan:,
+                  cascade_fixed_charges_payload: contain_exactly(hash_including(action: :create, units: 3)),
+                  timestamp: anything
+                )
+              end
+            end
+
+            context "when the units change" do
+              let(:fixed_charges_args) { [super().first.merge(units: 2)] }
+
+              it "schedules job to update fixed_charges of children plans" do
+                expect do
+                  plans_service.call
+                end.to have_enqueued_job(FixedCharges::CascadePlanUpdateJob).exactly(1).times
+              end
+            end
           end
         end
       end
