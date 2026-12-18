@@ -301,6 +301,7 @@ module Types
     field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
 
     field :create_nango_connect_session, mutation: Mutations::Integrations::Nango::CreateConnectSession
+    field :create_nango_reconnect_session, mutation: Mutations::Integrations::Nango::CreateReconnectSession
 
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
