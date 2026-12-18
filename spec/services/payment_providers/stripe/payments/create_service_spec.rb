@@ -455,6 +455,35 @@ RSpec.describe PaymentProviders::Stripe::Payments::CreateService do
       end
     end
 
+    [500, 409, 424].each do |http_status|
+      context "when Stripe answers #{http_status} with an API error, whose outcome is unknown" do
+        before do
+          allow(Stripe::PaymentIntent).to receive(:create)
+            .and_raise(::Stripe::APIError.new("An unknown error occurred", http_status:))
+        end
+
+        it "keeps the payment pending and raises a retriable connection error" do
+          expect { create_service.call }.to raise_error(Invoices::Payments::ConnectionError)
+
+          expect(payment.reload).to have_attributes(status: "pending", payable_payment_status: "pending", provider_payment_id: nil)
+        end
+      end
+    end
+
+    context "when Stripe answers 500 to the customer lookup before the payment intent" do
+      before do
+        stub_request(:get, "https://api.stripe.com/v1/customers/#{stripe_customer.provider_customer_id}")
+          .to_return(status: 500, body: {error: {message: "An unknown error occurred"}}.to_json)
+      end
+
+      it "raises a retriable connection error without creating a payment intent" do
+        expect { create_service.call }.to raise_error(Invoices::Payments::ConnectionError)
+
+        expect(payment.reload).to have_attributes(status: "pending", provider_payment_id: nil)
+        expect(Stripe::PaymentIntent).not_to have_received(:create)
+      end
+    end
+
     context "when invoice has a too small amount" do
       let(:organization) { create(:organization) }
       let(:customer) { create(:customer, organization:) }

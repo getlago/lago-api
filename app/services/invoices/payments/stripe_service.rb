@@ -242,6 +242,19 @@ module Invoices
         invoice = Invoice.find_by(id: stripe_payment.metadata[:lago_invoice_id], organization_id:)
         return result if invoice.nil?
 
+        # NOTE: Stripe can answer an error to a charge that went through, leaving the Payment
+        #       without provider id (and failed before this was handled): the intent names it.
+        #       A settled invoice keeps recording the extra charge through create_payment.
+        unless invoice.payment_succeeded?
+          adopted_payment = invoice.payments.find_by(id: stripe_payment.metadata[:lago_payment_id], provider_payment_id: nil)
+        end
+        if adopted_payment
+          adopted_payment.provider_payment_id = stripe_payment.id
+          @invoice = invoice
+          result.payment = adopted_payment
+          return result
+        end
+
         # NOTE: Invoice exists but payment status is failed
         return result if invoice.payment_failed?
 

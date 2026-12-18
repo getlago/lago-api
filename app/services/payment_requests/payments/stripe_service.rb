@@ -192,12 +192,25 @@ module PaymentRequests
         payment_request = PaymentRequest.find_by(id: stripe_payment.metadata[:lago_payable_id], organization_id:)
         return unless payment_request
 
+        # NOTE: An indeterminate Stripe error (a 500) left the Payment without its intent id,
+        #       even when the charge went through: reconcile that Payment rather than drop the event.
+        adopted_payment = find_payment_without_provider_id(payment_request, stripe_payment) unless payment_request.payment_succeeded?
+        return adopted_payment if adopted_payment
+
         # NOTE: Payment Request exists but payment status is failed
         return if payment_request.payment_failed?
 
         # NOTE: For some reason payment is missing in the database... (killed sidekiq job, etc.)
         #       We have to recreate it from the received data
         create_payment(stripe_payment, payable: payment_request)
+      end
+
+      def find_payment_without_provider_id(payment_request, stripe_payment)
+        payment = payment_request.payments.find_by(id: stripe_payment.metadata[:lago_payment_id], provider_payment_id: nil)
+        return unless payment
+
+        payment.provider_payment_id = stripe_payment.id
+        payment
       end
 
       def create_payment(stripe_payment, payable:)

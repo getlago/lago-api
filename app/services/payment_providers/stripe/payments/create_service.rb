@@ -50,8 +50,9 @@ module PaymentProviders
         rescue ::Stripe::RateLimitError => e
           # Allow auto-retry with idempotency key
           raise Invoices::Payments::RateLimitError, e
-        rescue ::Stripe::APIConnectionError => e
-          # Allow auto-retry with idempotency key
+        rescue ::Stripe::APIConnectionError, ::Stripe::APIError => e
+          # The charge may have gone through (as for StripeProvider::TRANSIENT_ERRORS): keep the payment
+          # pending and auto-retry with the same idempotency key, so a failed mark cannot lead to a second charge
           raise Invoices::Payments::ConnectionError, e
         rescue ::Stripe::StripeError => e
           prepare_failed_result(e, reraise: true)

@@ -58,6 +58,98 @@ describe "Invoice Payments Scenarios" do
         })
       end
     end
+
+    context "when Stripe answers a 500 to a charge that went through" do
+      let(:customer) { create(:customer, organization:, currency: "USD", net_payment_term: 2, payment_term: {term_type: "net", days: 2}) }
+      let(:stripe_provider) { create(:stripe_provider, organization:, settings: {webhook_secret: "whsec_500"}) }
+      let(:add_on) { create(:add_on, organization:, amount_cents: 50_00, amount_currency: "USD") }
+      let(:payment_intents_url) { "https://api.stripe.com/v1/payment_intents" }
+      let(:idempotency_keys) { [] }
+
+      before do
+        stub_request(:post, payment_intents_url).with do |req|
+          idempotency_keys << req.headers["Idempotency-Key"]
+          true
+        end.and_return(
+          status: 500,
+          body: {error: {type: "api_error", message: "An unknown error occurred"}}.to_json
+        )
+        stub_request(:get, "https://api.stripe.com/v1/payment_methods/#{stripe_pm_id}")
+          .and_return(status: 200, body: stripe_payment_method_response)
+      end
+
+      it "settles the invoice with the pending payment when the succeeded webhook arrives" do
+        travel_to(DateTime.new(2025, 1, 1, 10)) do
+          create_one_off_invoice(customer, [add_on], currency: "USD", perform_jobs: false)
+
+          # Stripe sends no payment_failed event for a 500: never run the helper job that mocks one per request.
+          expect { perform_all_enqueued_jobs(except: [Jobs::MockStripeWebhookEventJob]) }
+            .to raise_error(Invoices::Payments::ConnectionError)
+          perform_all_enqueued_jobs(except: [Jobs::MockStripeWebhookEventJob])
+
+          invoice = customer.invoices.sole
+          expect(invoice.total_amount_cents).to eq(50_00)
+          expect(invoice.payment_status).to eq("pending")
+          expect(webhooks_sent.map { it["webhook_type"] }).not_to include("invoice.payment_failure")
+
+          payment = invoice.payments.sole
+          expect(payment.status).to eq("pending")
+          expect(payment.payable_payment_status).to eq("pending")
+          expect(payment.provider_payment_id).to be_nil
+
+          stripe_event_payload = {
+            id: "evt_500_charged",
+            object: "event",
+            created: Time.current.to_i,
+            type: "payment_intent.succeeded",
+            data: {
+              object: {
+                id: "pi_500_charged",
+                object: "payment_intent",
+                status: "succeeded",
+                amount: 50_00,
+                currency: "usd",
+                payment_method: stripe_pm_id,
+                metadata: {
+                  lago_customer_id: customer.id,
+                  lago_invoice_id: invoice.id,
+                  lago_payment_id: payment.id,
+                  lago_payable_id: invoice.id,
+                  lago_payable_type: "Invoice"
+                }
+              }
+            }
+          }.to_json
+          signed_at = Time.current
+          signature = ::Stripe::Webhook::Signature.compute_signature(signed_at, stripe_event_payload, stripe_provider.webhook_secret)
+          post(
+            "/webhooks/stripe/#{organization.id}?code=#{stripe_provider.code}",
+            params: stripe_event_payload,
+            headers: {
+              "HTTP_STRIPE_SIGNATURE" => ::Stripe::Webhook::Signature.generate_header(signed_at, signature),
+              "Content-Type" => "application/json"
+            }
+          )
+          expect(response).to have_http_status(:ok)
+          perform_all_enqueued_jobs(except: [Jobs::MockStripeWebhookEventJob])
+
+          retry_invoice_payment(invoice.id, raise_on_error: false, perform_jobs: false)
+          expect(response).to have_http_status(:method_not_allowed)
+          expect(json[:code]).to eq("invalid_status")
+
+          invoice.reload
+          expect(invoice.payment_status).to eq("succeeded")
+          expect(invoice.total_paid_amount_cents).to eq(50_00)
+
+          payment = invoice.payments.sole
+          expect(payment.provider_payment_id).to eq("pi_500_charged")
+          expect(payment.payable_payment_status).to eq("succeeded")
+
+          expect(idempotency_keys).to be_present
+          expect(idempotency_keys.uniq).to eq(["payment-#{payment.id}"])
+        end
+      end
+    end
   end
 
   context "with Adyen" do

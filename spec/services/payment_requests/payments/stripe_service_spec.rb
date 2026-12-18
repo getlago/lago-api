@@ -777,6 +777,133 @@ RSpec.describe PaymentRequests::Payments::StripeService do
       end
     end
 
+    context "when the intent is unknown but its metadata names a Payment with no provider id" do
+      let(:payment_request_status) { "pending" }
+      let(:payment_status) { "pending" }
+
+      let(:payment) do
+        create(
+          :payment,
+          payable: payment_request,
+          payment_provider: stripe_payment_provider,
+          payment_provider_customer: stripe_customer,
+          amount_cents: payment_request.total_amount_cents,
+          amount_currency: payment_request.currency,
+          provider_payment_id: nil,
+          status: payment_status,
+          payable_payment_status: payment_status
+        )
+      end
+
+      let(:named_payment) { payment }
+
+      let(:stripe_payment) do
+        PaymentProviders::StripeProvider::StripePayment.new(
+          id: "pi_x",
+          status: "succeeded",
+          metadata: {
+            lago_payable_id: payment_request.id,
+            lago_payable_type: "PaymentRequest",
+            lago_payment_id: named_payment.id
+          },
+          error_code: nil
+        )
+      end
+
+      before do
+        payment_request.update!(payment_status: payment_request_status)
+        named_payment
+      end
+
+      shared_examples "adopts the named payment" do
+        it "links the intent to that payment and settles the payment request without a new payment" do
+          expect { result }.not_to change(Payment, :count)
+
+          expect(result).to be_success
+          expect(result.payment).to eq(payment)
+          expect(payment.reload).to have_attributes(
+            provider_payment_id: "pi_x",
+            status: "succeeded",
+            payable_payment_status: "succeeded"
+          )
+          expect(payment_request.reload).to be_payment_succeeded
+          expect(invoice_1.reload).to be_payment_succeeded
+          expect(invoice_2.reload).to be_payment_succeeded
+          expect(payment_request.payments.count).to eq(1)
+        end
+      end
+
+      context "when the payment and the payment request are pending" do
+        include_examples "adopts the named payment"
+      end
+
+      context "when the payment and the payment request were already marked failed" do
+        let(:payment_request_status) { "failed" }
+        let(:payment_status) { "failed" }
+
+        include_examples "adopts the named payment"
+      end
+
+      context "when the payment request is already payment_succeeded" do
+        let(:payment_request_status) { "succeeded" }
+
+        it "does not adopt the named payment" do
+          expect { result }.not_to change(Payment, :count)
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(payment.reload).to have_attributes(provider_payment_id: nil, status: "pending")
+        end
+      end
+
+      context "when the named payment belongs to another organization" do
+        let(:named_payment) do
+          other_request = create(:payment_request, organization: create(:organization))
+          create(:payment, payable: other_request, provider_payment_id: nil)
+        end
+
+        before { payment }
+
+        it "does not adopt it" do
+          expect(result).to be_success
+          expect(result.payment).not_to eq(named_payment)
+          expect(named_payment.reload.provider_payment_id).to be_nil
+          expect(payment.reload.provider_payment_id).to be_nil
+        end
+      end
+
+      context "when the named payment belongs to another payment request" do
+        let(:named_payment) do
+          other_request = create(:payment_request, organization:, customer:)
+          create(:payment, payable: other_request, provider_payment_id: nil)
+        end
+
+        before { payment }
+
+        it "does not adopt it" do
+          expect(result).to be_success
+          expect(result.payment).not_to eq(named_payment)
+          expect(named_payment.reload.provider_payment_id).to be_nil
+          expect(payment.reload.provider_payment_id).to be_nil
+        end
+      end
+
+      context "when the named payment already has a provider payment id" do
+        let(:payment_request_status) { "failed" }
+        let(:payment_status) { "failed" }
+
+        before { payment.update!(provider_payment_id: "pi_other") }
+
+        it "does not adopt it" do
+          expect { result }.not_to change { payment.reload.provider_payment_id }.from("pi_other")
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(payment_request.reload).to be_payment_failed
+        end
+      end
+    end
+
     context "when payment belongs to a payment_request from another company" do
       let(:payment_request_other_organization) do
         create(:payment_request, organization: create(:organization))
