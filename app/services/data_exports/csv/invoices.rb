@@ -53,6 +53,8 @@ module DataExports
         base = self.class.base_headers.dup
         base << "progressive_billing_credit_amount_cents" if progressive_billing_enabled
         base << "billing_entity_code" if org_has_multiple_billing_entities?
+        base << "prepaid_credit_before_tax_amount_cents"
+        base << "prepaid_credit_after_tax_amount_cents"
         base
       end
 
@@ -99,6 +101,8 @@ module DataExports
 
         row << serialized_invoice[:progressive_billing_credit_amount_cents] if progressive_billing_enabled
         row << serialized_invoice[:billing_entity_code] if org_has_multiple_billing_entities?
+        row << serialized_invoice.fetch(:prepaid_credit_before_tax_amount_cents, 0)
+        row << serialized_invoice.fetch(:prepaid_credit_after_tax_amount_cents, 0)
         csv << row
       end
 
