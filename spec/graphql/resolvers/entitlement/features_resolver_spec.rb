@@ -92,6 +92,40 @@ RSpec.describe Resolvers::Entitlement::FeaturesResolver, :premium do
     subject
   end
 
+  context "with attachedToPlanOrContract" do
+    let(:query) do
+      <<~GQL
+        query {
+          features(limit: 5) { collection { code attachedToPlanOrContract privileges { id } } }
+        }
+      GQL
+    end
+
+    it "resolves the flag of every feature in one query" do
+      plan_feature = create(:feature, organization:, code: "plan_feature")
+      create(:entitlement, feature: plan_feature, plan: create(:plan, organization:))
+      contract_feature = create(:feature, organization:, code: "contract_feature")
+      create(:entitlement, :contract, feature: contract_feature)
+      canceled_contract_feature = create(:feature, organization:, code: "canceled_contract_feature")
+      create(:entitlement, feature: canceled_contract_feature, plan: nil, contract: create(:contract, :canceled, organization:))
+      subscription_feature = create(:feature, organization:, code: "subscription_feature")
+      create(:entitlement, :subscription, feature: subscription_feature)
+      create(:feature, organization:, code: "unused_feature")
+
+      result = nil
+      queries = capture_sql { result = subject }
+
+      expect(queries.grep(/FROM "entitlement_entitlements"/).size).to eq(1)
+      expect(result["data"]["features"]["collection"].to_h { [it["code"], it["attachedToPlanOrContract"]] }).to eq(
+        "plan_feature" => true,
+        "contract_feature" => true,
+        "canceled_contract_feature" => false,
+        "subscription_feature" => false,
+        "unused_feature" => false
+      )
+    end
+  end
+
   context "when search_term is provided" do
     let(:query) do
       <<~GQL
