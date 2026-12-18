@@ -185,7 +185,7 @@ module RealtimeUsage
 
       from = [
         RealtimeUsage.floor_to_bucket(boundaries.charges_from_datetime),
-        RealtimeUsage.buckets_complete_from(subscription)
+        RealtimeUsage.buckets_complete_from(subscription, charges)
       ].max
       to = if terminated_mid_bucket?
         RealtimeUsage.floor_to_bucket(subscription.terminated_at)

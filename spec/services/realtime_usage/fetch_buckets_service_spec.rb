@@ -14,7 +14,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: 2.months.ago) }
   let(:billable_metric) { create(:sum_billable_metric, organization:) }
-  let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1", pricing_group_keys: ["region"]}) }
+  let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1", pricing_group_keys: ["region"]}, created_at: 3.months.ago) }
   let(:charges) { [charge] }
 
   let(:from_datetime) { Time.current.beginning_of_day - 1.day }
@@ -175,7 +175,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       end
 
       context "when the charge groups on no key" do
-        let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1"}) }
+        let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "1"}, created_at: 3.months.ago) }
 
         it "keeps no group, and the total across them" do
           create_bucket(bucket: from_datetime, units: "10.0", events_count: 2, grouped_by: {"region" => "eu"}.to_json)
@@ -198,7 +198,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
             premium_integrations: ["events_targeting_wallets"]
           )
         end
-        let(:charge) { create(:standard_charge, plan:, billable_metric:, accepts_target_wallet: true, properties: {amount: "1"}) }
+        let(:charge) { create(:standard_charge, plan:, billable_metric:, accepts_target_wallet: true, properties: {amount: "1"}, created_at: 3.months.ago) }
 
         it "groups on the wallet code, the buckets without one under nil" do
           create_bucket(bucket: from_datetime, units: "10.0", events_count: 2, grouped_by: {"target_wallet_code" => "W"}.to_json)
@@ -218,7 +218,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     end
 
     context "with a dynamic charge" do
-      let(:charge) { create(:dynamic_charge, plan:, billable_metric:, properties: {pricing_group_keys: ["region"]}) }
+      let(:charge) { create(:dynamic_charge, plan:, billable_metric:, properties: {pricing_group_keys: ["region"]}, created_at: 3.months.ago) }
 
       it "sums the precise amounts of the window, per charge and per group" do
         create_bucket(bucket: from_datetime, precise_total_amount_cents: "1000.000000000000001", grouped_by: {"region" => "eu"}.to_json)
@@ -302,9 +302,9 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
 
     context "with a plan mixing aggregation types" do
       let(:max_metric) { create(:max_billable_metric, organization:) }
-      let(:max_charge) { create(:standard_charge, plan:, billable_metric: max_metric) }
+      let(:max_charge) { create(:standard_charge, plan:, billable_metric: max_metric, created_at: 3.months.ago) }
       let(:latest_metric) { create(:latest_billable_metric, organization:) }
-      let(:latest_charge) { create(:standard_charge, plan:, billable_metric: latest_metric) }
+      let(:latest_charge) { create(:standard_charge, plan:, billable_metric: latest_metric, created_at: 3.months.ago) }
       let(:charges) { [charge, max_charge, latest_charge] }
 
       before do
@@ -405,7 +405,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
   end
 
   describe "the emitted query" do
-    let(:other_charge) { create(:standard_charge, plan:, billable_metric:) }
+    let(:other_charge) { create(:standard_charge, plan:, billable_metric:, created_at: 3.months.ago) }
     let(:charges) { [charge, other_charge] }
 
     it "seeks the sort order prefix and states the delete marker" do
@@ -558,7 +558,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       end
 
       context "when only the events hold the charge" do
-        let(:other_charge) { create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:)) }
+        let(:other_charge) { create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:), created_at: 3.months.ago) }
         let(:charges) { [charge, other_charge] }
 
         it "takes the value of the events" do
@@ -617,7 +617,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     end
 
     context "with a dynamic charge" do
-      let(:charge) { create(:dynamic_charge, plan:, billable_metric:) }
+      let(:charge) { create(:dynamic_charge, plan:, billable_metric:, created_at: 3.months.ago) }
 
       it "adds the precise amounts of the events" do
         create_event(timestamp: from_datetime + 5.minutes, precise_total_amount_cents: "120.5")
@@ -629,10 +629,14 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     end
 
     context "when the plan was overridden during the window" do
+      # The override copied the charges at 00:20, so the wall stays at 00:45 for a subscription started long before.
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, usage_dimensions_changed_at: 3.months.ago)
+      end
       let(:parent_plan) { create(:plan, organization:) }
-      let(:parent_charge) { create(:standard_charge, plan: parent_plan, billable_metric:) }
+      let(:parent_charge) { create(:standard_charge, plan: parent_plan, billable_metric:, created_at: 3.months.ago) }
       let(:plan) { create(:plan, organization:, parent: parent_plan) }
-      let(:charge) { create(:standard_charge, plan:, billable_metric:, parent: parent_charge) }
+      let(:charge) { create(:standard_charge, plan:, billable_metric:, parent: parent_charge, created_at: from_datetime + 20.minutes) }
 
       it "reads the usage before the switch from the events, whatever charge the buckets keep it under" do
         create_bucket(bucket: from_datetime, billed_charge: parent_charge, units: "5.0")
@@ -640,6 +644,27 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
         create_bucket(bucket: complete_from, units: "10.0", events_count: 1)
 
         expect(totals.value).to eq(BigDecimal("15.0"))
+      end
+    end
+
+    context "when a charge was added during the window" do
+      # The pipeline learned of the subscription long ago, but of the added charge at 00:20.
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, usage_dimensions_changed_at: 3.months.ago)
+      end
+      let(:added_metric) { create(:sum_billable_metric, organization:) }
+      let(:added_charge) { create(:standard_charge, plan:, billable_metric: added_metric, created_at: from_datetime + 20.minutes) }
+      let(:charges) { [charge, added_charge] }
+
+      it "reads every charge from the events up to the wall the added charge sets" do
+        create_bucket(bucket: from_datetime, units: "99.0")
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_event(timestamp: from_datetime + 10.minutes, value: "3.0", metric: added_metric)
+        create_bucket(bucket: complete_from, units: "10.0", events_count: 1)
+        create_bucket(bucket: complete_from, units: "2.0", events_count: 1, billed_charge: added_charge, billable_metric: added_metric)
+
+        expect(totals.value).to eq(BigDecimal("15.0")) # 5 from the events, 10 from the buckets, the 99 before the wall left out
+        expect(totals(added_charge).value).to eq(BigDecimal("5.0")) # 3 from the events, 2 from the buckets
       end
     end
 

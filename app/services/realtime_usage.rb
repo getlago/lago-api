@@ -161,11 +161,14 @@ module RealtimeUsage
       (floor == time) ? floor : floor + BUCKET_DURATION
     end
 
-    # Events processed before the pipeline knew the subscription, or its current charges, are missing
-    # from its buckets: they are complete from this bucket wall on.
-    def buckets_complete_from(subscription)
-      changed_at = subscription.usage_dimensions_changed_at ||
+    # Events processed before the pipeline knew the subscription, or one of its charges, are missing
+    # from its buckets: they are complete from this bucket wall on. A plan override or a charge added
+    # later shows in the charge's created_at. Filter edits only move events between buckets of a charge,
+    # the drift the buckets accept.
+    def buckets_complete_from(subscription, charges)
+      started_known_at = subscription.usage_dimensions_changed_at ||
         ([subscription.created_at, subscription.started_at].compact.max + UNRECORDED_DIMENSION_CHANGE_DELAY)
+      changed_at = [started_known_at, *charges.map(&:created_at)].max
 
       ceil_to_bucket(changed_at + DIMENSION_CHANGE_MARGIN)
     end
