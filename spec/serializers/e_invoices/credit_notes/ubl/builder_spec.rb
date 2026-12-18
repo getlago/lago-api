@@ -26,7 +26,9 @@ RSpec.describe EInvoices::CreditNotes::Ubl::Builder do
         invoice.update!(prepaid_credit_before_tax_amount_cents: 40)
         fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: "99.6",
           precise_coupons_amount_cents: "33.4", precise_wallet_coverage_before_tax_amount_cents: 40)
-        credit_note.update!(precise_coupons_adjustment_amount_cents: "33.4")
+        net = 27 # 100 - 33.4 coupon - 40 wallet, rounded
+        credit_note.update!(precise_coupons_adjustment_amount_cents: "33.4", total_amount_cents: net,
+          credit_amount_cents: net, balance_amount_cents: net, taxes_amount_cents: 0)
         create(:credit_note_item, credit_note:, fee:, amount_cents: 100, precise_amount_cents: 100)
         credit_note.reload
 

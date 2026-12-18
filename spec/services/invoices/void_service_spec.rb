@@ -438,36 +438,41 @@ RSpec.describe Invoices::VoidService do
       context "when a contract wallet paid before tax", :premium do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:) }
+        let(:net) { 10_000 - coupon - wallet }
+        let(:vat) { net / 5 } # 20% of the uncovered subtotal
         let(:invoice) do
           create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
-            fees_amount_cents: 10_000, prepaid_credit_before_tax_amount_cents: 5_000,
-            sub_total_excluding_taxes_amount_cents: 5_000, taxes_amount_cents: 1_000, taxes_rate: 20,
-            sub_total_including_taxes_amount_cents: 5_000 + 1_000, total_amount_cents: 5_000 + 1_000)
+            fees_amount_cents: 10_000, coupons_amount_cents: coupon, prepaid_credit_before_tax_amount_cents: wallet,
+            sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: vat, taxes_rate: 20,
+            sub_total_including_taxes_amount_cents: net + vat, total_amount_cents: net + vat)
         end
         let(:params) { {generate_credit_note: true, credit_amount: amount} }
         let(:tax) { create(:tax, organization:, rate: 20) }
         let(:fee) do
           create(:product_fee, invoice:, subscription: nil, amount_cents: 10_000, precise_amount_cents: 10_000,
-            precise_wallet_coverage_before_tax_amount_cents: 5_000, taxes_amount_cents: 1_000, taxes_rate: 20)
+            precise_coupons_amount_cents: coupon, precise_wallet_coverage_before_tax_amount_cents: wallet, taxes_amount_cents: vat, taxes_rate: 20)
         end
 
         before do
-          create(:fee_applied_tax, fee:, tax:, amount_cents: 1_000)
-          create(:invoice_applied_tax, invoice:, tax:, amount_cents: 1_000)
+          create(:fee_applied_tax, fee:, tax:, amount_cents: vat)
+          create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat)
         end
 
         # 1503 splits into 1252.5 of subtotal and 250.5 of tax. 1502 gives a fractional gross item.
-        [1_503, 1_502].each do |requested|
+        # With a coupon, the rounded coupon share can move a half-cent subtotal across the rounding boundary.
+        [[0, 5_000, 1_503], [0, 5_000, 1_502], [1_000, 2_000, 15], [500, 500, 9]].each do |discount, coverage, requested|
           context "with a requested credit of #{requested} cents" do
             let(:amount) { requested }
+            let(:coupon) { discount }
+            let(:wallet) { coverage }
 
             it "credits exactly the request and voids the remaining balance" do
               expect(void_service.call).to be_success
               credit, remainder = invoice.credit_notes.order(:sequential_id)
               expect(credit).to have_attributes(credit_amount_cents: amount, balance_amount_cents: amount)
               expect(remainder).to be_voided
-              expect(remainder.total_amount_cents).to eq(6_000 - amount)
-              expect(credit.taxes_amount_cents + remainder.taxes_amount_cents).to eq(1_000)
+              expect(remainder.total_amount_cents).to eq(net + vat - amount)
+              expect(credit.taxes_amount_cents + remainder.taxes_amount_cents).to eq(vat)
               expect(credit.items.sole.precise_amount_cents + remainder.items.sole.precise_amount_cents).to eq(10_000)
             end
           end

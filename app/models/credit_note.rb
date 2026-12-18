@@ -151,8 +151,7 @@ class CreditNote < ApplicationRecord
 
   # Estimates, previews and saved notes must count the current items exactly once.
   def credits_remaining_taxable_fees?
-    amounts = previously_credited_amounts.dup
-    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item.precise_amount_cents }
+    amounts = credited_amounts_including_items
 
     invoice.fees.all? do |fee|
       next true unless fee.taxable?
@@ -191,11 +190,15 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    subtotal = items.sum(&:precise_amount_cents) - precise_adjustment_amount_cents
-    return subtotal.round unless before_tax_wallet?
+    return (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round unless before_tax_wallet?
 
-    @previously_credited_subtotal ||= previously_credited_subtotal
-    (@previously_credited_subtotal + subtotal).round - @previously_credited_subtotal.round
+    # During creation the note is already finalized when the total is adjusted for rounding.
+    if finalized? && total_amount_cents.positive? && !will_save_change_to_total_amount_cents?
+      return total_amount_cents - taxes_amount_cents
+    end
+
+    # Prorate both totals from the same fee amounts. The stored coupon share has already been rounded.
+    credited_subtotal(credited_amounts_including_items).round - credited_subtotal(previously_credited_amounts).round
   end
 
   def precise_total
@@ -223,9 +226,13 @@ class CreditNote < ApplicationRecord
       .group(:fee_id).sum(:precise_amount_cents)
   end
 
-  # Group gross credits by fee before prorating so a split payment only rounds once.
-  def previously_credited_subtotal
-    amounts = previously_credited_amounts
+  def credited_amounts_including_items
+    amounts = previously_credited_amounts.dup
+    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item.precise_amount_cents }
+    amounts
+  end
+
+  def credited_subtotal(amounts)
     if amounts.empty?
       0.to_d
     else

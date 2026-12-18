@@ -29,7 +29,10 @@ RSpec.describe EInvoices::CreditNotes::Cii::Builder do
   describe ".serialize" do
     context "with a before-tax wallet payment" do
       let(:invoice) { create(:invoice, prepaid_credit_before_tax_amount_cents: 40) }
-      let(:credit_note) { create(:credit_note, invoice:) }
+      let(:credit_note) do
+        net = 20 - 8 # credited amount less its share of the wallet payment
+        create(:credit_note, invoice:, total_amount_cents: net, credit_amount_cents: net, balance_amount_cents: net, taxes_amount_cents: 0)
+      end
       let(:credit_note_item1) { nil }
       let(:credit_note_item2) { nil }
 
