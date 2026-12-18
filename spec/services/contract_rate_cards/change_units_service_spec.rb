@@ -231,6 +231,91 @@ RSpec.describe ContractRateCards::ChangeUnitsService do
   context "when paid in advance" do
     let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
 
+    context "with a failed scheduled increase" do
+      let(:boundary) { Time.utc(2026, 9, 10) }
+      let(:term) do
+        create(:contract_rate_card_term, organization:, contract_rate_card:, units: 10,
+          effective_date: Date.new(2026, 9, 5), application_timing: :next_billing_cycle, reconcile_at: boundary)
+      end
+      let(:params) { {units: "11", apply_units: "now"} }
+      let(:september) { Time.utc(2026, 9, 1) }
+      let(:october) { Time.utc(2026, 10, 1) }
+      let(:renewal) do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+          billing_at: september, target_cycle_started_at: september, processed_at: september,
+          invoice: create(:invoice, organization:, customer:, invoice_type: :contract))
+      end
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: boundary)
+        renewal.segments.order(:position).last.update!(units: nil)
+        term
+      end
+
+      it "still protects prepaid coverage in the same cycle" do
+        expect(result).to be_failure
+        expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+        expect(contract_rate_card.units_changes).to be_empty
+        expect(term.reload.reconcile_at).to eq(boundary)
+      end
+
+      context "when the next renewal is due" do
+        let(:timestamp) { october + 1.day }
+
+        it "renews only October and bills the extra unit when September has a coverage end" do
+          expect(result).to be_success
+          expect(contract_rate_card.billing_operations.fixed_advance_renewals.pending.sole.billing_at).to eq(october)
+          expect(contract_rate_card.units_changes.sole.segments.sole).to have_attributes(units: 11, prepaid_units: 10)
+          expect(term.reload.reconcile_at).to eq(boundary)
+        end
+
+        it "refuses the immediate change without billing September again when its coverage end is missing" do
+          ApplicationRecord.transaction(requires_new: true) do
+            ApplicationRecord.connection.remove_check_constraint(:billing_operations, name: "billing_operations_coverage_ended_at_null")
+            renewal.update_column(:coverage_ended_at, nil) # rubocop:disable Rails/SkipsModelValidations -- simulate a pre-migration renewal
+
+            expect { result }.not_to change { contract_rate_card.billing_operations.count }
+            expect(result).to be_failure
+            expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+            expect(term.reload.reconcile_at).to eq(boundary)
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+
+      context "when the next cycle has already renewed" do
+        let(:timestamp) { october + 1.day }
+
+        before do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+            billing_at: october, target_cycle_started_at: october, processed_at: october,
+            invoice: create(:invoice, organization:, customer:, invoice_type: :contract))
+        end
+
+        it "bills only the extra unit and leaves the previous cycle for the clock" do
+          expect(result).to be_success
+          expect(contract_rate_card.units_changes.sole.segments.sole).to have_attributes(units: 11, prepaid_units: 10)
+          expect(term.reload.reconcile_at).to eq(boundary)
+
+          renewal.segments.order(:position).last.update!(units: 8)
+          BillingOperations::ScheduleService.call!(customer:, timestamp:)
+          recovered = contract_rate_card.units_changes.find_by!(billing_at: boundary)
+          expect(recovered.segments.sole).to have_attributes(units: 10, prepaid_units: 8)
+          expect(term.reload.reconcile_at).to be_nil
+        end
+
+        context "when scheduling another increase" do
+          let(:params) { {units: "11", apply_units: "next_billing_cycle"} }
+
+          it "keeps the previous cycle due and schedules the new increase" do
+            expect(result).to be_success
+            expect(term.reload.reconcile_at).to eq(boundary)
+            expect(contract_rate_card.terms.find_by!(units: 11).reconcile_at).to eq(Time.utc(2026, 11, 1))
+          end
+        end
+      end
+    end
+
     it "rolls back the due renewal if the requested units are invalid" do
       contract_rate_card
       expect do

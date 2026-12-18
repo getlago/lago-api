@@ -4,7 +4,8 @@ module BillingOperations
   class ScheduleService < BaseService
     Result = BaseResult[:billing_operations]
 
-    def initialize(customer:, timestamp: Time.current)
+    def initialize(customer:, timestamp: Time.current, reconcile_units: true)
+      @reconcile_units = reconcile_units
       @customer = customer
       @timestamp = timestamp
       super
@@ -17,7 +18,7 @@ module BillingOperations
       scheduled_operations = []
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
-          scheduled_operations.concat(reconcile_due_terms)
+          scheduled_operations.concat(reconcile_due_terms) if reconcile_units
           ContractRateCard.due_for_billing(timestamp)
             .where(organization_id: customer.organization_id).merge(schedulable_contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
@@ -41,7 +42,7 @@ module BillingOperations
 
     private
 
-    attr_reader :customer, :timestamp
+    attr_reader :customer, :timestamp, :reconcile_units
 
     def schedulable_contracts
       # A queued job can outlive the deletion request. Share the row lock with other

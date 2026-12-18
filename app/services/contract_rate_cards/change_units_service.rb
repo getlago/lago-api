@@ -65,14 +65,11 @@ module ContractRateCards
     def apply_units_change
       @timestamp = Time.current.floor(6)
       schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card:).schedule
-      # A later edit must see the coverage bought by any change that has already taken effect.
-      if contract_rate_card.needs_reconciliation?
-        contract_rate_card.terms.select { it.reconcile_at.present? }.each do |term|
-          BillingOperations::ReconcileScheduledUnitsService.call!(term:, schedule:, timestamp: BillingSegment.inclusive_end(timestamp))
-        end
-      end
+      obligation = schedule.obligation_at(timestamp)
+      reconcile_current_cycle(schedule, obligation.cycle.started_at) if obligation && contract_rate_card.needs_reconciliation?
+
       if params[:apply_units] == "now"
-        record_units_change(schedule)
+        record_units_change(schedule, obligation)
       else
         schedule_units_change(schedule)
       end
@@ -82,14 +79,22 @@ module ContractRateCards
       SendWebhookJob.perform_after_commit("contract_rate_card.updated", contract_rate_card)
     end
 
-    def record_units_change(schedule)
+    # Only changes in this cycle can affect prepaid units. The clock retries older ones.
+    def reconcile_current_cycle(schedule, from)
+      contract_rate_card.terms.each do |term|
+        next unless term.reconcile_at
+
+        BillingOperations::ReconcileScheduledUnitsService.call!(term:, schedule:, from:, timestamp: BillingSegment.inclusive_end(timestamp))
+      end
+    end
+
+    def record_units_change(schedule, obligation)
       existing = contract_rate_card.units_changes.find_by(billing_at: timestamp)
       if existing
         code = existing.processed_at ? "units_already_billed" : "value_already_exist"
         return result.single_validation_failure!(field: :units, error_code: code)
       end
 
-      obligation = schedule.obligation_at(timestamp)
       return result.single_validation_failure!(field: :units, error_code: "no_effective_rate") unless obligation
 
       planned_operation = BillingOperations::Schedule::PlannedOperation.from_obligation(obligation.adjustment_from(timestamp))
