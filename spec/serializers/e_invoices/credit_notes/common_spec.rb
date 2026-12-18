@@ -24,6 +24,23 @@ RSpec.describe EInvoices::CreditNotes::Common do
       expect(document.at_xpath(basis_path).text).to eq("-0.24") # 50 - the first rounded 26
     end
 
+    it "keeps the allocated line cents on the #{format} remainder of a void" do
+      invoice = create(:invoice, status: :voided, prepaid_credit_before_tax_amount_cents: 60)
+      net = 240 - 6 # three fees of 80 after the wallet, less the requested credit
+      note = create(:credit_note, invoice:, customer: invoice.customer, total_amount_cents: net, credit_amount_cents: net, taxes_amount_cents: 0)
+      [97, 98, 97].each do |cents|
+        fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 20)
+        create(:credit_note_item, credit_note: note, fee:, amount_cents: cents, precise_amount_cents: "97.5")
+      end
+
+      document = xml_document(format) { |xml| serializer.serialize(xml:, credit_note: note.reload) }
+      lines = (format == :ubl) ? "//cac:CreditNoteLine/cbc:LineExtensionAmount" : "//ram:SpecifiedTradeSettlementLineMonetarySummation/ram:LineTotalAmount"
+      gross = (format == :ubl) ? "//cac:LegalMonetaryTotal/cbc:LineExtensionAmount" : "//ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:LineTotalAmount"
+      expect(document.xpath(lines).map(&:text)).to match_array(%w[-0.97 -0.98 -0.97])
+      expect(document.at_xpath(gross).text).to eq("-2.92") # -(97 + 98 + 97)
+      expect(document.at_xpath(basis_path).text).to eq("-2.34") # -(292 - 58 wallet)
+    end
+
     context "with #{format} serialization and multiple native tax rates" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, credit_note:) } }
 

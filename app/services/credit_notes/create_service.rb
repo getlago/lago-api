@@ -193,30 +193,20 @@ module CreditNotes
       return result.validation_failure!(errors: {items: ["must_be_an_array"]}) unless items_attr.is_a?(Array)
 
       items_attr.each do |item_attr|
-        amount_cents = parse_item_amount_cents(item_attr[:amount_cents])
-        return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") unless amount_cents
+        amount = ItemAmount.parse(item_attr[:amount_cents])
+        return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") unless amount
 
         item = credit_note.items.new(
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
-          amount_cents: amount_cents.round,
-          precise_amount_cents: amount_cents,
+          amount_cents: amount.cents,
+          precise_amount_cents: amount.precise_cents,
           amount_currency: invoice.currency
         )
         break unless valid_item?(item)
 
         item.save! unless context == :preview
       end
-    end
-
-    def parse_item_amount_cents(value)
-      return BigDecimal(0) if value.nil?
-      return unless value.is_a?(Numeric) || value.is_a?(String)
-
-      amount_cents = BigDecimal(value.to_s)
-      amount_cents if amount_cents.finite?
-    rescue ArgumentError
-      nil
     end
 
     def valid_item?(item)

@@ -153,9 +153,17 @@ module Invoices
 
     def create_credit_notes!
       requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
+      invoice.reload
+      create_voided_credit_note_for_remaining_amount! if credit_remaining?
 
       requested_credit_note_result
+    end
+
+    def credit_remaining?
+      return invoice.creditable_amount_cents.round.positive? unless invoice.prepaid_credit_before_tax_amount_cents.positive?
+
+      # Several fees can still owe a fraction even when each has exhausted its whole cents.
+      invoice.sub_total_including_taxes_amount_cents > invoice.credit_notes.sum(:total_amount_cents)
     end
 
     def requested_credit_note_total_amount_cents
@@ -195,15 +203,20 @@ module Invoices
           .group(:fee_id).sum(:precise_amount_cents)
       end
 
-      invoice.fees.filter_map do |fee|
+      fees = invoice.fees
+      fees = fees.sort_by { |fee| [fee.created_at, fee.id] } if credited
+      fees.filter_map do |fee|
         amount = fee.creditable_amount_cents
         if credited
-          # The requested note prorates the gross fee. Keep the fractional remainder
-          # unless rounding it would exceed the fee's whole-cent credit limit.
-          remaining = fee.amount_cents - credited.fetch(fee.id, 0)
-          amount = remaining if remaining.round <= amount
+          # Subtract each share at its own precision. Rounding the remainder again
+          # would count a half cent twice or lose it at the fee's credit limit.
+          remaining = fee.amount_cents - credited.fetch(fee.id, 0.to_d)
+          next unless remaining.positive?
+
+          amount = CreditNotes::ItemAmount.new(amount, remaining)
+        else
+          next unless amount.positive?
         end
-        next unless amount.positive?
 
         {fee_id: fee.id, amount_cents: amount}
       end
@@ -214,11 +227,20 @@ module Invoices
       base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents
       return [] if base_total.zero?
 
+      running = 0.to_d
       base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: item[:amount_cents].to_d * requested_amount_cents / base_total
-        }
+        base = item[:amount_cents]
+        if base.is_a?(CreditNotes::ItemAmount)
+          # Round the cumulative gross once per line, so two 12.5-cent shares book 25 cents.
+          precise = (base.precise_cents * requested_amount_cents / base_total).round(CreditNote::DB_PRECISION_SCALE)
+          cents = (running + precise).round - running.round
+          running += precise
+          amount = CreditNotes::ItemAmount.new(cents, precise)
+        else
+          amount = base.to_d * requested_amount_cents / base_total
+        end
+
+        {fee_id: item[:fee_id], amount_cents: amount}
       end
     end
 

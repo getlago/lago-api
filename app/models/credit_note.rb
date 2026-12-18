@@ -177,9 +177,19 @@ class CreditNote < ApplicationRecord
     items.sum(&:precise_wallet_adjustment_amount_cents)
   end
 
+  # A void splits whole cents between two notes. Re-rounding the precise shares
+  # independently can make the lines disagree with the gross amount.
+  def line_amount_cents(item)
+    if invoice.voided? && before_tax_wallet?
+      item.amount_cents
+    else
+      item.precise_amount_cents
+    end
+  end
+
   def wallet_adjustment_amount_cents
     if precise_wallet_adjustment_amount_cents.positive?
-      items.sum(&:precise_amount_cents).round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
+      items.sum { |item| line_amount_cents(item) }.round - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
     else
       0
     end
