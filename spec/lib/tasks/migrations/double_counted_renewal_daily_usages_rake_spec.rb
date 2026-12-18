@@ -45,13 +45,15 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
     [BigDecimal(charge_usage["units"]).to_i, charge_usage["amount_cents"]]
   end
 
-  # Writes the row as before the fix: 1 seat added + 3 seats renewed
+  # Writes the row as before the fix: 1 seat added + 3 seats renewed, with the taxes of the invoice
   def double_count(daily_usage)
     usage = daily_usage.usage.deep_dup
     charge_usage = usage["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }
     charge_usage["units"] = "4.0"
     charge_usage["amount_cents"] = 1900 + 3 * 2800
     usage["amount_cents"] = usage["charges_usage"].sum { it["amount_cents"] }
+    usage["taxes_amount_cents"] = usage["amount_cents"] / 5
+    usage["total_amount_cents"] = usage["amount_cents"] + usage["taxes_amount_cents"]
     daily_usage.update!(usage:, usage_diff: usage, updated_at: Time.zone.parse("2025-03-01 00:10:00"))
   end
 
@@ -99,6 +101,7 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
 
     expect(output).to include("#{daily_usage.id} subscription=#{subscription.id} usage_date=2025-02-28 repaired")
     expect(output).to include("units=4.0->3.0 amount_cents=10300->7500")
+    expect(output).to include("row amount_cents=10800->8000 taxes_amount_cents=2160->0 total_amount_cents=12960->8000")
     expect(output).to include("Summary: repaired=1")
 
     repaired = DailyUsage.find(daily_usage.id)
@@ -121,6 +124,7 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
 
       expect(output).to include("DRY RUN", "#{daily_usage.id} subscription=#{subscription.id} usage_date=2025-02-28 to_repair")
       expect(output).to include("units=4.0->3.0 amount_cents=10300->7500", "Summary: to_repair=1")
+      expect(output).to include("row amount_cents=10800->8000 taxes_amount_cents=2160->0 total_amount_cents=12960->8000")
     end
   end
 
@@ -146,7 +150,31 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
       output = nil
       expect { output = run_task }.not_to change { daily_usage.reload.attributes }
 
-      expect(output).to include("Summary: skipped_unchanged=1")
+      expect(output).to include("Summary: skipped_no_usage=1")
+    end
+  end
+
+  context "when the renewed charge was deleted since" do
+    before { seats_charge.discard! }
+
+    it "skips the row" do
+      output = nil
+      expect { output = run_task }.not_to change { daily_usage.reload.attributes }
+
+      expect(output).to include("#{daily_usage.id} subscription=#{subscription.id} usage_date=2025-02-28 skipped_no_usage")
+      expect(output).to include("Summary: skipped_no_usage=1")
+    end
+  end
+
+  context "when the customer's timezone changed since" do
+    before { customer.update!(timezone: "Asia/Tokyo") }
+
+    it "lists the renewals without a daily usage on their last day" do
+      output = nil
+      expect { output = run_task }.not_to change { DailyUsage.order(:id).map(&:attributes) }
+
+      expect(output).to include("subscription=#{subscription.id} usage_date=2025-03-01 no_daily_usage")
+      expect(output).to include("Summary: no_daily_usage=2")
     end
   end
 
