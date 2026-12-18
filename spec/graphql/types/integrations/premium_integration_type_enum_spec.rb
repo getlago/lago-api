@@ -38,6 +38,7 @@ RSpec.describe Types::Integrations::PremiumIntegrationTypeEnum do
       revenue_recognition
       agent_storefront
       scim
+      fonoa
     ]
   end
 
