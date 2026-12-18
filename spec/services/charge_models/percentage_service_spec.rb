@@ -377,6 +377,13 @@ RSpec.describe ChargeModels::PercentageService do
 
       context "without a premium license" do
         let(:per_transaction_min_amount) { "2" }
+        let(:expected_amount) { BigDecimal("2") }
+        let(:expected_details) do
+          super().merge(
+            per_unit_total_amount: BigDecimal("0.5"),
+            min_max_adjustment_total_amount: "1.5"
+          )
+        end
 
         before { allow(License).to receive(:premium?).and_return(false) }
 
