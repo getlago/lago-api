@@ -38,8 +38,11 @@ module Integrations
         end
 
         # Verify the connection still belongs to the organization before re-issuing a session, the same
-        # ownership check creation runs. A connection shared with, or tagged by, another organization is refused.
-        claim = ClaimConnectionService.call(integration:)
+        # ownership check creation runs: a connection tagged by another organization, or whose id another
+        # organization uses, is refused. tag_if_unowned claims an untagged connection (a legacy one, or one
+        # on an instance that never ran the backfill) when no other organization uses its id, so it can
+        # reconnect. The tags are read without refreshing the OAuth token, the state a reconnect repairs.
+        claim = ClaimConnectionService.call(integration:, tag_if_unowned: true)
         return result.fail_with_error!(claim.error) unless claim.success?
 
         response = http_client.post_with_response(body, headers)

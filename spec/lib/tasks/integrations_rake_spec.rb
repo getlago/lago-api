@@ -38,7 +38,8 @@ describe "integrations:tag_nango_connections" do # rubocop:disable RSpec/Describ
 
     expect(untagged_patch).to have_been_requested.once
     expect(shared_patch).not_to have_been_requested
-    expect(a_request(:get, %r{connections/hubspot-shared})).not_to have_been_made
+    expect(a_request(:get, "https://api.nango.dev/connections").with(query: {connectionId: "hubspot-shared"}))
+      .not_to have_been_made
   end
 
   context "with a connection tagged with another organization" do

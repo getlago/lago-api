@@ -63,31 +63,34 @@ module NangoHelper
     stub_nango_action(answer)
   end
 
-  # Stubs GET and PATCH on every Nango connection, all carrying `tags`: the create services only accept a
-  # connection tagged with their organization, {"organization_id" => organization.id}.
+  # Stubs the Nango connection endpoints used by Integrations::Aggregator::ClaimConnectionService: the list
+  # read (GET /connections, which returns tags without credentials and without refreshing the token) and the
+  # tag write (PATCH /connections/:id). Every connection carries `tags`: the create services only accept one
+  # tagged with their organization, {"organization_id" => organization.id}.
   def stub_nango_connections(tags: {})
-    pattern = %r{\Ahttps://api\.nango\.dev/connections/}
-
-    stub_request(:get, pattern).to_return(
+    stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections(\?|\z)}).to_return(
       status: 200,
-      body: {tags:}.to_json,
+      body: {connections: [{tags:}]}.to_json,
       headers: {"Content-Type" => "application/json"}
     )
-    stub_request(:patch, pattern).to_return(status: 200, body: {success: true}.to_json)
+    stub_request(:patch, %r{\Ahttps://api\.nango\.dev/connections/}).to_return(status: 200, body: {success: true}.to_json)
   end
 
-  # Stubs GET and PATCH /connections/:connection_id, read and written by Integrations::Aggregator::ClaimConnectionService.
-  # The connection carries `tags`: pass {"organization_id" => organization.id} for a connection of the organization,
-  # {} for an untagged one. Returns the PATCH stub.
+  # Stubs the list read (GET /connections?connectionId=) and the tag write (PATCH /connections/:id) read and
+  # written by Integrations::Aggregator::ClaimConnectionService. The connection carries `tags`: pass
+  # {"organization_id" => organization.id} for a connection of the organization, {} for an untagged one.
+  # Returns the PATCH stub.
   def stub_nango_connection(connection_id:, provider_config_key:, tags: {})
-    url = "https://api.nango.dev/connections/#{ERB::Util.url_encode(connection_id)}?provider_config_key=#{provider_config_key}"
+    stub_request(:get, "https://api.nango.dev/connections")
+      .with(query: {connectionId: connection_id})
+      .to_return(
+        status: 200,
+        body: {connections: [{connection_id:, provider_config_key:, tags:}]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
 
-    stub_request(:get, url).to_return(
-      status: 200,
-      body: {connection_id:, tags:, credentials: {access_token: "fake-access-token"}}.to_json,
-      headers: {"Content-Type" => "application/json"}
-    )
-    stub_request(:patch, url).to_return(status: 200, body: {success: true}.to_json)
+    patch_url = "https://api.nango.dev/connections/#{ERB::Util.url_encode(connection_id)}?provider_config_key=#{provider_config_key}"
+    stub_request(:patch, patch_url).to_return(status: 200, body: {success: true}.to_json)
   end
 
   # A successful Anrok draft taxes answer that taxes each requested fee at `rate`.

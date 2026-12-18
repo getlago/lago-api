@@ -136,6 +136,43 @@ RSpec.describe Integrations::Aggregator::CreateReconnectSessionService, :premium
     end
   end
 
+  context "when the connection is an untagged legacy connection" do
+    before { stub_nango_connections(tags: {}) }
+
+    it "claims it and still issues the reconnect session" do
+      expect(result).to be_success
+      expect(result.token).to eq("nango_reconnect_session_token")
+      expect(a_request(:patch, %r{\Ahttps://api\.nango\.dev/connections/})).to have_been_made.once
+      expect(a_request(:post, sessions_url)).to have_been_made.once
+    end
+  end
+
+  context "when Nango does not know the connection during the ownership check" do
+    before do
+      stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections\?})
+        .to_return(status: 404, body: {error: "not found"}.to_json)
+    end
+
+    it "returns a not found failure without issuing a reconnect session" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_not_found")
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
+  context "when the ownership check cannot read the connection (e.g. a refresh-exhausted 424)" do
+    before do
+      stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections\?})
+        .to_return(status: 424, body: {error: "connection refresh exhausted"}.to_json)
+    end
+
+    it "returns a lookup failure without issuing a reconnect session" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_lookup_failed")
+      expect(a_request(:post, sessions_url)).not_to have_been_made
+    end
+  end
+
   context "when Nango fails" do
     let(:response_status) { 500 }
     let(:response_body) { {error: "nango_reconnect_session_token"}.to_json }
