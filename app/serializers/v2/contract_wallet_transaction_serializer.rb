@@ -8,7 +8,7 @@ module V2
 
     expandable :metadata, serializer: ::V1::MetadataSerializer
 
-    PRELOADS = [{catalog_wallet: :contract}, :credit_allocation].freeze
+    PRELOADS = [{catalog_wallet: :contract}, :credit_allocation, :invoice].freeze
 
     def serialize
       {
@@ -16,7 +16,7 @@ module V2
         external_id: model.external_id,
         lago_wallet_id: model.catalog_wallet_id,
         wallet_code: model.catalog_wallet.code,
-        lago_invoice_id: model.invoice_id,
+        lago_invoice_id:,
         purchase_order_number: model.catalog_wallet.contract&.purchase_order_number,
         lago_credit_allocation_id: model.credit_allocation_id,
         credit_allocation_code: model.credit_allocation&.code,
@@ -38,5 +38,8 @@ module V2
     private
 
     def currency = model.catalog_wallet.currency
+
+    # A purchase invoice stays hidden until it is finalized; its id would only lead to a 404.
+    def lago_invoice_id = model.invoice&.visible? ? model.invoice_id : nil
   end
 end

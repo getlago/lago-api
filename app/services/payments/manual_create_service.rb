@@ -68,7 +68,7 @@ module Payments
     end
 
     def invoice
-      @invoice ||= organization.invoices.find_by(id: params[:invoice_id])
+      @invoice ||= organization.invoices.visible.find_by(id: params[:invoice_id])
     end
 
     def check_preconditions
@@ -79,7 +79,6 @@ module Payments
 
       return result.forbidden_failure! if !License.premium?
       return result.forbidden_failure! unless invoice.allow_manual_payment?
-      return result.forbidden_failure!(code: "invoice_taxes_pending") if invoice.credit_purchase_awaiting_taxes?
 
       result.single_validation_failure!(error_code: "invalid_date", field: "paid_at") unless valid_paid_at?
     end

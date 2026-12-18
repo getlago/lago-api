@@ -107,23 +107,39 @@ RSpec.describe Payments::ManualCreateService do
 
       context "when invoice is a credit purchase" do
         let(:invoice) do
-          create(:invoice, :credit_purchase, customer:, organization:, status: :open, total_amount_cents: 10000, tax_status:)
+          create(:invoice, :credit_purchase, customer:, organization:, status: :finalized, total_amount_cents: 10000)
         end
-        let(:tax_status) { "succeeded" }
 
-        context "when its taxes are pending" do
-          let(:tax_status) { "pending" }
+        context "when the invoice is hidden until its payment" do
+          let(:invoice) do
+            create(:invoice, :credit_purchase, customer:, organization:, status: :open, total_amount_cents: 10000)
+          end
+          let(:wallet_transaction) do
+            create(
+              :catalog_wallet_transaction,
+              :pending,
+              organization:,
+              catalog_wallet: create(:catalog_wallet, organization:, customer:),
+              invoice:,
+              invoice_requires_successful_payment: true,
+              purchase_amount_cents: 10000,
+              credit_amount_cents: 10000
+            )
+          end
 
-          before { create(:anrok_customer, customer:) }
+          before { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 10000) }
 
-          it "returns a forbidden failure without writing anything" do
+          it "returns a not found failure without writing anything" do
             result = nil
-            expect { result = service.call }.not_to change { invoice.reload.attributes }
+            expect { result = service.call }
+              .to not_change { invoice.reload.attributes }
+              .and not_change { wallet_transaction.reload.attributes }
 
             expect(result).not_to be_success
-            expect(result.error).to be_a(BaseService::ForbiddenFailure)
-            expect(result.error.code).to eq("invoice_taxes_pending")
+            expect(result.error).to be_a(BaseService::NotFoundFailure)
+            expect(result.error.error_code).to eq("invoice_not_found")
             expect(Payment.where(payable: invoice)).to be_empty
+            expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
           end
         end
 
@@ -160,7 +176,7 @@ RSpec.describe Payments::ManualCreateService do
                 organization:,
                 catalog_wallet: wallet,
                 invoice:,
-                invoice_requires_successful_payment: nil,
+                invoice_requires_successful_payment: false,
                 purchase_amount_cents: 10000,
                 credit_amount_cents: 10000
               )
@@ -168,12 +184,11 @@ RSpec.describe Payments::ManualCreateService do
 
             before { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 10000) }
 
-            it "finalizes the purchase and settles its entry" do
+            it "settles its entry" do
               service.call
               perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
 
               expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "succeeded")
-              expect(invoice.number).not_to include("DRAFT")
               expect(wallet_transaction.reload).to be_settled
             end
           end
@@ -188,18 +203,6 @@ RSpec.describe Payments::ManualCreateService do
 
             expect { result = service.call }.to have_enqueued_job(PaymentReceipts::CreateJob).with(Payment.last).exactly(:once)
             expect(result.payment).to eq(Payment.last)
-          end
-        end
-
-        context "when it is taxed by Lago" do
-          let(:tax_status) { nil }
-
-          it "creates a payment" do
-            result = service.call
-
-            expect(result).to be_success
-            expect(result.payment.amount_cents).to eq(10000)
-            expect(invoice.reload.payment_status).to eq("succeeded")
           end
         end
       end
