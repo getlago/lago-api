@@ -80,17 +80,6 @@ describe Invoices::FinalizeCreditPurchaseService do
       expect(invoice.sequential_id).to be_present
     end
 
-    it "settles the entry" do
-      expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000)
-
-      expect(wallet_transaction.reload).to have_attributes(
-        status: "settled",
-        settled_at: Time.current,
-        failed_at: nil,
-        remaining_credit_amount_cents: 10_000
-      )
-    end
-
     it "sends invoice.paid_credit_added once the transaction commits" do
       expect { result }
         .to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with("invoice.paid_credit_added", invoice)
@@ -117,7 +106,21 @@ describe Invoices::FinalizeCreditPurchaseService do
     end
   end
 
+  shared_examples "a settled entry" do
+    it "settles the entry" do
+      expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000) # 5_000 + the 10_000 credits
+
+      expect(wallet_transaction.reload).to have_attributes(
+        status: "settled",
+        settled_at: Time.current,
+        failed_at: nil,
+        remaining_credit_amount_cents: 10_000
+      )
+    end
+  end
+
   it_behaves_like "a finalized purchase"
+  it_behaves_like "a settled entry"
 
   context "when the customer has a payment provider" do
     let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
@@ -413,6 +416,7 @@ describe Invoices::FinalizeCreditPurchaseService do
     end
 
     it_behaves_like "a finalized purchase"
+    it_behaves_like "a settled entry"
 
     context "when its payment did not succeed" do
       let(:payment_status) { :failed }
@@ -445,6 +449,7 @@ describe Invoices::FinalizeCreditPurchaseService do
     let(:invoice_requires_successful_payment) { false }
 
     it_behaves_like "a finalized purchase"
+    it_behaves_like "a settled entry"
 
     it "requests the payment once the transaction commits" do
       expect { result }
@@ -500,7 +505,16 @@ describe Invoices::FinalizeCreditPurchaseService do
   context "when the invoice is finalized" do
     let(:invoice_status) { :finalized }
 
-    it_behaves_like "an untouched purchase"
+    it_behaves_like "a settled entry"
+
+    it "leaves the invoice unchanged and enqueues no job" do
+      expect { result }
+        .to not_change { invoice.reload.attributes }
+        .and not_have_enqueued_job
+
+      expect(result).to be_success
+      expect(result.invoice).to eq(invoice)
+    end
   end
 
   context "without an entry" do
