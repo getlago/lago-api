@@ -8,7 +8,7 @@ module Types
         description "An alert on the balance of a wallet, triggered when it falls under one of its thresholds"
 
         field :id, ID, null: false
-        field :wallet_id, ID, null: false, method: :plan_wallet_id
+        field :wallet_id, ID, null: false
 
         field :alert_type, Types::CatalogWallets::Alerts::AlertTypeEnum, null: false
         field :code, String, null: false
@@ -19,6 +19,8 @@ module Types
 
         field :created_at, GraphQL::Types::ISO8601DateTime, null: false
         field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
+
+        def wallet_id = object.is_a?(::UsageMonitoring::PlanWalletAlert) ? object.plan_wallet_id : object.catalog_wallet_id
 
         # Wallet alerts have no direction column: both of their metrics watch a balance going down.
         def direction

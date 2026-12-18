@@ -8,7 +8,8 @@ class ContractWalletsQuery < BaseQuery
     contract_wallets = CatalogWallet.where(organization:)
     contract_wallets = contract_wallets.where(contract_id: filters.contract_id) if filters.contract_id.present?
     contract_wallets = with_date_range(contract_wallets, :created_at)
-    contract_wallets = apply_consistent_ordering(contract_wallets)
+    # Newest first, ties by id descending: the order REST pages them in, served by the cursor index.
+    contract_wallets = contract_wallets.order(CursorPagination::DEFAULT_SORT)
 
     result.contract_wallets = paginate(contract_wallets)
     result

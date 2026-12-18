@@ -15,7 +15,8 @@ class ContractWalletTransactionsQuery < BaseQuery
     wallet_transactions = wallet_transactions.where(reason: filters.reason) if filters.reason.present?
     wallet_transactions = with_credit_allocation_code(wallet_transactions) if filters.credit_allocation_code.present?
     wallet_transactions = with_date_range(wallet_transactions, :created_at)
-    wallet_transactions = apply_consistent_ordering(wallet_transactions)
+    # Newest first, ties by id descending: the order REST pages them in, served by the cursor index.
+    wallet_transactions = wallet_transactions.order(CursorPagination::DEFAULT_SORT)
 
     result.wallet_transactions = paginate(wallet_transactions)
     result
