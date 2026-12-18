@@ -40,6 +40,107 @@ CONTRACT_USAGE_CSV_HEADERS = %w[
 
 namespace :recipes do
   namespace :realtime_usage do
+    desc "Serve an organization's usage windows from the usage buckets, from a date its ingestion covers"
+    task open_serving: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      organization = TaskPrompt.ask_for_organization
+      realtime_usage_abort_unless_ingesting(organization)
+      abort "A premium license is required to read the usage buckets." unless License.premium?
+      abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
+      abort "The organization still reads the Postgres events store, nothing would be served." unless organization.clickhouse_events_store?
+
+      ingestion_started_at = organization.realtime_usage_ingestion_started_at
+      puts ""
+      puts "  ingestion started at: #{ingestion_started_at.iso8601}"
+      current = organization.realtime_usage_serving_starts_at
+      puts "  serving starts at:    #{current&.iso8601 || "not set"}"
+      puts ""
+
+      recovery = TaskPrompt.ask("Time the pipeline recovered from its last gap since then (UTC, leave blank if none): ")
+      complete_since = recovery.empty? ? ingestion_started_at : realtime_usage_parse_time(recovery)
+      unless complete_since.between?(ingestion_started_at, Time.current)
+        abort "Refused: the recovery time #{complete_since.iso8601} is before the ingestion started, or in the future."
+      end
+      puts "  buckets complete since: #{complete_since.iso8601}"
+      if complete_since != ingestion_started_at
+        if current && current < complete_since + RealtimeUsage::COVERAGE_MARGIN
+          abort "Refused: serving is open from #{current.iso8601}, before the gap ended. Run recipes:realtime_usage:close_serving first."
+        end
+
+        # Saved before serving opens, so the parity comparison run after a gap starts from it too.
+        TaskPrompt.confirm!("Record #{complete_since.iso8601} as the start of the ingestion? (y/n): ")
+        realtime_usage_update_dates(organization, ingestion_started_at:, realtime_usage_ingestion_started_at: complete_since)
+        ingestion_started_at = complete_since
+      end
+      earliest = (complete_since + RealtimeUsage::COVERAGE_MARGIN).ceil
+
+      latest_ahead = realtime_usage_latest_event_dated_ahead(organization, earliest)
+      recommended = latest_ahead ? (latest_ahead + RealtimeUsage::COVERAGE_MARGIN).ceil : earliest
+      puts "  latest event dated ahead the buckets may miss: #{latest_ahead&.iso8601 || "none"}"
+
+      input = TaskPrompt.ask("Serve the windows opened from (UTC) [#{recommended.iso8601}]: ")
+      serving_starts_at = input.empty? ? recommended : realtime_usage_parse_time(input)
+      abort "Refused: the buckets are complete from #{earliest.iso8601} at the earliest." if serving_starts_at < earliest
+
+      if serving_starts_at < recommended
+        puts "  /!\\ Events dated ahead may be missing from the windows opened before #{recommended.iso8601}."
+      end
+      if current && serving_starts_at < current
+        puts "  /!\\ This is earlier than the current serving date: check that no pipeline gap lies between the two."
+      end
+      TaskPrompt.confirm!("Serve the windows opened from #{serving_starts_at.iso8601}? (y/n): ")
+
+      realtime_usage_update_dates(organization, ingestion_started_at:, realtime_usage_serving_starts_at: serving_starts_at)
+      puts "DONE. Earlier windows keep reading the events store."
+    end
+
+    desc "Stop serving an organization from the usage buckets, without stopping its ingestion"
+    task close_serving: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      organization = TaskPrompt.ask_for_organization
+      abort "Serving is not open for this organization." if organization.realtime_usage_serving_starts_at.nil?
+
+      TaskPrompt.confirm!("Read every window from the events store? (y/n): ")
+
+      realtime_usage_update_dates(organization, ingestion_started_at: organization.realtime_usage_ingestion_started_at,
+        realtime_usage_serving_starts_at: nil)
+      puts "DONE. After a pipeline gap, record its recovery time with recipes:realtime_usage:open_serving before comparing usage."
+    end
+
+    desc "Report the share of an organization's open usage windows the usage buckets cover, over a random sample"
+    task coverage: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      organization = TaskPrompt.ask_for_organization
+      realtime_usage_abort_unless_ingesting(organization)
+      if organization.product_events_pipeline?
+        abort "Product buckets serve contract segments: recipes:realtime_usage:compare_contract_usage reports the ones served."
+      end
+
+      subscriptions = realtime_usage_sample(
+        realtime_usage_metered_subscriptions(organization),
+        TaskPrompt.ask_for_sample_size("Number of active subscriptions to sample [50]: ")
+      )
+      abort "No active subscription with charges." if subscriptions.empty?
+
+      puts ""
+      if organization.realtime_usage_serving_starts_at.nil?
+        puts "Serving is not open: this is the coverage from an hour after the ingestion started, without any pipeline gap since."
+      end
+
+      covered = realtime_usage_with_coverage_gate(organization) do
+        subscriptions.select { RealtimeUsage.covers_current_window?(it) }
+      end
+      puts "Windows covered: #{realtime_usage_format_share(covered.size, subscriptions.size)}"
+
+      covered_by_window = covered.group_by { realtime_usage_window_label(it.plan) }
+      subscriptions.group_by { realtime_usage_window_label(it.plan) }.sort.each do |label, group|
+        puts "  #{label}: #{realtime_usage_format_share(covered_by_window.fetch(label, []).size, group.size)}"
+      end
+    end
+
     desc "Report whether an organization can be served current usage from the ClickHouse usage buckets"
     task check_eligibility: :environment do
       Rails.logger.level = Logger::Severity::ERROR
@@ -61,7 +162,10 @@ namespace :recipes do
       puts "  serving starts at:            #{organization.realtime_usage_serving_starts_at&.iso8601 || "not set"}"
       puts "  realtime_usage_recurring_sum: #{RealtimeUsage.recurring_sum_enabled?(organization) ? "on" : "off"}"
 
-      subscriptions = organization.subscriptions.active.includes(plan: {charges: :billable_metric}).to_a
+      subscriptions = realtime_usage_sample(
+        organization.subscriptions.active.includes(plan: {charges: :billable_metric}),
+        TaskPrompt.ask_for_sample_size("Number of active subscriptions to sample [50]: ")
+      )
       if subscriptions.empty?
         puts ""
         puts "No active subscription: nothing to serve, and nothing this task can say about coverage."
@@ -71,7 +175,7 @@ namespace :recipes do
       report = realtime_usage_eligibility_report(subscriptions)
 
       puts ""
-      puts "Coverage over #{subscriptions.size} active subscription(s)"
+      puts "Coverage over a sample of #{subscriptions.size} active subscription(s)"
       puts "  fully served:   #{report[:fully_served]}"
       puts "  partly served:  #{report[:partly_served]}"
       puts "  not served:     #{report[:not_served]}"
@@ -109,8 +213,15 @@ namespace :recipes do
       abort "A premium license is required to read the usage buckets." unless License.premium?
       abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
       abort "The organization still reads the Postgres events store, the buckets cannot be compared." unless organization.clickhouse_events_store?
+      abort "The organization is on the product events pipeline: run recipes:realtime_usage:compare_contract_usage." if organization.product_events_pipeline?
+      realtime_usage_abort_unless_ingesting(organization)
 
-      subscriptions = TaskPrompt.ask_for_sampled_subscriptions(organization)
+      ids = TaskPrompt.ask_for_ids("Subscription IDs (blank to sample the active subscriptions the buckets cover): ")
+      subscriptions = if ids.any?
+        TaskPrompt.ask_for_sampled_subscriptions(organization, subscription_ids: ids)
+      else
+        realtime_usage_sample_covered(organization, TaskPrompt.ask_for_sample_size("Number of subscriptions to compare [50]: "))
+      end
       abort "No subscription to compare." if subscriptions.empty?
 
       default_path = Rails.root.join("tmp", "realtime_usage_comparison_#{organization.id}_#{Time.current.to_i}.csv").to_s
@@ -195,6 +306,7 @@ namespace :recipes do
       abort "ClickHouse is not enabled on this deployment (LAGO_CLICKHOUSE_ENABLED)." unless Events::Stores::StoreFactory.supports_clickhouse?
       abort "The organization still reads the Postgres events store, the buckets cannot be compared." unless organization.clickhouse_events_store?
       abort "The organization is not on the product events pipeline, it has no product buckets." unless organization.product_events_pipeline?
+      realtime_usage_abort_unless_ingesting(organization)
 
       # A terminated contract has usage only until it ends: it is compared when named.
       ids = TaskPrompt.ask_for_ids("Contract IDs (blank to sample the active contracts): ")
@@ -251,6 +363,85 @@ namespace :recipes do
       end)
     end
   end
+end
+
+def realtime_usage_abort_unless_ingesting(organization)
+  if organization.feature_flag_disabled?(:realtime_usage)
+    abort "The organization does not ingest into the usage buckets: add the realtime_usage flag first."
+  elsif organization.realtime_usage_ingestion_started_at.nil?
+    abort "The start of the ingestion was not recorded: remove the realtime_usage flag, then add it back."
+  end
+end
+
+def realtime_usage_parse_time(input)
+  Time.find_zone!("UTC").parse(input) || abort("Invalid timestamp: #{input}")
+rescue ArgumentError
+  abort "Invalid timestamp: #{input}"
+end
+
+# An event received before the buckets were complete is missing from them, whatever its date: a window holding it
+# must open after it.
+def realtime_usage_latest_event_dated_ahead(organization, earliest)
+  model = organization.product_events_pipeline? ? Clickhouse::ProductEventsEnriched : Clickhouse::EventsEnriched
+  latest = model
+    .where(organization_id: organization.id, enriched_at: ..earliest, timestamp: earliest..)
+    .maximum(:timestamp)
+
+  # ClickHouse answers the epoch when no row matches.
+  latest if latest && latest >= earliest
+end
+
+def realtime_usage_update_dates(organization, ingestion_started_at:, **dates)
+  organization.with_lock do
+    if organization.realtime_usage_ingestion_started_at != ingestion_started_at
+      abort "The ingestion was restarted or stopped meanwhile: run the task again."
+    end
+
+    organization.update!(**dates)
+  end
+  ApiKeys::CacheService.expire_all_cache(organization)
+end
+
+# Ids are random, so the rows following a random one are a random sample, without sorting millions of subscriptions.
+def realtime_usage_sample(scope, size)
+  pivot = SecureRandom.uuid
+  sample = scope.where(id: pivot..).order(:id).limit(size).to_a
+
+  sample + scope.where(id: ...pivot).order(:id).limit(size - sample.size).to_a
+end
+
+def realtime_usage_metered_subscriptions(organization)
+  organization.subscriptions.active
+    .where(plan_id: Charge.where(organization_id: organization.id).select(:plan_id))
+    .includes(:plan, :organization, customer: :billing_entity)
+end
+
+# The windows served today, or the ones an ingesting organization could be served.
+def realtime_usage_with_coverage_gate(organization, &)
+  if organization.realtime_usage_serving_starts_at
+    yield
+  else
+    RealtimeUsage.with_forced_gate(&)
+  end
+end
+
+# Coverage depends on each customer's timezone and billing dates, so it is checked on a larger sample.
+def realtime_usage_sample_covered(organization, size)
+  candidates = realtime_usage_sample(realtime_usage_metered_subscriptions(organization), size * 20)
+  covered = realtime_usage_with_coverage_gate(organization) do
+    candidates.lazy.select { RealtimeUsage.covers_current_window?(it) }.first(size)
+  end
+  puts "#{covered.size} covered subscription(s) found among #{candidates.size} sampled."
+
+  covered
+end
+
+def realtime_usage_format_share(count, total)
+  "#{count}/#{total} (#{(count * 100.0 / total).round(1)}%)"
+end
+
+def realtime_usage_window_label(plan)
+  (plan.bill_charges_monthly? && !plan.monthly?) ? "#{plan.interval}, charges billed monthly" : plan.interval
 end
 
 # Rolled up to charge level: the leaf detail of every charge is in the CSV.
@@ -407,11 +598,11 @@ def realtime_usage_verdict(organization, report, kill_switch)
   end
 
   if report[:served_charges].zero?
-    return "Not worth enabling: no charge on an active subscription can be served from the buckets."
+    return "Not worth enabling from this sample: no charge on its subscriptions can be served from the buckets."
   end
 
   served = "#{report[:served_charges]}/#{report[:total_charges]} charges, " \
-           "#{report[:fully_served]} fully served subscription(s)"
+           "#{report[:fully_served]} fully served subscription(s) in the sample"
 
   flag_enabled = organization.feature_flag_enabled?(:realtime_usage)
 
@@ -420,7 +611,7 @@ def realtime_usage_verdict(organization, report, kill_switch)
   next_step = if !flag_enabled
     "Next: enable the realtime_usage flag, which only starts the ingestion, then #{compare_usage}."
   elsif organization.realtime_usage_serving_starts_at.nil?
-    "Next: the organization only ingests. #{compare_usage.upcase_first}, then set realtime_usage_serving_starts_at."
+    "Next: the organization only ingests. #{compare_usage.upcase_first}, then run recipes:realtime_usage:open_serving."
   elsif kill_switch
     "Already serving the windows opened since the serving date. Re-run recipes:realtime_usage:compare_usage to confirm parity."
   else
