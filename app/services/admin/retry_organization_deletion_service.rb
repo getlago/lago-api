@@ -7,7 +7,8 @@ module Admin
   # retry gets the full count. `failed_at` is cleared, so the request shows only its current attempt: the
   # `deletion_retried` audit log keeps the history. A request that failed because an invoice or a payment held its
   # purge past `HOLD_LIMIT` is refused while it still does (`deletion_request_on_hold`): it would fail again within the
-  # hour, so CS settles the invoice or payment first.
+  # hour, so CS settles the invoice or payment first. A request whose production organization is gone is refused too:
+  # its purge would fail again, and the retry could not be audited on any organization.
   class RetryOrganizationDeletionService < ::BaseService
     include OrganizationDeletionAuditLogs
 
@@ -29,9 +30,12 @@ module Admin
         next result.single_validation_failure!(field: :status, error_code: "deletion_request_not_failed") unless deletion_request.failed?
         next result.single_validation_failure!(field: :status, error_code: "deletion_request_on_hold") if held_past_limit?
 
+        production = Organization.find_by(id: deletion_request.organization_id)
+        next result.not_found_failure!(resource: "organization") unless production
+
         last_error = deletion_request.last_error&.except("temporary_failures")
         deletion_request.update!(status: :pending, failed_at: nil, last_error:)
-        deletion_audit_logs!(organizations, deletion_request, action: :deletion_retried)
+        deletion_audit_logs!([production, production.sandbox_organization].compact, deletion_request, action: :deletion_retried)
 
         result.deletion_request = deletion_request
       end
@@ -48,12 +52,6 @@ module Admin
     def held_past_limit?
       Time.current >= deletion_request.purge_at + OrganizationDeletionRequests::PurgeService::HOLD_LIMIT &&
         deletion_request.hold_reason.present?
-    end
-
-    # The organizations still there: the retry shows in both histories.
-    def organizations
-      production = Organization.find_by(id: deletion_request.organization_id)
-      [production, production&.sandbox_organization].compact
     end
   end
 end

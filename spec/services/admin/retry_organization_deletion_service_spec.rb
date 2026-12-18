@@ -93,6 +93,21 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
     end
   end
 
+  context "when the production organization no longer exists" do
+    let(:deletion_request) do
+      create(:organization_deletion_request, organization_id: SecureRandom.uuid, status: :failed, purge_at: 1.day.ago,
+        failed_at: 1.hour.ago, last_error:)
+    end
+
+    it "refuses the retry, as the purge would fail again and nothing could audit it" do
+      expect(result.error).to be_a(BaseService::NotFoundFailure)
+      expect(result.error.error_code).to eq("organization_not_found")
+      expect(deletion_request.reload).to be_failed
+      expect(CsAdminAuditLog.count).to eq(0)
+      expect(Admin::SlackNotificationJob).not_to have_been_enqueued
+    end
+  end
+
   %i[pending purging purged].each do |other_status|
     context "when the request is #{other_status}" do
       let(:status) { other_status }
