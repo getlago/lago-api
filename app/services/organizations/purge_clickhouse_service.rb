@@ -12,6 +12,7 @@ module Organizations
     POLL_INTERVAL = 5.seconds
     CONNECTION_ERRORS = [
       *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+      ActiveRecord::ConnectionTimeoutError,
       Net::WriteTimeout,
       Errno::EPIPE,
       Errno::ECONNABORTED,
@@ -21,6 +22,9 @@ module Organizations
     # TIMEOUT_EXCEEDED, TOO_SLOW, TOO_MANY_SIMULTANEOUS_QUERIES, SOCKET_TIMEOUT, NETWORK_ERROR, MEMORY_LIMIT_EXCEEDED,
     # TABLE_IS_READ_ONLY, TOO_MANY_PARTS, QUERY_WAS_CANCELLED and KEEPER_EXCEPTION.
     TEMPORARY_ERROR_CODES = [159, 160, 202, 209, 210, 241, 242, 252, 394, 999].freeze
+    # UNKNOWN_IDENTIFIER, UNKNOWN_TABLE, SYNTAX_ERROR and ACCESS_DENIED: a 5xx with these codes stays a refusal. Any other
+    # code ClickHouse answers with a 5xx is an outage a later run can get past.
+    PERMANENT_ERROR_CODES = [47, 60, 62, 497].freeze
 
     # The message names an error class, a ClickHouse error code or a mutation, never what ClickHouse answered: it can
     # quote the statement or the values of a row.
@@ -39,6 +43,9 @@ module Organizations
     def call
       result.finished = false
       result.deleted_counts = {}
+      # Only organizations a deletion request closed, or already deleted.
+      live_ids = Organization.where(id: organization_ids, deletion_requested_at: nil).ids
+      raise Error, "organizations #{live_ids.join(", ")} are not pending deletion" if live_ids.any?
       return finish if ENV["LAGO_CLICKHOUSE_ENABLED"].blank?
 
       deadline = monotonic_now + time_budget.to_f
@@ -150,11 +157,13 @@ module Organizations
       connection_error = [error, error.cause].compact.find { |e| CONNECTION_ERRORS.any? { e.is_a?(it) } }
       code = error.message[/\bCode: (\d+)\./, 1]&.to_i
       # A proxy, or a service restarting, answers a 5xx with no ClickHouse code.
-      http_status = error.message[/\AResponse code: (5\d\d)\b/, 1] unless code
+      http_status = error.message[/\AResponse code: (5\d\d)\b/, 1]
 
       if connection_error
         TemporaryError.new("ClickHouse unreachable: #{connection_error.class}")
-      elsif TEMPORARY_ERROR_CODES.include?(code)
+      elsif PERMANENT_ERROR_CODES.include?(code)
+        Error.new("ClickHouse error #{code}")
+      elsif TEMPORARY_ERROR_CODES.include?(code) || (code && http_status)
         TemporaryError.new("ClickHouse error #{code}")
       elsif http_status
         TemporaryError.new("ClickHouse answered #{http_status}")

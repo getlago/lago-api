@@ -105,6 +105,21 @@ RSpec.describe OrganizationDeletionRequests::NotifyService do
         "ClickHouse: enqueue `Organizations::PurgeClickhouseJob` again once this is fixed."
       )
     end
+
+    context "when the request kept its own error" do
+      subject(:result) { described_class.call(deletion_request:, event:, organization_id:, error_class: "ActiveRecord::StatementInvalid") }
+
+      let(:last_error) { {"class" => "ActiveRecord::LockWaitTimeout", "temporary_failures" => 1} }
+
+      it "names the error class of the sweep" do
+        result
+        expect(posted_text).to eq(
+          "[❌ ClickHouse sweep failed] organization `#{organization_id}` (request `#{deletion_request.id}`): " \
+          "ActiveRecord::StatementInvalid. Rows of the organization may remain in " \
+          "ClickHouse: enqueue `Organizations::PurgeClickhouseJob` again once this is fixed."
+        )
+      end
+    end
   end
 
   context "with an unknown event" do

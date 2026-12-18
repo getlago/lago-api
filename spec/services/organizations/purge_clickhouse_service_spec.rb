@@ -167,6 +167,26 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
     end
   end
 
+  context "when one of the organizations is not pending deletion" do
+    let(:live_organization) { create(:organization) }
+    let(:organization_ids) { [SecureRandom.uuid, live_organization.id] }
+
+    it "refuses before deleting anything" do
+      expect { result }.to raise_error(described_class::Error, "organizations #{live_organization.id} are not pending deletion")
+      expect(mutations("events_raw")).to eq(0)
+      expect(count("events_raw", organization_ids)).to eq(2)
+    end
+  end
+
+  context "when the organizations are pending deletion or already deleted" do
+    let(:organization_ids) { [create(:organization, deletion_requested_at: 91.days.ago).id, SecureRandom.uuid] }
+
+    it "deletes their rows" do
+      expect(result.finished).to be(true)
+      expect(count("events_raw", organization_ids)).to eq(0)
+    end
+  end
+
   context "with a dead letter queue storing events in JSON, as in Cloud" do
     let(:queue) { "purge_spec_dead_letter_queue" }
 
@@ -302,6 +322,48 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
 
     it "raises a temporary error naming the code" do
       expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse error 242")
+    end
+  end
+
+  context "when ClickHouse answers a 5xx with a code outside both lists" do
+    before do
+      allow(connection).to receive(:execute)
+        .and_raise(ActiveRecord::ActiveRecordError, "Response code: 500:\nCode: 1002. DB::Exception: Unknown exception.")
+    end
+
+    it "raises a temporary error naming the code" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse error 1002")
+    end
+  end
+
+  context "when ClickHouse answers a 5xx with a code that stays a refusal" do
+    before do
+      allow(connection).to receive(:execute)
+        .and_raise(ActiveRecord::ActiveRecordError, "Response code: 500:\nCode: 497. DB::Exception: Not enough privileges.")
+    end
+
+    it "raises an error naming the code" do
+      expect { result }.to raise_error(described_class::Error, "ClickHouse error 497") do |error|
+        expect(error).not_to be_a(described_class::TemporaryError)
+      end
+    end
+  end
+
+  context "when the pool has no ClickHouse connection to give" do
+    before { allow(connection).to receive(:execute).and_raise(ActiveRecord::ConnectionTimeoutError, "could not obtain a connection") }
+
+    it "raises a temporary error naming the error class" do
+      expect { result }.to raise_error(described_class::TemporaryError, "ClickHouse unreachable: ActiveRecord::ConnectionTimeoutError")
+    end
+  end
+
+  context "when ClickHouse answers without a code nor a 5xx" do
+    before { allow(connection).to receive(:execute).and_raise(ActiveRecord::ActiveRecordError, "Response code: 403:\nForbidden") }
+
+    it "raises an error naming the error class only" do
+      expect { result }.to raise_error(described_class::Error, "ClickHouse error ActiveRecord::ActiveRecordError") do |error|
+        expect(error).not_to be_a(described_class::TemporaryError)
+      end
     end
   end
 

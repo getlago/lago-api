@@ -38,6 +38,7 @@ module OrganizationDeletionRequests
     # Rows can keep landing while a Kafka backlog drains: the PostgreSQL purge then goes ahead, and the late sweeps
     # delete the rest.
     CLICKHOUSE_STEP_LIMIT = 1.hour
+    CLICKHOUSE_STEP_LOCK = "organization_deletion_clickhouse_step"
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
     TEMPORARY_ERRORS = [
@@ -129,12 +130,22 @@ module OrganizationDeletionRequests
       deletion_request.update!(disconnected_at: Time.current)
     end
 
-    # Before the production row goes, and with it the request's `purged` mark, the ClickHouse deletes are applied.
-    # Checked again on each run, which issues again only a delete ClickHouse no longer runs, until the step ends.
+    # Before any organization row goes, the ClickHouse deletes of both are applied. Checked again on each run, which
+    # issues again only a delete ClickHouse no longer runs, until the step ends. Rows that land later, sandbox ones
+    # included, are deleted by the sweeps each organization's deletion enqueues: `purged` does not mean ClickHouse holds
+    # none.
     def purge_clickhouse(organizations)
       return true if deletion_request.clickhouse_purged_at
-      return wait_for_clickhouse unless clickhouse_turn?
 
+      # A session lock, as the step waits on ClickHouse outside any transaction: two runs that overlap, of this request
+      # or of another, never issue the deletes twice nor both take the turn.
+      lock = OrganizationDeletionRequest.with_advisory_lock_result(CLICKHOUSE_STEP_LOCK, timeout_seconds: 0) do
+        clickhouse_turn? ? run_clickhouse_step(organizations) : wait_for_clickhouse
+      end
+      lock.lock_was_acquired? ? lock.result : wait_for_clickhouse
+    end
+
+    def run_clickhouse_step(organizations)
       deletion_request.update!(clickhouse_started_at: Time.current) unless deletion_request.clickhouse_started_at
       purge = Organizations::PurgeClickhouseService.call!(
         organization_ids: organizations.map(&:id), time_budget: [time_left, CLICKHOUSE_WAIT.to_f].min
@@ -150,7 +161,7 @@ module OrganizationDeletionRequests
     rescue Organizations::PurgeClickhouseService::Error => e
       # The deletes issued before the error are running: a later run skips them, so their rows are counted now. Not
       # through save_progress, which would clear the count of temporary failures.
-      deletion_request.update!(deleted_counts: merged_counts(e.deleted_counts)) if e.deleted_counts.present?
+      MergeProgressService.call!(deletion_request:, deleted_counts: e.deleted_counts) if e.deleted_counts.present?
       raise
     end
 
@@ -206,7 +217,7 @@ module OrganizationDeletionRequests
 
     # In the transaction that deletes the organization row.
     def mark_purged(deleted_counts)
-      deletion_request.update!(status: :purged, purged_at: Time.current, deleted_counts: merged_counts(deleted_counts), last_error: nil)
+      MergeProgressService.call!(deletion_request:, deleted_counts:, attributes: {status: :purged, purged_at: Time.current, last_error: nil})
       sweep_clickhouse_later(deletion_request.organization_id)
     end
 
@@ -224,17 +235,8 @@ module OrganizationDeletionRequests
     # Touches the request even when nothing was deleted: the clock restarts a purging request left untouched. A finished
     # slice also resets the count of temporary failures.
     def save_progress(deleted_counts, versions_cursors: {})
-      deletion_request.update!(
-        deleted_counts: merged_counts(deleted_counts),
-        versions_cursors: deletion_request.versions_cursors.merge(versions_cursors),
-        last_error: nil,
-        updated_at: Time.current
-      )
+      MergeProgressService.call!(deletion_request:, deleted_counts:, versions_cursors:, attributes: {last_error: nil, updated_at: Time.current})
       Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{deleted_counts.to_json}")
-    end
-
-    def merged_counts(deleted_counts)
-      deletion_request.deleted_counts.merge(deleted_counts) { |_, previous, deleted| previous + deleted }
     end
 
     # Returns whether the request failed. A temporary error leaves it pending, or purging and touched, so the clock

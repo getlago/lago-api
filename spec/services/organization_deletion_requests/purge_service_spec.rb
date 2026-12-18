@@ -172,6 +172,22 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       end
     end
 
+    context "when a ClickHouse sweep adds its counts during the run" do
+      before do
+        allow(Organizations::PurgeService).to receive(:call!).and_wrap_original do |purge, **options|
+          OrganizationDeletionRequests::MergeProgressService.call!(
+            deletion_request: OrganizationDeletionRequest.find(deletion_request.id), deleted_counts: {"clickhouse.api_logs" => 4}
+          )
+          purge.call(**options)
+        end
+      end
+
+      it "keeps them" do
+        result
+        expect(deletion_request.reload.deleted_counts).to include("clickhouse.api_logs" => 4, "customers" => 1)
+      end
+    end
+
     context "when the request cannot be marked purged" do
       before do
         allow(deletion_request).to receive(:update!).and_call_original
@@ -335,6 +351,22 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       end
     end
 
+    context "when another run holds the ClickHouse step" do
+      before do
+        allow(OrganizationDeletionRequest).to receive(:with_advisory_lock_result).and_call_original
+        allow(OrganizationDeletionRequest).to receive(:with_advisory_lock_result)
+          .with(described_class::CLICKHOUSE_STEP_LOCK, timeout_seconds: 0).and_return(WithAdvisoryLock::FAILED_TO_LOCK)
+        allow(Organizations::PurgeClickhouseService).to receive(:call!).and_call_original
+      end
+
+      it "waits for it, without issuing any delete" do
+        expect(result.resume).to be(true)
+        expect(result.resume_after).to eq(described_class::CLICKHOUSE_RECHECK_DELAY)
+        expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+        expect(deletion_request.reload.clickhouse_started_at).to be_nil
+      end
+    end
+
     context "when another request is in its ClickHouse step" do
       let(:other_request) do
         create(:organization_deletion_request, organization_id: other_organization.id, status: :purging, purge_at: 1.day.ago,
@@ -376,11 +408,9 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
           .tap { it.deleted_counts = {"clickhouse.events_raw" => 2} }
       end
       let(:last_error) { {"class" => "Net::ReadTimeout", "temporary_failures" => 2} }
+      let(:status) { :purging }
 
-      before do
-        deletion_request.update!(status: :purging, last_error:)
-        allow(Organizations::PurgeClickhouseService).to receive(:call!).and_raise(error)
-      end
+      before { allow(Organizations::PurgeClickhouseService).to receive(:call!).and_raise(error) }
 
       it "counts the rows of those deletes, and keeps counting the temporary failures" do
         expect(result.resume).to be(false)

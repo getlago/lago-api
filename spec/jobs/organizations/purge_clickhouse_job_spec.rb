@@ -3,10 +3,11 @@
 require "rails_helper"
 
 RSpec.describe Organizations::PurgeClickhouseJob do
-  let(:organization_ids) { [SecureRandom.uuid] }
+  let(:organization_ids) { [deletion_request.organization_id] }
   let(:deletion_request) do
-    create(:organization_deletion_request, status: :purged, purged_at: 1.hour.ago, deleted_counts: {"clickhouse.activity_logs" => 2, "customers" => 1})
+    create(:organization_deletion_request, status:, purged_at: 1.hour.ago, deleted_counts: {"clickhouse.activity_logs" => 2, "customers" => 1})
   end
+  let(:status) { :purged }
   let(:finished) { true }
 
   before do
@@ -29,6 +30,47 @@ RSpec.describe Organizations::PurgeClickhouseJob do
     expect(described_class).not_to have_been_enqueued
   end
 
+  context "when given a single id" do
+    it "purges that organization" do
+      described_class.perform_now(deletion_request.organization_id, deletion_request.id)
+
+      expect(Organizations::PurgeClickhouseService).to have_received(:call!).with(organization_ids:, time_budget: anything)
+    end
+  end
+
+  context "with the sandbox of the request" do
+    let(:sandbox_id) { SecureRandom.uuid }
+    let(:organization_ids) { [sandbox_id] }
+
+    before { deletion_request.update!(versions_cursors: {sandbox_id => 0}) }
+
+    it "purges it" do
+      described_class.perform_now(organization_ids, deletion_request.id)
+
+      expect(Organizations::PurgeClickhouseService).to have_received(:call!).with(organization_ids:, time_budget: anything)
+    end
+  end
+
+  context "with an organization of no deletion of this request" do
+    let(:organization_ids) { [deletion_request.organization_id, other_id] }
+    let(:other_id) { SecureRandom.uuid }
+
+    it "refuses it, without purging anything" do
+      expect { described_class.perform_now(organization_ids, deletion_request.id) }
+        .to raise_error(ArgumentError, "organizations #{other_id} are not those of deletion request #{deletion_request.id}")
+      expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+    end
+  end
+
+  context "when the deletion request does not exist" do
+    it "purges nothing" do
+      described_class.perform_now(organization_ids, SecureRandom.uuid)
+
+      expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+      expect(OrganizationDeletionRequests::NotifyJob).not_to have_been_enqueued
+    end
+  end
+
   context "with later sweeps to run" do
     it "enqueues the next one once done, with the rest" do
       described_class.perform_now(organization_ids, deletion_request.id, [82_800, 3_600])
@@ -47,7 +89,7 @@ RSpec.describe Organizations::PurgeClickhouseJob do
     it "keeps the waiting one, whatever sweeps follow it" do
       expect do
         described_class.set(wait: 1.hour).perform_later(organization_ids, deletion_request.id, [82_800])
-        described_class.perform_later(organization_ids, deletion_request.id)
+        described_class.perform_later(organization_ids.first, deletion_request.id)
       end.to change { enqueued_jobs.count }.by(1) # rubocop:disable RSpec/ExpectChange
     end
   end
@@ -55,10 +97,26 @@ RSpec.describe Organizations::PurgeClickhouseJob do
   context "when ClickHouse has not applied the deletes yet" do
     let(:finished) { false }
 
-    it "checks again a minute later, keeping the later sweeps" do
+    it "checks again a minute later, keeping the later sweeps and when the sweep started" do
       described_class.perform_now(organization_ids, deletion_request.id, [82_800])
 
-      expect(described_class).to have_been_enqueued.with(organization_ids, deletion_request.id, [82_800]).at(1.minute.from_now)
+      expect(described_class).to have_been_enqueued
+        .with(organization_ids, deletion_request.id, [82_800], Time.current.to_i).at(1.minute.from_now)
+    end
+
+    context "when the sweep started an hour ago" do
+      it "records the error on the request, tells CS, and raises" do
+        expect { described_class.perform_now(organization_ids, deletion_request.id, [82_800], 1.hour.ago.to_i) }
+          .to raise_error(Organizations::PurgeClickhouseService::Error)
+
+        expect(deletion_request.reload.last_error).to eq(
+          "class" => "Organizations::PurgeClickhouseService::Error", "message" => "deletes still running 1 hour after the sweep started"
+        )
+        expect(deletion_request.deleted_counts).to include("clickhouse.activity_logs" => 3)
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
+          .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, nil)
+        expect(described_class).not_to have_been_enqueued
+      end
     end
   end
 
@@ -93,7 +151,7 @@ RSpec.describe Organizations::PurgeClickhouseJob do
           "class" => "Organizations::PurgeClickhouseService::TemporaryError", "message" => "ClickHouse answered 503"
         )
         expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
-          .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first)
+          .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, nil)
       end
     end
   end
@@ -110,8 +168,21 @@ RSpec.describe Organizations::PurgeClickhouseJob do
 
       expect(deletion_request.reload.last_error).to eq("class" => "Organizations::PurgeClickhouseService::Error", "message" => "ClickHouse error 497")
       expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
-        .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first)
+        .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, nil)
       expect(described_class).not_to have_been_enqueued
+    end
+
+    context "when the request still purges its production" do
+      let(:status) { :purging }
+
+      it "keeps the request's error, and names the class in the alert" do
+        expect { described_class.perform_now(organization_ids, deletion_request.id) }
+          .to raise_error(Organizations::PurgeClickhouseService::Error)
+
+        expect(deletion_request.reload.last_error).to be_nil
+        expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
+          .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, "Organizations::PurgeClickhouseService::Error")
+      end
     end
   end
 
@@ -123,7 +194,22 @@ RSpec.describe Organizations::PurgeClickhouseJob do
 
       expect(deletion_request.reload.last_error).to eq("class" => "ActiveRecord::ConnectionTimeoutError")
       expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
-        .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first)
+        .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, nil)
+    end
+  end
+
+  context "when PostgreSQL fails while recording the counts" do
+    before do
+      allow(OrganizationDeletionRequests::MergeProgressService).to receive(:call!)
+        .and_raise(ActiveRecord::StatementInvalid, "PG::QueryCanceled")
+    end
+
+    it "records the error class, tells CS, and raises" do
+      expect { described_class.perform_now(organization_ids, deletion_request.id) }.to raise_error(ActiveRecord::StatementInvalid)
+
+      expect(deletion_request.reload.last_error).to eq("class" => "ActiveRecord::StatementInvalid")
+      expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued
+        .with(deletion_request.id, "clickhouse_sweep_failed", organization_ids.first, nil)
     end
   end
 end
