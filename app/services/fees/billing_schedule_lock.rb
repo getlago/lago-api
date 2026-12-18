@@ -9,7 +9,8 @@ module Fees
     end
 
     def with_billing_schedule_lock
-      return yield unless contract_advance?
+      return yield unless fee.invoice_id.nil? && contract_advance? &&
+        fee.contract_rate_card&.rate_card&.regroup_paid_fees_invoice?
 
       # Roll back the payment with its recovery even inside a caller's transaction.
       ApplicationRecord.transaction(requires_new: true) do

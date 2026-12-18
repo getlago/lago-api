@@ -4,8 +4,9 @@ RSpec.shared_examples "a standalone advance fee write" do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, organization:, customer:) }
+  let(:regroup_paid_fees) { :invoice }
   let(:rate_card) do
-    create(:rate_card, :advance, :with_rate, organization:, display_on_invoice: false, regroup_paid_fees: :invoice)
+    create(:rate_card, :advance, :with_rate, organization:, display_on_invoice: false, regroup_paid_fees:)
   end
   let(:card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
   let(:initial_status) { :succeeded }
@@ -57,6 +58,15 @@ RSpec.shared_examples "a standalone advance fee write" do
     it "returns a concurrency failure without changing the fee" do
       expect { result }.not_to change { fee.reload.attributes }
       expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+    end
+
+    context "with a non-regrouping card" do
+      let(:regroup_paid_fees) { nil }
+
+      it "writes the fee without waiting for billing" do
+        expect { result }.to change { [fee.reload.payment_status, fee.discarded?] }
+        expect(result).to be_success
+      end
     end
   end
 

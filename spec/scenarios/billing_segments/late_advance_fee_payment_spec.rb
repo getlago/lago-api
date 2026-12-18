@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe "Late payments for standalone advance fees across a rate change" do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery], webhook_url: nil) }
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD") }
   let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "quantity") }
   let(:product) { create(:product, :standalone, organization:, billable_metric:) }
@@ -72,6 +72,22 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
     let(:shortened_regroup_at) { end_at }
 
     include_examples "periodic regroup after a shortened segment"
+
+    context "without the late-payment rollout flag" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+
+      it "keeps the segment-end cutoff for periodic regrouping" do
+        on_time = record_fee(at: first_event_at, units: 1)
+        after_segment = record_fee(at: first_event_at + 1.hour, units: 2)
+        travel_to(first_event_at + 2.hours) { mark_paid(on_time) }
+        travel_to(change_at + 1.day) { mark_paid(after_segment) }
+        run_billing_at(end_at)
+
+        expect_paid_invoice(periodic_operation.invoice, on_time, total: 120) # $1 plus 20% tax
+        expect(after_segment.reload).to have_attributes(payment_status: "succeeded", invoice_id: nil)
+        expect(recoveries).to be_empty
+      end
+    end
 
     it "recovers through the new rate boundary without repricing the fee or changing the closed cycle" do
       fee = record_fee(at: first_event_at, units: 1)
@@ -223,7 +239,7 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
       expect(customer.invoices.count).to eq(2)
     end
 
-    it "recovers a late payment once on the hourly clock if the processing job was lost" do
+    it "recovers a saved late payment on the hourly clock even after the rollout flag is disabled" do
       fee = record_fee(at: first_event_at, units: 1)
       run_billing_at(first_regroup_at)
       expect(periodic_operation).to have_attributes(processed_at: be_present, invoice_id: nil)
@@ -232,6 +248,7 @@ RSpec.describe "Late payments for standalone advance fees across a rate change" 
         mark_paid(fee)
         expect(enqueued_jobs(only: [BillingOperations::ProcessJob])).not_to be_empty
         queue_adapter.enqueued_jobs.reject! { |job| job[:job] == BillingOperations::ProcessJob }
+        organization.disable_feature_flag!(:late_payment_recovery)
         clock_job { Clock::ProcessBillingOperationsJob.perform_now }
 
         expect_paid_invoice(recoveries.completed.sole.invoice, fee, total: 120) # $1 plus 20% tax

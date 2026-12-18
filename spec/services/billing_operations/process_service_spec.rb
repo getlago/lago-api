@@ -2025,7 +2025,7 @@ RSpec.describe BillingOperations::ProcessService do
     end
 
     context "when a payment succeeds on the next customer day before periodic processing" do
-      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
       let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo", payment_term: {term_type: "net", days: 3}) }
       let(:payment_at) { Time.utc(2026, 2, 1, 15) } # Midnight on February 2 in Tokyo.
       let(:timestamp) { Time.utc(2026, 2, 4) }
@@ -2056,6 +2056,7 @@ RSpec.describe BillingOperations::ProcessService do
     end
 
     context "when payment commits after the worker takes its timestamp but before it acquires the lock" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
       let(:succeeded_at) { timestamp + 1.minute }
 
       it "does not extend the periodic cutoff to the worker's processing time" do
@@ -2069,6 +2070,7 @@ RSpec.describe BillingOperations::ProcessService do
     end
 
     context "when consolidated regroups have different cutoffs on the same day" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
       let(:consolidate_invoice) { true }
       let(:timestamp) { cursor + 2.hours }
       let(:other_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }

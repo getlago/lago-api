@@ -26,6 +26,10 @@ product_catalog:
   description: "Use the product catalog (billing v2): product_categories, products, rate cards and plan rate phases"
   owners: ["@rsempe"]
 
+late_payment_recovery:
+  description: "Recover late contract advance payments and use the scheduled cutoff for periodic regrouping. Enable only after all API and worker instances support both changes"
+  owners: ["@rsempe"]
+
 realtime_usage:
   description: "Serve count and sum current usage from the pre-aggregated ClickHouse usage buckets instead of aggregating raw events"
   owners: ["@vincent-pochet"]

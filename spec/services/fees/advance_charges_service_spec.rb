@@ -325,6 +325,7 @@ RSpec.describe Fees::AdvanceChargesService do
         end
 
         context "when one segment ends earlier" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog late_payment_recovery]) }
           let(:second_segment_ended_at) { billing_at + 2.weeks }
           let(:second_fee_succeeded_at) { second_segment_ended_at + 1.second }
 
