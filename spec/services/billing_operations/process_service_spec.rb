@@ -2025,6 +2025,7 @@ RSpec.describe BillingOperations::ProcessService do
     end
 
     context "when a payment succeeds on the next customer day before periodic processing" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
       let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo", payment_term: {term_type: "net", days: 3}) }
       let(:payment_at) { Time.utc(2026, 2, 1, 15) } # Midnight on February 2 in Tokyo.
       let(:timestamp) { Time.utc(2026, 2, 4) }

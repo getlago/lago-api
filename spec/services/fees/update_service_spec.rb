@@ -145,6 +145,22 @@ RSpec.describe Fees::UpdateService do
             target_cycle_started_at: start_at, billing_at:, processed_at:)
         end
 
+        context "when the product catalog is disabled" do
+          let(:organization) { create(:organization, feature_flags: []) }
+          let(:fee) { fees.first }
+          let(:payment_status) { "succeeded" }
+
+          before { allow(BillingOperations::ScheduleLatePaymentService).to receive(:call!).and_call_original }
+
+          it "records a late payment without calling the recovery scheduler" do
+            travel_to(billing_at + 1.minute) { expect(result).to be_success }
+
+            expect(fee.reload).to have_attributes(payment_status: "succeeded", succeeded_at: billing_at + 1.minute)
+            expect(BillingOperations::ScheduleLatePaymentService).not_to have_received(:call!)
+            expect(card.billing_operations.late_payment).to be_empty
+          end
+        end
+
         %w[failed refunded].each do |status|
           context "when the fee is marked #{status} after the cutoff" do
             let(:payment_status) { status }
