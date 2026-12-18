@@ -86,6 +86,19 @@ RSpec.describe BillingOperations::Schedule::DueOperationsService do
       expect(result.billing_operations.map(&:target_cycle_started_at)).to eq(expected_dates)
       expect(result.billing_operations.map(&:action_type).uniq).to eq(["renew_fixed_advance"])
     end
+
+    context "when the latest pending renewal has no coverage end" do
+      subject(:result) { described_class.call(contract_rate_card:, schedule:, timestamp:, previous_operation: anchor) }
+
+      before { anchor.coverage_ended_at = nil }
+
+      it "does not restart billing from the card's effective date" do
+        expect { result }.not_to change { contract_rate_card.billing_operations.count }
+        expect(result).to be_failure
+        expect(result.error.messages).to eq(operation: ["missing_saved_units"])
+        expect(result.billing_operations).to be_empty
+      end
+    end
   end
 
   context "with gaps between pending advance renewals" do
