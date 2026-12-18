@@ -68,11 +68,13 @@ module NangoHelper
   # tag write (PATCH /connections/:id). Every connection carries `tags`: the create services only accept one
   # tagged with their organization, {"organization_id" => organization.id}.
   def stub_nango_connections(tags: {})
-    stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections(\?|\z)}).to_return(
-      status: 200,
-      body: {connections: [{tags:}]}.to_json,
-      headers: {"Content-Type" => "application/json"}
-    )
+    stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections(\?|\z)}).to_return do |request|
+      {
+        status: 200,
+        body: {connections: [{provider_config_key: request.headers["Provider-Config-Key"], tags:}]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      }
+    end
     stub_request(:patch, %r{\Ahttps://api\.nango\.dev/connections/}).to_return(status: 200, body: {success: true}.to_json)
   end
 

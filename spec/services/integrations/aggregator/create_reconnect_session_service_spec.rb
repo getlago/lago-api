@@ -147,10 +147,10 @@ RSpec.describe Integrations::Aggregator::CreateReconnectSessionService, :premium
     end
   end
 
-  context "when Nango does not know the connection during the ownership check" do
+  context "when Nango no longer has the connection during the ownership check" do
     before do
       stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections\?})
-        .to_return(status: 404, body: {error: "not found"}.to_json)
+        .to_return(status: 200, body: {connections: []}.to_json, headers: {"Content-Type" => "application/json"})
     end
 
     it "returns a not found failure without issuing a reconnect session" do

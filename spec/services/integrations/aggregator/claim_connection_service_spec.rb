@@ -123,11 +123,64 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when Nango does not know the connection" do
-    before { stub_request(:get, list_url).to_return(status: 404, body: {error: "not found"}.to_json) }
+    # The list answers 200 with an empty set for an unknown id, it never returns 404.
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200, body: {connections: []}.to_json, headers: {"Content-Type" => "application/json"}
+      )
+    end
 
-    it "returns a third party failure" do
+    it "returns a connection_not_found failure without writing a tag" do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_code).to eq("connection_not_found")
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the id exists only under another provider config key" do
+    # Nango keys a connection by id and provider config key: a result under another key is another integration's.
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200,
+        body: {connections: [
+          {connection_id:, provider_config_key: "quickbooks", tags: {"organization_id" => create(:organization).id}}
+        ]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
+    end
+
+    it "does not read the other integration's tags and reports it not found" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_not_found")
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the id is shared across providers" do
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200,
+        body: {connections: [
+          {connection_id:, provider_config_key: "quickbooks", tags: {"organization_id" => create(:organization).id}},
+          {connection_id:, provider_config_key: "xero", tags: {"organization_id" => organization.id}}
+        ]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
+    end
+
+    it "reads only this provider's connection" do
+      expect(result).to be_success
+      expect(result.claimed).to eq(false)
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the claim read answers 404" do
+    before { stub_request(:get, list_url).to_return(status: 404, body: {error: "not found"}.to_json) }
+
+    it "returns a connection_not_found failure" do
+      expect(result).not_to be_success
       expect(result.error.error_code).to eq("connection_not_found")
     end
   end

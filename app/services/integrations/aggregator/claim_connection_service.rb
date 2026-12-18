@@ -38,7 +38,10 @@ module Integrations
         return result if integration.connection_id.blank?
         return refused("used_by_another_organization") if !backfill && used_by_another_organization?
 
-        tags = connection_tags
+        connection = fetch_connection
+        return connection_not_found if connection.nil?
+
+        tags = connection["tags"].is_a?(Hash) ? connection["tags"] : {}
         owner = tags[ORGANIZATION_TAG]
 
         if owner.blank?
@@ -53,16 +56,7 @@ module Integrations
         result
       rescue LagoHttpClient::HttpError => e
         log_failure(e, status: e.error_code)
-
-        if e.error_code.to_i == 404
-          result.third_party_failure!(
-            third_party: "Nango",
-            error_code: "connection_not_found",
-            error_message: "Nango connection not found"
-          )
-        else
-          lookup_failed
-        end
+        (e.error_code.to_i == 404) ? connection_not_found : lookup_failed
       rescue *WRITE_ERRORS => e
         log_failure(e)
         lookup_failed
@@ -87,26 +81,36 @@ module Integrations
           .any? { |other| other.connection_id == integration.connection_id }
       end
 
-      # Reads the tags from GET /connections, which lists them without credentials and without refreshing the
+      # Reads the connection from GET /connections, which lists it without credentials and without refreshing the
       # OAuth token, so a connection whose token is revoked or expired is still verified (and claimed) here.
-      def connection_tags
+      # Returns nil when Nango has no connection of this provider for the id (the list answers 200 with an empty
+      # or non-matching set, never 404).
+      def fetch_connection
         client = LagoHttpClient::Client.new(
           LIST_ENDPOINT_URL, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0
         )
         response = client.get(headers:, params: {connectionId: integration.connection_id})
-        tags = connection_from(response)&.fetch("tags", nil)
 
-        tags.is_a?(Hash) ? tags : {}
+        connection_from(response)
       end
 
-      # The list can return several connections that share the id across integrations: keep this provider's one,
-      # or the only one returned when the id is unambiguous.
+      # The list filters on the id only and can return several connections sharing it across integrations. Nango
+      # keys a connection by id and provider config key, so only an exact provider match is this integration's
+      # connection: a result under another key belongs to another integration and its tags are not read.
       def connection_from(response)
         return unless response.is_a?(Hash)
 
-        connections = Array(response["connections"]).select { |connection| connection.is_a?(Hash) }
-        connections.find { |connection| connection["provider_config_key"] == provider_key } ||
-          (connections.first if connections.one?)
+        Array(response["connections"]).find do |connection|
+          connection.is_a?(Hash) && connection["provider_config_key"] == provider_key
+        end
+      end
+
+      def connection_not_found
+        result.third_party_failure!(
+          third_party: "Nango",
+          error_code: "connection_not_found",
+          error_message: "Nango connection not found"
+        )
       end
 
       # PATCH replaces the whole tag object: the other tags are kept.

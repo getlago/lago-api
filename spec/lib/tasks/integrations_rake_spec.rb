@@ -70,6 +70,23 @@ describe "integrations:tag_nango_connections" do # rubocop:disable RSpec/Describ
     end
   end
 
+  context "when Nango no longer has the connection" do
+    let(:dry_run) { "true" }
+
+    before do
+      stub_request(:get, "https://api.nango.dev/connections")
+        .with(query: {connectionId: "xero-untagged"})
+        .to_return(status: 200, body: {connections: []}.to_json, headers: {"Content-Type" => "application/json"})
+    end
+
+    it "reports it as failed instead of counting it as a tag" do
+      expect { tag_connections }.to output(
+        satisfy { |out| out.include?("FAILED #{untagged.type}:#{untagged.id}") && !out.include?("WOULD TAG #{untagged.type}:#{untagged.id}") }
+      ).to_stdout
+      expect(untagged_patch).not_to have_been_requested
+    end
+  end
+
   context "with DRY_RUN" do
     let(:dry_run) { "true" }
 
