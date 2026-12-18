@@ -14,9 +14,7 @@ module PaymentIntents
 
       payment_intents.find_each do |payment_intent|
         if payment_intent.provider_session_id.present?
-          Invoices::Payments::PaymentProviders::Factory
-            .for(invoice)
-            .call!(:expire_payment_url, invoice, payment_intent)
+          expire_provider_link(payment_intent)
         end
 
         # NOTE: also move expires_at into the past so the intent leaves the reuse window
@@ -31,5 +29,28 @@ module PaymentIntents
     private
 
     attr_reader :invoice
+
+    def expire_provider_link(payment_intent)
+      # NOTE: the customer's provider was removed, or replaced by one that cannot expire links.
+      #       Lago no longer receives that provider's payments, so the link is expired in Lago only.
+      if link_expiry_service
+        link_expiry_service.call!(:expire_payment_url, invoice, payment_intent)
+      else
+        Rails.logger.warn(
+          "PaymentIntents::ExpireService: provider cannot expire payment link, " \
+          "expired in Lago only for invoice #{invoice.id} payment_intent #{payment_intent.id}"
+        )
+      end
+    end
+
+    def link_expiry_service
+      return @link_expiry_service if defined?(@link_expiry_service)
+
+      provider = invoice.customer&.payment_provider
+      return @link_expiry_service = nil if provider.blank?
+
+      klass = Invoices::Payments::PaymentProviders::Factory.service_class(provider)
+      @link_expiry_service = (klass if klass.declares?(:expire_payment_url))
+    end
   end
 end
