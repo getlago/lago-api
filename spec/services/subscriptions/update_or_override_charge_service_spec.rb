@@ -66,14 +66,6 @@ RSpec.describe Subscriptions::UpdateOrOverrideChargeService do
         expect(subscription.plan.parent_id).to eq(plan.id)
       end
 
-      it "records the switch to the new plan's charges" do
-        freeze_time do
-          service.call
-
-          expect(subscription.reload.usage_dimensions_changed_at).to eq(Time.current)
-        end
-      end
-
       it "applies the override params to the charge" do
         result = service.call
 
@@ -88,10 +80,6 @@ RSpec.describe Subscriptions::UpdateOrOverrideChargeService do
 
         it "does not create a new plan" do
           expect { service.call }.not_to change(Plan, :count)
-        end
-
-        it "keeps usage_dimensions_changed_at" do
-          expect { service.call }.not_to change { subscription.reload.usage_dimensions_changed_at }
         end
 
         it "creates the charge override on the existing overridden plan" do

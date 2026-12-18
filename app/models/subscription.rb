@@ -131,12 +131,6 @@ class Subscription < ApplicationRecord
     active!
   end
 
-  # The first override copies the plan's charges under new ids, and usage buckets are keyed by charge id.
-  def assign_overridden_plan(overridden_plan)
-    self.usage_dimensions_changed_at = Time.current if started_at && plan_id != overridden_plan.id
-    self.plan = overridden_plan
-  end
-
   def mark_as_terminated!(timestamp = Time.current)
     self.terminated_at ||= timestamp
     terminated!
