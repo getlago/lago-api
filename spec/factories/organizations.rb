@@ -43,6 +43,20 @@ FactoryBot.define do
       premium_integrations { Organization::PREMIUM_INTEGRATIONS }
     end
 
+    # Long enough ago to cover every usage window. Adding the flag resets both dates, so they are set after it.
+    trait :serving_realtime_usage do
+      after(:create) do |organization|
+        organization.update!(
+          realtime_usage_ingestion_started_at: Time.utc(2000),
+          realtime_usage_serving_starts_at: Time.utc(2000)
+        )
+      end
+    end
+
+    trait :ingesting_realtime_usage do
+      after(:create) { |organization| organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000)) }
+    end
+
     trait :self_serve do
       self_serve { true }
     end

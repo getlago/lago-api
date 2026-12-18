@@ -608,6 +608,63 @@ RSpec.describe Organization do
     end
   end
 
+  describe "realtime usage ingestion dates" do
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
+    let(:dates) { organization.reload.slice(:realtime_usage_ingestion_started_at, :realtime_usage_serving_starts_at).values }
+
+    before { freeze_time }
+
+    it "stays empty while the flag is off" do
+      organization.enable_feature_flag!(:realtime_usage_alerts)
+
+      expect(dates).to eq([nil, nil])
+    end
+
+    it "records when the flag is added, without opening serving" do
+      organization.enable_feature_flag!(:realtime_usage)
+
+      expect(dates).to eq([Time.current, nil])
+    end
+
+    it "keeps a serving date saved along with the flag" do
+      organization.update!(feature_flags: %w[realtime_usage], realtime_usage_serving_starts_at: 2.hours.from_now)
+
+      expect(dates).to eq([Time.current, 2.hours.from_now])
+    end
+
+    context "when the organization is created with the flag" do
+      let(:feature_flags) { %w[realtime_usage] }
+
+      it "records the creation" do
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+
+    context "when the organization is served from the buckets" do
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: %w[realtime_usage]) }
+
+      it "keeps both dates when another flag changes" do
+        organization.enable_feature_flag!(:realtime_usage_alerts)
+
+        expect(dates).to eq([Time.utc(2000), Time.utc(2000)])
+      end
+
+      it "clears both dates when the flag is removed" do
+        organization.disable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([nil, nil])
+      end
+
+      it "starts over when the flag is removed then added back" do
+        organization.disable_feature_flag!(:realtime_usage)
+        organization.enable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+  end
+
   describe ".with_any_premium_integrations" do
     it do
       create(:organization, premium_integrations: %w[okta xero from_email])
