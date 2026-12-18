@@ -87,6 +87,24 @@ RSpec.describe Invoices::LoseDisputeService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice:)
         end
       end
+
+      context "when the dispute is already lost" do
+        let(:invoice) { create(:invoice, status: :finalized, payment_dispute_lost_at:) }
+        let(:payment_dispute_lost_at) { 2.days.ago.change(usec: 0) }
+
+        it "keeps the first loss" do
+          result = lose_dispute_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload.payment_dispute_lost_at).to eq(payment_dispute_lost_at)
+        end
+
+        it "does not send the webhook or void the provider taxes again" do
+          expect { lose_dispute_service.call }
+            .to not_have_enqueued_job(SendWebhookJob)
+            .and not_have_enqueued_job(Invoices::ProviderTaxes::VoidJob)
+        end
+      end
     end
   end
 end
