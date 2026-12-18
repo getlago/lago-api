@@ -65,6 +65,22 @@ RSpec.describe WalletTransactions::ExpirePendingService do
     it_behaves_like "leaves the top-up pending"
   end
 
+  context "when its wallet is terminated" do
+    let(:created_at) { 5.minutes.ago }
+
+    before { wallet.mark_as_terminated! }
+
+    it_behaves_like "fails the top-up"
+
+    context "when the top-up is paid by hand" do
+      let(:created_at) { 2.hours.ago }
+
+      before { wallet_transaction.update!(payment_method_type: :manual) }
+
+      it_behaves_like "fails the top-up"
+    end
+  end
+
   context "when the top-up is paid by hand" do
     before { wallet_transaction.update!(payment_method_type: :manual) }
 
@@ -239,6 +255,12 @@ RSpec.describe WalletTransactions::ExpirePendingService do
 
       it_behaves_like "leaves the top-up pending"
 
+      context "when its wallet is terminated" do
+        before { wallet.mark_as_terminated! }
+
+        it_behaves_like "leaves the top-up pending"
+      end
+
       it "does not cancel it" do
         result
 
@@ -281,6 +303,18 @@ RSpec.describe WalletTransactions::ExpirePendingService do
         it_behaves_like "fails the top-up"
 
         it "cancels the bank transfer before failing the top-up" do
+          result
+
+          expect(PaymentProviders::CancelPaymentService).to have_received(:call!).with(payment:)
+        end
+      end
+
+      context "when its wallet is terminated" do
+        before { wallet.mark_as_terminated! }
+
+        it_behaves_like "fails the top-up"
+
+        it "cancels the bank transfer without waiting for the wire" do
           result
 
           expect(PaymentProviders::CancelPaymentService).to have_received(:call!).with(payment:)
