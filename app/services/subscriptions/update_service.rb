@@ -103,6 +103,8 @@ module Subscriptions
           apply_units_only_plan_overrides
         elsif params.key?(:plan_overrides)
           subscription.plan = handle_plan_override.plan
+          # The first override moves the subscription to new charges, and usage buckets are keyed by charge.
+          subscription.usage_dimensions_changed_at = Time.current if subscription.started_at && subscription.plan_id_changed?
         end
 
         if params.key?(:usage_thresholds)
