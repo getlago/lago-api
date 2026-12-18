@@ -20,8 +20,15 @@ module Credits
 
       return result if wallets.empty?
 
+      already_applied = false
       ActiveRecord::Base.transaction do
         Customers::LockService.call(customer:, scope: :prepaid_credit) do
+          # A concurrent run for the same invoice may have applied the wallets since the check above.
+          if wallets_already_applied?
+            already_applied = true
+            next
+          end
+
           # per each wallet we create a single wallet transaction. wallet_transactions is a hash with wallet and total transaction amount
           allocation = AllocatePrepaidCreditsByWalletsService.call!(invoice:)
 
@@ -39,6 +46,10 @@ module Credits
           Customers::RefreshWalletsService.call(customer:, include_generating_invoices: true)
           invoice.save! if invoice.changed?
         end
+      end
+
+      if already_applied
+        return result.service_failure!(code: "already_applied", message: "Prepaid credits already applied")
       end
 
       schedule_webhook_notifications(result.wallet_transactions)
