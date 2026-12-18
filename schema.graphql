@@ -18453,6 +18453,12 @@ input TopUpContractWalletInput {
   ignoreTopUpLimits: Boolean
 
   """
+  For a paid top-up, finalize its invoice only once the payment succeeds. Omit,
+  null or false to finalize it before the payment
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+
+  """
   Omit or null for none, [] to store an empty set.
   """
   metadata: [MetadataInput!]

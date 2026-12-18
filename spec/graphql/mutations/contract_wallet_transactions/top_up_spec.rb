@@ -72,7 +72,7 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
       "reason" => "top_up",
       "priority" => 50,
       "purchaseAmountCents" => "5000",
-      "invoiceRequiresSuccessfulPayment" => true,
+      "invoiceRequiresSuccessfulPayment" => false,
       "creditAmountCents" => "10000", # 100.00 credits * 100
       "creditAmount" => "100.00",
       "remainingCreditAmountCents" => "0",
@@ -87,6 +87,37 @@ RSpec.describe Mutations::ContractWalletTransactions::TopUp do
       fee_type: "credit_purchase", amount_cents: 5_000, units: 100, unit_amount_cents: 50 # 5000 cents / 100 credits
     )
     expect(run_graphql_field("Fee.contractWalletTransaction", fee)).to eq(entry)
+    # Omitted, the invoice is finalized before the payment, as REST does.
+    expect(Invoices::FinalizeCreditPurchaseJob).to have_been_enqueued.with(invoice)
+  end
+
+  [[nil, false], [false, false], [true, true]].each do |sent, returned|
+    context "with invoiceRequiresSuccessfulPayment #{sent.inspect}" do
+      let(:input) { super().merge(invoiceRequiresSuccessfulPayment: sent) }
+
+      it "returns #{returned} and #{returned ? "waits for the payment to finalize" : "finalizes"} the invoice" do
+        expect(execution["data"]["topUpContractWallet"]).to include(
+          "status" => "pending", "invoiceRequiresSuccessfulPayment" => returned
+        )
+
+        invoice = credit_purchase_invoices.sole
+        if returned
+          expect(Invoices::FinalizeCreditPurchaseJob).not_to have_been_enqueued
+        else
+          expect(Invoices::FinalizeCreditPurchaseJob).to have_been_enqueued.with(invoice)
+        end
+      end
+
+      context "with a free top-up" do
+        let(:input) { super().merge(purchaseAmountCents: 0) }
+
+        it "returns null, as a free top-up has no invoice" do
+          expect(execution["data"]["topUpContractWallet"]).to include(
+            "status" => "settled", "invoiceRequiresSuccessfulPayment" => nil
+          )
+        end
+      end
+    end
   end
 
   [["is 0", {purchaseAmountCents: 0}], ["is omitted", {}]].each do |description, purchase|

@@ -11,6 +11,10 @@ module Types
       argument :credit_amount, String, required: true, description: "Credits to add, as a decimal in the wallet currency"
       argument :external_id, String, required: true
       argument :ignore_top_up_limits, Boolean, required: false
+      argument :invoice_requires_successful_payment,
+        Boolean,
+        required: false,
+        description: "For a paid top-up, finalize its invoice only once the payment succeeds. Omit, null or false to finalize it before the payment"
       argument :metadata,
         [Types::Metadata::Input],
         required: false,
