@@ -5,7 +5,22 @@ module PaymentProviderCustomers
     class SyncFundingInstructionsService < BaseService
       Result = BaseResult[:funding_instructions]
 
+      BANK_TRANSFER_TYPES = {
+        "usd" => "us_bank_transfer",
+        "gbp" => "gb_bank_transfer",
+        "jpy" => "jp_bank_transfer",
+        "mxn" => "mx_bank_transfer"
+      }.freeze
+
       def self.section_code(customer) = "funding_instructions_#{customer.id}"
+
+      def self.supported_currency?(currency) = currency == "eur" || BANK_TRANSFER_TYPES.key?(currency)
+
+      # The customer country when Stripe supports it for EU bank transfers, else the billing entity country
+      def self.eu_bank_transfer_country(customer)
+        [customer.country, customer.billing_entity.country].map { it&.upcase }
+          .find { PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(it) }
+      end
 
       def initialize(stripe_customer)
         @stripe_customer = stripe_customer
@@ -82,29 +97,18 @@ module PaymentProviderCustomers
       def funding_type_payload
         return eu_bank_transfer_payload if customer_currency == "eur"
 
-        {
-          "usd" => {type: "us_bank_transfer"},
-          "gbp" => {type: "gb_bank_transfer"},
-          "jpy" => {type: "jp_bank_transfer"},
-          "mxn" => {type: "mx_bank_transfer"}
-        }[customer_currency]
+        type = BANK_TRANSFER_TYPES[customer_currency]
+        {type:} if type
       end
 
       def eu_bank_transfer_payload
-        customer_country = customer.country&.upcase
-        billing_entity_country = customer.billing_entity.country&.upcase
-
-        country =
-          if PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(customer_country)
-            customer_country
-          elsif PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(billing_entity_country)
-            billing_entity_country
-          else
-            result.service_failure!(
-              code: "missing_country",
-              message: "No country found for customer or organization supported for EU bank transfer payload"
-            ).raise_if_error!
-          end
+        country = self.class.eu_bank_transfer_country(customer)
+        unless country
+          result.service_failure!(
+            code: "missing_country",
+            message: "No country found for customer or organization supported for EU bank transfer payload"
+          ).raise_if_error!
+        end
 
         {
           type: "eu_bank_transfer",
