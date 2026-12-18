@@ -96,6 +96,19 @@ RSpec.describe ContractRateCardUnitsHistoryQuery do
     end
     let(:cards) { ContractRateCard.where(id: [first_card.id, second_card.id]).to_a }
 
+    it "loads inherited timezones once before GraphQL looks up display times" do
+      travel_to(timestamp + 1.hour)
+      queries = ActiveRecord::Base.uncached do
+        capture_sql do
+          histories = Sources::ContractRateCardUnitsHistory.new.fetch(cards)
+          units = cards.zip(histories).to_h { |card, history| [card.id, history.units_at(card.units_display_time)] }
+          expect(units).to eq(first_card.id => 5, second_card.id => 6)
+        end
+      end
+
+      expect(queries.grep(/FROM "billing_entities"/).size).to eq(1)
+    end
+
     it "loads billing entities together and uses each customer's local midnight" do
       queries = capture_sql { result }
 

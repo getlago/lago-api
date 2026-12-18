@@ -4,7 +4,8 @@ module BillingOperations
   class ScheduleService < BaseService
     Result = BaseResult[:billing_operations]
 
-    def initialize(customer:, timestamp: Time.current)
+    def initialize(customer:, timestamp: Time.current, reconcile_units: true)
+      @reconcile_units = reconcile_units
       @customer = customer
       @timestamp = timestamp
       super
@@ -17,6 +18,7 @@ module BillingOperations
       scheduled_operations = []
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
+          scheduled_operations.concat(reconcile_due_terms) if reconcile_units
           ContractRateCard.due_for_billing(timestamp)
             .where(organization_id: customer.organization_id, contracts: {organization_id: customer.organization_id, customer_id: customer.id})
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
@@ -40,7 +42,26 @@ module BillingOperations
 
     private
 
-    attr_reader :customer, :timestamp
+    attr_reader :customer, :timestamp, :reconcile_units
+
+    def reconcile_due_terms
+      terms = ContractRateCardTerm.due_for_reconciliation(timestamp)
+        .where(organization_id: customer.organization_id, contracts: {customer_id: customer.id})
+        .preload(contract_rate_card: [:organization, {rate_card: [:rates, :product], rate_phases: :rate_override, contract: :customer}])
+      terms.filter_map { |term| reconcile_term(term) }
+    end
+
+    # Leave failed terms due for the next clock run without rolling back other cards.
+    def reconcile_term(term)
+      ApplicationRecord.transaction(requires_new: true) do
+        card = term.contract_rate_card
+        schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule if card.rate_card.rates.any?
+        ReconcileScheduledUnitsService.call!(term:, schedule:, timestamp:).operation
+      end
+    rescue BaseService::FailedResult, ActiveRecord::RecordInvalid => error
+      Rails.logger.error("Failed to reconcile scheduled units term_id=#{term.id} organization_id=#{term.organization_id} error=#{error.message}")
+      nil
+    end
 
     def schedule_card(contract_rate_card, previous_operation, units_history)
       schedule = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:).schedule

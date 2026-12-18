@@ -88,6 +88,26 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(continuation.has_more_operations).to be(false)
   end
 
+  it "attempts a failed scheduled increase only once across processing passes" do
+    boundary = Time.utc(2026, 1, 18)
+    create(:rate_card_rate, organization:, rate_card:, effective_from: boundary, rate_properties: {"amount" => "31"})
+    term = create(:contract_rate_card_term, organization:, contract_rate_card: card, units: 12,
+      effective_date: Date.new(2026, 1, 16), application_timing: :next_billing_cycle, reconcile_at: boundary)
+    segment = periodic.segments.sole
+    segment.update!(units: nil)
+    allow(BillingOperations::ReconcileScheduledUnitsService).to receive(:call!).and_call_original
+
+    expect(result).to be_success
+    expect(result.invoices.map { it.fees.sole.units }).to eq([8, 2])
+    expect(BillingOperations::ReconcileScheduledUnitsService).to have_received(:call!).once
+    expect(term.reload.reconcile_at).to eq(boundary)
+
+    segment.update!(units: 8)
+    retry_result = BillingOperations::ScheduleService.call!(customer:, timestamp:)
+    expect(retry_result.billing_operations.sole.segments.sole).to have_attributes(units: 12, prepaid_units: 10)
+    expect(term.reload.reconcile_at).to be_nil
+  end
+
   it "saves both increases against queued coverage before any invoice exists" do
     later = create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: card,
       action_type: "reconcile_advance_coverage", reason: :contract_units_change, units: 12,

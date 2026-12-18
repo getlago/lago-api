@@ -21,6 +21,13 @@ module ContractRateCards
       new(terms: card.terms, changes: [], schedule:)
     end
 
+    def self.for_display(cards)
+      ActiveRecord::Associations::Preloader.new(records: cards, associations: :organization).call
+      cards.group_by(&:organization).each_with_object({}) do |(organization, records), histories|
+        histories.merge!(ContractRateCardUnitsHistoryQuery.call!(organization:, contract_rate_cards: records, from: :display_time).histories)
+      end
+    end
+
     def self.for(card, from: nil)
       ContractRateCardUnitsHistoryQuery.call!(organization: card.organization, contract_rate_cards: [card], from:).histories.fetch(card.id)
     end

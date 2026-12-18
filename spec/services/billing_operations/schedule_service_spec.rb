@@ -30,6 +30,75 @@ RSpec.describe BillingOperations::ScheduleService do
     contract_rate_card
   end
 
+  context "with a scheduled increase on another prepaid contract" do
+    let(:start) { Time.utc(2026, 1, 15) }
+    let(:boundary) { Time.utc(2026, 1, 25) }
+    let(:advance_card) do
+      advance_contract = create(:contract, organization:, customer:, started_at: start)
+      advance_rate_card = create(:rate_card, :advance, organization:, product:, proration: true)
+      [start, boundary].each do |date|
+        create(:rate_card_rate, organization:, rate_card: advance_rate_card, effective_from: date, rate_properties: {"amount" => "31"})
+      end
+      create(:contract_rate_card, organization:, contract: advance_contract, rate_card: advance_rate_card, units: 8,
+        effective_date: start.to_date, billing_anchor_date: start.to_date, next_billing_at: start + 1.month)
+    end
+    let(:renewal) do
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: advance_card,
+        billing_at: start, target_cycle_started_at: start, processed_at: start, invoice: create(:invoice, organization:, customer:, invoice_type: :contract))
+    end
+    let(:term) do
+      create(:contract_rate_card_term, organization:, contract_rate_card: advance_card, units: 10,
+        effective_date: Date.new(2026, 1, 20), application_timing: :next_billing_cycle, reconcile_at: boundary)
+    end
+
+    before do
+      renewal
+      term
+      allow(Rails.logger).to receive(:error)
+    end
+
+    it "keeps the failed change due and schedules the other contract without waiting for a backfill" do
+      segment = renewal.segments.order(:position).last
+      segment.update!(units: nil)
+
+      expect(result).to be_success
+      expect(result.billing_operations.sole.contract_rate_card_id).to eq(contract_rate_card.id)
+      expect(advance_card.units_changes).to be_empty
+      expect(term.reload.reconcile_at).to eq(boundary)
+      expect(Rails.logger).to have_received(:error).with(a_string_including(term.id, "missing_saved_units"))
+
+      segment.update!(units: 8)
+      retry_result = described_class.call!(customer:, timestamp:)
+      expect(retry_result.billing_operations.sole.segments.sole).to have_attributes(units: 10, prepaid_units: 8)
+      expect(term.reload.reconcile_at).to be_nil
+      expect(contract_rate_card.billing_operations.count).to eq(1)
+    end
+
+    it "rolls back only the failed adjustment if reconciliation fails after creating it" do
+      allow(BillingOperations::ReconcileScheduledUnitsService).to receive(:call!).and_wrap_original do |original, **args|
+        original.call(**args)
+        raise ActiveRecord::RecordInvalid.new(args.fetch(:term))
+      end
+
+      expect(result).to be_success
+      expect(result.billing_operations.sole.contract_rate_card_id).to eq(contract_rate_card.id)
+      expect(advance_card.units_changes).to be_empty
+      expect(term.reload.reconcile_at).to eq(boundary)
+    end
+
+    it "leaves the term due if a legacy renewal has no coverage end" do
+      ApplicationRecord.transaction(requires_new: true) do
+        ApplicationRecord.connection.remove_check_constraint(:billing_operations, name: "billing_operations_coverage_ended_at_null")
+        renewal.update_column(:coverage_ended_at, nil) # rubocop:disable Rails/SkipsModelValidations -- simulate a pre-migration renewal
+
+        expect(result).to be_success
+        expect(term.reload.reconcile_at).to eq(boundary)
+        expect(Rails.logger).to have_received(:error).with(a_string_including(term.id, "missing_saved_units"))
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
   it "persists one periodic operation and returns it without advancing the cursor" do
     expect(result).to be_success
     expect(result.billing_operations.sole).to have_attributes(

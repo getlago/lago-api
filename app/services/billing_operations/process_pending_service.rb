@@ -10,7 +10,7 @@ module BillingOperations
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         if due_units_adjustments?
           # Materialize any renewal that an adjustment depends on before selecting the batch.
-          schedule_due_operations
+          schedule_due_operations(reconcile_units: true)
           super()
         else
           ProcessService.call(customer:, timestamp:)
@@ -49,12 +49,13 @@ module BillingOperations
         pending_changes = due_units_adjustments?
         break unless pending_changes || operations.any?(&:units_adjustment?)
 
-        schedule_due_operations if pending_changes && !@scheduling_failed
+        # The lock and cutoff are unchanged. Only periodic work needs another pass.
+        schedule_due_operations(reconcile_units: false) if pending_changes && !@scheduling_failed
       end
     end
 
-    def schedule_due_operations
-      scheduling = ScheduleService.call(customer:, timestamp:)
+    def schedule_due_operations(reconcile_units:)
+      scheduling = ScheduleService.call(customer:, timestamp:, reconcile_units:)
       return if scheduling.success?
 
       @scheduling_failed = true
