@@ -479,7 +479,7 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
-      context "when the requested note splits multiple fees at half a cent", :premium do
+      context "when a before-tax wallet payment leaves fractional credits across multiple fees", :premium do
         let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
         let(:customer) { create(:customer, organization:) }
         let(:params) { {generate_credit_note: true, credit_amount: requested} }
@@ -499,9 +499,25 @@ RSpec.describe Invoices::VoidService do
             fee = create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
               precise_wallet_coverage_before_tax_amount_cents: wallet, taxes_amount_cents: fee_vat, taxes_rate: rate,
               created_at: invoice.created_at + index.seconds)
-            create(:fee_applied_tax, fee:, tax:, amount_cents: fee_vat) if tax
+            create(:fee_applied_tax, fee:, tax:, amount_cents: fee_vat) if tax && fee_vat.positive?
           end
           create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat) if tax
+        end
+
+        context "when each taxable fee rounds up to its full amount" do
+          let(:wallets) { [100] + Array.new(9, 0) }
+          let(:rate) { 20 }
+          let(:requested) { net + vat - 4 } # 900 + 180 - 4 = 1076
+
+          it "leaves the last tax cent for the remainder" do
+            expect(void_service.call).to be_success
+            credit, remainder = invoice.credit_notes.order(:sequential_id)
+
+            # 900 * 1076 / 1080 rounds to 897, so the first note needs 1076 - 897 = 179 of tax.
+            expect(credit).to have_attributes(credit_amount_cents: requested, taxes_amount_cents: vat - 1)
+            expect(remainder).to be_voided
+            expect(remainder).to have_attributes(total_amount_cents: 4, taxes_amount_cents: 1)
+          end
         end
 
         # 4 / 160 and 6 / 240 credit 2.5 cents per fee. 24 / 192 credits 12.5 cents per fee.

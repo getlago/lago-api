@@ -158,7 +158,8 @@ class CreditNote < ApplicationRecord
       # An untaxed fee cannot absorb the last tax cent, but a fractional tax can round to zero.
       next true if fee.taxes_amount_cents.zero? && fee.taxes_precise_amount_cents.zero?
 
-      amounts.fetch(fee.id, 0).round >= fee.amount_cents
+      # Fractions left across several fees can still carry a cent of tax.
+      amounts.fetch(fee.id, 0) >= fee.amount_cents
     end
   end
 
