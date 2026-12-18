@@ -561,6 +561,16 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#sync_from_plan?" do
+    it "is true for a contract with a plan" do
+      expect(build_stubbed(:contract, catalog_plan: build_stubbed(:catalog_plan)).sync_from_plan?).to be(true)
+    end
+
+    it "is false for a plan-less contract" do
+      expect(build_stubbed(:contract, catalog_plan: nil).sync_from_plan?).to be(false)
+    end
+  end
+
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
