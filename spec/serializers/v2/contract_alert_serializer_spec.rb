@@ -41,6 +41,7 @@ RSpec.describe V2::ContractAlertSerializer do
       name: "Opus tokens",
       alert_type: "usage_units",
       scope: [{type: "contract", product_code: "llm_tokens", product_filter_codes: ["opus"]}],
+      window: {type: "contract_interval"},
       direction: "increasing",
       thresholds: [
         {code: "warn", value: BigDecimal("1000000"), recurring: false, notify_on: %w[triggered]},
@@ -85,6 +86,14 @@ RSpec.describe V2::ContractAlertSerializer do
 
     it "renders an empty scope" do
       expect(payload).to include(alert_type: "usage_amount", scope: [])
+    end
+  end
+
+  context "with a lifetime alert" do
+    let(:alert) { create(:contract_usage_amount_alert, :lifetime, organization:, thresholds: nil) }
+
+    it "renders its window" do
+      expect(payload[:window]).to eq(type: "lifetime")
     end
   end
 

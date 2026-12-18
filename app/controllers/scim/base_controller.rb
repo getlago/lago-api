@@ -72,7 +72,8 @@ module Scim
     end
 
     def authorize_organization
-      if !current_organization.scim_enabled? || current_organization.awaiting_payment_method?
+      if !current_organization.scim_enabled? || current_organization.pending_deletion? ||
+          current_organization.awaiting_payment_method?
         render_scim_error(status: 403, detail: "Forbidden")
       end
     end

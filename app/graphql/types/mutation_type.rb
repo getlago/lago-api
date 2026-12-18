@@ -39,6 +39,32 @@ module Types
     field :update_plan_applied_rate_card, mutation: Mutations::PlanAppliedRateCards::Update
     field :update_rate_phase, mutation: Mutations::RatePhases::Update
 
+    field :create_plan_wallet, mutation: Mutations::PlanWallets::Create
+    field :destroy_plan_wallet, mutation: Mutations::PlanWallets::Destroy
+    field :update_plan_wallet, mutation: Mutations::PlanWallets::Update
+
+    field :create_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Create
+    field :destroy_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Destroy
+    field :update_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Update
+
+    field :create_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Create
+    field :destroy_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Destroy
+    field :update_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Update
+
+    field :create_contract_wallet, mutation: Mutations::ContractWallets::Create
+    field :update_contract_wallet, mutation: Mutations::ContractWallets::Update
+
+    field :create_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Create
+    field :destroy_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Destroy
+    field :update_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Update
+
+    field :create_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Create
+    field :destroy_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Destroy
+    field :update_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Update
+
+    field :top_up_contract_wallet, mutation: Mutations::ContractWalletTransactions::TopUp
+    field :void_contract_wallet_transaction, mutation: Mutations::ContractWalletTransactions::Void
+
     field :create_charge, mutation: Mutations::Charges::Create
     field :create_contract, mutation: Mutations::Contracts::Create
     field :create_contract_alert, mutation: Mutations::Contracts::Alerts::Create
@@ -365,6 +391,8 @@ module Types
 
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization
+    field :admin_request_organization_deletion, mutation: Mutations::Admin::RequestOrganizationDeletion
+    field :admin_retry_organization_deletion, mutation: Mutations::Admin::RetryOrganizationDeletion
     field :admin_rollback_change, mutation: Mutations::Admin::RollbackChange
     field :admin_toggle_feature, mutation: Mutations::Admin::ToggleFeature
   end

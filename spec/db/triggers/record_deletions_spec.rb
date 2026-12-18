@@ -185,18 +185,48 @@ RSpec.describe "record_deletion trigger", transaction: false do # rubocop:disabl
     end
   end
 
+  describe "commitments" do
+    it "records the commitment and its taxes when a plan update removes it", :premium do
+      plan = create(:plan, organization:)
+      commitment = create(:commitment, plan:)
+      applied_tax = create(:commitment_applied_tax, commitment:, tax:, organization:)
+
+      Plans::UpdateService.call(plan:, params: {name: plan.name, minimum_commitment: {}}).raise_if_error!
+
+      expect(RecordDeletion.where(record_id: [commitment.id, applied_tax.id]).pluck(:record_id, :record_table, :organization_id))
+        .to match_array([
+          [commitment.id, "commitments", organization.id],
+          [applied_tax.id, "commitments_taxes", organization.id]
+        ])
+    end
+
+    it "records the taxes a commitment tax change replaces", :premium do
+      plan = create(:plan, organization:)
+      commitment = create(:commitment, plan:)
+      applied_tax = create(:commitment_applied_tax, commitment:, tax:, organization:)
+      other_tax = create(:tax, organization:)
+
+      Plans::UpdateService.call(plan:, params: {name: plan.name, minimum_commitment: {tax_codes: [other_tax.code]}}).raise_if_error!
+
+      expect(RecordDeletion.where(record_id: applied_tax.id).pluck(:record_table, :organization_id))
+        .to eq([["commitments_taxes", organization.id]])
+      expect(commitment.reload.taxes).to eq([other_tax])
+    end
+  end
+
   describe "a tax deletion" do
     let(:billing_entity) { create(:billing_entity, organization:) }
     let(:rate_card) { create(:rate_card, organization:) }
     let(:plan) { create(:plan, organization:) }
 
-    it "records the applied taxes it removes from billing entities, customers, rate cards and plans" do
+    it "records the applied taxes it removes from billing entities, customers, rate cards, plans and commitments" do
       applied_taxes = [
         create(:billing_entity_applied_tax, billing_entity:, tax:, organization:),
         create(:customer_applied_tax, customer:, tax:, organization:),
         create(:rate_card_applied_tax, rate_card:, tax:, organization:),
         create(:plan_applied_tax, plan:, tax:, organization:),
-        create(:plan_applied_tax, :catalog_plan, tax:, organization:)
+        create(:plan_applied_tax, :catalog_plan, tax:, organization:),
+        create(:commitment_applied_tax, commitment: create(:commitment, plan:), tax:, organization:)
       ]
 
       Taxes::DestroyService.call(tax:).raise_if_error!
@@ -207,7 +237,8 @@ RSpec.describe "record_deletion trigger", transaction: false do # rubocop:disabl
           [applied_taxes[1].id, "customers_taxes"],
           [applied_taxes[2].id, "rate_cards_taxes"],
           [applied_taxes[3].id, "plans_taxes"],
-          [applied_taxes[4].id, "plans_taxes"]
+          [applied_taxes[4].id, "plans_taxes"],
+          [applied_taxes[5].id, "commitments_taxes"]
         ])
     end
   end

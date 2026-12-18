@@ -104,6 +104,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:purge_organizations", at: "*:07") do
+    Clock::PurgeOrganizationsJob
+      .set(sentry: {"slug" => "lago_purge_organizations", "cron" => "7 * * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:bill_customers", at: "*:10") do
     Clock::SubscriptionsBillerJob
       .set(sentry: {"slug" => "lago_bill_customers", "cron" => "10 */1 * * *"})
@@ -195,6 +201,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:terminate_organizations_billing", at: "*:25") do
+    Clock::TerminateOrganizationsBillingJob
+      .set(sentry: {"slug" => "lago_terminate_organizations_billing", "cron" => "25 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:execute_scheduled_orders", at: "*:45") do
     Clock::ExecuteScheduledOrdersJob
       .set(sentry: {"slug" => "lago_execute_scheduled_orders", "cron" => "45 */1 * * *"})
@@ -222,6 +234,13 @@ module Clockwork
   every(1.day, "schedule:clean_x402_sign_in_nonces", at: "01:30") do
     Clock::X402SignInNoncesCleanupJob
       .set(sentry: {"slug" => "lago_clean_x402_sign_in_nonces", "cron" => "30 1 * * *"})
+      .perform_later
+  end
+
+  # After the nightly billing run, which lasts until about 04:00.
+  every(1.day, "schedule:clean_finance_exports", at: "05:00") do
+    Clock::FinanceExportsCleanupJob
+      .set(sentry: {"slug" => "lago_clean_finance_exports", "cron" => "0 5 * * *"})
       .perform_later
   end
 

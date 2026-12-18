@@ -15,6 +15,8 @@ module Orders
     def call
       return result.not_found_failure!(resource: "order") unless order
       return result.forbidden_failure! unless order_forms_enabled?(order.organization)
+      # An order queued before the deletion request stays unexecuted: its billing would outlive the termination.
+      return result.forbidden_failure!(code: "organization_pending_deletion") if order.organization.pending_deletion?
 
       case order.order_type
       when Quote::ORDER_TYPES[:one_off]

@@ -893,19 +893,28 @@ RSpec.describe BillingOperations::ProcessService do
 
     context "when the second batch is computed" do
       let(:computed_invoices) { [] }
+      let(:computed_operations) { [] }
       let(:previous_fees_loaded) { [] }
+      let(:previous_operation_records_loaded) { [] }
 
       before do
         allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
-          previous_fees_loaded << computed_invoices.last.association(:fees).loaded? if computed_invoices.any?
+          if computed_invoices.any?
+            previous_fees_loaded << computed_invoices.last.association(:fees).loaded?
+            previous_operation_records_loaded.concat(computed_operations.last.map do |previous|
+              previous.association(:segments).loaded? || previous.association(:contract_rate_card).loaded?
+            end)
+          end
           computed_invoices << args[:invoice]
+          computed_operations << args[:segments_by_operation].keys
           original.call(**args)
         end
       end
 
-      it "no longer holds the fees of the first invoice" do
+      it "no longer holds the fees or the loaded records of the first batch" do
         expect(result.invoices.size).to eq(2)
         expect(previous_fees_loaded).to eq([false])
+        expect(previous_operation_records_loaded).to eq([false])
       end
     end
 
@@ -1035,6 +1044,65 @@ RSpec.describe BillingOperations::ProcessService do
         expect(rate_queries.size).to eq(1)
       end
 
+      context "when each card has its own rate card" do
+        let(:other_rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "USD", proration: true) }
+        let(:other_rate) do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card,
+            effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "40"})
+        end
+        let(:other_operation) {
+          other_rate
+          super()
+        }
+
+        it "bills and taxes each segment from the rates its own card loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([3100, 4000])
+          # Once to group the due operations, once for the locked batch: the segments' taxes read none.
+          expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/)).to be_empty
+        end
+      end
+
+      context "when a phase overrides the first card's rate" do
+        let(:override) { create(:rate_override, organization:, rate_properties: {"amount" => "17"}) }
+        let(:operation) {
+          create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override)
+          super()
+        }
+
+        it "bills the override its card's phases loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100]) # $17 override, $31 rate.
+          expect(queries.grep(/FROM "rate_overrides" WHERE/).size).to eq(1)
+        end
+
+        context "when the override has since been discarded" do
+          before { override.discard! }
+
+          it "bills the saved override, which the phase no longer lists" do
+            expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100])
+          end
+        end
+      end
+
+      context "when a saved segment's rate has since been discarded" do
+        before do
+          operation
+          other_operation
+          rate.discard!
+        end
+
+        it "bills the saved rate, which the card no longer lists, loaded once for both segments" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards, at the saved rate.
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/).size).to eq(1)
+        end
+      end
+
       it "loads terms once for the batch and bills both fixed cards" do
         queries = capture_sql { result }
 
@@ -1090,6 +1158,64 @@ RSpec.describe BillingOperations::ProcessService do
 
           expect(result).to be_success
           expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+        end
+
+        context "when the rate card prices a filter" do
+          let(:rate_card) do
+            create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "USD", proration: true)
+          end
+          let(:segments) { [] }
+
+          before do
+            allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+              segments.concat(args[:segments_by_operation].values.flatten)
+              original.call(**args)
+            end
+          end
+
+          it "gives each card the filter its product loaded" do
+            queries = capture_sql { result }
+
+            expect(result).to be_success
+            expect(segments.size).to eq(2)
+            expect(segments).to all(satisfy { |segment|
+              card = segment.contract_rate_card
+              card.rate_card.product_filter.equal?(card.product.filters.sole)
+            })
+            expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+          end
+
+          context "when the filters both rate cards price have since been discarded" do
+            let(:other_product_filter) { create(:product_filter, organization:, product:) }
+            let(:other_rate_card) do
+              create(:rate_card, organization:, product:, product_filter: other_product_filter, billing_timing:,
+                currency: "USD", proration: true)
+            end
+            let(:other_rate) do
+              create(:rate_card_rate, organization:, rate_card: other_rate_card,
+                effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"})
+            end
+            let(:other_operation) {
+              other_rate
+              super()
+            }
+
+            before do
+              create(:product_filter_value, organization:, product_filter: other_product_filter, billable_metric_filter: filter_key, value: "us")
+              operation
+              other_operation
+              [product_filter, other_product_filter].each(&:discard!)
+            end
+
+            it "loads both filters and their values once, which their product no longer lists" do
+              queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+              expect(result).to be_success
+              expect(segments.map { it.contract_rate_card.rate_card.product_filter }).to match_array([product_filter, other_product_filter])
+              expect(queries.grep(/FROM "product_filters" WHERE "product_filters"."id"/).size).to eq(1)
+              expect(queries.grep(/FROM "product_filter_values" WHERE/).size).to eq(1)
+            end
+          end
         end
       end
     end
@@ -1870,6 +1996,123 @@ RSpec.describe BillingOperations::ProcessService do
       expect(contract_rate_card.billing_operations.sole.invoice_id).to eq(paid_fee.reload.invoice_id)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    context "with a persisted late-payment recovery" do
+      let(:payment_at) { Time.utc(2026, 2, 2, 0, 0, 0, 123_456) }
+      let(:timestamp) { payment_at + 1.hour }
+      let(:shortened_end) { target_cycle_started_at + 2.weeks }
+      let(:original_entity) { create(:billing_entity, organization:) }
+      let(:recovery_attributes) do
+        {organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees", reason: :late_payment,
+         billing_at: payment_at, target_cycle_started_at:, coverage_ended_at: shortened_end}
+      end
+      let(:operation) { create(:billing_operation, **recovery_attributes) }
+      let(:fee_attributes) do
+        {organization:, billing_entity: original_entity, contract:, contract_rate_card:, rate_card_rate: rate,
+         invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, amount_currency: "USD",
+         succeeded_at: payment_at, properties: {
+           "charges_from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)
+         }}
+      end
+      let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes) }
+      let(:regular_fee) do
+        create(:product_fee, :succeeded, **fee_attributes, succeeded_at: target_cycle_started_at + 1.day,
+          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_to_datetime" => BillingSegment.inclusive_end(shortened_end).iso8601(6)})
+      end
+      let(:other_window_fee) do
+        create(:product_fee, :succeeded, **fee_attributes,
+          properties: fee_attributes[:properties].merge("charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)))
+      end
+
+      before do
+        create(:billing_operation_segment, billing_operation: operation, rate_card_rate: rate)
+        regular_fee
+        other_window_fee
+      end
+
+      it "recovers only the exact payment from its original issuer without moving the periodic clock" do
+        invoice = result.invoices.sole
+        expect(invoice).to have_attributes(billing_entity: original_entity, issuing_date: Date.new(2026, 2, 2),
+          invoice_type: "advance_charges", payment_status: "succeeded", status: "finalized")
+        expect(invoice.fees).to eq([paid_fee])
+        expect(regular_fee.reload.invoice_id).to be_nil
+        expect(other_window_fee.reload.invoice_id).to be_nil
+        expect(operation.reload).to have_attributes(invoice_id: invoice.id, processed_at: timestamp)
+        expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+        expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+        expect(customer.invoices).to eq([invoice])
+      end
+
+      context "when another recovery already invoiced the matching fee" do
+        let(:invoice) do
+          create(:invoice, organization:, customer:, billing_entity: original_entity, currency: "USD",
+            invoice_type: :advance_charges, status: :finalized, payment_status: :succeeded)
+        end
+        let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes, invoice:) }
+
+        it "completes without an invoice or a change to the periodic clock" do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+          expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+          expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+          expect(customer.invoices).to eq([invoice])
+          expect(paid_fee.reload.invoice_id).to eq(invoice.id)
+        end
+      end
+
+      context "with a periodic regroup in the same consolidation group" do
+        let(:consolidate_invoice) { true }
+        let(:periodic_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
+        let(:periodic_card) do
+          create(:contract_rate_card, organization:, contract: periodic_contract, rate_card:, next_billing_at: payment_at,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:periodic_operation) do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: periodic_card,
+            action_type: "regroup_paid_fees", reason: :periodic_continuation, billing_at: payment_at, target_cycle_started_at:)
+        end
+        let(:periodic_fee) do
+          create(:product_fee, :succeeded, **fee_attributes, contract: periodic_contract, contract_rate_card: periodic_card,
+            billing_entity: customer.billing_entity, succeeded_at: regular_fee.succeeded_at,
+            properties: fee_attributes[:properties].merge("charges_from_datetime" => target_cycle_started_at.iso8601(6)))
+        end
+
+        before do
+          periodic_operation
+          periodic_fee
+        end
+
+        it "invoices the recovery and periodic regroup separately" do
+          expect(result.invoices.map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [periodic_fee]]])
+          expect(operation.reload.invoice_id).not_to eq(periodic_operation.reload.invoice_id)
+        end
+      end
+
+      context "with simultaneous payments from different issuers" do
+        let(:second_operation) { create(:billing_operation, **recovery_attributes) }
+        let(:other_issuer_fee) { create(:product_fee, :succeeded, **fee_attributes, billing_entity: customer.billing_entity) }
+
+        before do
+          create(:billing_operation_segment, billing_operation: second_operation, rate_card_rate: rate)
+          other_issuer_fee
+          contract.update!(purchase_order_number: "PO-2")
+        end
+
+        it "uses each fee's original issuer and the contract's current purchase order" do
+          first_invoice = result.invoices.sole
+          expect(result.has_more_operations).to be(true)
+          second_invoice = described_class.call!(customer:, timestamp:).invoices.sole
+
+          expect([first_invoice, second_invoice].map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [other_issuer_fee]]])
+          expect([first_invoice, second_invoice]).to all(have_attributes(purchase_order_number: "PO-2"))
+          expect([operation.reload.invoice_id, second_operation.reload.invoice_id]).to match_array([first_invoice.id, second_invoice.id])
+        end
+      end
     end
 
     context "when the card captured another timezone than the customer's current one" do

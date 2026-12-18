@@ -32,9 +32,12 @@ end
 #
 # Indexes
 #
-#  index_plan_wallet_credit_allocations_on_organization_id   (organization_id)
-#  index_plan_wallet_credit_allocations_on_wallet_and_code   (plan_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
-#  index_plan_wallet_credit_allocations_one_ongoing_balance  (plan_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::plan_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
+#  index_plan_wallet_credit_allocations_on_organization_id    (organization_id)
+#  index_plan_wallet_credit_allocations_on_plan_wallet_id     (plan_wallet_id)
+#  index_plan_wallet_credit_allocations_on_product_filter_id  (product_filter_id) WHERE (product_filter_id IS NOT NULL)
+#  index_plan_wallet_credit_allocations_on_product_id         (product_id) WHERE (product_id IS NOT NULL)
+#  index_plan_wallet_credit_allocations_on_wallet_and_code    (plan_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
+#  index_plan_wallet_credit_allocations_one_ongoing_balance   (plan_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::plan_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
 #
 # Foreign Keys
 #

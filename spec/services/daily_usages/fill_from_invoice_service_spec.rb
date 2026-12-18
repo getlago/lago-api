@@ -160,6 +160,61 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
         end
       end
 
+      context "when another charge is recurring and paid in advance" do
+        let(:invoicing_reason) { :subscription_periodic }
+        let(:seats_charge) do
+          create(:standard_charge, plan: subscription.plan, pay_in_advance: true, billable_metric: create(:unique_count_billable_metric, :recurring, organization:))
+        end
+        let(:usage_fee) { build(:charge_fee, invoice: nil, charge: seats_charge, subscription:, units: 3, amount_cents: 300, taxes_amount_cents: 0) }
+
+        before do
+          invoice_subscription.update!(invoicing_reason:)
+          create(:charge_fee, invoice:, charge: seats_charge, subscription:, units: 4, amount_cents: 400)
+
+          allow(Invoices::CustomerUsageService).to receive(:call!)
+            .and_return(Invoices::CustomerUsageService::Result.new.tap { it.usage = SubscriptionUsage.new(fees: [usage_fee]) })
+        end
+
+        it "takes the usage of the closed period for this charge, and the invoice fees for the others" do
+          travel_to(timestamp) { fill_service.call }
+
+          units = subscription.daily_usages.sole.usage["charges_usage"].to_h { [it["charge"]["lago_id"], BigDecimal(it["units"]).to_i] }
+          expect(units).to eq(subscription.plan.charges.where.not(id: seats_charge.id).sole.id => 12, seats_charge.id => 3)
+          expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200 + 300)
+          expect(Invoices::CustomerUsageService).to have_received(:call!)
+            .with(hash_including(
+              subscription:,
+              timestamp: invoice_subscription.charges_to_datetime,
+              apply_taxes: false,
+              with_cache: false,
+              usage_filters: having_attributes(filter_by_charge_id: [seats_charge.id])
+            ))
+        end
+
+        context "when the usage of the charge is empty with a negative amount" do
+          let(:usage_fee) { build(:charge_fee, invoice: nil, charge: seats_charge, subscription:, units: 0, events_count: 0, amount_cents: -100, taxes_amount_cents: 0) }
+
+          it "counts its amount like the other days, without listing the charge" do
+            travel_to(timestamp) { fill_service.call }
+
+            usage = subscription.daily_usages.sole.usage
+            expect(usage["amount_cents"]).to eq(1200 - 100)
+            expect(usage["charges_usage"].map { it["charge"]["lago_id"] }).not_to include(seats_charge.id)
+          end
+        end
+
+        context "when the subscription is terminating" do
+          let(:invoicing_reason) { :subscription_terminating }
+
+          it "only uses the invoice fees" do
+            travel_to(timestamp) { fill_service.call }
+
+            expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200 + 400)
+            expect(Invoices::CustomerUsageService).not_to have_received(:call!)
+          end
+        end
+      end
+
       context "when the daily usage already exists" do
         before do
           create(
@@ -205,6 +260,13 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
 
         it "creates daily usages for all the subscriptions" do
           expect { fill_service.call }.to change(DailyUsage, :count).by(2)
+        end
+
+        it "only sums the fees of the subscription in each daily usage" do
+          fill_service.call
+
+          expect(subscription.daily_usages.sole.usage["amount_cents"]).to eq(1200)
+          expect(subscription2.daily_usages.sole.usage["amount_cents"]).to eq(1200)
         end
 
         context "when only one subscription has to be updated" do

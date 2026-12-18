@@ -44,6 +44,17 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     expect(contract.applied_rate_cards.sole.billing_operations).to be_empty
   end
 
+  context "when the organization is pending deletion" do
+    let(:organization) { create(:organization, feature_flags: ["product_catalog"], deletion_requested_at: Time.current) }
+
+    it "refuses the contract" do
+      expect { result }.not_to change(Contract, :count)
+
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("organization_pending_deletion")
+    end
+  end
+
   context "when the billing schedule is locked" do
     before { allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock) }
 

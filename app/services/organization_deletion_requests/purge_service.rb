@@ -1,0 +1,211 @@
+# frozen_string_literal: true
+
+module OrganizationDeletionRequests
+  # Runs one slice of the purge of a due deletion request, for OrganizationDeletionRequests::PurgeJob.
+  #
+  # A pending request starts once its `purge_at` has passed, unless an invoice of the organization or its sandbox is
+  # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
+  # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
+  # disconnects what Lago keeps outside its database before any row is deleted, then purges the sandbox, then the
+  # production, for at most `time_budget` per call; `resume` tells the job to run again. The transaction that deletes
+  # the production row also marks the request purged. A run that finds another one purging the organization leaves
+  # the request to it.
+  #
+  # A temporary error leaves the request as it was, with the error and the count of temporary failures in a row in
+  # `last_error`, for the hourly clock to try again; the MAX_TEMPORARY_FAILURES-th fails it. Any other error fails the
+  # request at once. A failed request raises again and waits for CS to set it back to pending.
+  class PurgeService < BaseService
+    Result = BaseResult[:deletion_request, :resume]
+
+    TIME_BUDGET = 5.minutes
+    HOLD_LIMIT = 7.days
+    MAX_TEMPORARY_FAILURES = 5
+    # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
+    # only for a 429 or a 5xx.
+    TEMPORARY_ERRORS = [
+      ::Stripe::APIConnectionError,
+      ::Stripe::RateLimitError,
+      ::Stripe::APIError,
+      LagoHttpClient::HttpError,
+      *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+      Integrations::Aggregator::DeleteConnectionService::DeletionFailed,
+      ActiveRecord::LockWaitTimeout,
+      ActiveRecord::QueryCanceled
+    ].freeze
+    # Errors whose message is built by Lago from ids, codes and statuses only.
+    SAFE_MESSAGE_ERRORS = [Integrations::Aggregator::DeleteConnectionService::DeletionFailed].freeze
+
+    def initialize(deletion_request:, time_budget: TIME_BUDGET)
+      @deletion_request = deletion_request
+      @time_budget = time_budget
+      super
+    end
+
+    def call
+      return result.not_found_failure!(resource: "deletion_request") unless deletion_request
+
+      result.deletion_request = deletion_request
+      result.resume = false
+      return result unless start
+
+      production = Organization.find_by(id: deletion_request.organization_id)
+      raise ActiveRecord::RecordNotFound, "Organization not found" unless production
+
+      sandbox = production.sandbox_organization
+      # Before any row is deleted: the credentials to reach the outside go with the rows.
+      DisconnectService.call!(organizations: [sandbox, production].compact) if deletion_request.deleted_counts.empty?
+
+      sandbox ? purge_sandbox(sandbox) : purge_production(production)
+      result
+    rescue => e # Whatever the error, the request must not stay purging unnoticed.
+      raise if record_failure(e)
+
+      result
+    end
+
+    private
+
+    attr_reader :deletion_request, :time_budget
+
+    # Whether the request is purging once called: a due pending request starts unless something holds it.
+    def start
+      deletion_request.with_lock do
+        next deletion_request.purging? unless deletion_request.pending?
+        next false if deletion_request.purge_at.future?
+
+        if (reason = deletion_request.hold_reason)
+          if Time.current >= deletion_request.purge_at + HOLD_LIMIT
+            mark_failed("reason" => reason)
+          else
+            hold(reason)
+          end
+          next false
+        end
+
+        deletion_request.update!(status: :purging, started_at: Time.current, attempts: deletion_request.attempts + 1, last_error: nil)
+        trace(:purging, attempts: deletion_request.attempts)
+        true
+      end
+    end
+
+    # Alerts once per reason, as the clock checks again every hour.
+    def hold(reason)
+      last_error = {"reason" => reason}
+      return if deletion_request.last_error == last_error
+
+      deletion_request.update!(last_error:)
+      trace(:held, reason:)
+    end
+
+    def purge_sandbox(sandbox)
+      return unless (purge = purge_organization(sandbox))
+
+      save_progress(sandbox, purge)
+      result.resume = true
+    end
+
+    def purge_production(production)
+      return unless (purge = purge_organization(production, on_purged: method(:mark_purged)))
+
+      if purge.finished
+        trace(:purged, deleted_rows: deletion_request.deleted_counts.values.sum)
+      else
+        save_progress(production, purge)
+        result.resume = true
+      end
+    end
+
+    # Nil when another run holds the purge of the organization, such as one the clock restarted while the first was
+    # still running: that run saves its progress and asks for the next one, so this one leaves the request as it is.
+    def purge_organization(organization, **)
+      versions_cursor = deletion_request.versions_cursors[organization.id].to_i
+      Organizations::PurgeService.call!(organization:, time_budget:, versions_cursor:, **)
+    rescue BaseService::ConflictFailure => e
+      raise unless e.code == "purge_in_progress"
+
+      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge of #{organization.id} already running")
+      nil
+    end
+
+    # In the transaction that deletes the organization row.
+    def mark_purged(deleted_counts)
+      deletion_request.update!(status: :purged, purged_at: Time.current, deleted_counts: merged_counts(deleted_counts), last_error: nil)
+    end
+
+    # Touches the request even when nothing was deleted: the clock restarts a purging request left untouched. A finished
+    # slice also resets the count of temporary failures.
+    def save_progress(organization, purge)
+      deletion_request.update!(
+        deleted_counts: merged_counts(purge.deleted_counts),
+        versions_cursors: deletion_request.versions_cursors.merge(organization.id => purge.versions_cursor),
+        last_error: nil,
+        updated_at: Time.current
+      )
+      Rails.logger.info("Organization deletion request #{deletion_request.id}: purge slice #{purge.deleted_counts.to_json}")
+    end
+
+    def merged_counts(deleted_counts)
+      deletion_request.deleted_counts.merge(deleted_counts) { |_, previous, deleted| previous + deleted }
+    end
+
+    # Returns whether the request failed. A temporary error leaves it pending, or purging and touched, so the clock
+    # starts it again within the hour.
+    def record_failure(error)
+      return true unless deletion_request
+
+      # Reloaded: a failed write, such as the purged mark rolled back with its delete, leaves the record dirty.
+      deletion_request.reload
+      return true if deletion_request.purged?
+
+      last_error = error_details(error)
+      if temporary?(error)
+        last_error["temporary_failures"] = deletion_request.last_error.to_h["temporary_failures"].to_i + 1
+
+        if last_error["temporary_failures"] < MAX_TEMPORARY_FAILURES
+          deletion_request.update!(last_error:, updated_at: Time.current)
+          Rails.logger.warn("Organization deletion request #{deletion_request.id}: temporary failure #{last_error.to_json}")
+          return false
+        end
+      end
+
+      mark_failed(last_error)
+      true
+    end
+
+    def mark_failed(last_error)
+      deletion_request.update!(status: :failed, failed_at: Time.current, last_error:)
+      trace(:failed, **last_error.symbolize_keys)
+    end
+
+    def temporary?(error)
+      return false if TEMPORARY_ERRORS.none? { error.is_a?(it) }
+
+      status = (error.is_a?(LagoHttpClient::HttpError) ? error.error_code : error.try(:http_status)).to_i
+      status.zero? || status == 429 || status >= 500
+    end
+
+    # Never a database or provider message: it can quote the values of a row or of a statement.
+    def error_details(error)
+      details = {"class" => error.class.name}
+      pg_result = error.cause.try(:result) if error.is_a?(ActiveRecord::StatementInvalid)
+
+      if pg_result
+        details["sqlstate"] = pg_result.error_field(PG::Result::PG_DIAG_SQLSTATE)
+        details["table"] = pg_result.error_field(PG::Result::PG_DIAG_TABLE_NAME)
+        details["constraint"] = pg_result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+      elsif error.is_a?(BaseService::FailedResult)
+        details["message"] = error.result.error.try(:code) || error.result.error.try(:error_code)
+      elsif SAFE_MESSAGE_ERRORS.any? { error.is_a?(it) }
+        details["message"] = error.message
+      end
+
+      details.compact
+    end
+
+    # One log line per transition, and a Slack alert for the ones CS follows.
+    def trace(event, **details)
+      Rails.logger.info("Organization deletion request #{deletion_request.id}: #{event} #{details.to_json}")
+      NotifyJob.perform_after_commit(deletion_request.id, event.to_s)
+    end
+  end
+end

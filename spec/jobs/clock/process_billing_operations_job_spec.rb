@@ -62,6 +62,21 @@ describe Clock::ProcessBillingOperationsJob, job: true do
     end
   end
 
+  context "with only a saved late-payment recovery due" do
+    let(:customer) { create(:customer, organization:) }
+    let(:contract) { create(:contract, :terminated, organization:, customer:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, next_billing_at: 1.month.from_now) }
+
+    before do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees",
+        reason: :late_payment, billing_at: 1.minute.ago)
+    end
+
+    it "dispatches the customer without a due periodic clock" do
+      expect { perform_job }.to have_enqueued_job(BillingOperations::ProcessJob).with(customer.id).once
+    end
+  end
+
   context "when completion committed but invoice finalization failed" do
     let(:customer) { create(:customer, organization:) }
     let(:contract) { create(:contract, organization:, customer:) }

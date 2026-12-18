@@ -3,13 +3,13 @@
 require "rails_helper"
 
 RSpec.describe Integrations::Aggregator::ClaimConnectionService do
-  subject(:result) { described_class.call(integration:, dry_run:, check_shared:) }
+  subject(:result) { described_class.call(integration:, backfill:, dry_run:) }
 
   let(:organization) { create(:organization) }
   let(:integration) { build(:xero_integration, organization:, secrets: {connection_id:}.to_json) }
   let(:connection_id) { "xero-connection-1" }
   let(:dry_run) { false }
-  let(:check_shared) { true }
+  let(:backfill) { false }
   let(:connection_url) { "https://api.nango.dev/connections/#{connection_id}?provider_config_key=xero" }
   let(:tags) { {} }
   let(:log_output) { StringIO.new }
@@ -31,6 +31,13 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when the connection has no organization tag" do
+    let(:tags) { {"end_user_id" => "someone"} }
+
+    it_behaves_like "a refused claim", "not_tagged"
+  end
+
+  context "when the connection has no organization tag, with backfill" do
+    let(:backfill) { true }
     let(:tags) { {"end_user_id" => "someone"} }
 
     it "tags it with the organization, keeping the other tags" do
@@ -84,8 +91,8 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
       expect(a_request(:get, connection_url)).not_to have_been_made
     end
 
-    context "with check_shared: false" do
-      let(:check_shared) { false }
+    context "with backfill" do
+      let(:backfill) { true }
 
       it "only relies on the Nango tag" do
         expect(result).to be_success
@@ -94,12 +101,13 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when another organization has an integration with a different connection id" do
+    let(:tags) { {"organization_id" => organization.id} }
+
     before { create(:xero_integration, secrets: {connection_id: "xero-connection-2"}.to_json) }
 
-    it "tags the connection with the organization" do
+    it "accepts it" do
       expect(result).to be_success
-      expect(result.claimed).to eq(true)
-      expect(patch_stub).to have_been_requested.once
+      expect(patch_stub).not_to have_been_requested
     end
   end
 
@@ -144,6 +152,8 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when the tag cannot be written" do
+    let(:backfill) { true }
+
     before { stub_request(:patch, connection_url).to_return(status: 500, body: "") }
 
     it "returns a lookup failure" do
@@ -154,6 +164,8 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
 
   [Net::WriteTimeout, Errno::EPIPE, IOError, Net::HTTPBadResponse].each do |error_class|
     context "when writing the tag breaks with #{error_class}" do
+      let(:backfill) { true }
+
       before { stub_request(:patch, connection_url).to_raise(error_class) }
 
       it "returns a lookup failure" do
@@ -167,11 +179,13 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
       build(:quickbooks_integration, organization:, secrets: {connection_id:}.to_json,
         settings: {sandbox: true, realm_id: "1", realm_id_mismatch: true})
     end
-    let!(:patch_stub) { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox") }
+
+    before { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox", tags: {"organization_id" => organization.id}) }
 
     it "still checks the connection with the sandbox provider config key" do
       expect(result).to be_success
-      expect(patch_stub).to have_been_requested.once
+      expect(a_request(:get, "https://api.nango.dev/connections/#{connection_id}?provider_config_key=quickbooks-sandbox"))
+        .to have_been_made.once
     end
   end
 end
