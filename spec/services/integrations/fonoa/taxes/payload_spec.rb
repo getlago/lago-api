@@ -6,7 +6,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
   subject(:payload) { described_class.new(integration:, integration_customer:, invoice:, fees:, finalized:) }
 
   let(:organization) { create(:organization) }
-  let(:billing_entity) { create(:billing_entity, organization:, code: "mistral_fr", country: "FR", state: "IDF", zipcode: "75001") }
+  let(:billing_entity) { create(:billing_entity, organization:, code: "entity_fr", country: "FR", state: "IDF", zipcode: "75001") }
   let(:integration) { create(:fonoa_integration, organization:) }
   let(:customer_attributes) { {country: "FR", zipcode: "75002", state: "IDF", timezone: "Europe/Paris"} }
   let(:customer) { create(:customer, organization:, billing_entity:, **customer_attributes) }
@@ -33,7 +33,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
 
     let(:expected_body) do
       {
-        supplier: {id: "mistral_fr", taxable: true, country: "fr"},
+        supplier: {id: "entity_fr", taxable: true, country: "fr"},
         customer: {taxable: false, country: "fr"},
         transaction: {
           currency: "EUR",
@@ -102,7 +102,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
     end
 
     context "with two billing entities" do
-      let(:other_entity) { create(:billing_entity, organization:, code: "mistral_us", country: "FR") }
+      let(:other_entity) { create(:billing_entity, organization:, code: "entity_us", country: "FR") }
       let(:other_invoice) do
         create(:invoice, organization:, billing_entity: other_entity, customer: create(:customer, organization:, billing_entity: other_entity, country: "FR"))
       end
@@ -110,7 +110,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       it "sends the supplier id of each issuing entity" do
         other = described_class.new(integration:, integration_customer:, invoice: other_invoice, fees: [])
 
-        expect([body.dig(:supplier, :id), other.body.dig(:supplier, :id)]).to eq(%w[mistral_fr mistral_us])
+        expect([body.dig(:supplier, :id), other.body.dig(:supplier, :id)]).to eq(%w[entity_fr entity_us])
       end
     end
 
