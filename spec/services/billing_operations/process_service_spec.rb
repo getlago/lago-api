@@ -1998,6 +1998,104 @@ RSpec.describe BillingOperations::ProcessService do
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
     end
 
+    context "with a persisted late-payment recovery" do
+      let(:payment_at) { Time.utc(2026, 2, 2, 0, 0, 0, 123_456) }
+      let(:timestamp) { payment_at + 1.hour }
+      let(:shortened_end) { target_cycle_started_at + 2.weeks }
+      let(:original_entity) { create(:billing_entity, organization:) }
+      let(:recovery_attributes) do
+        {organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees", reason: :late_payment,
+         billing_at: payment_at, target_cycle_started_at:, coverage_ended_at: shortened_end}
+      end
+      let(:operation) { create(:billing_operation, **recovery_attributes) }
+      let(:fee_attributes) do
+        {organization:, billing_entity: original_entity, contract:, contract_rate_card:, rate_card_rate: rate,
+         invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, amount_currency: "USD",
+         succeeded_at: payment_at, properties: {
+           "charges_from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)
+         }}
+      end
+      let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes) }
+      let(:regular_fee) do
+        create(:product_fee, :succeeded, **fee_attributes, succeeded_at: target_cycle_started_at + 1.day,
+          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_to_datetime" => BillingSegment.inclusive_end(shortened_end).iso8601(6)})
+      end
+      let(:other_window_fee) do
+        create(:product_fee, :succeeded, **fee_attributes,
+          properties: fee_attributes[:properties].merge("charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)))
+      end
+
+      before do
+        create(:billing_operation_segment, billing_operation: operation, rate_card_rate: rate)
+        regular_fee
+        other_window_fee
+      end
+
+      it "recovers only the exact payment from its original issuer without moving the periodic clock" do
+        invoice = result.invoices.sole
+        expect(invoice).to have_attributes(billing_entity: original_entity, issuing_date: Date.new(2026, 2, 2),
+          invoice_type: "advance_charges", payment_status: "succeeded", status: "finalized")
+        expect(invoice.fees).to eq([paid_fee])
+        expect(regular_fee.reload.invoice_id).to be_nil
+        expect(other_window_fee.reload.invoice_id).to be_nil
+        expect(operation.reload).to have_attributes(invoice_id: invoice.id, processed_at: timestamp)
+        expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+        expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+        expect(customer.invoices).to eq([invoice])
+      end
+
+      context "with a periodic regroup in the same consolidation group" do
+        let(:consolidate_invoice) { true }
+        let(:periodic_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
+        let(:periodic_card) do
+          create(:contract_rate_card, organization:, contract: periodic_contract, rate_card:, next_billing_at: payment_at,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:periodic_operation) do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: periodic_card,
+            action_type: "regroup_paid_fees", reason: :periodic_continuation, billing_at: payment_at, target_cycle_started_at:)
+        end
+        let(:periodic_fee) do
+          create(:product_fee, :succeeded, **fee_attributes, contract: periodic_contract, contract_rate_card: periodic_card,
+            billing_entity: customer.billing_entity, succeeded_at: regular_fee.succeeded_at,
+            properties: fee_attributes[:properties].merge("charges_from_datetime" => target_cycle_started_at.iso8601(6)))
+        end
+
+        before do
+          periodic_operation
+          periodic_fee
+        end
+
+        it "invoices the recovery and periodic regroup separately" do
+          expect(result.invoices.map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [periodic_fee]]])
+          expect(operation.reload.invoice_id).not_to eq(periodic_operation.reload.invoice_id)
+        end
+      end
+
+      context "with simultaneous payments from different issuers" do
+        let(:second_operation) { create(:billing_operation, **recovery_attributes) }
+        let(:other_issuer_fee) { create(:product_fee, :succeeded, **fee_attributes, billing_entity: customer.billing_entity) }
+
+        before do
+          create(:billing_operation_segment, billing_operation: second_operation, rate_card_rate: rate)
+          other_issuer_fee
+        end
+
+        it "recovers one issuer per operation" do
+          first_invoice = result.invoices.sole
+          expect(result.has_more_operations).to be(true)
+          second_invoice = described_class.call!(customer:, timestamp:).invoices.sole
+
+          expect([first_invoice, second_invoice].map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [other_issuer_fee]]])
+          expect([operation.reload.invoice_id, second_operation.reload.invoice_id]).to match_array([first_invoice.id, second_invoice.id])
+        end
+      end
+    end
+
     context "when the card captured another timezone than the customer's current one" do
       let(:contract_rate_card) do
         create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, units: 1, next_billing_at: cursor,

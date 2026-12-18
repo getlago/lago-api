@@ -40,6 +40,15 @@ module Fees
       end
     end
 
+    # Recovery uses the original window start, even if a rate change or termination shortened its end.
+    def late_payment_fees
+      item = metered_items.sole
+      Fee.where(product_fee_match_attributes(item))
+        .where(organization_id: item.organization_id, invoice_id: nil, fee_type: :product,
+          payment_status: :succeeded, pay_in_advance: true, succeeded_at: billing_at)
+        .where("(fees.properties ->> 'charges_from_datetime')::timestamptz = ?", item.billing_segment.started_at.iso8601(6))
+    end
+
     private
 
     attr_reader :billing_contexts, :billing_at, :customer, :metered_items

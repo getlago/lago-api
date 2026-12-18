@@ -82,6 +82,8 @@ module BillingOperations
     end
 
     def invoice_group_key(operation)
+      return operation.id if operation.late_payment?
+
       contract = operation.contract_rate_card.contract
       [
         operation.billing_at.in_time_zone(customer.applicable_timezone).to_date,
@@ -262,19 +264,28 @@ module BillingOperations
 
     def regroup_paid_fees(operations, segments, segments_by_operation)
       contract = segments.first.contract
+      billing_at = operations.first.billing_at
       invoice = nil
       ActiveRecord::Base.transaction(requires_new: true) do
+        items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
+        contexts = segments.map { Billing::Context.for_contract_rate_card(it.contract_rate_card) }
+        if operations.first.late_payment?
+          recovery_fees = ::Fees::AdvanceChargesToDatetimeFilterResolver.new(
+            billing_contexts: contexts, billing_at:, metered_items: items
+          ).late_payment_fees
+          billing_entity = recovery_billing_entity(recovery_fees)
+          next unless billing_entity
+        else
+          billing_entity = contract.applicable_billing_entity
+        end
+
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, invoice_type: :advance_charges, currency: segments.first.currency,
           datetime: segments.first.billing_at, skip_charges: true,
-          billing_entity: contract.applicable_billing_entity,
-          purchase_order_number: contract.purchase_order_number
+          billing_entity:, purchase_order_number: contract.purchase_order_number
         ).invoice
-        items = segments.map { ::Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment: it) }
-        contexts = segments.map { Billing::Context.for_contract_rate_card(it.contract_rate_card) }
         fee_result = ::Fees::AdvanceChargesService.call!(
-          invoice:, billing_contexts: contexts, metered_items: items,
-          billing_at: operations.first.billing_at
+          invoice:, billing_contexts: contexts, metered_items: items, billing_at:, recovery_fees:
         )
         invoiced_segments = fee_result.invoiced_metered_items.map(&:billing_segment)
         raise EmptyInvoice if invoice.fees.reload.empty?
@@ -293,6 +304,11 @@ module BillingOperations
       nil
     end
 
+    # Simultaneous payments each have a recovery; only take one original issuer per operation.
+    def recovery_billing_entity(fees)
+      customer.organization.all_billing_entities.where(id: fees.select(:billing_entity_id)).order(:id).first
+    end
+
     # Operations with no billed segments must not inherit another operation's invoice in a consolidated batch.
     def operations_with_billed_segments(billed_segments, segments_by_operation)
       segments_by_operation.filter_map do |operation, segments|
@@ -306,6 +322,8 @@ module BillingOperations
         # Validating the invoice link reads the customer, which would otherwise load once per operation.
         operation.customer = customer if operation.customer_id == customer.id
         operation.update!(processed_at: timestamp)
+        next if operation.late_payment?
+
         operation.contract_rate_card.update!(next_billing_at: next_planned_operation(operation)&.billing_at)
       end
     end
