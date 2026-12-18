@@ -206,7 +206,7 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
   let(:integration) { create(:netsuite_integration, organization:) }
   let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
 
   before_all do
     create_default(:plan)
@@ -275,6 +275,29 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateService do
       it "does not send it to the integration" do
         expect(service_call).to be_success
         expect(lago_client).not_to have_received(:post_with_response)
+      end
+    end
+
+    context "when the invoice skipped the accounting connection" do
+      let(:response) { instance_double(Net::HTTPOK, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/credit_notes/success_hash_response.json"))) }
+
+      before do
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+      end
+
+      it "sends it to the customer's accounting connection" do
+        expect(service_call).to be_success
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
+      end
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "does not send it to the customer's accounting connection" do
+          expect(service_call).to be_success
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
       end
     end
 

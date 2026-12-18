@@ -1668,9 +1668,28 @@ RSpec.describe Customer do
     end
   end
 
+  describe "#legacy_accounting_customer" do
+    subject(:method_call) { customer.legacy_accounting_customer }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
+
+    before do
+      create(:hubspot_customer, customer:)
+      xero_customer
+      netsuite_customer
+    end
+
+    it "returns the first accounting connection" do
+      expect(method_call).to eq(xero_customer)
+    end
+  end
+
   describe "#integration_connection" do
     let_it_be(:customer) { create(:customer) }
-    let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
+    let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
 
     it "returns the default connection of the category" do
       expect(customer.integration_connection("accounting")).to eq(default_connection)
@@ -1681,7 +1700,7 @@ RSpec.describe Customer do
     end
 
     context "with a code" do
-      let!(:other_connection) { create(:xero_customer, customer:, code: "xero_main") }
+      let!(:other_connection) { create(:xero_customer, customer:, code: "xero_main", is_default: false) }
 
       it "returns the connection matching the code rather than the default" do
         expect(customer.integration_connection("accounting", "xero_main")).to eq(other_connection)

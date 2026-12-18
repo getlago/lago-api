@@ -2,7 +2,7 @@
 
 module DunningCampaigns
   class ProcessAttemptService < BaseService
-    Result = BaseResult[:customer, :payment_request]
+    Result = BaseResult[:customer, :payment_requests]
 
     def initialize(customer:, dunning_campaign_threshold:, billing_entity:)
       @customer = customer
@@ -20,17 +20,18 @@ module DunningCampaigns
       return result unless dunning_campaign_threshold_reached?
 
       ActiveRecord::Base.transaction do
-        payment_request_result = PaymentRequests::CreateService.call(
-          organization:,
-          params: {
-            external_customer_id: customer.external_id,
-            lago_invoice_ids: overdue_invoices.pluck(:id)
-          },
-          dunning_campaign:
-        ).raise_if_error!
+        result.payment_requests = invoice_id_groups.map do |invoice_ids|
+          PaymentRequests::CreateService.call(
+            organization:,
+            params: {
+              external_customer_id: customer.external_id,
+              lago_invoice_ids: invoice_ids
+            },
+            dunning_campaign:
+          ).raise_if_error!.payment_request
+        end
 
         result.customer = customer
-        result.payment_request = payment_request_result.payment_request
       end
 
       result
@@ -67,6 +68,18 @@ module DunningCampaigns
 
     def overdue_invoices
       overdue_invoices_in_currency.where(billing_entity_id: billing_entity.id)
+    end
+
+    # A payment request refuses invoices that sync to different accounting connections, so with multi_connection
+    # the overdue invoices get one request per connection.
+    def invoice_id_groups
+      return [overdue_invoices.pluck(:id)] unless organization.feature_flag_enabled?(:multi_connection)
+
+      overdue_invoices
+        .includes(:organization, :customer, accounting_connection: :integration_customer)
+        .group_by(&:accounting_integration_customer)
+        .values
+        .map { |invoices| invoices.map(&:id) }
     end
   end
 end

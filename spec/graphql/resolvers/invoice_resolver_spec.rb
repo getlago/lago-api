@@ -156,7 +156,7 @@ RSpec.describe Resolvers::InvoiceResolver do
     GQL
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:billable_metric) { create_default(:billable_metric) }
   let_it_be(:add_on) { create_default(:add_on) }
   let_it_be(:plan) { create_default(:plan) }
@@ -600,6 +600,54 @@ RSpec.describe Resolvers::InvoiceResolver do
       expect(response.dig("data", "invoice", "paymentTerm")).to eq(
         "termType" => "net", "days" => 30, "dayOfMonth" => nil, "monthOffset" => nil
       )
+    end
+  end
+
+  context "with accounting integrations" do
+    let(:query) do
+      <<~GQL
+        query($id: ID!) {
+          invoice(id: $id) {
+            externalIntegrationId
+          }
+        }
+      GQL
+    end
+    let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+    let(:created_at) { Time.zone.now }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:, created_at:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false, created_at:) }
+
+    before do
+      create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
+      create(:integration_resource, integration: xero_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "xero-id")
+      create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
+    end
+
+    it "returns the external id of the customer's first connection" do
+      response = execute_query(query:, variables: {id: invoice.id})
+
+      expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "xero-id")
+    end
+
+    context "with multi_connection" do
+      before { organization.enable_feature_flag!(:multi_connection) }
+
+      it "returns the external id of the snapshotted connection" do
+        response = execute_query(query:, variables: {id: invoice.id})
+
+        expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "netsuite-id")
+      end
+
+      context "when the invoice has no snapshot" do
+        before { invoice.accounting_connection.destroy! }
+
+        it "returns the external id of the customer's default connection" do
+          response = execute_query(query:, variables: {id: invoice.id})
+
+          expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "netsuite-id")
+        end
+      end
     end
   end
 
