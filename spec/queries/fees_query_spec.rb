@@ -78,6 +78,28 @@ RSpec.describe FeesQuery do
         expect(result.fees.count).to eq(1)
       end
 
+      context "with a contract fee that has no invoice or subscription" do
+        let(:contract) { create(:contract, customer:, organization:) }
+        let(:contract_rate_card) { create(:contract_rate_card, contract:, organization:) }
+        let(:rate_card_rate) { create(:rate_card_rate, rate_card: contract_rate_card.rate_card, organization:) }
+        let(:fee) do
+          create(:product_fee, organization:, contract:, contract_rate_card:, rate_card_rate:,
+            invoice: nil, subscription: nil, billing_entity: customer.billing_entity)
+        end
+
+        it "includes the fee for the contract's customer" do
+          expect(fees_query.call.fees).to contain_exactly(fee)
+        end
+
+        context "when filtering for another customer" do
+          let(:filters) { {external_customer_id: create(:customer, organization:).external_id} }
+
+          it "excludes the fee" do
+            expect(fees_query.call.fees).to be_empty
+          end
+        end
+      end
+
       context "when fee is for an add_on" do
         let(:add_on) { create(:add_on, organization:) }
         let(:applied_add_on) { create(:applied_add_on, customer:, add_on:) }
