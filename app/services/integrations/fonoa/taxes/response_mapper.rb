@@ -56,6 +56,11 @@ module Integrations
               tax == breakdown_amounts.sum(BigDecimal(0))
 
             refuse!("I3", ROUNDING_MESSAGE) unless valid
+
+            # Applying provider taxes keys each tax on its name and rate, and fails on a missing one.
+            if breakdown_of(item).any? { |entry| entry["rate"].nil? || (entry["name"].blank? && entry["tax_type"].blank?) }
+              refuse!("I4", "Fonoa tax breakdown entries must have a rate and a name")
+            end
           end
         end
 
