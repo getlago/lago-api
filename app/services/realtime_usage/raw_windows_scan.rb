@@ -12,6 +12,10 @@ module RealtimeUsage
 
     FILTERS_PER_SCAN = Events::Stores::ChargeFiltersScan::FILTERS_PER_SCAN
 
+    # Every query reads all the events of the windows. Past this many, the events store costs less: it
+    # only reads the filters its pre-filter found usage for.
+    MAX_SCANS = 5
+
     # `from` is included. The window ends before `before`, or at `to` included.
     Window = Data.define(:from, :before, :to) do
       def initialize(from:, before: nil, to: nil)
@@ -26,6 +30,10 @@ module RealtimeUsage
       @subscription = subscription
       @charges = charges
       @windows = windows
+    end
+
+    def too_large?
+      targets.size > FILTERS_PER_SCAN * MAX_SCANS
     end
 
     def rows
@@ -82,8 +90,6 @@ module RealtimeUsage
       end
     end
 
-    # The batch reads the keys of all its targets: a row keeps its target's, and FetchBucketsService combines
-    # the rows sharing them.
     def build_row(target, groups, events_count, sum, max, latest, last_event_ms, precise_total_amount_cents)
       aggregation_type = target.charge.billable_metric.aggregation_type.delete_suffix("_agg")
       units = case aggregation_type
@@ -106,8 +112,11 @@ module RealtimeUsage
     end
 
     def scan_sql(batch, group_keys)
+      # A key only splits the rows of the targets grouping on it.
       group_columns = group_keys.map.with_index do |key, index|
-        "#{condition_store.sanitized_property_name(key)} AS g_#{index}"
+        positions = batch.each_with_index.filter_map { |target, i| i + 1 if target.group_keys.include?(key) }
+
+        "if(position IN (#{positions.join(", ")}), #{condition_store.sanitized_property_name(key)}, '') AS g_#{index}"
       end
       group_names = Array.new(group_keys.size) { "g_#{it}" }
       positions = batch.map.with_index(1) { |target, position| "if(#{target.condition}, #{position}, 0)" }

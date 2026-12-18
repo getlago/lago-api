@@ -71,11 +71,14 @@ module RealtimeUsage
     end
 
     # Nil when the window is split and its buckets are empty: the pipeline may lag, and an empty set would
-    # serve a recurring charge the events before the wall as zero. Every charge reads its events instead.
+    # serve a recurring charge the events before the wall as zero. Every charge reads its events instead,
+    # as when the plan holds too many filters to scan them all.
     def rows
       return @rows if defined?(@rows)
 
-      @rows = if bucket_window.nil?
+      @rows = if raw_windows.any? && raw_scan.too_large?
+        nil
+      elsif bucket_window.nil?
         raw_rows
       else
         bucket_rows = Events::Stores::Utils::ClickhouseConnection.with_retry { fetch_rows }
@@ -92,9 +95,13 @@ module RealtimeUsage
       return [] if raw_windows.empty?
 
       started_at = Time.current
-      rows = RawWindowsScan.new(subscription:, charges:, windows: raw_windows).rows
+      rows = raw_scan.rows
       log_raw_read(Time.current - started_at, rows.size)
       rows
+    end
+
+    def raw_scan
+      @raw_scan ||= RawWindowsScan.new(subscription:, charges:, windows: raw_windows)
     end
 
     def log_raw_read(duration, rows_count)

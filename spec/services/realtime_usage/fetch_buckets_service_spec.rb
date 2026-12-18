@@ -652,6 +652,17 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       end
     end
 
+    context "when the plan holds more filters than the scans allow" do
+      before { stub_const("RealtimeUsage::RawWindowsScan::MAX_SCANS", 0) }
+
+      it "returns no set, so every charge reads its events" do
+        create_bucket(bucket: complete_from)
+        create_event(timestamp: from_datetime + 5.minutes)
+
+        expect(fetch.usage_buckets).to be_nil
+      end
+    end
+
     context "when the wall comes after the window" do
       let(:subscription) do
         create(:subscription, organization:, customer:, plan:, started_at: from_datetime, usage_dimensions_changed_at: to_datetime)
@@ -721,6 +732,25 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
         fetch
 
         expect(Yabeda.realtime_usage.raw_window_read_duration).to have_received(:measure).with({part: "tail"}, kind_of(Numeric))
+      end
+    end
+
+    context "when the subscription also started inside the window" do
+      let(:terminated_at) { from_datetime + 2.days + 5.minutes }
+      let(:subscription) do
+        create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime,
+          created_at: from_datetime, usage_dimensions_changed_at: from_datetime + 20.minutes, terminated_at:)
+      end
+
+      it "reads both ends from the events and the buckets between them" do
+        allow(Yabeda.realtime_usage.raw_window_read_duration).to receive(:measure)
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_bucket(bucket: complete_from, units: "10.0")
+        create_event(timestamp: terminated_at - 2.minutes, value: "1.0")
+
+        expect(totals.value).to eq(BigDecimal("16.0"))
+        expect(Yabeda.realtime_usage.raw_window_read_duration)
+          .to have_received(:measure).with({part: "head_and_tail"}, kind_of(Numeric))
       end
     end
   end
