@@ -19,17 +19,9 @@ module CreditNotes
       credit_note.precise_coupons_adjustment_amount_cents = taxes_result.coupons_adjustment_amount_cents
       credit_note.coupons_adjustment_amount_cents = coupon_adjustment(taxes_result)
       credit_note.precise_taxes_amount_cents = taxes_result.precise_taxes_amount_cents
-      if credit_note.before_tax_wallet?
-        credit_note.taxes_amount_cents = wallet_taxes_amount_cents
-      else
-        if adjust_rounding
-          credit_note.precise_taxes_amount_cents -= credit_note.invoice.credit_notes.sum(&:taxes_rounding_adjustment)
-        end
-        credit_note.taxes_amount_cents = credit_note.precise_taxes_amount_cents.round
-      end
       credit_note.taxes_rate = taxes_result.taxes_rate
 
-      amounts = tax_amounts(taxes_result)
+      amounts = assign_tax_amounts(taxes_result)
       taxes_result.applied_taxes.each_with_index { |tax, index| tax.amount_cents = amounts[index] }
       taxes_result.applied_taxes.each { |applied_tax| credit_note.applied_taxes << applied_tax }
 
@@ -45,6 +37,7 @@ module CreditNotes
     def coupon_adjustment(taxes_result)
       coupon = taxes_result.coupons_adjustment_amount_cents
       return coupon.round unless credit_note.before_tax_wallet? && coupon.positive?
+      return credit_note.wallet_credit_amounts.coupon unless credit_note.invoice.voided?
 
       available = credit_note.total_adjustment_amount_cents
       return available if taxes_result.wallet_adjustment_amount_cents.zero?
@@ -55,32 +48,58 @@ module CreditNotes
       (coupon + carry).round.clamp(0, available)
     end
 
-    def tax_amounts(taxes_result)
-      total = credit_note.taxes_amount_cents
-      amounts = Integrations::Aggregator::Taxes::Allocation.call(total, taxes_result.precise_tax_amounts)
-      return amounts unless credit_note.before_tax_wallet? && total.positive? && taxes_result.applied_taxes.many?
+    def assign_tax_amounts(taxes_result)
+      if credit_note.before_tax_wallet? && credit_note.invoice.applied_taxes.many?
+        amounts = cumulative_tax_amounts(taxes_result.applied_taxes)
+        credit_note.taxes_amount_cents = amounts.sum
+        return amounts
+      end
 
-      # Repeated ties can exhaust a rate before the last note. Move only the excess
-      # to rates on this note that still have booked tax left.
-      remaining = remaining_tax_amounts(taxes_result.applied_taxes)
-      return amounts if remaining.sum < total
-
-      capped = amounts.zip(remaining).map(&:min)
-      return amounts if capped == amounts
-
-      room = remaining.zip(capped).map { |limit, amount| limit - amount }
-      excess = Integrations::Aggregator::Taxes::Allocation.call(total - capped.sum, room)
-      capped.zip(excess).map(&:sum)
+      credit_note.taxes_amount_cents = if credit_note.before_tax_wallet?
+        wallet_taxes_amount_cents
+      else
+        if adjust_rounding
+          credit_note.precise_taxes_amount_cents -= credit_note.invoice.credit_notes.sum(&:taxes_rounding_adjustment)
+        end
+        credit_note.precise_taxes_amount_cents.round
+      end
+      Integrations::Aggregator::Taxes::Allocation.call(credit_note.taxes_amount_cents, taxes_result.precise_tax_amounts)
     end
 
-    def remaining_tax_amounts(taxes)
-      billed = credit_note.invoice.applied_taxes.index_by { |tax| [tax.tax_code, tax.tax_rate] }
-      credited = CreditNote::AppliedTax.where(organization_id: credit_note.organization_id,
-        credit_note_id: credit_note.preceding_credit_notes.select(:id)).group(:tax_code, :tax_rate).sum(:amount_cents)
-      taxes.map do |tax|
-        key = [tax.tax_code, tax.tax_rate]
-        [billed.fetch(key).amount_cents - credited.fetch(key, 0), 0].max
+    def cumulative_tax_amounts(taxes)
+      invoice = credit_note.invoice
+      amounts = credit_note.credited_amounts_including_items
+      fees = invoice.fees.index_by(&:id)
+      targets = Hash.new(0.to_d)
+      invoice.booked_tax_by_fee_tax.each do |row, booked|
+        next unless row.is_a?(Fee::AppliedTax) && booked.positive?
+
+        tax = invoice.applied_tax_for(row)
+        gross = fees.fetch(row.fee_id).amount_cents
+        next unless tax && gross.positive?
+
+        targets[[tax.tax_code, tax.tax_rate]] += booked.to_d * amounts.fetch(row.fee_id, 0) / gross
       end
+
+      credited = credited_tax_amounts
+      due = taxes.map do |tax|
+        key = [tax.tax_code, tax.tax_rate]
+        [targets[key] - credited.fetch(key, 0), 0.to_d].max
+      end
+      # A void fixes the first note's total. The second takes the exact balance per rate.
+      return Integrations::Aggregator::Taxes::Allocation.call(wallet_taxes_amount_cents, due) if invoice_void
+
+      # Only the rates on this note can absorb rounding. Keep whole cents
+      # already due to each rate and share out just the fractional remainder.
+      whole = due.map(&:floor)
+      fractions = due.map(&:frac)
+      extra = Integrations::Aggregator::Taxes::Allocation.call(fractions.sum.round, fractions)
+      whole.zip(extra).map(&:sum)
+    end
+
+    def credited_tax_amounts
+      CreditNote::AppliedTax.where(organization_id: credit_note.organization_id,
+        credit_note_id: credit_note.preceding_credit_notes.select(:id)).group(:tax_code, :tax_rate).sum(:amount_cents)
     end
 
     def wallet_taxes_amount_cents

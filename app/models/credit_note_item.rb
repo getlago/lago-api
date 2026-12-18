@@ -40,11 +40,21 @@ class CreditNoteItem < ApplicationRecord
     item_proportion_to_fee * fee.sub_total_excluding_taxes_amount_cents
   end
 
+  # Retain the requested precision for the API. Only a void carries fractional
+  # wallet shares forward to a second note.
+  def proration_amount_cents
+    if amount_cents != precise_amount_cents && credit_note&.before_tax_wallet? && !credit_note.invoice.voided?
+      amount_cents.to_d
+    else
+      precise_amount_cents
+    end
+  end
+
   def credited_portion(fee_amount_cents)
     if fee.amount_cents.zero?
       0.to_d
     else
-      fee_amount_cents * precise_amount_cents / fee.amount_cents
+      fee_amount_cents * proration_amount_cents / fee.amount_cents
     end
   end
 

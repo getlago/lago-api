@@ -191,6 +191,17 @@ class CreditNote < ApplicationRecord
     items.sum { |item| line_amount_cents(item) }.round - sub_total_excluding_taxes_amount_cents
   end
 
+  def credited_amounts_including_items
+    amounts = previously_credited_amounts.dup
+    column = credited_amount_column
+    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item[column] }
+    amounts
+  end
+
+  def wallet_credit_amounts
+    CreditNotes::WalletCreditAmounts.new(invoice.fees, previously_credited_amounts, credited_amounts_including_items)
+  end
+
   def wallet_adjustment_amount_cents
     if precise_wallet_adjustment_amount_cents.positive?
       total_adjustment_amount_cents - coupons_adjustment_amount_cents
@@ -211,7 +222,11 @@ class CreditNote < ApplicationRecord
       return total_amount_cents - taxes_amount_cents
     end
 
-    # Prorate both totals from the same fee amounts. The stored coupon share has already been rounded.
+    if before_tax_wallet? && invoice.coupons_amount_cents.positive? && !invoice.voided?
+      return wallet_credit_amounts.subtotal
+    end
+
+    # A void keeps fractional shares across all the fees in the request.
     credited_subtotal(credited_amounts_including_items).round - credited_subtotal(previously_credited_amounts).round
   end
 
@@ -244,13 +259,6 @@ class CreditNote < ApplicationRecord
 
     @previously_credited_amounts ||= CreditNoteItem.where(organization_id:, credit_note_id: preceding_credit_notes.select(:id))
       .group(:fee_id).sum(credited_amount_column)
-  end
-
-  def credited_amounts_including_items
-    amounts = previously_credited_amounts.dup
-    column = credited_amount_column
-    items.each { |item| amounts[item.fee_id] = amounts.fetch(item.fee_id, 0) + item[column] }
-    amounts
   end
 
   def credited_subtotal(amounts)

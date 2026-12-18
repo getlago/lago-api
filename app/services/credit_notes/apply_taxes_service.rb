@@ -114,7 +114,7 @@ module CreditNotes
     end
 
     def items_amount_cents
-      @items_amount_cents ||= items.sum(&:precise_amount_cents)
+      @items_amount_cents ||= items.sum(&:proration_amount_cents)
     end
 
     def coupons_adjustment_amount_cents
@@ -130,7 +130,7 @@ module CreditNotes
     def base_amounts
       @base_amounts ||= indexed_items.transform_values do |entry|
         entry[:items].sum do |item|
-          item.precise_amount_cents - prorated_coupon_amount_cents(item) - item.precise_wallet_adjustment_amount_cents
+          item.proration_amount_cents - prorated_coupon_amount_cents(item) - item.precise_wallet_adjustment_amount_cents
         end
       end
     end
