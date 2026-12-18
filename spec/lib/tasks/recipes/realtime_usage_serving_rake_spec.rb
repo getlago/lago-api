@@ -94,6 +94,29 @@ RSpec.describe "recipes:realtime_usage serving tasks", :premium, clickhouse: {cl
         end
       end
 
+      context "when serving is open from before the recovery" do
+        let(:serving_starts_at) { Time.utc(2026, 12, 11) }
+
+        it "refuses until serving is closed" do
+          expect { invoke }.to raise_error(SystemExit).and output(/serving is open from 2026-12-11T00:00:00Z.*close_serving first/).to_stderr.and output.to_stdout
+
+          expect(organization.reload).to have_attributes(
+            realtime_usage_ingestion_started_at: ingestion_started_at,
+            realtime_usage_serving_starts_at: Time.utc(2026, 12, 11)
+          )
+        end
+      end
+
+      context "when serving is open from one hour after the recovery" do
+        let(:serving_starts_at) { Time.utc(2026, 12, 12, 9) }
+
+        it "records the recovery" do
+          expect { invoke }.to output.to_stdout
+
+          expect(organization.reload.realtime_usage_ingestion_started_at).to eq(Time.utc(2026, 12, 12, 8))
+        end
+      end
+
       context "when the recovery is not recorded" do
         before { stub_stdin(organization.id, "y", recovery, "n") }
 

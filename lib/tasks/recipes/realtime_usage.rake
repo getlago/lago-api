@@ -64,6 +64,10 @@ namespace :recipes do
       end
       puts "  buckets complete since: #{complete_since.iso8601}"
       if complete_since != ingestion_started_at
+        if current && current < complete_since + RealtimeUsage::COVERAGE_MARGIN
+          abort "Refused: serving is open from #{current.iso8601}, before the gap ended. Run recipes:realtime_usage:close_serving first."
+        end
+
         # Saved before serving opens, so the parity comparison run after a gap starts from it too.
         TaskPrompt.confirm!("Record #{complete_since.iso8601} as the start of the ingestion? (y/n): ")
         realtime_usage_update_dates(organization, ingestion_started_at:, realtime_usage_ingestion_started_at: complete_since)
