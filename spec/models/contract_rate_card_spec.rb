@@ -46,6 +46,8 @@ RSpec.describe ContractRateCard do
       expect(contract_rate_card).to have_one(:earliest_pending_periodic_operation).class_name("BillingOperation")
       expect(contract_rate_card).to have_one(:latest_completed_periodic_operation).class_name("BillingOperation")
       expect(contract_rate_card).to have_many(:billing_operations).inverse_of(:contract_rate_card)
+      expect(contract_rate_card).to have_many(:units_changes).class_name("BillingOperation").order(:billing_at)
+        .conditions(action_type: "reconcile_advance_coverage", reason: "contract_units_change")
       expect(contract_rate_card).to have_many(:daily_usages)
       expect(contract_rate_card).to have_many(:fees)
       expect(contract_rate_card).to have_one(:product).through(:rate_card)
