@@ -1460,6 +1460,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     include_context "with realtime usage availability"
 
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "12.66"}, created_at: window_start - 1.day) }
     let(:window_start) { Time.current.beginning_of_month }
 
     # Serving the buckets requires the organization to read the clickhouse events store, so the
@@ -1621,7 +1622,9 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       # unique_count cannot be recomposed from per-bucket distincts, so this charge reads
       # events while the count_agg one next to it is served by the same computation.
       let(:delegated_metric) { create(:unique_count_billable_metric, organization:) }
-      let(:delegated_charge) { create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}) }
+      let(:delegated_charge) do
+        create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}, created_at: window_start - 1.day)
+      end
       let(:cached_charges) { [] }
       let(:invalidation_timestamps) { [] }
 
@@ -1708,7 +1711,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         let(:delegated_metric) { create(:unique_count_billable_metric, organization:) }
 
         before do
-          create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"})
+          create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}, created_at: window_start - 1.day)
         end
 
         it "asks the events store for the delegated code only" do
@@ -1746,7 +1749,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             :standard_charge,
             plan:,
             billable_metric:,
-            properties: {amount: "1", presentation_group_keys: [{"value" => "region"}]}
+            properties: {amount: "1", presentation_group_keys: [{"value" => "region"}]},
+            created_at: window_start - 1.day
           )
         end
 
@@ -2073,6 +2077,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         :standard_charge,
         plan:, billable_metric:, accepts_target_wallet: true,
         properties: {amount: "2", pricing_group_keys:}.compact_blank,
+        created_at: window_start - 1.day,
         updated_at: charge_updated_at
       )
     end

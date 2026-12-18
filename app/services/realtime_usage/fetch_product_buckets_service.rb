@@ -16,11 +16,9 @@ module RealtimeUsage
   class FetchProductBucketsService < BaseService
     Result = BaseResult[:usage_buckets, :served_segment_keys]
 
-    # RisingWave ties an event to its contract, product and filters with the rows of the moment it
-    # processes it, where Rails prices with today's. A change made after a segment opened may have
-    # left earlier events out, or under another filter, so that segment reads its events. The margin
-    # covers the replication lag of a change made just before.
-    DIMENSION_CHANGE_MARGIN = 15.minutes
+    # Rails prices with today's rows, so a change made after a segment opened may have left earlier
+    # events out, or under another filter: that segment reads its events (see DIMENSION_CHANGE_MARGIN).
+    DIMENSION_CHANGE_MARGIN = RealtimeUsage::DIMENSION_CHANGE_MARGIN
 
     def self.segment_key(billing_segment)
       "#{billing_segment.contract_rate_card_id}/#{billing_segment.started_at.utc.iso8601(6)}"
