@@ -108,6 +108,9 @@ module Organizations
         "sandbox_has_extra_feature_flags"
       elsif target.x402_connections.any?(&:mainnet?)
         "sandbox_has_mainnet_x402_connection"
+      elsif Integrations::FonoaIntegration.where(organization: target).any? { it.environment == "production" }
+        # A sandbox only connects the Fonoa test environment, so its invoices never commit live tax calculations.
+        "sandbox_has_production_fonoa_integration"
       end
     end
   end
