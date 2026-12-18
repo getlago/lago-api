@@ -47,7 +47,7 @@ module PaymentIntents
     def link_expiry_service
       return @link_expiry_service if defined?(@link_expiry_service)
 
-      provider = invoice.customer&.payment_provider
+      provider = invoice.customer.payment_provider
       return @link_expiry_service = nil if provider.blank?
 
       klass = Invoices::Payments::PaymentProviders::Factory.service_class(provider)
