@@ -202,6 +202,45 @@ RSpec.describe RealtimeUsage do
 
         it { expect(covered).to be(true) }
       end
+
+      context "when serving opened longer ago than a year and the margin" do
+        let(:serving_starts_at) { Time.utc(2026, 12, 17) - 368.days }
+
+        it "does not compute the window" do
+          allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+          expect(covered).to be(true)
+          expect(Subscriptions::DatesService).not_to have_received(:new_instance)
+        end
+      end
+    end
+
+    context "when serving opened longer ago than a month and the margin" do
+      let(:serving_starts_at) { Time.utc(2026, 12, 17) - 33.days }
+
+      it "does not compute the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).not_to have_received(:new_instance)
+      end
+    end
+
+    context "when serving opened within the longest window of the plan" do
+      let(:serving_starts_at) { Time.utc(2026, 12, 17) - 33.days + 1.second }
+
+      it "computes the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).to have_received(:new_instance)
+      end
+    end
+
+    context "when serving is not open" do
+      let(:serving_starts_at) { nil }
+
+      it { expect(covered).to be(false) }
     end
   end
 

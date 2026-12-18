@@ -22,6 +22,16 @@ module RealtimeUsage
   # Covers the delay between adding the flag and the pipeline keeping the organization's events.
   COVERAGE_MARGIN = 1.hour
 
+  # The longest current usage window of each plan interval, plus 2 days: the customer timezone and a timezone
+  # change (up to 26 hours) can move its start before the period's.
+  LONGEST_CURRENT_WINDOWS = {
+    "weekly" => 9.days,
+    "monthly" => 33.days,
+    "quarterly" => 94.days,
+    "semiannual" => 186.days,
+    "yearly" => 368.days
+  }.freeze
+
   FORCED_GATE_KEY = :lago_realtime_usage_forced_gate
 
   # A recurring charge falling back to the events under the forced gate, which the parity
@@ -74,18 +84,29 @@ module RealtimeUsage
     # The buckets of a window opened before the ingestion miss its first events, and nothing in them tells.
     # The parity comparison runs before serving opens, so it only needs the ingestion to be old enough.
     def covers?(organization, window_start)
-      covered_from = forced_gate? ? earliest_serving_start(organization) : organization.realtime_usage_serving_starts_at
+      covered_from = covered_from(organization)
 
       covered_from.present? && window_start.present? && window_start >= covered_from
     end
 
-    # All the charges of a subscription share one window.
+    # All the charges of a subscription share one window. Its start costs queries on the invoices, which every alert
+    # trigger and wallet refresh would pay, so a window too short to reach back to the serving date is not computed.
     def covers_current_window?(subscription)
+      covered_from = covered_from(subscription.organization)
+      return false if covered_from.nil?
+
+      longest_window = LONGEST_CURRENT_WINDOWS[subscription.plan.interval]
+      return true if longest_window && covered_from <= Time.current - longest_window
+
       window_start = Subscriptions::DatesService
         .new_instance(subscription, Time.current, current_usage: true)
         .charges_from_datetime
 
       covers?(subscription.organization, window_start)
+    end
+
+    def covered_from(organization)
+      forced_gate? ? earliest_serving_start(organization) : organization.realtime_usage_serving_starts_at
     end
 
     def earliest_serving_start(organization)
