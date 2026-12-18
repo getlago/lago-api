@@ -67,20 +67,7 @@ module CreditNotes
     end
 
     def cumulative_tax_amounts(taxes)
-      invoice = credit_note.invoice
-      amounts = credit_note.credited_amounts_including_items
-      fees = invoice.fees.index_by(&:id)
-      targets = Hash.new(0.to_d)
-      invoice.booked_tax_by_fee_tax.each do |row, booked|
-        next unless row.is_a?(Fee::AppliedTax) && booked.positive?
-
-        tax = invoice.applied_tax_for(row)
-        gross = fees.fetch(row.fee_id).amount_cents
-        next unless tax && gross.positive?
-
-        targets[[tax.tax_code, tax.tax_rate]] += booked.to_d * amounts.fetch(row.fee_id, 0) / gross
-      end
-
+      targets = cumulative_tax_targets
       credited = credited_tax_amounts
       due = taxes.map do |tax|
         key = [tax.tax_code, tax.tax_rate]
@@ -95,6 +82,46 @@ module CreditNotes
       fractions = due.map(&:frac)
       extra = Integrations::Aggregator::Taxes::Allocation.call(fractions.sum.round, fractions)
       whole.zip(extra).map(&:sum)
+    end
+
+    def cumulative_tax_targets
+      invoice = credit_note.invoice
+      amounts = credit_note.credited_amounts_including_items
+      fees = invoice.fees.index_by(&:id)
+      groups = invoice.booked_tax_by_fee_tax.group_by do |row, _|
+        invoice.applied_tax_for(row) if row.is_a?(Fee::AppliedTax)
+      end
+
+      groups.each_with_object(Hash.new(0.to_d)) do |(tax, rows), targets|
+        next unless tax
+
+        key = [tax.tax_code, tax.tax_rate]
+        targets[key] = if tax.provider_tax?
+          rows.sum(0.to_d) do |row, booked|
+            gross = fees.fetch(row.fee_id).amount_cents
+            gross.positive? ? booked.to_d * amounts.fetch(row.fee_id, 0) / gross : 0
+          end
+        else
+          native_tax_target(tax, rows, fees, amounts)
+        end
+      end
+    end
+
+    # Native VAT rounds once per rate. The invoice's whole cents only cap partial
+    # credits and settle the last one, regardless of which fees received rounding cents.
+    def native_tax_target(tax, rows, fees, amounts)
+      booked = rows.sum(&:last).to_d
+      complete = true
+      base = rows.sum(0.to_d) do |row, _|
+        fee = fees.fetch(row.fee_id)
+        next 0 unless fee.amount_cents.positive? && fee.taxable?
+
+        credited = amounts.fetch(fee.id, 0)
+        complete = false if credited < fee.amount_cents
+        fee.sub_total_excluding_taxes_amount_cents.to_d * credited / fee.amount_cents
+      end
+
+      complete ? booked : [base * tax.tax_rate.to_d / 100, booked].min
     end
 
     def credited_tax_amounts
