@@ -12,6 +12,9 @@ class CreditNoteDetailsHelper
 
     contract_items = ContractRows.load(credit_note)
     subscription_items = SubscriptionRows.load(credit_note)
+    if credit_note.issued_on_void?
+      contract_items, subscription_items = credit_note.display_items(contract_items + subscription_items).partition { it.fee.product? }
+    end
     metered_rows(contract_items) + subscription_rows(subscription_items)
   end
 

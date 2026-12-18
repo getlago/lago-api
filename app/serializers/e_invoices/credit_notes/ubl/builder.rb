@@ -34,7 +34,7 @@ module EInvoices
 
           xml.comment "Tax Total Information"
           xml["cac"].TaxTotal do
-            xml["cbc"].TaxAmount format_number(-Money.new(credit_note.precise_taxes_amount_cents)), currencyID: credit_note.currency
+            xml["cbc"].TaxAmount format_number(-Money.new(amounts.taxes)), currencyID: credit_note.currency
 
             taxes do |tax_category, tax_rate, basis_amount, tax_amount|
               Ubl::TaxSubtotal.serialize(xml:, resource:, tax_category:, tax_rate:, basis_amount: -basis_amount, tax_amount: -tax_amount)
@@ -43,7 +43,7 @@ module EInvoices
 
           Ubl::MonetaryTotal.serialize(xml:, resource:, amounts: monetary_summation_amounts)
 
-          line_items(:items) do |item, line_id|
+          amounts.lines.each_key.with_index(1) do |item, line_id|
             Ubl::LineItem.serialize(xml:, resource:, data: line_item_data(line_id, item))
           end
         end
@@ -65,12 +65,12 @@ module EInvoices
 
       def monetary_summation_amounts
         Ubl::MonetaryTotal::Amounts.new(
-          line_extension_amount: -Money.new(credit_note.items.sum(:precise_amount_cents)),
+          line_extension_amount: -Money.new(amounts.lines.values.sum),
           tax_exclusive_amount: -Money.new(credit_note.sub_total_excluding_taxes_amount_cents),
           tax_inclusive_amount: -Money.new(credit_note.sub_total_including_taxes_amount_cents),
-          charge_total_amount: Money.new(credit_note.precise_coupons_adjustment_amount_cents),
+          charge_total_amount: Money.new(amounts.discount),
           prepaid_amount: 0,
-          payable_amount: -Money.new(credit_note.precise_total)
+          payable_amount: -Money.new(amounts.total)
         )
       end
 

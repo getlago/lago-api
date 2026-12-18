@@ -17,7 +17,7 @@ module EInvoices
 
           xml.comment "Supply Chain Trade Transaction"
           xml["rsm"].SupplyChainTradeTransaction do
-            line_items(:items) do |fee, line_id|
+            amounts.lines.each_key.with_index(1) do |fee, line_id|
               Cii::LineItem.serialize(xml:, resource:, data: line_item_data(line_id, fee))
             end
 
@@ -49,8 +49,8 @@ module EInvoices
 
       def monetary_summation_amounts
         Cii::MonetarySummation::Amounts.new(
-          line_total_amount: -Money.new(credit_note.items.sum(:precise_amount_cents)),
-          charges_amount: Money.new(allowances),
+          line_total_amount: -Money.new(amounts.lines.values.sum),
+          charges_amount: Money.new(amounts.discount),
           tax_basis_amount: -Money.new(credit_note.sub_total_excluding_taxes_amount),
           tax_amount: -Money.new(credit_note.taxes_amount),
           grand_total_amount: -Money.new(credit_note.total_amount),
@@ -68,7 +68,7 @@ module EInvoices
           billed_quantity: -item.fee.units,
           category_code: category,
           rate_percent: (category != O_CATEGORY) ? item.fee.taxes_rate : nil,
-          line_total_amount: Money.new(-item.precise_amount_cents)
+          line_total_amount: Money.new(-amounts.lines.fetch(item))
         )
       end
     end
