@@ -140,7 +140,8 @@ module Api
         result = ::Invoices::Payments::RetryService.call(
           invoice:,
           payment_method_params: retry_payment_params[:payment_method],
-          validate_payment_method: true
+          validate_payment_method: true,
+          connection_code: retry_payment_params[:connection_code]
         )
 
         if result.success?
@@ -191,7 +192,7 @@ module Api
       end
 
       def retry_payment_params
-        params.permit(payment_method: [:payment_method_type, :payment_method_id]).to_h.deep_symbolize_keys
+        params.permit(:connection_code, payment_method: [:payment_method_type, :payment_method_id]).to_h.deep_symbolize_keys
       end
 
       def resource_name
