@@ -6,9 +6,12 @@ module OrganizationDeletionRequests
   # A pending request starts once its `purge_at` has passed, unless an invoice of the organization or its sandbox is
   # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
   # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
-  # disconnects what Lago keeps outside its database before any row is deleted, then deletes both organizations from
-  # ClickHouse and waits for it, checking again later, then purges the sandbox, then the production, for at most `time_budget` per call;
-  # `resume` tells the job to run again. The transaction that deletes the production row also marks the request purged.
+  # disconnects what Lago keeps outside its database before any row is deleted, once (`disconnected_at`), then deletes
+  # both organizations from ClickHouse and waits for it, checking again later, then purges the sandbox, then the
+  # production, for at most `time_budget` per call; `resume` tells the job to run again. The ClickHouse step runs for one
+  # request at a time and ends once (`clickhouse_purged_at`): when ClickHouse is clean, or CLICKHOUSE_STEP_LIMIT after it
+  # started, leaving what is still there to the late sweeps. The transaction that deletes the production row also marks
+  # the request purged.
   # A run that finds another one purging the organization leaves the request to it. After each of CLICKHOUSE_SWEEP_DELAYS
   # from the deletion of an organization row, ClickHouse is purged again: a job that ran during the purge can still land
   # rows there.
@@ -32,6 +35,9 @@ module OrganizationDeletionRequests
     # The delay stays well below the hour after which the clock restarts a purging request left untouched.
     CLICKHOUSE_WAIT = 30.seconds
     CLICKHOUSE_RECHECK_DELAY = 1.minute
+    # Rows can keep landing while a Kafka backlog drains: the PostgreSQL purge then goes ahead, and the late sweeps
+    # delete the rest.
+    CLICKHOUSE_STEP_LIMIT = 1.hour
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
     TEMPORARY_ERRORS = [
@@ -69,8 +75,7 @@ module OrganizationDeletionRequests
       raise ActiveRecord::RecordNotFound, "Organization not found" unless production
 
       sandbox = production.sandbox_organization
-      # Before any row is deleted: the credentials to reach the outside go with the rows.
-      DisconnectService.call!(organizations: [sandbox, production].compact) if deletion_request.deleted_counts.empty?
+      disconnect([sandbox, production].compact)
       return result unless purge_clickhouse([sandbox, production].compact)
 
       sandbox ? purge_sandbox(sandbox) : purge_production(production)
@@ -115,23 +120,58 @@ module OrganizationDeletionRequests
       trace(:held, reason:)
     end
 
-    # Before the production row goes, and with it the request's `purged` mark, every ClickHouse delete must be applied.
-    # Checked again on each run, which issues again only a delete ClickHouse no longer runs.
+    # Before any row is deleted: the credentials to reach the outside go with the rows. Once, even when a later step
+    # fails before deleting anything.
+    def disconnect(organizations)
+      return if deletion_request.disconnected_at
+
+      DisconnectService.call!(organizations:)
+      deletion_request.update!(disconnected_at: Time.current)
+    end
+
+    # Before the production row goes, and with it the request's `purged` mark, the ClickHouse deletes are applied.
+    # Checked again on each run, which issues again only a delete ClickHouse no longer runs, until the step ends.
     def purge_clickhouse(organizations)
+      return true if deletion_request.clickhouse_purged_at
+      return wait_for_clickhouse unless clickhouse_turn?
+
+      deletion_request.update!(clickhouse_started_at: Time.current) unless deletion_request.clickhouse_started_at
       purge = Organizations::PurgeClickhouseService.call!(
         organization_ids: organizations.map(&:id), time_budget: [time_left, CLICKHOUSE_WAIT.to_f].min
       )
       save_progress(purge.deleted_counts) if purge.deleted_counts.any? || !purge.finished
+      return wait_for_clickhouse unless purge.finished || clickhouse_step_expired?
+
       unless purge.finished
-        result.resume = true
-        result.resume_after = CLICKHOUSE_RECHECK_DELAY
+        Rails.logger.info("Organization deletion request #{deletion_request.id}: ClickHouse step past its limit, left to the late sweeps")
       end
-      purge.finished
+      deletion_request.update!(clickhouse_purged_at: Time.current)
+      true
     rescue Organizations::PurgeClickhouseService::Error => e
       # The deletes issued before the error are running: a later run skips them, so their rows are counted now. Not
       # through save_progress, which would clear the count of temporary failures.
       deletion_request.update!(deleted_counts: merged_counts(e.deleted_counts)) if e.deleted_counts.present?
       raise
+    end
+
+    # Each ClickHouse step issues mutations that rewrite the parts of the largest tables: one request at a time, the one
+    # whose step started first, then the oldest started.
+    def clickhouse_turn?
+      first = OrganizationDeletionRequest.purging.where(clickhouse_purged_at: nil)
+        .order(Arel.sql("clickhouse_started_at ASC NULLS LAST"), :started_at, :id).first
+      first.nil? || first.id == deletion_request.id
+    end
+
+    def clickhouse_step_expired?
+      Time.current >= deletion_request.clickhouse_started_at + CLICKHOUSE_STEP_LIMIT
+    end
+
+    # Touches the request, as the clock restarts a purging request left untouched.
+    def wait_for_clickhouse
+      deletion_request.update!(updated_at: Time.current)
+      result.resume = true
+      result.resume_after = CLICKHOUSE_RECHECK_DELAY
+      false
     end
 
     def purge_sandbox(sandbox)
@@ -171,12 +211,13 @@ module OrganizationDeletionRequests
     end
 
     # In the transaction that deletes the organization row. A job that ran during the purge, such as a retry, can land
-    # rows of the organization in ClickHouse after its deletes, through Kafka.
+    # rows of the organization in ClickHouse after its deletes, through Kafka. One sweep enqueues the next once it is
+    # done, so a sweep enqueued again by hand never runs next to them.
     def sweep_clickhouse_later(organization_id)
+      first, *later = CLICKHOUSE_SWEEP_DELAYS
+      next_sweep_waits = [first, *later].each_cons(2).map { |previous, delay| (delay - previous).to_i }
       after_commit do
-        CLICKHOUSE_SWEEP_DELAYS.each do
-          Organizations::PurgeClickhouseJob.set(wait: it).perform_later([organization_id], deletion_request.id)
-        end
+        Organizations::PurgeClickhouseJob.set(wait: first).perform_later([organization_id], deletion_request.id, next_sweep_waits)
       end
     end
 

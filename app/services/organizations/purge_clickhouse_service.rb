@@ -93,13 +93,18 @@ module Organizations
       ::Clickhouse::BaseRecord.connection
     end
 
-    # The tables that store rows here: the dead letter queues are Kafka tables when self-hosted.
+    # The tables that store rows here: the dead letter queues are Kafka tables when self-hosted, which store none. Any
+    # other engine, such as a Distributed table, would keep the rows out of reach of the deletes.
     def tables
-      @tables ||= connection.select_values(sanitize(<<~SQL, Purge::CLICKHOUSE_TABLES.keys))
-        SELECT name FROM system.tables
-        WHERE database = currentDatabase() AND name IN (?) AND engine LIKE '%MergeTree'
-        ORDER BY name
-      SQL
+      @tables ||= begin
+        engines = connection.select_rows(sanitize(<<~SQL, Purge::CLICKHOUSE_TABLES.keys)).to_h
+          SELECT name, engine FROM system.tables WHERE database = currentDatabase() AND name IN (?) ORDER BY name
+        SQL
+        unsupported = engines.reject { |_, engine| engine.end_with?("MergeTree") || engine == "Kafka" }
+        raise Error, "unsupported engine for #{unsupported.map { |table, engine| "#{table} (#{engine})" }.join(", ")}" if unsupported.any?
+
+        engines.select { |_, engine| engine.end_with?("MergeTree") }.keys
+      end
     end
 
     # The tables still holding rows of the organizations, with their count. Rows stay visible until ClickHouse has
@@ -109,11 +114,15 @@ module Organizations
         .select { |_, count| count.positive? }
     end
 
-    # The mutations of the organizations ClickHouse has not finished applying, by table.
+    # The deletes of these organizations ClickHouse has not finished applying, by table: a delete naming every one of
+    # them, not any mutation that mentions one, such as an update or a delete for other organizations. Recent versions
+    # wrap the command in parentheses.
     def running_mutations
       connection.select_all(sanitize(<<~SQL, tables, organization_ids)).to_a.index_by { it["table"] }
         SELECT table, mutation_id, latest_fail_reason FROM system.mutations
-        WHERE database = currentDatabase() AND table IN (?) AND NOT is_done AND multiSearchAny(command, [?])
+        WHERE database = currentDatabase() AND table IN (?) AND NOT is_done
+          AND (startsWith(command, 'DELETE WHERE') OR startsWith(command, '(DELETE WHERE'))
+          AND arrayAll(id -> position(command, id) > 0, [?])
         ORDER BY create_time
       SQL
     end

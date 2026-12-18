@@ -127,6 +127,46 @@ RSpec.describe Organizations::PurgeClickhouseService, clickhouse: true do
     end
   end
 
+  context "when other mutations mention one of the organizations" do
+    let(:time_budget) { 0 }
+
+    # Left running: an update of the organization, and a delete of it alone.
+    before do
+      connection.execute("SYSTEM STOP MERGES events_raw")
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "ALTER TABLE events_raw UPDATE external_customer_id = 'other' WHERE organization_id = ?", organization_ids.first
+      ]))
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "ALTER TABLE events_raw DELETE WHERE organization_id = ?", organization_ids.first
+      ]))
+    end
+
+    after do
+      connection.execute("SYSTEM START MERGES events_raw")
+      connection.execute(Clickhouse::BaseRecord.sanitize_sql_array([
+        "KILL MUTATION WHERE database = currentDatabase() AND table = 'events_raw' AND position(command, ?) > 0 SYNC", organization_ids.first
+      ]))
+    end
+
+    it "takes neither for its delete, and issues its own" do
+      expect { result }.to change { mutations("events_raw") }.by(1)
+      expect(result.deleted_counts).to include("clickhouse.events_raw" => 2)
+    end
+  end
+
+  context "when a listed table is neither a MergeTree nor a Kafka table" do
+    before do
+      allow(connection).to receive(:select_rows).and_call_original
+      allow(connection).to receive(:select_rows).with(a_string_including("system.tables"))
+        .and_return([["events_dead_letter", "Kafka"], ["events_raw", "Distributed"]])
+    end
+
+    it "raises an error naming the table, without deleting anything" do
+      expect { result }.to raise_error(described_class::Error, "unsupported engine for events_raw (Distributed)")
+      expect(count("events_raw", organization_ids)).to eq(2)
+    end
+  end
+
   context "with a dead letter queue storing events in JSON, as in Cloud" do
     let(:queue) { "purge_spec_dead_letter_queue" }
 
