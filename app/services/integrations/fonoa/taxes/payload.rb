@@ -117,7 +117,7 @@ module Integrations
 
         def build_line(fee, index)
           Line.new(
-            line_id: fee.id ? fee.id.delete("-") : (index + 1).to_s,
+            line_id: fee.id || (index + 1).to_s,
             fee:,
             amount_cents: fee.sub_total_excluding_taxes_amount_cents.to_i,
             tax_category_code: mapped_item(fee)&.external_id
