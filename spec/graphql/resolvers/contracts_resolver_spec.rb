@@ -114,12 +114,12 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
-  context "with a has_plan filter" do
+  context "with a sync_from_plan filter" do
     let(:query) do
       <<~GQL
-        query($hasPlan: Boolean) {
-          contracts(limit: 5, hasPlan: $hasPlan) {
-            collection { id }
+        query($syncFromPlan: Boolean) {
+          contracts(limit: 5, syncFromPlan: $syncFromPlan) {
+            collection { id syncFromPlan }
           }
         }
       GQL
@@ -130,24 +130,24 @@ RSpec.describe Resolvers::ContractsResolver do
     end
 
     context "when true" do
-      let(:variables) { {hasPlan: true} }
+      let(:variables) { {syncFromPlan: true} }
 
-      it "returns only contracts with a plan" do
-        expect(execution["data"]["contracts"]["collection"].map { it["id"] }).to eq([plan_contract.id])
+      it "returns only contracts that follow a plan" do
+        expect(execution["data"]["contracts"]["collection"]).to eq([{"id" => plan_contract.id, "syncFromPlan" => true}])
       end
     end
 
     context "when false" do
-      let(:variables) { {hasPlan: false} }
+      let(:variables) { {syncFromPlan: false} }
 
-      it "returns only standalone contracts" do
+      it "returns only contracts that follow no plan" do
         expect(execution["data"]["contracts"]["collection"].map { it["id"] })
           .to match_array([active_contract.id, pending_contract.id])
       end
     end
 
     context "when null" do
-      let(:variables) { {hasPlan: nil} }
+      let(:variables) { {syncFromPlan: nil} }
 
       it "does not filter" do
         expect(execution["data"]["contracts"]["collection"].map { it["id"] })

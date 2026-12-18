@@ -9,7 +9,7 @@ class ContractsQuery < BaseQuery
     :status,
     :billing_entity_ids,
     :has_rate_overrides,
-    :has_plan,
+    :sync_from_plan,
     :created_at_from,
     :created_at_to
   ]
@@ -26,7 +26,7 @@ class ContractsQuery < BaseQuery
     contracts = with_status(contracts) if filters.status.present?
     contracts = with_billing_entity_ids(contracts) if filters.billing_entity_ids.present?
     contracts = with_rate_overrides(contracts) unless has_rate_overrides_filter.nil?
-    contracts = with_has_plan(contracts) unless has_plan_filter.nil?
+    contracts = with_sync_from_plan(contracts) unless sync_from_plan_filter.nil?
     contracts = with_date_range(contracts, :created_at)
 
     result.contracts = paginate(contracts)
@@ -150,9 +150,10 @@ class ContractsQuery < BaseQuery
     filters.has_rate_overrides
   end
 
-  # A standalone contract has no plan.
-  def with_has_plan(scope)
-    if has_plan_filter
+  # Every contract with a plan follows it until a contract can be created without syncing, so the
+  # filter reads the plan.
+  def with_sync_from_plan(scope)
+    if sync_from_plan_filter
       scope.where.not(catalog_plan_id: nil)
     else
       scope.where(catalog_plan_id: nil)
@@ -161,8 +162,8 @@ class ContractsQuery < BaseQuery
 
   # The value coerced by the filters contract, so that it reads "false" or "0"
   # the way the validation accepted it, and an empty string as no filter.
-  def has_plan_filter
+  def sync_from_plan_filter
     @coerced_filters ||= filters_contract.call(filters.to_h).to_h
-    @coerced_filters[:has_plan]
+    @coerced_filters[:sync_from_plan]
   end
 end

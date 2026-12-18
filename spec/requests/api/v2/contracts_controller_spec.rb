@@ -9,7 +9,7 @@ RSpec.describe Api::V2::ContractsController do
   # A contract is never deleted, so it renders no deleted_at.
   let(:flat_keys) do
     %i[
-      lago_id external_id code lago_customer_id external_customer_id name plan_code status
+      lago_id external_id code lago_customer_id external_customer_id name plan_code sync_from_plan status
       consolidate_invoice purchase_order_number billing_anchor_date effective_billing_anchor_date started_at
       ended_at terminated_at canceled_at skip_invoice_custom_sections created_at updated_at
     ]
@@ -59,7 +59,7 @@ RSpec.describe Api::V2::ContractsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(external_id: "contract-1", code: "initial", plan_code: catalog_plan.code, status: "active")
+        expect(json[:contract]).to include(external_id: "contract-1", code: "initial", plan_code: catalog_plan.code, sync_from_plan: true, status: "active")
         expect(json[:contract].keys).to match_array(flat_keys)
 
         get_with_token(organization, "/api/v2/contracts/contract-1", {expands: %w[applied_rate_cards]})
@@ -118,7 +118,7 @@ RSpec.describe Api::V2::ContractsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(plan_code: nil)
+        expect(json[:contract]).to include(plan_code: nil, sync_from_plan: false)
         expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
       end
     end
@@ -339,28 +339,28 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
-    context "with a has_plan filter" do
+    context "with a sync_from_plan filter" do
       let!(:standalone) { create(:contract, organization:, customer:) }
 
-      it "returns only contracts with a plan when true" do
-        get_with_token(organization, "/api/v2/contracts?has_plan=true")
+      it "returns only contracts that follow a plan when true" do
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=true")
 
         expect(response).to have_http_status(:success)
         expect(json[:contracts].map { |c| c[:lago_id] }).to eq([contract.id])
       end
 
-      it "returns only standalone contracts when false" do
-        get_with_token(organization, "/api/v2/contracts?has_plan=false")
+      it "returns only contracts that follow no plan when false" do
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=false")
 
         expect(response).to have_http_status(:success)
         expect(json[:contracts].map { |c| c[:lago_id] }).to eq([standalone.id])
       end
 
       it "returns a validation error for a value that is not a boolean" do
-        get_with_token(organization, "/api/v2/contracts?has_plan=bogus")
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=bogus")
 
         expect(response).to have_http_status(:unprocessable_content)
-        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "has_plan", meta: {}}])
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
       end
     end
 
@@ -401,6 +401,7 @@ RSpec.describe Api::V2::ContractsController do
           external_customer_id: customer.external_id,
           name: nil,
           plan_code: catalog_plan.code,
+          sync_from_plan: true,
           status: "active",
           consolidate_invoice: true,
           purchase_order_number: nil,

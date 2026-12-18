@@ -13,13 +13,13 @@ module Resolvers
     argument :billing_entity_ids, [ID], required: false
     argument :external_customer_id, String, required: false
     argument :external_id, String, required: false
-    argument :has_plan, Boolean, required: false
     argument :has_rate_overrides, Boolean, required: false
     argument :limit, Integer, required: false
     argument :page, Integer, required: false
     argument :plan_code, String, required: false
     argument :search_term, String, required: false
     argument :status, [Types::Contracts::StatusEnum], required: false
+    argument :sync_from_plan, Boolean, required: false
 
     type Types::Contracts::Object.collection_type, null: false
 
@@ -32,13 +32,13 @@ module Resolvers
       status: nil,
       billing_entity_ids: nil,
       has_rate_overrides: nil,
-      has_plan: nil,
+      sync_from_plan: nil,
       search_term: nil
     )
       result = ::ContractsQuery.call(
         organization: current_organization,
         pagination: {page:, limit:},
-        filters: {external_customer_id:, external_id:, plan_code:, status:, billing_entity_ids:, has_rate_overrides:, has_plan:},
+        filters: {external_customer_id:, external_id:, plan_code:, status:, billing_entity_ids:, has_rate_overrides:, sync_from_plan:},
         search_term:
       )
 
