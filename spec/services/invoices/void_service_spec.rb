@@ -475,6 +475,41 @@ RSpec.describe Invoices::VoidService do
           include_examples "a balanced split"
         end
 
+        ["0.4", "0.5"].each do |share|
+          context "when an earlier note credited #{share} cents on each of two fees" do
+            before do
+              items = Array.new(2) do
+                fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100,
+                  taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+                {fee_id: fee.id, amount_cents: share}
+              end
+              Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+              note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1, items:).credit_note
+              CreditNotes::VoidService.call!(credit_note: note)
+              invoice.reload
+            end
+
+            [0, 100].each do |credit|
+              context "with #{credit} cents requested" do
+                let(:requested) { credit }
+
+                it "settles the outstanding balance without inventing a coupon or losing fee fractions" do
+                  expect(void_service.call).to be_success
+                  notes = invoice.credit_notes.order(:sequential_id)
+                  expect(notes.map(&:total_amount_cents)).to eq([1, requested, 2 * 100 - 1 - requested].reject(&:zero?))
+                  expect(notes.last).to be_voided
+                  expect(notes.map(&:coupons_adjustment_amount_cents)).to all(eq(0))
+                  expect(notes.map(&:sub_total_excluding_taxes_amount_cents)).to eq(notes.map(&:total_amount_cents))
+                  invoice.fees.each do |fee|
+                    expect(fee.credit_note_items.sum(:amount_cents)).to eq(fee.amount_cents)
+                    expect(fee.credit_note_items.sum(:precise_amount_cents)).to eq(fee.amount_cents)
+                  end
+                end
+              end
+            end
+          end
+        end
+
         context "when a coupon applies only to the subscription fee" do
           let(:subscription) { create(:subscription, customer:, organization:) }
 
@@ -496,6 +531,25 @@ RSpec.describe Invoices::VoidService do
               expect(void_service.call).to be_success
               expect(invoice.credit_notes.sole).to have_attributes(balance_amount_cents: requested,
                 coupons_adjustment_amount_cents: discount)
+            end
+          end
+
+          context "when an earlier note rounded both half-cent items up" do
+            let(:discount) { 20 }
+            let(:requested) { 100 }
+
+            before do
+              items = invoice.fees.map { |fee| {fee_id: fee.id, amount_cents: "0.5"} }
+              note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1, items:).credit_note
+              CreditNotes::VoidService.call!(credit_note: note)
+            end
+
+            it "preserves the full coupon across the three notes" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([1, requested, 300 - discount - 1 - requested])
+              expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(discount)
+              expect(notes.sum(&:precise_coupons_adjustment_amount_cents)).to eq(discount)
             end
           end
 
@@ -619,6 +673,7 @@ RSpec.describe Invoices::VoidService do
                       expect(note.sub_total_excluding_taxes_amount_cents + note.taxes_amount_cents).to eq(note.total_amount_cents)
                     end
                     expect(notes.sum(&:taxes_amount_cents)).to eq(6)
+                    expect(notes.sum(&:precise_taxes_amount_cents)).to eq(22.to_d * (5 + 20) / 100)
                     expect(notes.flat_map(&:applied_taxes).group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) })
                       .to eq({5.0 => 1, 20.0 => 5})
                   end

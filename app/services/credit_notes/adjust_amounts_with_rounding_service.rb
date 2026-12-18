@@ -31,7 +31,6 @@ module CreditNotes
     # A split already has a fixed total and subtotal. Only the tax and coupon
     # rounding can change without altering the credit requested by the customer.
     def reconcile_allocation
-      credit_note.coupons_adjustment_amount_cents = credit_note.items.sum(&:amount_cents) - allocated_subtotal_cents
       credit_note.taxes_amount_cents = credit_note.total_amount_cents - allocated_subtotal_cents
       reconcile_coupon if credit_note.precise_coupons_adjustment_amount_cents.positive?
 
@@ -57,10 +56,11 @@ module CreditNotes
       invoice.credit_notes.where.not(id: credit_note.id)
     end
 
-    # Rounding both shares to the database scale can count the last decimal twice.
+    # The last note takes the unused discount, including any rounding from earlier notes.
     def reconcile_coupon
       return unless invoice.remaining_invoice_amount_cents == credit_note.total_amount_cents
 
+      credit_note.coupons_adjustment_amount_cents = [invoice.coupons_amount_cents - previous_notes.sum(:coupons_adjustment_amount_cents), 0].max
       discount = invoice.fees.sum(&:precise_coupons_amount_cents)
       remaining = discount - previous_notes.sum(:precise_coupons_adjustment_amount_cents)
       credit_note.precise_coupons_adjustment_amount_cents = remaining if remaining >= 0

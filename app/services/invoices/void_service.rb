@@ -154,10 +154,7 @@ module Invoices
     def create_credit_notes!
       return unless invoice.creditable_amount_cents.positive?
 
-      items = invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
-        amount = fee.creditable_amount_cents
-        {fee_id: fee.id, amount_cents: amount} if amount.positive?
-      end
+      items = remaining_items
       estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
       tax = remaining_tax_amount_cents
       subtotal = estimate.sub_total_excluding_taxes_amount_cents
@@ -183,6 +180,21 @@ module Invoices
       invoice.reload
     end
 
+    # Earlier notes may have rounded each item separately. Keep the whole cents
+    # available on each fee and its precise tax and coupon base independently.
+    def remaining_items
+      credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
+        .group(:fee_id).sum(:precise_amount_cents)
+
+      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        precise = [fee.amount_cents - credited.fetch(fee.id, 0), 0].max
+        next unless amount.positive? || precise.positive?
+
+        {fee_id: fee.id, amount_cents: amount, precise_amount_cents: precise}
+      end
+    end
+
     def remaining_tax_amount_cents
       return 0 if invoice.applied_taxes.empty?
 
@@ -197,10 +209,10 @@ module Invoices
       gross = weights.sum.to_d * net / subtotal
       cents = Integrations::Aggregator::Taxes::Allocation.call(gross.round, weights)
       items.zip(cents).map do |item, amount|
-        fee = item.fetch(:amount_cents)
-        share = (fee.to_d * net / subtotal).round(CreditNote::DB_PRECISION_SCALE)
+        precise = item.fetch(:precise_amount_cents)
+        share = (precise.to_d * net / subtotal).round(CreditNote::DB_PRECISION_SCALE)
         [item.merge(amount_cents: amount, precise_amount_cents: share),
-          item.merge(amount_cents: fee - amount, precise_amount_cents: fee - share)]
+          item.merge(amount_cents: item.fetch(:amount_cents) - amount, precise_amount_cents: precise - share)]
       end.transpose
     end
 

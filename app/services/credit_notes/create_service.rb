@@ -202,7 +202,7 @@ module CreditNotes
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
           amount_cents: amount_cents.round,
-          precise_amount_cents: allocated_subtotal_cents ? item_attr.fetch(:precise_amount_cents, amount_cents) : amount_cents,
+          precise_amount_cents: item_attr[:precise_amount_cents] || amount_cents,
           amount_currency: invoice.currency
         )
         break unless valid_item?(item)
