@@ -70,7 +70,7 @@ module CreditNotes
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
           amount_cents: amount_cents.round,
-          precise_amount_cents: item_attr[:precise_amount_cents] || amount_cents,
+          precise_amount_cents: amount_cents,
           amount_currency: invoice.currency
         )
         credit_note.items << item
@@ -135,9 +135,8 @@ module CreditNotes
     def adjust_amounts_with_rounding
       subtotal = credit_note.total_amount_cents - credit_note.taxes_amount_cents
 
-      items_subtotal = credit_note.sub_total_excluding_taxes_amount_cents
-      if subtotal != items_subtotal
-        if subtotal > items_subtotal
+      if subtotal != credit_note.sub_total_excluding_taxes_amount_cents
+        if subtotal > credit_note.sub_total_excluding_taxes_amount_cents
           credit_note.total_amount_cents -= 1
         elsif credit_note.taxes_amount_cents > 0
           credit_note.taxes_amount_cents -= 1

@@ -161,18 +161,17 @@ module Invoices
     end
 
     def create_credit_notes!(total)
-      items = remaining_items
-      estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-      tax = remaining_tax_amount_cents
       requested = credit_amount + refund_amount
-      remaining_net = total - tax
+      remaining_net = total - remaining_tax_amount_cents
+      items = remaining_items
+
+      # Older invoices can carry a progressive credit only at invoice level.
+      unapplied = invoice.progressive_billing_credit_amount_cents - invoice.fees.sum { it.progressive_billing_credit_amount_cents.to_i }
+      items, = split_items(items, remaining_net, remaining_net + unapplied) if unapplied.positive?
 
       if requested.positive?
         net = (remaining_net.to_d * requested / total).round
-        # A previous note may already have taken a rounding cent. Progressive billing
-        # credits can reduce the invoice independently of the amounts on its fees.
-        base = invoice.progressive_billing_credit_amount_cents.positive? ? estimate.sub_total_excluding_taxes_amount_cents : remaining_net
-        credit, items = split_items(items, net, base)
+        credit, items = split_items(items, requested, total)
         create_credit_note!(items: credit, net:, credit: credit_amount, refund: refund_amount)
         remaining_net -= net
       end
@@ -207,15 +206,15 @@ module Invoices
     end
 
     # The second note gets the difference in both whole cents and precise fee bases.
-    def split_items(items, net, subtotal)
-      return [items, []] if net == subtotal
+    def split_items(items, requested, total)
+      return [items, []] if requested == total
 
       weights = items.pluck(:amount_cents)
-      gross = weights.sum.to_d * net / subtotal
+      gross = weights.sum.to_d * requested / total
       cents = Integrations::Aggregator::Taxes::Allocation.call(gross.round, weights)
       items.zip(cents).map do |item, amount|
         precise = item.fetch(:precise_amount_cents)
-        share = (precise.to_d * net / subtotal).round(CreditNote::DB_PRECISION_SCALE)
+        share = (precise.to_d * requested / total).round(CreditNote::DB_PRECISION_SCALE)
         [item.merge(amount_cents: amount, precise_amount_cents: share),
           item.merge(amount_cents: item.fetch(:amount_cents) - amount, precise_amount_cents: precise - share)]
       end.transpose

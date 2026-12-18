@@ -808,6 +808,37 @@ RSpec.describe Invoices::VoidService do
           expect(credit_note.credit_amount_cents).to eq(200)
           expect(credit_note.items.sole.amount_cents).to eq(200)
         end
+
+        context "when the progressive credit was applied to the fee" do
+          let(:params) { {generate_credit_note: true, credit_amount: 50} }
+
+          before { fee.update!(precise_coupons_amount_cents: 200, progressive_billing_credit_amount_cents: 200) }
+
+          it "keeps the progressive discount on both notes without a coupon" do
+            expect(void_service.call).to be_success
+            notes = invoice.reload.credit_notes.order(:sequential_id)
+            expect(notes.map(&:coupons_adjustment_amount_cents)).to eq([50, 200 - 50])
+            expect(notes.map(&:total_amount_cents)).to eq([100 - 50, 300 - 150])
+          end
+
+          context "when earlier notes leave a positive balance but the precise net rounds to zero" do
+            let(:params) { {generate_credit_note: true, credit_amount: 1} }
+
+            before do
+              # 200 - (3 × 49 + 51) = 2 booked cents, but 200 - (3 × 98.8 + 102.8) / 2 = 0.4.
+              %w[98.8 98.8 98.8 102.8].each do |amount|
+                note = CreditNotes::CreateService.call!(invoice: invoice.reload, credit_amount_cents: (amount.to_d / 2).round,
+                  items: [{fee_id: fee.id, amount_cents: amount}]).credit_note
+                CreditNotes::VoidService.call!(credit_note: note)
+              end
+            end
+
+            it "splits the two booked cents without dividing by zero" do
+              expect(void_service.call).to be_success
+              expect(invoice.reload.credit_notes.order(:sequential_id).pluck(:total_amount_cents)).to eq([49, 49, 49, 51, 1, 1])
+            end
+          end
+        end
       end
 
       context "when a credit note service fails", :premium do
@@ -832,23 +863,6 @@ RSpec.describe Invoices::VoidService do
             taxes_amount_cents: 0,
             taxes_precise_amount_cents: 0
           )
-        end
-
-        context "when the estimate fails" do
-          before do
-            allow(CreditNotes::EstimateService).to receive(:call)
-              .and_return(CreditNotes::EstimateService::Result.new.not_allowed_failure!(code: "invalid_type_or_status"))
-          end
-
-          it "returns the failure and keeps the invoice finalized" do
-            result = void_service.call
-
-            expect(result).not_to be_success
-            expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
-            expect(result.error.code).to eq("invalid_type_or_status")
-            expect(invoice.reload).to be_finalized
-            expect(invoice.credit_notes).to be_empty
-          end
         end
 
         context "when the credit note creation fails" do

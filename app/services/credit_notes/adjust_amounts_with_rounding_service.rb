@@ -60,8 +60,9 @@ module CreditNotes
     def reconcile_coupon
       return unless invoice.remaining_invoice_amount_cents == credit_note.total_amount_cents
 
-      credit_note.coupons_adjustment_amount_cents = [invoice.coupons_amount_cents - previous_notes.sum(:coupons_adjustment_amount_cents), 0].max
+      # Fee discounts include progressive credits as well as coupons.
       discount = invoice.fees.sum(&:precise_coupons_amount_cents)
+      credit_note.coupons_adjustment_amount_cents = [discount.round - previous_notes.sum(:coupons_adjustment_amount_cents), 0].max
       remaining = discount - previous_notes.sum(:precise_coupons_adjustment_amount_cents)
       credit_note.precise_coupons_adjustment_amount_cents = remaining if remaining >= 0
     end

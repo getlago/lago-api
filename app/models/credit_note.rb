@@ -136,20 +136,15 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_including_taxes_amount_cents
-    sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
+    issued_on_void? ? total_amount_cents : sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def sub_total_excluding_taxes_amount_cents
-    rounded = precise_sub_total_excluding_taxes_amount_cents.round
-    return rounded if new_record?
+    issued_on_void? ? total_amount_cents - taxes_amount_cents : precise_sub_total_excluding_taxes_amount_cents.round
+  end
 
-    # Only notes issued on void settle rounding left by earlier notes.
-    booked = total_amount_cents - taxes_amount_cents
-    if rounded != booked && invoice.voided_at && created_at >= invoice.voided_at
-      booked
-    else
-      rounded
-    end
+  def issued_on_void?
+    persisted? && invoice.voided_at? && created_at >= invoice.voided_at
   end
 
   def precise_sub_total_excluding_taxes_amount_cents

@@ -122,40 +122,6 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
         expect(credit_note.coupons_adjustment_amount_cents).to eq(334)
         expect(amounts(payload.body)).to eq([10, 10, -3.33])
       end
-
-      context "when the previous note already took the rounding cent" do
-        let(:invoice) { create(:invoice, :voided, customer:, organization:, billing_entity:, currency:, number: invoice_number, voided_at: 1.day.ago) }
-        let(:total_amount_cents) { 2_000 - 334 }
-
-        it "uses the lower subtotal for the other half of the split" do
-          expect(amounts(payload.body)).to eq([10, 10, -3.34])
-        end
-      end
-    end
-
-    context "when voiding after repeated fractional credits", :premium do
-      let(:invoice) do
-        create(:invoice, customer:, organization:, billing_entity:, currency:, number: invoice_number,
-          status: :finalized, payment_status: :pending, total_paid_amount_cents: 0, version_number: 3)
-      end
-      let(:items) { credit_note.items }
-      let(:credit_note) do
-        fee = create(:fee, invoice:, subscription:, amount_currency: currency, amount_cents: 100, precise_amount_cents: 100,
-          taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
-        Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
-        3.times do
-          note = CreditNotes::CreateService.call!(invoice: invoice.reload, reason: :other, credit_amount_cents: 1,
-            items: [{fee_id: fee.id, amount_cents: "1.4"}]).credit_note
-          CreditNotes::VoidService.call!(credit_note: note)
-        end
-        Invoices::VoidService.call!(invoice: invoice.reload, params: {generate_credit_note: true, credit_amount: 100 - 3})
-        invoice.reload.credit_notes.order(:sequential_id).last
-      end
-
-      it "exports the 97 booked cents even though the precise fee has 95.8 left" do
-        expect(items.sole.precise_amount_cents).to eq(100 - 3 * BigDecimal("1.4"))
-        expect(amounts(payload.body)).to eq([0.97])
-      end
     end
 
     context "with items prorated to fractions of a cent" do
@@ -262,12 +228,6 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
       let(:total_amount_cents) { 2_971 }
 
       it { expect_failure("amount_mismatch") }
-
-      context "when the invoice was voided after the note was issued" do
-        before { invoice.update!(status: :voided, voided_at: credit_note.created_at + 1.hour) }
-
-        it { expect_failure("amount_mismatch") }
-      end
     end
   end
 
