@@ -12,9 +12,14 @@ module Integrations
         def self.call(total, weights)
           return Array.new(weights.size, 0) if total.nil? || total.zero? || weights.sum.zero?
 
-          exact = precise(total, weights)
+          round_shares(precise(total, weights), total: total.round)
+        end
+
+        # Already prorated lines keep their exact shares. Round their sum once and
+        # assign the leftover cents in descending order of the fractional parts.
+        def self.round_shares(exact, total: exact.sum.round)
           allocated = exact.map(&:truncate)
-          residue = total.round - allocated.sum
+          residue = total - allocated.sum
           step = residue.negative? ? -1 : 1
 
           exact.each_with_index

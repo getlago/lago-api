@@ -12,6 +12,20 @@ class CreditNote
     belongs_to :credit_note
     belongs_to :tax, optional: true
     belongs_to :organization
+
+    def self.from_invoice_tax(invoice_applied_tax, invoice:, base_amount_cents: 0, tax_amount_cents: 0)
+      new(
+        organization_id: invoice.organization_id,
+        tax: invoice_applied_tax.tax,
+        tax_description: invoice_applied_tax.tax_description,
+        tax_code: invoice_applied_tax.tax_code,
+        tax_name: invoice_applied_tax.tax_name,
+        tax_rate: invoice_applied_tax.tax_rate,
+        amount_currency: invoice.currency,
+        base_amount_cents: base_amount_cents.round,
+        amount_cents: tax_amount_cents.round
+      )
+    end
   end
 end
 

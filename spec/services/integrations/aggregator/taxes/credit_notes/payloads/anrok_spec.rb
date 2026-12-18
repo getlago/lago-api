@@ -202,10 +202,13 @@ RSpec.describe Integrations::Aggregator::Taxes::CreditNotes::Payloads::Anrok do
       let(:customer) { create(:customer, organization: integration.organization) }
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:credit_note) { create(:credit_note, customer:) }
-      let(:fee) { create(:charge_fee, invoice: credit_note.invoice, amount_cents: 167, precise_amount_cents: 166.666666666) }
+      let(:fee) do
+        # A 100-cent credit on this fee has a subtotal of 100 * (167 - 0.00167) / 167 = 99.999.
+        create(:charge_fee, invoice: credit_note.invoice, amount_cents: 167, precise_amount_cents: "166.666666666",
+          precise_coupons_amount_cents: "0.00167")
+      end
       let(:credit_note_item) { create(:credit_note_item, credit_note:, fee:, amount_cents: 100, precise_amount_cents: 100) }
       let(:billable_metric) { fee.charge.billable_metric }
-      let(:items_relation) { double }
 
       before do
         billable_metric
@@ -219,13 +222,10 @@ RSpec.describe Integrations::Aggregator::Taxes::CreditNotes::Payloads::Anrok do
           mappable_id: billable_metric.id,
           settings: {external_id: "ext_123"}
         )
-
-        allow(credit_note_item).to receive(:sub_total_excluding_taxes_amount_cents).and_return(99.9999)
-        allow(credit_note).to receive(:items).and_return(items_relation)
-        allow(items_relation).to receive(:order).with(created_at: :asc, id: :asc).and_return([credit_note_item])
       end
 
       it "rounds credit note item amounts correctly" do
+        expect(credit_note_item.sub_total_excluding_taxes_amount_cents).to be_between(99, 100).exclusive
         payload = described_class.new(integration:, customer:, integration_customer:, credit_note:).body
 
         expect(payload.first["fees"].first["amount_cents"]).to eq(-100)

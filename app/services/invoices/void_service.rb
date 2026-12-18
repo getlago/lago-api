@@ -152,79 +152,36 @@ module Invoices
     end
 
     def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
+      return unless invoice.creditable_amount_cents.positive?
 
-      requested_credit_note_result
+      items = invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        {fee_id: fee.id, amount_cents: amount} if amount.positive?
+      end
+      total = CreditNotes::EstimateService.call!(invoice:, items:, invoice_void: true).credit_note.total_amount_cents
+      requested = credit_amount + refund_amount
+
+      if requested.positive?
+        credit_items, items = CreditNotes::ItemAmount.split(items, requested:, total:)
+        create_credit_note!(items: credit_items, credit: credit_amount, refund: refund_amount)
+      end
+
+      return if requested >= total || invoice.remaining_invoice_amount_cents.zero?
+
+      remainder = create_credit_note!(items:, credit: total - requested)
+      CreditNotes::VoidService.call!(credit_note: remainder)
     end
 
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
-    end
-
-    def create_requested_credit_note!
+    def create_credit_note!(items:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
-    end
-
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
-
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
-      end
-    end
-
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
-      return [] if base_total.zero?
-
-      ratio = requested_amount_cents.to_f / base_total
-
-      base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
-        }
-      end
-    end
-
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
-
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
-      end
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
+        context: :invoice_void,
+        items:
+      ).credit_note
     end
   end
 end

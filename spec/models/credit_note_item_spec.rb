@@ -21,6 +21,15 @@ RSpec.describe CreditNoteItem do
     end
   end
 
+  describe "#precise_wallet_adjustment_amount_cents" do
+    it "caps a rounded payment at the balance after the fractional coupon" do
+      fee = build(:fee, amount_cents: 100, precise_coupons_amount_cents: "33.333", precise_wallet_coverage_before_tax_amount_cents: 67)
+      item = build(:credit_note_item, fee:, precise_amount_cents: 100)
+
+      expect(item.precise_wallet_adjustment_amount_cents).to eq(100 - "33.333".to_d)
+    end
+  end
+
   describe "#applied_taxes" do
     subject(:applied_taxes) { credit_note_item.applied_taxes }
 

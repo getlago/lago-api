@@ -324,6 +324,10 @@ RSpec.describe ::V1::FeeSerializer do
       create(
         :fee,
         fee_type: "product",
+        amount_cents: 379,
+        precise_amount_cents: 379,
+        precise_coupons_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 100,
         invoice:,
         invoiceable: product,
         product_filter:,
@@ -339,6 +343,8 @@ RSpec.describe ::V1::FeeSerializer do
 
     it "serializes the product and its filter" do
       expect(result["fee"]).to include(
+        "precise_wallet_coverage_before_tax_amount_cents" => "100.0",
+        "sub_total_excluding_taxes_amount_cents" => 379 - 100 - 100,
         "lago_subscription_id" => nil,
         "external_subscription_id" => nil
       )

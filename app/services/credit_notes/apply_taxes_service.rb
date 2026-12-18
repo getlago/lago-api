@@ -2,7 +2,7 @@
 
 module CreditNotes
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
+    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :wallet_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
 
     def initialize(invoice:, items:)
       @invoice = invoice
@@ -15,6 +15,7 @@ module CreditNotes
       result.applied_taxes = []
       result.precise_tax_amounts = []
       result.coupons_adjustment_amount_cents = coupons_adjustment_amount_cents
+      result.wallet_adjustment_amount_cents = items.sum(&:precise_wallet_adjustment_amount_cents)
 
       precise_taxes_amount_cents = 0
       taxes_rate = 0
@@ -31,8 +32,9 @@ module CreditNotes
           (precise_base_amount_cents * invoice_applied_tax.tax_rate).fdiv(100)
         end
 
-        applied_tax = build_applied_tax(
+        applied_tax = CreditNote::AppliedTax.from_invoice_tax(
           invoice_applied_tax,
+          invoice:,
           base_amount_cents: precise_base_amount_cents,
           tax_amount_cents: precise_tax_amount_cents
         )
@@ -58,32 +60,10 @@ module CreditNotes
 
     attr_reader :indexed_items
 
-    def build_applied_tax(invoice_applied_tax, base_amount_cents:, tax_amount_cents:)
-      CreditNote::AppliedTax.new(
-        organization_id: invoice.organization_id,
-        tax: invoice_applied_tax.tax,
-        tax_description: invoice_applied_tax.tax_description,
-        tax_code: invoice_applied_tax.tax_code,
-        tax_name: invoice_applied_tax.tax_name,
-        tax_rate: invoice_applied_tax.tax_rate,
-        amount_currency: invoice.currency,
-        base_amount_cents: base_amount_cents.round,
-        amount_cents: tax_amount_cents.round
-      )
-    end
-
     def booked_tax_to_credit(tax_key, items)
       booked_tax = booked_tax_by_key_and_fee.fetch(tax_key)
 
-      items.sum { |item| credited_portion(booked_tax.fetch(item.fee_id), item) }
-    end
-
-    def credited_portion(fee_amount_cents, item)
-      if item.fee.amount_cents.zero?
-        0.to_d
-      else
-        fee_amount_cents * item.precise_amount_cents / item.fee.amount_cents
-      end
+      items.sum { |item| item.credited_portion(booked_tax.fetch(item.fee_id)) }
     end
 
     # Same split as the invoice's credit limits, so crediting every fee returns what it charged.
@@ -121,7 +101,7 @@ module CreditNotes
     end
 
     def items_amount_cents
-      @items_amount_cents ||= items.sum(&:precise_amount_cents)
+      @items_amount_cents ||= items.sum(&:proration_amount_cents)
     end
 
     def coupons_adjustment_amount_cents
@@ -131,14 +111,13 @@ module CreditNotes
     end
 
     def prorated_coupon_amount_cents(item)
-      item_fee_rate = item.fee.amount_cents.zero? ? 0 : item.precise_amount_cents.fdiv(item.fee.amount_cents)
-      item.fee.precise_coupons_amount_cents * item_fee_rate
+      item.credited_portion(item.fee.precise_coupons_amount_cents)
     end
 
     def base_amounts
       @base_amounts ||= indexed_items.transform_values do |entry|
         entry[:items].sum do |item|
-          item.precise_amount_cents - prorated_coupon_amount_cents(item)
+          item.proration_amount_cents - prorated_coupon_amount_cents(item) - item.precise_wallet_adjustment_amount_cents
         end
       end
     end
@@ -148,7 +127,7 @@ module CreditNotes
     #       a pro-rata of the items attached to the tax on the total items amount
     def pro_rated_taxes_rate(applied_tax)
       tax_items_amount_cents = base_amounts.fetch(tax_key(applied_tax))
-      total_items_amount_cents = items_amount_cents - result.coupons_adjustment_amount_cents
+      total_items_amount_cents = items_amount_cents - result.coupons_adjustment_amount_cents - result.wallet_adjustment_amount_cents
 
       items_rate = total_items_amount_cents.zero? ? 0 : tax_items_amount_cents.fdiv(total_items_amount_cents)
 

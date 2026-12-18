@@ -448,10 +448,17 @@ class Invoice < ApplicationRecord
     total_paid_amount_cents + offset_amount_cents
   end
 
+  def remaining_invoice_amount_cents
+    [sub_total_including_taxes_amount_cents - credit_notes.sum(:total_amount_cents), 0].max
+  end
+
   # amount cents onto which we can issue a credit note
   def available_to_credit_amount_cents
     if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
       0
+    elsif prepaid_credit_before_tax_amount_cents.positive?
+      # Wallet notes round net and tax cumulatively. Prorating their combined total again can lose a cent.
+      remaining_invoice_amount_cents
     else
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
     end
@@ -801,10 +808,6 @@ class Invoice < ApplicationRecord
 
   def exact_tax_cents(unit)
     unit.is_a?(Fee) ? unit.taxes_precise_amount_cents : unit.precise_amount_cents
-  end
-
-  def remaining_invoice_amount_cents
-    [sub_total_including_taxes_amount_cents - credit_notes.sum(:total_amount_cents), 0].max
   end
 
   def creditable_share(fee)

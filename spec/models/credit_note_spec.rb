@@ -283,6 +283,38 @@ RSpec.describe CreditNote do
     end
   end
 
+  describe "#sub_total_excluding_taxes_amount_cents with a before-tax wallet" do
+    let(:invoice) { create(:invoice, prepaid_credit_before_tax_amount_cents: 50) }
+    let(:fee) do
+      create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 250, precise_wallet_coverage_before_tax_amount_cents: 50)
+    end
+
+    before do
+      2.times do
+        note = create(:credit_note, invoice:, total_amount_cents: 120, taxes_amount_cents: 20)
+        create(:credit_note_item, credit_note: note, fee:, amount_cents: 125, precise_amount_cents: 125)
+      end
+    end
+
+    it "reads finalized subtotals without querying fees or earlier credits" do
+      notes = invoice.credit_notes.preload(:invoice, :items).to_a
+      queries = []
+      subscriber = ->(*, payload) { queries << payload[:sql] if payload[:sql].start_with?("SELECT") }
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        expect(notes.map(&:sub_total_excluding_taxes_amount_cents)).to eq([120 - 20, 120 - 20])
+      end
+      expect(queries).to be_empty
+    end
+
+    it "uses the items while the final total is still being adjusted" do
+      note = invoice.credit_notes.order(:sequential_id).last
+      note.total_amount_cents = 121
+
+      expect(note.sub_total_excluding_taxes_amount_cents).to eq((250 - 50) / 2)
+    end
+  end
+
   context "when calculating depends on related items" do
     before do
       item

@@ -435,6 +435,371 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when splitting an invoice with a coupon on the subscription only", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:subscription) { create(:subscription, customer:, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :subscription, status: :finalized,
+            payment_status: :pending, version_number: 3, currency: "EUR", total_paid_amount_cents: 0,
+            fees_amount_cents: 300, sub_total_excluding_taxes_amount_cents: 300, coupons_amount_cents: 0, taxes_amount_cents: 0)
+        end
+
+        before do
+          create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          create(:charge_fee, invoice:, subscription:, amount_cents: 200, precise_amount_cents: 200, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          coupon = create(:coupon, organization:, amount_cents: discount, allowed_fee_types: ["subscription"])
+          create(:applied_coupon, coupon:, customer:, amount_cents: discount)
+          Credits::AppliedCouponsService.call!(invoice: invoice.reload)
+          Invoices::ComputeAmountsFromFees.call!(invoice:).invoice.save!
+        end
+
+        [[80, 114], [60, 130]].each do |coupon, requested|
+          context "with a #{coupon} cent coupon and a #{requested} cent credit" do
+            let(:discount) { coupon }
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "splits the original fees and discount without gaining or losing a cent" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([requested, 300 - discount - requested])
+              expect(notes.last).to be_voided
+              expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(discount)
+              invoice.fees.each do |fee|
+                items = notes.flat_map(&:items).select { it.fee_id == fee.id }
+                expect(items.sum(&:precise_amount_cents)).to eq(fee.amount_cents)
+                expect(items.sum(&:amount_cents)).to eq(fee.amount_cents)
+              end
+            end
+          end
+        end
+      end
+
+      context "when splitting fees at different VAT rates", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :one_off, status: :finalized,
+            payment_status: :pending, version_number: 3, total_paid_amount_cents: 0)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: 10} }
+
+        [[5, 20], [20, 5]].each do |rates|
+          context "with the #{rates.first}% fee first" do
+            before do
+              rates.each_with_index do |rate, index|
+                tax = create(:tax, organization:, rate:)
+                fee = create(:fee, invoice:, amount_cents: 22, precise_amount_cents: 22, created_at: invoice.created_at + index.seconds)
+                Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+                fee.save!
+              end
+              Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+            end
+
+            it "preserves the invoice VAT regardless of which fee gets the rounding cent" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              # 22 × 5% + 22 × 20% = 5.5 cents, rounded once on the invoice.
+              expect(notes.map(&:total_amount_cents)).to eq([10, 22 + 22 + 6 - 10])
+              expect(notes.sum(&:taxes_amount_cents)).to eq(6)
+            end
+          end
+        end
+      end
+
+      context "when a voided note exhausted one fee but left a cent of its VAT", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :one_off, status: :finalized,
+            payment_status: :pending, version_number: 3, total_paid_amount_cents: 0)
+        end
+
+        before do
+          fees = [5, 20].map do |rate|
+            tax = create(:tax, organization:, rate:)
+            fee = create(:fee, invoice:, amount_cents: 22, precise_amount_cents: 22)
+            Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+            fee.save!
+            fee
+          end
+          Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+          # 22 × 20% rounds to 4 on the first note, but the invoice booked 6 across both rates.
+          note = CreditNotes::CreateService.call!(invoice:, items: [{fee_id: fees.last.id, amount_cents: 22}],
+            credit_amount_cents: 22 + 4, reason: :other).credit_note
+          CreditNotes::VoidService.call!(credit_note: note)
+        end
+
+        [0, 10, 12, 23].each do |requested|
+          context "with #{requested} cents requested" do
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "settles the remaining 22 cents and both VAT cents at their original rates" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([26, requested, 22 + 2 - requested].reject(&:zero?))
+              expect(notes.last).to be_voided
+              expect(notes.sum(&:taxes_amount_cents)).to eq(6)
+              expect(notes.flat_map(&:applied_taxes).group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) })
+                .to eq({5.0 => 1, 20.0 => 5})
+            end
+          end
+        end
+      end
+
+      context "when a wallet covered a fee with a fractional coupon", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            version_number: 3, total_paid_amount_cents: 0, fees_amount_cents: 200, prepaid_credit_before_tax_amount_cents: 100,
+            coupons_amount_cents: 1, taxes_amount_cents: 0, sub_total_excluding_taxes_amount_cents: 99,
+            sub_total_including_taxes_amount_cents: 99, total_amount_cents: 99)
+        end
+
+        before do
+          [100, 0].each do |coverage|
+            create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+              precise_coupons_amount_cents: "0.5", precise_wallet_coverage_before_tax_amount_cents: coverage,
+              taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          end
+        end
+
+        [0, 40, 99].each do |requested|
+          context "with #{requested} cents requested" do
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "matches the ordinary estimate and counts the coupon and wallet exactly once" do
+              items = invoice.fees.map { |fee| {fee_id: fee.id, amount_cents: fee.amount_cents} }
+              estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+              expect(estimate.total_amount_cents).to eq(200 - 100 - 1)
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([requested, estimate.total_amount_cents - requested].reject(&:zero?))
+              expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(1)
+              expect(notes.sum(&:wallet_adjustment_amount_cents)).to eq(100)
+            end
+          end
+        end
+      end
+
+      context "when the requested share leaves fractional cents on several fees", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:params) { {generate_credit_note: true, credit_amount: 29} }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: coverage.zero? ? :one_off : :contract,
+            status: :finalized, payment_status: :pending, version_number: 3,
+            fees_amount_cents: 100 + 3 * coverage, prepaid_credit_before_tax_amount_cents: 3 * coverage,
+            sub_total_excluding_taxes_amount_cents: 100, taxes_amount_cents: 0, taxes_rate: 0,
+            sub_total_including_taxes_amount_cents: 100, total_amount_cents: 100)
+        end
+
+        before do
+          [50, 10, 40].each do |net|
+            create(coverage.zero? ? :fee : :product_fee, invoice:, amount_cents: net + coverage, precise_amount_cents: net + coverage,
+              precise_wallet_coverage_before_tax_amount_cents: coverage, taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+          end
+        end
+
+        [0, 10].each do |wallet|
+          context "with #{wallet} cents of before-tax coverage per fee" do
+            let(:coverage) { wallet }
+
+            it "credits 29 cents and voids exactly the other 71" do
+              expect(void_service.call).to be_success
+              credit, remainder = invoice.credit_notes.order(:sequential_id)
+              expect(credit.credit_amount_cents).to eq(29)
+              expect(remainder).to be_voided
+              expect(remainder.total_amount_cents).to eq(100 - 29)
+              expect(credit.items.sum(:amount_cents) + remainder.items.sum(:amount_cents)).to eq(invoice.fees_amount_cents)
+            end
+          end
+        end
+      end
+
+      context "when a contract wallet paid before tax", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:net) { 10_000 - coupon - wallet }
+        let(:vat) { net / 5 } # 20% of the uncovered subtotal
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: 10_000, coupons_amount_cents: coupon, prepaid_credit_before_tax_amount_cents: wallet,
+            sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: vat, taxes_rate: 20,
+            sub_total_including_taxes_amount_cents: net + vat, total_amount_cents: net + vat)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: amount} }
+        let(:tax) { create(:tax, organization:, rate: 20) }
+        let(:fee) do
+          create(:product_fee, invoice:, subscription: nil, amount_cents: 10_000, precise_amount_cents: 10_000,
+            precise_coupons_amount_cents: coupon, precise_wallet_coverage_before_tax_amount_cents: wallet, taxes_amount_cents: vat, taxes_rate: 20)
+        end
+
+        before do
+          create(:fee_applied_tax, fee:, tax:, amount_cents: vat)
+          create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat)
+        end
+
+        # 1503 splits into 1252.5 of subtotal and 250.5 of tax. 1502 gives a fractional gross item.
+        # With a coupon, the rounded coupon share can move a half-cent subtotal across the rounding boundary.
+        [[0, 5_000, 1_503], [0, 5_000, 1_502], [1_000, 2_000, 15], [500, 500, 9]].each do |discount, coverage, requested|
+          context "with a requested credit of #{requested} cents" do
+            let(:amount) { requested }
+            let(:coupon) { discount }
+            let(:wallet) { coverage }
+
+            it "credits exactly the request and voids the remaining balance" do
+              expect(void_service.call).to be_success
+              credit, remainder = invoice.credit_notes.order(:sequential_id)
+              expect(credit).to have_attributes(credit_amount_cents: amount, balance_amount_cents: amount)
+              expect(remainder).to be_voided
+              expect(remainder.total_amount_cents).to eq(net + vat - amount)
+              expect(credit.taxes_amount_cents + remainder.taxes_amount_cents).to eq(vat)
+              expect(credit.items.sole.precise_amount_cents + remainder.items.sole.precise_amount_cents).to eq(10_000)
+            end
+          end
+        end
+      end
+
+      context "when a before-tax wallet payment leaves two VAT rates", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: 220, prepaid_credit_before_tax_amount_cents: 20, sub_total_excluding_taxes_amount_cents: 200,
+            taxes_amount_cents: 20, sub_total_including_taxes_amount_cents: 220, total_amount_cents: 220)
+        end
+
+        before do
+          [5, 15].each_with_index do |rate, index|
+            tax = create(:tax, organization:, rate:)
+            # Each rate applies to exactly 110 - 10 = 100 cents.
+            fee = create(:product_fee, invoice:, subscription: nil, amount_cents: 110, precise_amount_cents: 110,
+              precise_wallet_coverage_before_tax_amount_cents: 10, taxes_amount_cents: rate, taxes_precise_amount_cents: rate,
+              taxes_rate: rate, created_at: invoice.created_at + index.seconds)
+            create(:fee_applied_tax, fee:, tax:, amount_cents: rate, precise_amount_cents: rate)
+          end
+          Invoices::ApplyTaxesService.call!(invoice: invoice.reload).invoice.save!
+        end
+
+        [23, 112].each do |requested|
+          context "with a requested credit of #{requested} cents" do
+            let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+            it "reverses the booked VAT per rate across both notes" do
+              expect(void_service.call).to be_success
+              notes = invoice.credit_notes.order(:sequential_id)
+              expect(notes.map(&:total_amount_cents)).to eq([requested, 220 - requested])
+              expect(notes.flat_map(&:applied_taxes).group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) })
+                .to eq(invoice.applied_taxes.pluck(:tax_rate, :amount_cents).to_h)
+            end
+          end
+        end
+      end
+
+      context "when three VAT rates round in different directions after wallet coverage", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            version_number: 3, prepaid_credit_before_tax_amount_cents: 3 * 10, total_paid_amount_cents: 0)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: invoice.total_amount_cents - 1} }
+
+        before do
+          # VAT of 1.6, 5.5 and 444.4 cents books 2, 6 and 444 cents respectively.
+          [[5, 32], [10, 55], [20, 2222]].each do |rate, net|
+            tax = create(:tax, organization:, rate:)
+            fee = create(:product_fee, invoice:, subscription: nil, amount_cents: net + 10, precise_amount_cents: net + 10,
+              precise_wallet_coverage_before_tax_amount_cents: 10)
+            Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+            fee.save!
+          end
+          Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+        end
+
+        it "credits all the booked VAT without moving a cent between rates" do
+          expect(void_service.call).to be_success
+          credit, remainder = invoice.credit_notes.order(:sequential_id)
+          expect(credit.total_amount_cents).to eq(invoice.total_amount_cents - 1)
+          expect(credit.applied_taxes.order(:tax_rate).pluck(:tax_rate, :amount_cents)).to eq([[5, 2], [10, 6], [20, 444]])
+          expect(remainder).to be_voided
+          expect(remainder).to have_attributes(total_amount_cents: 1, taxes_amount_cents: 0)
+        end
+      end
+
+      context "when a before-tax wallet payment leaves fractional credits across multiple fees", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:) }
+        let(:params) { {generate_credit_note: true, credit_amount: requested} }
+        let(:net) { wallets.sum { |wallet| 100 - wallet } }
+        let(:vat) { net * rate / 100 }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: 100 * wallets.size, prepaid_credit_before_tax_amount_cents: wallets.sum,
+            sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: vat, taxes_rate: rate,
+            sub_total_including_taxes_amount_cents: net + vat, total_amount_cents: net + vat)
+        end
+
+        before do
+          tax = create(:tax, organization:, rate:) if rate.positive?
+          wallets.each_with_index do |wallet, index|
+            fee_vat = (100 - wallet) * rate / 100
+            fee = create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+              precise_wallet_coverage_before_tax_amount_cents: wallet, taxes_amount_cents: fee_vat, taxes_rate: rate,
+              created_at: invoice.created_at + index.seconds)
+            create(:fee_applied_tax, fee:, tax:, amount_cents: fee_vat) if tax && fee_vat.positive?
+          end
+          create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat) if tax
+        end
+
+        context "when each taxable fee rounds up to its full amount" do
+          let(:wallets) { [100] + Array.new(9, 0) }
+          let(:rate) { 20 }
+          let(:requested) { net + vat - 4 } # 900 + 180 - 4 = 1076
+
+          it "leaves the last tax cent for the remainder" do
+            expect(void_service.call).to be_success
+            credit, remainder = invoice.credit_notes.order(:sequential_id)
+
+            # 900 * 1076 / 1080 rounds to 897, so the first note needs 1076 - 897 = 179 of tax.
+            expect(credit).to have_attributes(credit_amount_cents: requested, taxes_amount_cents: vat - 1)
+            expect(remainder).to be_voided
+            expect(remainder).to have_attributes(total_amount_cents: 4, taxes_amount_cents: 1)
+          end
+        end
+
+        # 4 / 160 and 6 / 240 credit 2.5 cents per fee. 24 / 192 credits 12.5 cents per fee.
+        # At 199 / 200 only the fully covered middle fee has a whole cent left, but the other two still owe half a cent each.
+        [[[20, 20], 0, 4], [[40, 0], 20, 24], [[20, 20, 20], 0, 6], [[0, 100, 0], 0, 199]].each do |coverage, tax_rate, amount|
+          context "with #{coverage.size} fees, #{tax_rate}% tax and #{amount} cents requested" do
+            let(:wallets) { coverage }
+            let(:rate) { tax_rate }
+            let(:requested) { amount }
+
+            it "preserves the requested credit, invoice total and each fee's precise and whole cents" do
+              expect(void_service.call).to be_success
+              credit, remainder = invoice.credit_notes.order(:sequential_id)
+              expect(credit.credit_amount_cents).to eq(requested)
+              expect(remainder).to be_voided
+              expect(remainder.total_amount_cents).to eq(net + vat - requested)
+              expect(credit.taxes_amount_cents + remainder.taxes_amount_cents).to eq(vat)
+              expect(credit.items.sum(&:amount_cents)).to eq(credit.items.sum(&:precise_amount_cents).round)
+              [credit, remainder].each do |note|
+                expect(note.items.sum(&:amount_cents) - note.wallet_adjustment_amount_cents + note.taxes_amount_cents)
+                  .to eq(note.total_amount_cents)
+              end
+
+              invoice.fees.each do |fee|
+                expect(fee.credit_note_items.sum(&:precise_amount_cents)).to eq(100)
+                expect(fee.credit_note_items.sum(&:amount_cents)).to eq(100)
+              end
+            end
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }

@@ -45,6 +45,17 @@ RSpec.describe "templates/credit_notes/product_catalog/credit_note.slim" do
 
   before { I18n.locale = :en }
 
+  it "shows the before-tax payment separately from coupons" do
+    invoice.update!(prepaid_credit_before_tax_amount_cents: 4000)
+    fee.update!(precise_wallet_coverage_before_tax_amount_cents: 4000)
+    credit(fee, 500)
+    credit_note.reload.update!(total_amount_cents: 300, credit_amount_cents: 300, taxes_amount_cents: 0)
+
+    totals = rendered_document.css("table.document-totals").text.squish
+    expect(totals).to include(I18n.t("invoice.prepaid_credits"), "-$2.00", "$3.00") # $5 less 40% prepaid
+    expect(totals).not_to include(I18n.t("credit_note.coupon_adjustment"))
+  end
+
   context "with a credited product fee and an uncredited product fee" do
     let(:uncredited_fee) { create_product_fee(product:, amount_cents: 20_000, invoice_display_name: "Uncredited Package") }
 
