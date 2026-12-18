@@ -8,7 +8,7 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage realtime_usage_alerts])
+    create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage realtime_usage_alerts])
   end
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
   let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
@@ -58,6 +58,16 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     expect(triggered).to have_attributes(contract:, previous_value: 0, current_value: 5)
     expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", triggered)
     expect(product_alert.reload).to have_attributes(previous_value: 5, last_processed_at: now)
+  end
+
+  context "when the usage window opened before the buckets cover it" do
+    before { organization.update!(realtime_usage_serving_starts_at: now) }
+
+    it "leaves the alerts to the sweep" do
+      expect(result).to have_attributes(outcome: :skipped, reason: :events_path)
+
+      expect(product_alert.all_triggered_alerts).to be_empty
+    end
   end
 
   it "reads the usage with sequential consistency" do
