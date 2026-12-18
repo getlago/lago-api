@@ -32,6 +32,42 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
     expect(BillingOperations::ScheduleJob).not_to have_been_enqueued.with(future_customer.id)
   end
 
+  context "when an organization is pending deletion" do
+    let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+    let(:closed_customer) { create(:customer, organization: closed_organization) }
+    let(:closed_contract) do
+      create(:contract, organization: closed_organization, customer: closed_customer, started_at: 1.month.ago,
+        status: contract_status, terminated_at: (Time.current if contract_status == :terminated))
+    end
+    let(:closed_rate_card) do
+      create(:contract_rate_card, organization: closed_organization, contract: closed_contract, next_billing_at: 1.minute.ago)
+    end
+
+    before do
+      create(:rate_card_rate, organization: closed_organization, rate_card: closed_rate_card.rate_card)
+      create(:billing_operation, organization: closed_organization, customer: closed_customer, contract_rate_card: closed_rate_card,
+        billing_at: 1.minute.ago)
+    end
+
+    context "with a contract its termination has not reached yet" do
+      let(:contract_status) { :active }
+
+      it "leaves its customers to the termination" do
+        expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(customer.id).once
+        expect(BillingOperations::ScheduleJob).not_to have_been_enqueued.with(closed_customer.id)
+      end
+    end
+
+    context "with a terminated contract" do
+      let(:contract_status) { :terminated }
+
+      it "schedules its customers, whose final coverage is left to bill" do
+        expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(customer.id).once
+        expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(closed_customer.id).once
+      end
+    end
+  end
+
   context "when due cards and saved work overlap" do
     before do
       create(:billing_operation, organization:, customer:, contract_rate_card: due_rate_cards.first, billing_at: 1.minute.ago)

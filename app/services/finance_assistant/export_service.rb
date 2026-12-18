@@ -76,6 +76,7 @@ module FinanceAssistant
       file&.unlink
     end
 
+    # Clock::FinanceExportsCleanupJob finds the exports by this suffix.
     def filename
       @filename ||= "#{Time.current.strftime("%Y%m%d%H%M%S")}_finance_export.csv"
     end

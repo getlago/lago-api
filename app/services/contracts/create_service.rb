@@ -20,6 +20,8 @@ module Contracts
     end
 
     def call
+      # The API is closed by then: this refuses a caller that started before the deletion request.
+      return result.forbidden_failure!(code: "organization_pending_deletion") if organization.pending_deletion?
       return result.not_found_failure!(resource: "customer") unless customer
 
       if params[:plan_code].present? && catalog_plan.nil?

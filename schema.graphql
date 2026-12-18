@@ -832,6 +832,11 @@ enum AdjustedFeeTypeEnum {
 
 enum AdminActionEnum {
   """
+  Organization deletion was requested
+  """
+  deletion_requested
+
+  """
   Feature set during org creation
   """
   org_created
@@ -960,6 +965,11 @@ type AdminLinkSandboxOrganizationPayload {
 type AdminOrganization {
   activationStatus: OrganizationActivationStatusEnum!
   createdAt: ISO8601DateTime!
+
+  """
+  The deletion request of the organization, or of its production for a sandbox
+  """
+  deletionRequest: AdminOrganizationDeletionRequest
   email: String
   environment: OrganizationEnvironmentEnum!
   featureFlags: [String!]!
@@ -984,6 +994,43 @@ type AdminOrganizationCollection {
   Pagination Metadata for navigating the Pagination
   """
   metadata: CollectionMetadata!
+}
+
+"""
+The deletion request of an organization, from the CS admin request to the purge
+"""
+type AdminOrganizationDeletionRequest {
+  failedAt: ISO8601DateTime
+  id: ID!
+  lastError: JSON
+  purgeAt: ISO8601DateTime!
+  purgedAt: ISO8601DateTime
+  requestedAt: ISO8601DateTime!
+  status: AdminOrganizationDeletionRequestStatusEnum!
+}
+
+enum AdminOrganizationDeletionRequestStatusEnum {
+  failed
+  pending
+  purged
+  purging
+}
+
+"""
+Request organization deletion input arguments
+"""
+input AdminRequestOrganizationDeletionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  organizationId: ID!
+
+  """
+  Retyped to confirm the organization
+  """
+  organizationName: String!
+  reason: String!
 }
 
 """
@@ -2193,6 +2240,7 @@ type ContractAlert {
   scope: [ContractAlertScope!]!
   thresholds: [AlertThreshold!]!
   updatedAt: ISO8601DateTime!
+  window: ContractAlertWindow!
 }
 
 """
@@ -2231,6 +2279,19 @@ enum ContractAlertScopeTypeEnum {
 enum ContractAlertTypeEnum {
   usage_amount
   usage_units
+}
+
+type ContractAlertWindow {
+  type: ContractAlertWindowTypeEnum!
+}
+
+input ContractAlertWindowInput {
+  type: ContractAlertWindowTypeEnum!
+}
+
+enum ContractAlertWindowTypeEnum {
+  contract_interval
+  lifetime
 }
 
 """
@@ -3976,6 +4037,7 @@ input CreateContractAlertInput {
   name: String
   scope: [ContractAlertScopeInput!]!
   thresholds: [ThresholdInput!]!
+  window: ContractAlertWindowInput
 }
 
 """
@@ -7913,6 +7975,7 @@ enum FeatureFlagEnum {
   catalog_wallets
   charge_filters_single_scan
   contract_alerts
+  contract_lifetime_alerts
   fixed_charge_usage_delta_migration
   incremental_charge_cache
   invoice_usage_on_wallet_expiration
@@ -9609,6 +9672,16 @@ type Mutation {
     """
     input: AdminLinkSandboxOrganizationInput!
   ): AdminLinkSandboxOrganizationPayload
+
+  """
+  Requests the deletion of an organization and its sandbox, purged 90 days later
+  """
+  adminRequestOrganizationDeletion(
+    """
+    Parameters for AdminRequestOrganizationDeletion
+    """
+    input: AdminRequestOrganizationDeletionInput!
+  ): AdminOrganization
 
   """
   Rollback a single admin audit log entry
@@ -13876,7 +13949,7 @@ type Query {
   """
   Query entitlements of a catalog plan
   """
-  catalogPlanEntitlements(catalogPlanId: ID!): PlanEntitlementCollection!
+  catalogPlanEntitlements(catalogPlanId: ID!, limit: Int, page: Int): PlanEntitlementCollection!
 
   """
   Query catalog plans of an organization
@@ -13943,7 +14016,7 @@ type Query {
   """
   Query the effective entitlements of a contract
   """
-  contractEntitlements(contractId: ID!): ContractEntitlementCollection!
+  contractEntitlements(contractId: ID!, limit: Int, page: Int): ContractEntitlementCollection!
 
   """
   Query a contract's computed usage for the current billing period, paginated

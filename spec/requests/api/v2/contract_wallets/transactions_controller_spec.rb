@@ -11,15 +11,15 @@ describe Api::V2::ContractWallets::TransactionsController do
   let(:wallet_transaction) do
     create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, purchase_amount_cents: 5000,
       credit_amount_cents: 10_000, remaining_credit_amount_cents: 7500, priority: 10, external_id: "top-up-42",
-      created_at: Time.zone.parse("2026-10-03 10:00:00"))
+      invoice_requires_successful_payment: false, created_at: Time.zone.parse("2026-10-03 10:00:00"))
   end
   let(:external_id) { contract.external_id }
   let(:wallet_code) { contract_wallet.code }
   let(:keys) do
     %i[
       lago_id external_id lago_wallet_id wallet_code lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
-      direction status reason allocation_type currency purchase_amount_cents credit_amount_cents credit_amount remaining_credit_amount_cents
-      remaining_credit_amount priority settled_at failed_at created_at updated_at
+      direction status reason allocation_type currency purchase_amount_cents invoice_requires_successful_payment credit_amount_cents
+      credit_amount remaining_credit_amount_cents remaining_credit_amount priority settled_at failed_at created_at updated_at
     ]
   end
 
@@ -172,6 +172,18 @@ describe Api::V2::ContractWallets::TransactionsController do
            remaining_credit_amount_cents: 10_000, remaining_credit_amount: "100.00"},
           {direction: "outbound", reason: "invoice_application", allocation_type: nil, purchase_amount_cents: nil,
            remaining_credit_amount_cents: nil, remaining_credit_amount: nil}
+        ])
+    end
+
+    it "renders the payment setting of a paid top-up, null on the other entries" do
+      subject
+
+      expect(json[:wallet_transactions].map { it.slice(:lago_id, :invoice_requires_successful_payment) })
+        .to eq([
+          {lago_id: wallet_transaction.id, invoice_requires_successful_payment: false},
+          {lago_id: pending_top_up.id, invoice_requires_successful_payment: nil},
+          {lago_id: grant.id, invoice_requires_successful_payment: nil},
+          {lago_id: invoice_application.id, invoice_requires_successful_payment: nil}
         ])
     end
 
@@ -358,6 +370,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         allocation_type: nil,
         currency: "USD",
         purchase_amount_cents: 5000,
+        invoice_requires_successful_payment: false,
         credit_amount_cents: 10_000,
         credit_amount: "100.00",
         remaining_credit_amount_cents: 7500,
@@ -551,6 +564,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         currency: "USD",
         external_id: top_up_external_id,
         purchase_amount_cents: 0,
+        invoice_requires_successful_payment: nil,
         credit_amount_cents: 10_050,
         credit_amount: "100.50",
         remaining_credit_amount_cents: 10_050,
@@ -570,6 +584,30 @@ describe Api::V2::ContractWallets::TransactionsController do
 
         expect(response).to have_http_status(:ok)
         expect(json[:wallet_transaction][:priority]).to eq(10)
+      end
+    end
+
+    [[nil, false], [false, false], [true, true], ["false", false], ["true", true]].each do |sent, returned|
+      context "with an invoice_requires_successful_payment of #{sent.inspect}" do
+        let(:top_up_params) { super().merge(invoice_requires_successful_payment: sent) }
+
+        it "returns null, as a free top-up has no invoice" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:wallet_transaction]).to include(status: "settled", invoice_requires_successful_payment: nil)
+        end
+
+        context "with a purchase amount" do
+          let(:top_up_params) { super().merge(purchase_amount_cents: 5000) }
+
+          it "returns #{returned}" do
+            subject
+
+            expect(response).to have_http_status(:ok)
+            expect(json[:wallet_transaction]).to include(status: "pending", invoice_requires_successful_payment: returned)
+          end
+        end
       end
     end
 
@@ -630,6 +668,7 @@ describe Api::V2::ContractWallets::TransactionsController do
           status: "pending",
           external_id: top_up_external_id,
           purchase_amount_cents: 5000,
+          invoice_requires_successful_payment: false,
           credit_amount_cents: 10_000,
           credit_amount: "100.00",
           settled_at: nil,
@@ -714,6 +753,13 @@ describe Api::V2::ContractWallets::TransactionsController do
         ["priority is 0", {priority: 0}, "priority", "value_is_invalid", {min: 1, max: 50}],
         ["priority is 51", {priority: 51}, "priority", "value_is_invalid", {min: 1, max: 50}],
         ["ignore_top_up_limits is not a boolean", {ignore_top_up_limits: "yes"}, "ignore_top_up_limits", "value_is_invalid", {}],
+        ["invoice_requires_successful_payment is not a boolean", {invoice_requires_successful_payment: "no"},
+          "invoice_requires_successful_payment", "value_is_invalid", {}],
+        ["invoice_requires_successful_payment is a list", {invoice_requires_successful_payment: [true]},
+          "invoice_requires_successful_payment", "value_is_invalid", {}],
+        ["invoice_requires_successful_payment of a paid top-up is not a boolean",
+          {purchase_amount_cents: 5000, invoice_requires_successful_payment: "no"},
+          "invoice_requires_successful_payment", "value_is_invalid", {}],
         ["external_id is missing", {external_id: :absent}, "external_id", "value_is_mandatory", {}],
         ["external_id is null", {external_id: nil}, "external_id", "value_is_mandatory", {}],
         ["external_id is blank", {external_id: ""}, "external_id", "value_is_mandatory", {}],
@@ -887,6 +933,20 @@ describe Api::V2::ContractWallets::TransactionsController do
           expect(json[:wallet_transaction]).to include(lago_id: first_entry.id, status: "pending", lago_invoice_id: first_entry.invoice_id)
           expect(first_entry.invoice_id).to be_present
         end
+
+        context "with another invoice_requires_successful_payment" do
+          let(:top_up_params) { super().merge(invoice_requires_successful_payment: false) }
+          let(:retry_body) { {wallet_transaction: top_up_params.merge(invoice_requires_successful_payment: true)} }
+
+          it "refuses the external id and writes nothing" do
+            expect { post_with_token(organization, path, retry_body) }
+              .to not_change(CatalogWalletTransaction, :count)
+              .and not_change(Invoice, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json).to eq(code: "validation_errors", details: [{code: "value_already_exists", field: "external_id", meta: {}}])
+          end
+        end
       end
 
       context "with metadata" do
@@ -1003,6 +1063,7 @@ describe Api::V2::ContractWallets::TransactionsController do
         direction: "outbound",
         status: "settled",
         reason: "void",
+        invoice_requires_successful_payment: nil,
         credit_amount_cents: 2_500,
         credit_amount: "25.00"
       )

@@ -14,6 +14,7 @@ module V2
         name: model.name,
         alert_type: model.alert_type,
         scope: scope_of(model),
+        window: {type: model.window_type},
         direction: model.direction,
         thresholds:,
         previous_value: model.previous_value

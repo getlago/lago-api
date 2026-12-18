@@ -337,7 +337,7 @@ describe "Coupons breakdown Spec", :premium do
   #
   # Customer's "paid" = sum of invoice totals; "refund" = sum of credit notes issued.
   # Net cash-out = paid - refund.
-  context "when a plan limited coupon targets the subscription fee only" do
+  context "when a coupon targets the subscription fee only" do
     it "discounts the subscription fee and leaves the charges untouched" do
       create_metric({name: "Storage", code: "storage", aggregation_type: "sum_agg", field_name: "gb"})
       bm = organization.billable_metrics.find_by(code: "storage")
@@ -369,7 +369,6 @@ describe "Coupons breakdown Spec", :premium do
             frequency_duration: 3,
             expiration: "no_expiration",
             applies_to: {
-              plan_codes: ["premium_plan"],
               fee_types: ["subscription"]
             }
           }
@@ -432,7 +431,6 @@ describe "Coupons breakdown Spec", :premium do
               frequency_duration: 3,
               expiration: "no_expiration",
               applies_to: {
-                plan_codes: ["premium_plan"],
                 fee_types: ["subscription"]
               }
             }

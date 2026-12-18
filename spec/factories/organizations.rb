@@ -50,7 +50,7 @@ FactoryBot.define do
     trait :with_sandbox do
       after(:create) do |organization|
         create(:organization, :sandbox, production_organization: organization, name: "#{organization.name} Sandbox",
-          self_serve: organization.self_serve)
+          self_serve: organization.self_serve, deletion_requested_at: organization.deletion_requested_at)
       end
     end
 

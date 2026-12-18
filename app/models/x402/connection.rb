@@ -165,6 +165,7 @@ end
 #
 # Indexes
 #
+#  index_x402_connections_on_organization_id           (organization_id)
 #  index_x402_connections_on_organization_id_and_code  (organization_id,code) UNIQUE WHERE (deleted_at IS NULL)
 #
 # Foreign Keys

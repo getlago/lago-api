@@ -110,6 +110,21 @@ RSpec.describe Api::BaseController, type: :controller do
     end
   end
 
+  describe "#refuse_inactive_organization with an organization pending deletion" do
+    let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+    let(:api_key) { create(:api_key, organization: closed_organization) }
+
+    before { request.headers["Authorization"] = "Bearer #{api_key.value}" }
+
+    it "refuses the request" do
+      get :index
+
+      expect(response).to have_http_status(:forbidden)
+      expect(JSON.parse(response.body))
+        .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_pending_deletion")
+    end
+  end
+
   describe "#track_api_key_usage", cache: :memory do
     let(:api_key) { create(:api_key) }
     let(:cache_key) { "api_key_last_used_#{api_key.id}" }

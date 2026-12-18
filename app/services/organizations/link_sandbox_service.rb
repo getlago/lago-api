@@ -84,7 +84,10 @@ module Organizations
       production = production_organization
       target = sandbox_organization
 
-      if production.sandbox?
+      # A deletion request terminated the billing of the pair it saw: a sandbox linked later would keep its own.
+      if production.pending_deletion? || target.pending_deletion?
+        "organization_pending_deletion"
+      elsif production.sandbox?
         "production_is_a_sandbox"
       elsif Organization.where.not(id: target.id).exists?(production_organization_id: production.id)
         "production_already_has_sandbox"

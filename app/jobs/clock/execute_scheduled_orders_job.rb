@@ -5,7 +5,7 @@ module Clock
     unique :until_executed, on_conflict: :log
 
     def perform
-      Order.executable.find_each do |order|
+      Order.executable.where.not(organization_id: Organization.pending_deletion.select(:id)).find_each do |order|
         Orders::ExecuteOrderJob.perform_later(order)
       end
     end

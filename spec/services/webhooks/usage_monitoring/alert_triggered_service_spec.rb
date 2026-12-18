@@ -76,6 +76,7 @@ RSpec.describe Webhooks::UsageMonitoring::AlertTriggeredService do
             "current_value" => "1500.0",
             "previous_value" => "1000.0",
             "scope" => [{"type" => "contract", "product_code" => "llm_tokens", "with_product_filters" => false}],
+            "window" => {"type" => "contract_interval"},
             "crossed_thresholds" => [{"code" => "warn", "value" => "1200.0", "recurring" => false}],
             "triggered_at" => "2026-11-22T12:00:00Z"
           }

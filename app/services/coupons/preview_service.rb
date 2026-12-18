@@ -79,19 +79,15 @@ module Coupons
     def fees(applied_coupon)
       coupon = applied_coupon.coupon
 
-      fees = if coupon.limited_billable_metrics?
+      if coupon.limited_billable_metrics?
         Fee.none
       elsif coupon.limited_plans?
         plan_related_fees(applied_coupon)
+      elsif coupon.limited_fee_types?
+        invoice.fees.select { |fee| coupon.allowed_fee_types.include?(fee.fee_type.to_s) }
       else
         invoice.fees
       end
-
-      if coupon.limited_fee_types?
-        fees = fees.select { |fee| coupon.allowed_fee_types.include?(fee.fee_type.to_s) }
-      end
-
-      fees
     end
 
     def plan_related_fees(applied_coupon)

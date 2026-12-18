@@ -12,18 +12,23 @@ module Resolvers
       description "Query entitlements of a catalog plan"
 
       argument :catalog_plan_id, ID, required: true
+      argument :limit, Integer, required: false
+      argument :page, Integer, required: false
 
       type Types::Entitlement::PlanEntitlementObject.collection_type, null: false
 
-      # Bounded by the entitlement limit of a catalog plan: returned whole on one page.
-      # The join drops the entitlements of a discarded feature.
-      def resolve(catalog_plan_id:)
+      def resolve(catalog_plan_id:, page: nil, limit: nil)
+        return validation_error(messages: {limit: ["value_is_out_of_range"]}) if limit && !limit.positive?
+
         catalog_plan = current_organization.catalog_plans.find(catalog_plan_id)
 
-        entitlements = catalog_plan.entitlements.joins(:feature).includes(:feature, values: :privilege).newest_first.to_a
+        result = ::Entitlement::PlanEntitlementsQuery.call(
+          organization: current_organization,
+          pagination: {page:, limit:},
+          filters: {catalog_plan_id: catalog_plan.id}
+        )
 
-        # One page holding the whole list, so the collection metadata answers.
-        Kaminari.paginate_array(entitlements).page(1).per([entitlements.size, 1].max)
+        result.entitlements
       rescue ActiveRecord::RecordNotFound
         not_found_error(resource: "plan")
       end

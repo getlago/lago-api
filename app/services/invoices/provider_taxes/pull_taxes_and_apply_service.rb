@@ -58,7 +58,7 @@ module Invoices
         end
 
         provider_taxes = taxes_result.fees
-        settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
+        finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
 
         ActiveRecord::Base.transaction(requires_new: contract_issuing_date.present?) do
           invoice.reload
@@ -89,7 +89,7 @@ module Invoices
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
-          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if finalizes_before_payment
           if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
             customer.flag_wallets_for_refresh
             Invoices::FlagContractWalletsForRefreshService.call(invoice:)
@@ -100,8 +100,8 @@ module Invoices
         end
 
         if invoice.gated?
-          # A purchase that settles at finalization requests its payment once finalized.
-          Invoices::Payments::CreateService.call_async(invoice:) unless settles_at_finalization
+          # A purchase finalized before its payment requests it once finalized.
+          Invoices::Payments::CreateService.call_async(invoice:) unless finalizes_before_payment
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")

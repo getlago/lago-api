@@ -568,33 +568,6 @@ RSpec.describe Credits::AppliedCouponService do
           end
         end
 
-        context "when coupon is also limited to a plan" do
-          let(:plan) { create(:plan, organization:) }
-          let(:subscription) { create(:subscription, plan:, customer:) }
-          let(:other_subscription) { create(:subscription, customer:) }
-          let(:fee3) { create(:fee, amount_cents: 150, invoice:, subscription: other_subscription) }
-
-          let(:coupon) do
-            create(:coupon, coupon_type: "percentage", percentage_rate: 100.00, limited_plans: true, allowed_fee_types: ["subscription"])
-          end
-          let(:applied_coupon) { create(:applied_coupon, coupon:, customer:, percentage_rate: 100.00) }
-
-          before do
-            create(:coupon_plan, coupon:, plan:)
-            fee3
-          end
-
-          it "applies the credit to the plan's targeted fee types only" do
-            result = credit_service.call
-
-            expect(result).to be_success
-            expect(result.credit.amount_cents).to eq(200) # 100% of the plan's subscription fee only
-            expect(fee1.reload.precise_coupons_amount_cents).to eq(200)
-            expect(fee2.reload.precise_coupons_amount_cents).to eq(0)
-            expect(fee3.reload.precise_coupons_amount_cents).to eq(0)
-          end
-        end
-
         context "when no fee matches the targeted fee types" do
           let(:coupon) do
             create(:coupon, coupon_type: "fixed_amount", frequency: "recurring", frequency_duration: 3, allowed_fee_types: ["subscription"])

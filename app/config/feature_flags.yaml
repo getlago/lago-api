@@ -109,3 +109,7 @@ contract_alerts:
 omit_large_invoice_webhook_fees:
   description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
   owners: ["@mikeh-lago"]
+
+contract_lifetime_alerts:
+  description: "Accept the lifetime window on contract alerts (alerts v2), until lifetime alerts are released"
+  owners: ["@lovrocolic"]

@@ -55,14 +55,14 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
   end
 
-  it "creates an automatic entry from the credit allocation, settled once its invoice is finalized" do
+  it "creates a pending automatic entry from the credit allocation" do
     expect(result).to be_success
     expect(result.wallet_transaction).to have_attributes(
       catalog_wallet_id: wallet.id,
       organization_id: organization.id,
       direction: "inbound",
-      status: "settled",
-      settled_at: Time.current,
+      status: "pending",
+      settled_at: nil,
       reason: "credit_allocation",
       allocation_type: "ongoing_balance",
       credit_allocation_id: credit_allocation.id,
@@ -70,22 +70,24 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
       purchase_amount_cents: 5_500,
       priority: 12,
       invoice_requires_successful_payment: false,
-      remaining_credit_amount_cents: 7_000
+      remaining_credit_amount_cents: 0
     )
   end
 
-  it "finalizes a credit purchase invoice for the entry" do
-    expect { result }.to change(Invoice, :count).by(1)
+  it "opens a credit purchase invoice for the entry, finalized in a job" do
+    expect { result }
+      .to change(Invoice, :count).by(1)
+      .and have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).exactly(:once)
 
     expect(result.wallet_transaction.invoice).to have_attributes(
       invoice_type: "credit_purchase",
-      status: "finalized",
+      status: "open",
       total_amount_cents: 5_500
     )
   end
 
-  it "raises the balance by the credit" do
-    expect { result }.to change { wallet.reload.balance_cents }.from(9_000).to(16_000)
+  it "leaves the balance untouched" do
+    expect { result }.not_to change { wallet.reload.balance_cents }.from(9_000)
   end
 
   context "with a credit allocation that waits for payment" do
@@ -128,6 +130,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
         status: "settled",
         settled_at: Time.current,
         purchase_amount_cents: 0,
+        invoice_requires_successful_payment: nil,
         remaining_credit_amount_cents: 7_000,
         invoice_id: nil
       )
@@ -175,7 +178,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
 
     it "still creates the entry" do
-      expect(result.wallet_transaction).to have_attributes(status: "settled", allocation_type: "ongoing_balance")
+      expect(result.wallet_transaction).to have_attributes(status: "pending", allocation_type: "ongoing_balance")
     end
 
     context "with two recent top-ups" do
@@ -479,7 +482,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
       expect { result }.to change(CatalogWalletTransaction, :count).by(1)
 
       expect(wallet.reload).to have_attributes(
-        balance_cents: 9_000 + 7_000,
+        balance_cents: 9_000, # the 7_000 of credit are still pending
         ongoing_balance_cents: 9_000 - 6_500 - 500, # balance before the top-up - 70 units at 1.00
         last_ongoing_balance_sync_at: Time.current
       )
@@ -721,7 +724,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
       outcomes
 
       expect(wallet.transactions.allocation_type_ongoing_balance.count).to eq(1)
-      expect(wallet.reload.balance_cents).to eq(9_000 + 7_000)
+      expect(wallet.reload.balance_cents).to eq(9_000) # the 7_000 of credit are still pending
     end
   end
 end
