@@ -17,6 +17,7 @@ module CreditNotes
 
       @automatic = args.key?(:automatic) ? args[:automatic] : false
       @context = args[:context]
+      @void_taxes = args[:void_taxes]
 
       super
     end
@@ -75,7 +76,7 @@ module CreditNotes
             credit_note.offset_amount_cents,
           balance_amount_cents: credit_note.credit_amount_cents
         )
-        CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:)
+        CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:) unless void_taxes
 
         next if context == :preview
 
@@ -128,7 +129,8 @@ module CreditNotes
       :offset_amount_cents,
       :metadata_value,
       :automatic,
-      :context
+      :context,
+      :void_taxes
 
     delegate :credit_note, to: :result
     delegate :customer, to: :invoice
@@ -200,7 +202,7 @@ module CreditNotes
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
           amount_cents: amount_cents.round,
-          precise_amount_cents: amount_cents,
+          precise_amount_cents: void_taxes ? item_attr.fetch(:precise_amount_cents, amount_cents) : amount_cents,
           amount_currency: invoice.currency
         )
         break unless valid_item?(item)
@@ -290,7 +292,7 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: !void_taxes && credit_note_for_all_remaining_amount?, void_taxes:)
       result.fail_with_error!(taxes_result.error) unless taxes_result.success?
     end
 

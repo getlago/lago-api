@@ -152,79 +152,89 @@ module Invoices
     end
 
     def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
+      return unless invoice.creditable_amount_cents.positive?
 
-      requested_credit_note_result
+      items = invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        {fee_id: fee.id, amount_cents: amount} if amount.positive?
+      end
+      estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+      taxes = remaining_taxes
+      # Earlier notes may have rounded up. Older invoices can also lack applied tax rows.
+      tax_total = taxes.values.sum
+      total = [invoice.remaining_invoice_amount_cents, estimate.sub_total_excluding_taxes_amount_cents + tax_total].min
+      subtotal = total - tax_total
+      requested = credit_amount + refund_amount
+
+      if requested.positive?
+        # Round the net once so a half cent cannot round up on both notes.
+        net = (subtotal.to_d * requested / total).round
+        # Older progressive billing credits reduced the invoice but not its fee bases.
+        base = invoice.progressive_billing_credit_amount_cents.positive? ? estimate.sub_total_excluding_taxes_amount_cents : subtotal
+        credit_items, items = split_items(items, net, base)
+        credit_taxes, taxes = split_taxes(taxes, requested - net)
+        create_credit_note!(items: credit_items, taxes: credit_taxes, credit: credit_amount, refund: refund_amount)
+      end
+
+      if requested < total
+        remainder = create_credit_note!(items:, taxes:, credit: total - requested)
+        CreditNotes::VoidService.call!(credit_note: remainder)
+      end
+
+      # The estimate loaded the notes and fee balances before issuance.
+      invoice.reload
     end
 
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
+    # Split once at storage precision. Each fee's second line gets the difference
+    # in both whole cents and the precise base used for coupons and tax.
+    def split_items(items, net, subtotal)
+      return [items, []] if net == subtotal
+
+      weights = items.pluck(:amount_cents)
+      gross = weights.sum.to_d * net / subtotal
+      shares = weights.map { |amount| (amount.to_d * net / subtotal).round(CreditNote::DB_PRECISION_SCALE) }
+      cents = Integrations::Aggregator::Taxes::Allocation.call(gross.round, weights)
+      credit = []
+      remainder = []
+      items.each_with_index do |item, index|
+        amount = item.fetch(:amount_cents)
+        credit << item.merge(amount_cents: cents[index], precise_amount_cents: shares[index])
+        remainder << item.merge(amount_cents: amount - cents[index], precise_amount_cents: amount - shares[index])
+      end
+      [credit, remainder]
     end
 
-    def create_requested_credit_note!
+    def split_taxes(taxes, amount)
+      allocated = Integrations::Aggregator::Taxes::Allocation.call(amount, taxes.values)
+      credit = taxes.keys.zip(allocated).to_h
+      [credit, taxes.merge(credit) { |_, booked, credited| booked - credited }]
+    end
+
+    def remaining_taxes
+      return {} if invoice.applied_taxes.empty?
+
+      credited = CreditNote::AppliedTax.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
+        .group(:tax_code, :tax_rate).sum(:amount_cents)
+      booked = Hash.new(0)
+      invoice.booked_tax_by_fee_tax.each do |row, amount|
+        next unless row.is_a?(Fee::AppliedTax)
+        next unless (tax = invoice.applied_tax_for(row))
+
+        booked[[tax.tax_code, tax.tax_rate]] += amount
+      end
+      booked.to_h { |key, amount| [key, [amount - credited.fetch(key, 0), 0].max] }
+    end
+
+    def create_credit_note!(items:, taxes:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
-    end
-
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
-
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
-      end
-    end
-
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
-      return [] if base_total.zero?
-
-      ratio = requested_amount_cents.to_f / base_total
-
-      base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
-        }
-      end
-    end
-
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
-
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
-      end
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
+        void_taxes: taxes,
+        items:
+      ).credit_note
     end
   end
 end

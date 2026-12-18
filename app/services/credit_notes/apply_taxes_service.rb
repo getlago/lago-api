@@ -4,9 +4,10 @@ module CreditNotes
   class ApplyTaxesService < BaseService
     Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
 
-    def initialize(invoice:, items:)
+    def initialize(invoice:, items:, void_taxes: nil)
       @invoice = invoice
       @items = items
+      @void_taxes = void_taxes
 
       super
     end
@@ -22,6 +23,15 @@ module CreditNotes
       @indexed_items = index_items_by_invoice_tax
       return result unless @indexed_items
 
+      # A prior note can exhaust a fee and leave a rounding cent at its rate.
+      if void_taxes
+        invoice.applied_taxes.each do |tax|
+          next if void_taxes.fetch(tax_key(tax), 0).zero?
+
+          indexed_items[tax_key(tax)] ||= {invoice_applied_tax: tax, items: []}
+        end
+      end
+
       indexed_items.each do |tax_key, entry|
         invoice_applied_tax = entry[:invoice_applied_tax]
         precise_base_amount_cents = base_amounts.fetch(tax_key) * taxes_base_rate(invoice_applied_tax)
@@ -34,7 +44,7 @@ module CreditNotes
         applied_tax = build_applied_tax(
           invoice_applied_tax,
           base_amount_cents: precise_base_amount_cents,
-          tax_amount_cents: precise_tax_amount_cents
+          tax_amount_cents: void_taxes ? void_taxes.fetch(tax_key, 0) : precise_tax_amount_cents
         )
         result.applied_taxes << applied_tax
         result.precise_tax_amounts << precise_tax_amount_cents
@@ -52,7 +62,7 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :items
+    attr_reader :invoice, :items, :void_taxes
 
     delegate :organization, to: :invoice
 

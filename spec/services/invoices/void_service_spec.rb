@@ -435,6 +435,171 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when splitting the invoice between a credit and a voided remainder", :premium do
+        let(:organization) { create(:organization) }
+        let(:customer) { create(:customer, organization:) }
+        let(:invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :one_off, status: :finalized,
+            payment_status: :pending, version_number: 3, total_paid_amount_cents: 0)
+        end
+        let(:params) { {generate_credit_note: true, credit_amount: requested} }
+
+        shared_examples "a balanced split" do
+          it "preserves the request, invoice total and each fee's precise and whole cents" do
+            expect(void_service.call).to be_success
+            notes = invoice.credit_notes.order(:sequential_id)
+            expect(notes.map(&:total_amount_cents)).to eq([requested, invoice.total_amount_cents - requested])
+            expect(notes.first.balance_amount_cents).to eq(requested)
+            expect(notes.last).to be_voided
+            expect(notes.sum(&:taxes_amount_cents)).to eq(invoice.taxes_amount_cents)
+            expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(invoice.coupons_amount_cents)
+            invoice.fees.each do |fee|
+              expect(fee.credit_note_items.sum(:amount_cents)).to eq(fee.amount_cents)
+              expect(fee.credit_note_items.sum(:precise_amount_cents)).to eq(fee.amount_cents)
+            end
+          end
+        end
+
+        context "when independent rounding would give the customer an extra cent" do
+          let(:requested) { 29 }
+
+          before do
+            # 29% of 50, 10 and 40 rounds to 15 + 3 + 12 = 30.
+            [50, 10, 40].each do |amount|
+              create(:fee, invoice:, amount_cents: amount, precise_amount_cents: amount,
+                taxes_amount_cents: 0, taxes_precise_amount_cents: 0, taxes_rate: 0)
+            end
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+          end
+
+          include_examples "a balanced split"
+        end
+
+        context "when a coupon applies only to the subscription fee" do
+          let(:subscription) { create(:subscription, customer:, organization:) }
+
+          before do
+            invoice.update!(invoice_type: :subscription, fees_amount_cents: 300, sub_total_excluding_taxes_amount_cents: 300)
+            create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100, taxes_amount_cents: 0, taxes_rate: 0)
+            create(:charge_fee, invoice:, subscription:, amount_cents: 200, precise_amount_cents: 200, taxes_amount_cents: 0, taxes_rate: 0)
+            coupon = create(:coupon, organization:, amount_cents: discount, allowed_fee_types: ["subscription"])
+            create(:applied_coupon, coupon:, customer:, amount_cents: discount)
+            Credits::AppliedCouponsService.call!(invoice: invoice.reload)
+            Invoices::ComputeAmountsFromFees.call!(invoice:).invoice.save!
+          end
+
+          context "when the entire discounted balance is requested" do
+            let(:discount) { 80 }
+            let(:requested) { 300 - discount }
+
+            it "issues one credit without a voided remainder" do
+              expect(void_service.call).to be_success
+              expect(invoice.credit_notes.sole).to have_attributes(balance_amount_cents: requested,
+                coupons_adjustment_amount_cents: discount)
+            end
+          end
+
+          context "when an earlier note rounded up half a cent of net credit" do
+            let(:discount) { 50 }
+            let(:requested) { 0 }
+
+            before do
+              note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1,
+                items: [{fee_id: invoice.fees.subscription.sole.id, amount_cents: 1}]).credit_note
+              CreditNotes::VoidService.call!(credit_note: note)
+            end
+
+            it "credits only the remaining invoice balance" do
+              expect(void_service.call).to be_success
+              remainder = invoice.credit_notes.order(:sequential_id).last
+              expect(remainder.total_amount_cents).to eq(300 - discount - 1)
+              expect(remainder.sub_total_excluding_taxes_amount_cents).to eq(remainder.total_amount_cents)
+            end
+          end
+
+          [[80, 114], [60, 130]].each do |coupon, credit|
+            context "with a #{coupon} cent coupon and a #{credit} cent credit" do
+              let(:discount) { coupon }
+              let(:requested) { credit }
+
+              include_examples "a balanced split"
+            end
+          end
+        end
+
+        context "when the provider booked more tax than the rate would yield" do
+          let(:requested) { 103 }
+
+          before do
+            create(:anrok_customer, customer:)
+            fees = create_list(:fee, 4, invoice:, amount_cents: 100, precise_amount_cents: 100)
+            provider_taxes = fees.map do |fee|
+              build(:tax_result, item_id: fee.id, tax_amount_cents: 3, tax_breakdown: [
+                build(:tax_breakdown_item, name: "Sales tax", type: "tax", rate: "0.025", tax_amount: 3)
+              ])
+            end
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload, provider_taxes:).invoice.save!
+          end
+
+          it "preserves the provider's three cents per fee" do
+            expect(void_service.call).to be_success
+            expect(invoice.credit_notes.order(:sequential_id).pluck(:taxes_amount_cents)).to eq([3, 3 * 3])
+          end
+
+          include_examples "a balanced split"
+        end
+
+        [[5, 20], [20, 5]].each do |rates|
+          context "when the #{rates.first}% fee comes first" do
+            let(:requested) { 10 }
+            let(:fees) do
+              rates.map.with_index do |rate, index|
+                tax = create(:tax, organization:, rate:)
+                fee = create(:fee, invoice:, amount_cents: 22, precise_amount_cents: 22, created_at: invoice.created_at + index.seconds)
+                Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+                fee.save!
+                fee
+              end
+            end
+
+            before do
+              fees
+              Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+            end
+
+            include_examples "a balanced split"
+
+            context "when a voided note exhausted the 20% fee but left a cent of VAT" do
+              before do
+                # VAT rounds to 6 on the invoice (1.1 + 4.4), but only 4 on the earlier note.
+                note = CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 22 + 4,
+                  items: [{fee_id: fees.fetch(rates.index(20)).id, amount_cents: 22}]).credit_note
+                CreditNotes::VoidService.call!(credit_note: note)
+              end
+
+              [0, 5, 6, 10, 12, 23].each do |credit|
+                context "with #{credit} cents requested" do
+                  let(:requested) { credit }
+
+                  it "settles the remaining 22 cents and both VAT cents at their original rates" do
+                    expect(void_service.call).to be_success
+                    notes = invoice.credit_notes.order(:sequential_id)
+                    expect(notes.map(&:total_amount_cents)).to eq([22 + 4, requested, 22 + 2 - requested].reject(&:zero?))
+                    expect(notes.last).to be_voided
+                    notes.each do |note|
+                      expect(note.sub_total_excluding_taxes_amount_cents + note.taxes_amount_cents).to eq(note.total_amount_cents)
+                    end
+                    expect(notes.sum(&:taxes_amount_cents)).to eq(6)
+                    expect(notes.flat_map(&:applied_taxes).group_by(&:tax_rate).transform_values { it.sum(&:amount_cents) })
+                      .to eq({5.0 => 1, 20.0 => 5})
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }

@@ -140,7 +140,14 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
+    subtotal = (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
+    # A void settles the booked balance, including any half cent already rounded on an earlier note.
+    booked = total_amount_cents.to_i - taxes_amount_cents.to_i
+    if subtotal != booked && total_amount_cents_in_database.to_i.positive? && invoice.voided?
+      booked
+    else
+      subtotal
+    end
   end
 
   def precise_total
