@@ -119,7 +119,7 @@ module Invoices
         payment_intent.update!(status: :expired, expires_at: Time.current)
       end
       nil
-    rescue ::Stripe::StripeError => e
+    rescue ::Stripe::StripeError, LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout => e
       e.message
     end
 

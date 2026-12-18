@@ -309,6 +309,21 @@ RSpec.describe Invoices::VoidService do
                 end
               end
 
+              context "when a provider called over HTTP cannot be reached" do
+                before do
+                  allow(PaymentIntents::ExpireService).to receive(:call!)
+                    .and_raise(LagoHttpClient::HttpError.new(503, "{}", URI("https://api.whop.com/api/v1/checkout_configurations/ch_1")))
+                end
+
+                it "fails cleanly without voiding, so it can be retried" do
+                  result = void_service.call
+
+                  expect(result).not_to be_success
+                  expect(result.error.code).to eq("payment_link_expiration_failed")
+                  expect(invoice.reload).to be_finalized
+                end
+              end
+
               context "when the customer's payment provider was removed" do
                 let(:payment_intent) { create(:payment_intent, invoice:, status: :active, provider_session_id: "cs_test_123") }
 
