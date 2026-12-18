@@ -119,7 +119,7 @@ module Integrations
           Line.new(
             line_id: fee.id || (index + 1).to_s,
             fee:,
-            amount_cents: fee.sub_total_excluding_taxes_amount_cents.to_i,
+            amount_cents: fee.sub_total_excluding_taxes_amount_cents.round,
             tax_category_code: mapped_item(fee)&.external_id
           )
         end

@@ -284,6 +284,19 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       expect(payload.lines.map(&:tax_category_code)).to all(eq(tax_code))
       expect(payload.lines).to all(be_frozen)
     end
+
+    context "with a fractional coupon amount" do
+      let(:fee_amounts) { [1_000] }
+      let(:fees) do
+        [build(:fee, invoice:, organization:, billing_entity:, amount_cents: 1_000, precise_coupons_amount_cents: BigDecimal("333.333"))]
+      end
+
+      it "rounds the amount once" do
+        # 1000 - 333.333 = 666.667 cents, rounded to 667, sent as 6.67
+        expect(payload.lines.map(&:amount_cents)).to eq([667])
+        expect(payload.body[:transaction][:items].first[:unit_price].json).to eq("6.67")
+      end
+    end
   end
 
   describe "#currency" do
