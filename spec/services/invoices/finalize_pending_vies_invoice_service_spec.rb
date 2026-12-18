@@ -844,7 +844,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
       end
 
-      context "when the entry settles at finalization" do
+      context "when the invoice is finalized before its payment" do
         let(:wallet_transaction) do
           create(
             :catalog_wallet_transaction,

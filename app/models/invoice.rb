@@ -573,7 +573,8 @@ class Invoice < ApplicationRecord
     open? && subscriptions.any?(&:gated?)
   end
 
-  # Kept open until it is paid: a gated subscription invoice or a credit purchase.
+  # Kept open until it is paid: a gated subscription invoice or a credit purchase. A purchase that finalizes
+  # before its payment stays open only until Invoices::FinalizeCreditPurchaseJob runs.
   def gated?
     (open? && credit_purchase?) || subscription_gated?
   end
@@ -596,8 +597,8 @@ class Invoice < ApplicationRecord
     credit_purchase? && !finalized?
   end
 
-  def credit_purchase_settles_at_finalization?
-    credit_purchase? && purchased_catalog_wallet_transaction&.settles_at_finalization? == true
+  def credit_purchase_finalizes_before_payment?
+    credit_purchase? && purchased_catalog_wallet_transaction&.finalizes_before_payment? == true
   end
 
   def voidable?

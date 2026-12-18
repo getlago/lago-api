@@ -1514,7 +1514,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         expect { pull_taxes_service.call }.not_to have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
       end
 
-      context "when the entry settles at finalization" do
+      context "when the invoice is finalized before its payment" do
         let(:wallet_transaction) do
           create(
             :catalog_wallet_transaction,

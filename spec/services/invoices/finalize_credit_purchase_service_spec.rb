@@ -439,7 +439,7 @@ describe Invoices::FinalizeCreditPurchaseService do
     end
   end
 
-  context "when the entry settles at finalization" do
+  context "when the invoice is finalized before its payment" do
     let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
     let(:payment_status) { :pending }
     let(:invoice_requires_successful_payment) { false }
