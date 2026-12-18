@@ -128,6 +128,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
         status: "settled",
         settled_at: Time.current,
         purchase_amount_cents: 0,
+        invoice_requires_successful_payment: nil,
         remaining_credit_amount_cents: 7_000,
         invoice_id: nil
       )
