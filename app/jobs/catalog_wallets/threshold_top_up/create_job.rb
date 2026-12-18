@@ -21,11 +21,12 @@ module CatalogWallets
         attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
       retry_on CatalogWallets::ThresholdTopUp::CreateService::RefreshPendingError, wait: :polynomially_longer, attempts: 10
 
-      def perform(catalog_wallet_id, failed_transaction_id = nil)
+      # The second argument is ignored: a job scheduled before the deploy can still carry it for up to an hour.
+      def perform(catalog_wallet_id, _failed_transaction_id = nil)
         wallet = CatalogWallet.find_by(id: catalog_wallet_id)
 
         if wallet
-          CatalogWallets::ThresholdTopUp::CreateService.call!(wallet:, failed_transaction_id:)
+          CatalogWallets::ThresholdTopUp::CreateService.call!(wallet:)
         end
       end
     end
