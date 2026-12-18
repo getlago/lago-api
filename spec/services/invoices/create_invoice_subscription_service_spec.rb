@@ -253,6 +253,47 @@ RSpec.describe Invoices::CreateInvoiceSubscriptionService do
       end
     end
 
+    context "when terminating after a periodic invoice already covers the same period" do
+      let(:billing_time) { :calendar }
+      let(:invoicing_reason) { :subscription_terminating }
+      let(:status) { :terminated }
+      let(:timestamp) { Time.zone.parse("2023-09-30T23:56:00") }
+      let(:terminated_at) { timestamp }
+      let(:started_at) { Time.zone.parse("2023-08-01T00:00:00") }
+
+      let(:date_service) do
+        Subscriptions::DatesService.new_instance(
+          subscription.dup.tap { |s| s.status = :active },
+          Time.zone.parse("2023-10-01T00:10:00"),
+          current_usage: false
+        )
+      end
+
+      before do
+        create(
+          :invoice_subscription,
+          subscription:,
+          recurring: true,
+          invoicing_reason: "subscription_periodic",
+          timestamp: Time.zone.parse("2023-10-01T00:10:00"),
+          from_datetime: date_service.from_datetime,
+          to_datetime: date_service.to_datetime,
+          charges_from_datetime: date_service.charges_from_datetime,
+          charges_to_datetime: date_service.charges_to_datetime,
+          fixed_charges_from_datetime: date_service.fixed_charges_from_datetime,
+          fixed_charges_to_datetime: date_service.fixed_charges_to_datetime
+        )
+      end
+
+      it "returns a duplicated_invoices failure instead of double-billing the period" do
+        result = create_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ServiceFailure)
+        expect(result.error.code).to eq("duplicated_invoices")
+      end
+    end
+
     context "when invoicing reason is upgrading" do
       let(:invoicing_reason) { :upgrading }
       let(:status) { :terminated }

@@ -1143,6 +1143,112 @@ RSpec.describe Invoices::SubscriptionService do
       end
     end
 
+    context "when termination holds the subscription lock during the periodic billing run", transaction: false do
+      let(:locked) { Queue.new }
+      let(:release) { Queue.new }
+      let(:started_at) { Time.zone.parse("2022-09-01T00:00:00.000Z") }
+      let(:timestamp) { Time.zone.parse("2022-11-01T00:10:00.000Z") }
+      let(:terminated_at) { Time.zone.parse("2022-10-31T23:56:00.000Z") }
+
+      # Frees the lock holder left waiting by a failed expectation.
+      after { release << true }
+
+      it "waits for termination, then skips periodic billing so only the termination invoice is finalized" do
+        holder = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.transaction do
+              Subscription.lock.find(subscription.id)
+              locked << true
+              release.pop
+              subscription.reload.mark_as_terminated!(terminated_at)
+            end
+          end
+        end
+        locked.pop
+
+        periodic = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            described_class.call(
+              subscriptions: [Subscription.find(subscription.id)],
+              timestamp: timestamp.to_i,
+              invoicing_reason: :subscription_periodic
+            )
+          end
+        end
+        expect(periodic.join(0.5)).to be_nil
+
+        release << true
+        holder.join
+
+        periodic_result = periodic.value
+        expect(periodic_result).to be_success
+        expect(periodic_result.invoice).to be_nil
+
+        termination_result = described_class.call(
+          subscriptions: [subscription.reload],
+          timestamp: terminated_at.to_i,
+          invoicing_reason: :subscription_terminating
+        )
+
+        expect(termination_result).to be_success
+        expect(termination_result.invoice).to be_finalized
+        expect(subscription.invoice_subscriptions.subscription_periodic.count).to eq(0)
+        expect(subscription.invoice_subscriptions.subscription_terminating.count).to eq(1)
+        expect(subscription.invoices.finalized.count).to eq(1)
+      end
+    end
+
+    context "when terminating after a periodic invoice already covers the same period" do
+      let(:invoicing_reason) { :subscription_terminating }
+      let(:subscription) do
+        create(
+          :subscription,
+          plan:,
+          customer:,
+          billing_time: :calendar,
+          subscription_at: started_at.to_date,
+          started_at:,
+          created_at: started_at
+        )
+      end
+      let(:started_at) { Time.zone.parse("2022-09-01T00:00:00.000Z") }
+      let(:timestamp) { Time.zone.parse("2022-10-31T23:56:00.000Z") }
+      let(:periodic_timestamp) { Time.zone.parse("2022-11-01T00:10:00.000Z") }
+
+      before do
+        subscription.mark_as_terminated!(timestamp)
+
+        date_service = Subscriptions::DatesService.new_instance(
+          subscription.dup.tap { |s| s.status = :active },
+          periodic_timestamp,
+          current_usage: false
+        )
+
+        create(
+          :invoice_subscription,
+          subscription:,
+          recurring: true,
+          invoicing_reason: "subscription_periodic",
+          timestamp: periodic_timestamp,
+          from_datetime: date_service.from_datetime,
+          to_datetime: date_service.to_datetime,
+          charges_from_datetime: date_service.charges_from_datetime,
+          charges_to_datetime: date_service.charges_to_datetime,
+          fixed_charges_from_datetime: date_service.fixed_charges_from_datetime,
+          fixed_charges_to_datetime: date_service.fixed_charges_to_datetime
+        )
+      end
+
+      it "does not create a second finalized invoice for the period" do
+        result = nil
+
+        expect { result = invoice_service.call }.not_to change(Invoice, :count)
+        expect(result).to be_success
+        expect(result.invoice).to be_nil
+        expect(subscription.invoice_subscriptions.subscription_terminating.count).to eq(0)
+      end
+    end
+
     context "when an error occurs" do
       context "with a stale object error" do
         it "propagates the error" do
