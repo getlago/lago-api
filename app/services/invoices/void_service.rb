@@ -152,8 +152,7 @@ module Invoices
     end
 
     def create_credit_notes!
-      available = invoice.creditable_amount_cents
-      return unless available.positive?
+      return unless invoice.creditable_amount_cents.positive?
 
       items = invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
         amount = fee.creditable_amount_cents
@@ -167,7 +166,7 @@ module Invoices
         create_credit_note!(items: credit_items, credit: credit_amount, refund: refund_amount)
       end
 
-      return if requested >= available
+      return if requested >= total || invoice.remaining_invoice_amount_cents.zero?
 
       remainder = create_credit_note!(items:, credit: total - requested)
       CreditNotes::VoidService.call!(credit_note: remainder)

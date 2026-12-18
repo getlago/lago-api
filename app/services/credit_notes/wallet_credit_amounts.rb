@@ -6,12 +6,15 @@ module CreditNotes
   class WalletCreditAmounts
     attr_reader :subtotal, :coupon
 
-    def initialize(fees, previous, current)
+    def initialize(fees, previous, current, invoice_void: false)
       @subtotal = 0
       @coupon = 0
       fees = fees.select { it.amount_cents.positive? }
       @coupons = booked_coupons(fees)
-      fees.group_by { |fee| coupon_share(fee) }.each do |share, group|
+      # A void prorates the entire balance. Rounding each discount group separately
+      # could move a cent between the requested note and its remainder.
+      groups = invoice_void ? {coupon_share(fees) => fees} : fees.group_by { |fee| coupon_share([fee]) }
+      groups.each do |share, group|
         before = amounts(group, previous, share)
         after = amounts(group, current, share)
         @subtotal += after.first - before.first
@@ -41,9 +44,9 @@ module CreditNotes
       @coupons.fetch(fee) + fee.precise_wallet_coverage_before_tax_amount_cents
     end
 
-    def coupon_share(fee)
-      total = discount(fee)
-      total.zero? ? 0.to_d : @coupons.fetch(fee) / total
+    def coupon_share(fees)
+      total = fees.sum { |fee| discount(fee) }
+      total.zero? ? 0.to_d : fees.sum { |fee| @coupons.fetch(fee) } / total
     end
 
     def amounts(fees, credited, share)
@@ -54,7 +57,7 @@ module CreditNotes
 
       # Only split cents left after rounding the net. Both adjustments must
       # increase monotonically as the same fees are credited in smaller parts.
-      [net, ((gross - net) * share).round]
+      [net, ((gross.round - net) * share).round]
     end
   end
 end

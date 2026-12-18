@@ -33,10 +33,6 @@ module CreditNotes
 
     attr_reader :credit_note, :adjust_rounding
 
-    def fixed_void_amount?
-      credit_note.invoice_void && (credit_note.credited? || credit_note.refunded?)
-    end
-
     def coupon_adjustment(taxes_result)
       coupon = taxes_result.coupons_adjustment_amount_cents
       return coupon.round unless credit_note.cumulative_rounding? && coupon.positive?
@@ -70,32 +66,43 @@ module CreditNotes
     end
 
     def cumulative_tax_amounts(taxes)
-      targets = cumulative_tax_targets
-      credited = credited_tax_amounts
-      due = taxes.map do |tax|
-        key = [tax.tax_code, tax.tax_rate]
-        [targets[key] - credited.fetch(key, 0), 0.to_d].max
-      end
-      if fixed_void_amount?
+      remaining = remaining_tax_by_rate
+      include_remaining_taxes(taxes, remaining) if credit_note.invoice_void
+      due = taxes.map { |tax| remaining[[tax.tax_code, tax.tax_rate]] }
+      if credit_note.invoice_void
         Integrations::Aggregator::Taxes::Allocation.call(cumulative_taxes_amount_cents, due)
       else
         Integrations::Aggregator::Taxes::Allocation.round_shares(due)
       end
     end
 
-    def cumulative_tax_targets
+    # A previous note can exhaust a fee but leave a rounding cent at its rate.
+    # Keep that tax on the void without crediting its fee a second time.
+    def include_remaining_taxes(taxes, remaining)
       invoice = credit_note.invoice
+      present = taxes.to_set { |tax| [tax.tax_code, tax.tax_rate] }
+      invoice.applied_taxes.each do |tax|
+        key = [tax.tax_code, tax.tax_rate]
+        next if present.include?(key) || remaining[key].zero?
+
+        taxes << CreditNote::AppliedTax.from_invoice_tax(tax, invoice:)
+      end
+    end
+
+    def remaining_tax_by_rate
+      invoice = credit_note.invoice
+      credited = credited_tax_amounts
       amounts = credit_note.credited_amounts_including_items
       fees = invoice.fees.index_by(&:id)
       groups = invoice.booked_tax_by_fee_tax.group_by do |row, _|
         invoice.applied_tax_for(row) if row.is_a?(Fee::AppliedTax)
       end
 
-      groups.each_with_object(Hash.new(0.to_d)) do |(tax, rows), targets|
+      groups.each_with_object(Hash.new(0.to_d)) do |(tax, rows), remaining|
         next unless tax
 
         key = [tax.tax_code, tax.tax_rate]
-        targets[key] = if fixed_void_amount?
+        target = if credit_note.invoice_void
           # A void splits the entire remaining invoice. Weight its fixed VAT by the
           # cents left per rate so neither note can exceed what was booked.
           rows.sum(&:last)
@@ -107,6 +114,7 @@ module CreditNotes
         else
           native_tax_target(tax, rows, fees, amounts)
         end
+        remaining[key] = [target - credited.fetch(key, 0), 0.to_d].max
       end
     end
 
@@ -133,23 +141,25 @@ module CreditNotes
     end
 
     def cumulative_taxes_amount_cents
-      return 0 if credit_note.precise_taxes_amount_cents.zero?
+      return 0 if !credit_note.invoice_void && credit_note.precise_taxes_amount_cents.zero?
 
       previous = credit_note.preceding_credit_notes
       remaining = credit_note.invoice.taxes_amount_cents - previous.sum(:taxes_amount_cents)
+      return 0 unless remaining.positive?
+
+      if credit_note.invoice_void
+        # Estimate the whole balance, then split its VAT using the requested gross amount.
+        requested = credit_note.credit_amount_cents + credit_note.refund_amount_cents
+        return remaining if requested.zero?
+
+        return (requested - credit_note.sub_total_excluding_taxes_amount_cents).clamp(0, remaining)
+      end
+
       # Stored fractional tax shares can add up to just under a half-cent tie.
       return remaining if adjust_rounding
 
       precise = previous.sum(:precise_taxes_amount_cents)
       amount = (precise + credit_note.precise_taxes_amount_cents).round - precise.round
-      if fixed_void_amount?
-        # A void starts with a fixed gross credit. Rounding both halves up would
-        # otherwise change the customer's requested credit by a cent.
-        requested = credit_note.credit_amount_cents + credit_note.refund_amount_cents
-        tax = requested - credit_note.sub_total_excluding_taxes_amount_cents
-        return tax if tax.between?(0, remaining) && (amount - tax).abs <= 1
-      end
-
       [amount, remaining].min
     end
   end

@@ -32,8 +32,9 @@ module CreditNotes
           (precise_base_amount_cents * invoice_applied_tax.tax_rate).fdiv(100)
         end
 
-        applied_tax = build_applied_tax(
+        applied_tax = CreditNote::AppliedTax.from_invoice_tax(
           invoice_applied_tax,
+          invoice:,
           base_amount_cents: precise_base_amount_cents,
           tax_amount_cents: precise_tax_amount_cents
         )
@@ -58,20 +59,6 @@ module CreditNotes
     delegate :organization, to: :invoice
 
     attr_reader :indexed_items
-
-    def build_applied_tax(invoice_applied_tax, base_amount_cents:, tax_amount_cents:)
-      CreditNote::AppliedTax.new(
-        organization_id: invoice.organization_id,
-        tax: invoice_applied_tax.tax,
-        tax_description: invoice_applied_tax.tax_description,
-        tax_code: invoice_applied_tax.tax_code,
-        tax_name: invoice_applied_tax.tax_name,
-        tax_rate: invoice_applied_tax.tax_rate,
-        amount_currency: invoice.currency,
-        base_amount_cents: base_amount_cents.round,
-        amount_cents: tax_amount_cents.round
-      )
-    end
 
     def booked_tax_to_credit(tax_key, items)
       booked_tax = booked_tax_by_key_and_fee.fetch(tax_key)

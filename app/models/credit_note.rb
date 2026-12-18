@@ -211,7 +211,7 @@ class CreditNote < ApplicationRecord
   end
 
   def wallet_credit_amounts
-    CreditNotes::WalletCreditAmounts.new(invoice.fees, previously_credited_amounts, credited_amounts_including_items)
+    CreditNotes::WalletCreditAmounts.new(invoice.fees, previously_credited_amounts, credited_amounts_including_items, invoice_void:)
   end
 
   def wallet_adjustment_amount_cents
@@ -232,7 +232,7 @@ class CreditNote < ApplicationRecord
     # During creation the note is already finalized when the total is adjusted for rounding.
     return total_amount_cents - taxes_amount_cents if issued_amounts?
 
-    if prorate_whole_cents? && invoice.coupons_amount_cents.positive?
+    if before_tax_wallet? && invoice.coupons_amount_cents.positive?
       return wallet_credit_amounts.subtotal
     end
 
