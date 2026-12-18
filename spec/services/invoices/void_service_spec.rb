@@ -492,9 +492,15 @@ RSpec.describe Invoices::VoidService do
           [[1, 1], "0.5", 1, 1],
           [[100], "1.4", 2, 1],
           [[100], "1.6", 2, 2],
+          [[100], "1.4", 3, 1],
+          [[100], "1.6", 3, 2],
+          [[100], "1.4", 4, 1],
+          [[100], "1.6", 4, 2],
+          [[100], "1.4", 10, 1],
+          [[100], "1.6", 10, 2],
           [[3], "1.4", 2, 1]
         ].each do |amounts, share, count, booked|
-          context "when #{share} cents per fee were credited #{count} time(s) on #{amounts}" do
+          context "with #{count} prior credits of #{share} cents per fee on #{amounts}" do
             remaining = amounts.sum - count * booked
 
             before do
@@ -517,7 +523,7 @@ RSpec.describe Invoices::VoidService do
 
                 it "settles the booked balance and preserves the precise fee amounts" do
                   expect(void_service.call).to be_success
-                  notes = invoice.credit_notes.order(:sequential_id)
+                  notes = invoice.reload.credit_notes.order(:sequential_id)
                   expect(notes.map(&:total_amount_cents)).to eq([booked] * count + [requested, remaining - requested].reject(&:zero?))
                   expect(notes.sum(&:balance_amount_cents)).to eq(requested)
                   expect(notes.last.voided?).to eq(requested < remaining)
@@ -658,6 +664,35 @@ RSpec.describe Invoices::VoidService do
           end
 
           include_examples "a balanced split"
+        end
+
+        context "when earlier notes each rounded a fraction of VAT down to zero" do
+          let(:requested) { 0 }
+
+          before do
+            tax = create(:tax, organization:, rate: 20)
+            fee = create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100)
+            Fees::ApplyTaxesService.call!(fee:, tax_codes: [tax.code])
+            fee.save!
+            Invoices::ComputeAmountsFromFees.call!(invoice: invoice.reload).invoice.save!
+            10.times do
+              note = CreditNotes::CreateService.call!(invoice: invoice.reload, reason: :other, credit_amount_cents: 1,
+                items: [{fee_id: fee.id, amount_cents: "1.4"}]).credit_note
+              CreditNotes::VoidService.call!(credit_note: note)
+            end
+          end
+
+          it "settles all the booked VAT and keeps the precise tax on the remaining fee" do
+            expect(void_service.call).to be_success
+            notes = invoice.reload.credit_notes.order(:sequential_id)
+            remainder = notes.last
+            expect(remainder.total_amount_cents).to eq(100 + 20 - 10)
+            expect(remainder.sub_total_excluding_taxes_amount_cents).to eq(100 - 10)
+            expect(remainder.taxes_amount_cents).to eq(20)
+            expect(remainder.applied_taxes.sole.amount_cents).to eq(20)
+            expect(remainder.precise_taxes_amount_cents).to eq((100 - 10 * BigDecimal("1.4")) * 20 / 100)
+            expect(notes.sum(&:precise_taxes_amount_cents)).to eq(20)
+          end
         end
 
         [[5, 20], [20, 5]].each do |rates|

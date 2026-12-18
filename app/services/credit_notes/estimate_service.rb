@@ -135,7 +135,7 @@ module CreditNotes
     def adjust_amounts_with_rounding
       subtotal = credit_note.total_amount_cents - credit_note.taxes_amount_cents
 
-      items_subtotal = credit_note.precise_sub_total_excluding_taxes_amount_cents.round
+      items_subtotal = credit_note.sub_total_excluding_taxes_amount_cents
       if subtotal != items_subtotal
         if subtotal > items_subtotal
           credit_note.total_amount_cents -= 1

@@ -226,7 +226,7 @@ module CreditNotes
     end
 
     def valid_credit_note?
-      CreditNotes::ValidateService.new(result, item: credit_note).valid?
+      CreditNotes::ValidateService.new(result, item: credit_note, allocated_subtotal_cents:).valid?
     end
 
     def track_credit_note_created

@@ -153,15 +153,29 @@ module Integrations
             end
           end
 
-          # Use the note's subtotal so a half cent already allocated to another note stays there.
           def lines
             @lines ||= begin
-              precise_lines = credit_note.items.order(created_at: :asc).map { |credit_note_item| item_line(credit_note_item) }
-              precise_lines << coupon_line if credit_note.precise_coupons_adjustment_amount_cents.positive?
-
-              subtotal = precise_lines.sum { |line| line["precise_amount_cents"] }
-              round_to(precise_lines, credit_note.round_subtotal(subtotal))
+              items = credit_note.items.reload.sort_by { |item| [item.created_at, item.id] }
+              subtotal = credit_note.sub_total_excluding_taxes_amount_cents
+              if subtotal == credit_note.precise_sub_total_excluding_taxes_amount_cents.round
+                precise_lines = items.map { |item| item_line(item) }
+                precise_lines << coupon_line if credit_note.precise_coupons_adjustment_amount_cents.positive?
+                round_to(precise_lines, subtotal)
+              else
+                allocated_lines(items, subtotal)
+              end
             end
+          end
+
+          # Earlier credits can leave more than one cent of rounding on a single line.
+          def allocated_lines(items, subtotal)
+            discount = credit_note.coupons_adjustment_amount_cents
+            amounts = Taxes::Allocation.by_group(subtotal + discount, items.map { |item| [item] })
+            lines = items.zip(amounts).map do |item, amount|
+              item_line(item).except("precise_amount_cents").merge("amount_cents" => amount)
+            end
+            lines << coupon_line.except("precise_amount_cents").merge("amount_cents" => -discount) if discount.positive?
+            lines
           end
 
           def item_line(credit_note_item)
