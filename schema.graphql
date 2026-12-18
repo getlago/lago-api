@@ -837,6 +837,11 @@ enum AdminActionEnum {
   deletion_requested
 
   """
+  Failed organization deletion was retried
+  """
+  deletion_retried
+
+  """
   Feature set during org creation
   """
   org_created
@@ -1030,6 +1035,18 @@ input AdminRequestOrganizationDeletionInput {
   Retyped to confirm the organization
   """
   organizationName: String!
+  reason: String!
+}
+
+"""
+Retry organization deletion input arguments
+"""
+input AdminRetryOrganizationDeletionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  deletionRequestId: ID!
   reason: String!
 }
 
@@ -10074,6 +10091,16 @@ type Mutation {
     """
     input: AdminRequestOrganizationDeletionInput!
   ): AdminOrganization
+
+  """
+  Sets a failed organization deletion request back to pending, so its purge starts again within the hour
+  """
+  adminRetryOrganizationDeletion(
+    """
+    Parameters for AdminRetryOrganizationDeletion
+    """
+    input: AdminRetryOrganizationDeletionInput!
+  ): AdminOrganizationDeletionRequest
 
   """
   Rollback a single admin audit log entry

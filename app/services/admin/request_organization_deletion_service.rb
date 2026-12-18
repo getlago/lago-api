@@ -5,6 +5,8 @@ module Admin
   # sandbox are closed from now on, their billing is terminated after commit, and the purge runs once `purge_at` has
   # passed. A request cannot be canceled.
   class RequestOrganizationDeletionService < ::BaseService
+    include OrganizationDeletionAuditLogs
+
     Result = BaseResult[:organization, :deletion_request]
 
     def initialize(actor:, organization:, organization_name:, reason:)
@@ -37,7 +39,7 @@ module Admin
         )
         organizations = [organization, sandbox].compact
         organizations.each { close(it, requested_at) }
-        create_audit_logs!(organizations, deletion_request)
+        deletion_audit_logs!(organizations, deletion_request, action: :deletion_requested)
 
         after_commit do
           organizations.each do
@@ -68,27 +70,6 @@ module Admin
       # Skips the validations, so a row that a later release made invalid is still closed, but keeps the callbacks
       # that record the change in the audit trail. The lock reloaded the row: nothing else is dirty.
       organization.update_attribute(:deletion_requested_at, requested_at) # rubocop:disable Rails/SkipsModelValidations
-    end
-
-    # A row on each organization, so the request shows in both histories, and one Slack notification.
-    def create_audit_logs!(organizations, deletion_request)
-      batch_id = SecureRandom.uuid
-      rows = organizations.map do |organization|
-        CsAdminAuditLog.create!(
-          actor_user: actor,
-          actor_email: actor.email,
-          action: :deletion_requested,
-          organization:,
-          feature_type: :organization,
-          feature_key: deletion_request.id,
-          before_value: false,
-          after_value: true,
-          reason:,
-          batch_id:
-        )
-      end
-
-      after_commit { Admin::SlackNotificationJob.perform_later(rows.first.id) }
     end
   end
 end

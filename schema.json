@@ -2349,6 +2349,12 @@
               "description": "Organization deletion was requested",
               "isDeprecated": false,
               "deprecationReason": null
+            },
+            {
+              "name": "deletion_retried",
+              "description": "Failed organization deletion was retried",
+              "isDeprecated": false,
+              "deprecationReason": null
             }
           ],
           "possibleTypes": null
@@ -3407,6 +3413,61 @@
                 "ofType": {
                   "kind": "SCALAR",
                   "name": "String",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "reason",
+              "description": null,
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "clientMutationId",
+              "description": "A unique identifier for the client performing the mutation.",
+              "type": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            }
+          ],
+          "interfaces": null,
+          "enumValues": null,
+          "possibleTypes": null
+        },
+        {
+          "kind": "INPUT_OBJECT",
+          "name": "AdminRetryOrganizationDeletionInput",
+          "description": "Retry organization deletion input arguments",
+          "fields": null,
+          "inputFields": [
+            {
+              "name": "deletionRequestId",
+              "description": null,
+              "type": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "ID",
                   "ofType": null
                 }
               },
@@ -52593,6 +52654,35 @@
               "type": {
                 "kind": "OBJECT",
                 "name": "AdminOrganization",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "adminRetryOrganizationDeletion",
+              "description": "Sets a failed organization deletion request back to pending, so its purge starts again within the hour",
+              "args": [
+                {
+                  "name": "input",
+                  "description": "Parameters for AdminRetryOrganizationDeletion",
+                  "type": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "INPUT_OBJECT",
+                      "name": "AdminRetryOrganizationDeletionInput",
+                      "ofType": null
+                    }
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                }
+              ],
+              "type": {
+                "kind": "OBJECT",
+                "name": "AdminOrganizationDeletionRequest",
                 "ofType": null
               },
               "isDeprecated": false,
