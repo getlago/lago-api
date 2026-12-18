@@ -2,12 +2,12 @@
 
 module CreditNotes
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
+    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts, :remaining_tax_amounts]
 
-    def initialize(invoice:, items:, void_taxes: nil)
+    def initialize(invoice:, items:, invoice_void: false)
       @invoice = invoice
       @items = items
-      @void_taxes = void_taxes
+      @invoice_void = invoice_void
 
       super
     end
@@ -23,15 +23,7 @@ module CreditNotes
       @indexed_items = index_items_by_invoice_tax
       return result unless @indexed_items
 
-      # A prior note can exhaust a fee and leave a rounding cent at its rate.
-      if void_taxes
-        invoice.applied_taxes.each do |tax|
-          next if void_taxes.fetch(tax_key(tax), 0).zero?
-
-          indexed_items[tax_key(tax)] ||= {invoice_applied_tax: tax, items: []}
-        end
-      end
-
+      result.remaining_tax_amounts = remaining_tax_amounts if invoice_void
       indexed_items.each do |tax_key, entry|
         invoice_applied_tax = entry[:invoice_applied_tax]
         precise_base_amount_cents = base_amounts.fetch(tax_key) * taxes_base_rate(invoice_applied_tax)
@@ -44,7 +36,7 @@ module CreditNotes
         applied_tax = build_applied_tax(
           invoice_applied_tax,
           base_amount_cents: precise_base_amount_cents,
-          tax_amount_cents: void_taxes ? void_taxes.fetch(tax_key, 0) : precise_tax_amount_cents
+          tax_amount_cents: precise_tax_amount_cents
         )
         result.applied_taxes << applied_tax
         result.precise_tax_amounts << precise_tax_amount_cents
@@ -62,11 +54,26 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :items, :void_taxes
+    attr_reader :invoice, :items, :invoice_void
 
     delegate :organization, to: :invoice
 
     attr_reader :indexed_items
+
+    def remaining_tax_amounts
+      credited = CreditNote::AppliedTax.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
+        .group(:tax_code, :tax_rate).sum(:amount_cents)
+
+      remaining = invoice.applied_taxes.to_h do |tax|
+        key = tax_key(tax)
+        booked = booked_tax_by_key_and_fee.fetch(key, {}).values.sum
+        due = [booked - credited.fetch(key, 0), 0].max
+        # A previous note can exhaust a fee but leave a rounding cent at its rate.
+        indexed_items[key] ||= {invoice_applied_tax: tax, items: []} if due.positive?
+        [key, due]
+      end
+      remaining.values_at(*indexed_items.keys)
+    end
 
     def build_applied_tax(invoice_applied_tax, base_amount_cents:, tax_amount_cents:)
       CreditNote::AppliedTax.new(
