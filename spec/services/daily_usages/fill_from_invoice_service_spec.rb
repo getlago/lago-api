@@ -191,6 +191,18 @@ RSpec.describe DailyUsages::FillFromInvoiceService do
             ))
         end
 
+        context "when the usage of the charge is empty with a negative amount" do
+          let(:usage_fee) { build(:charge_fee, invoice: nil, charge: seats_charge, subscription:, units: 0, events_count: 0, amount_cents: -100, taxes_amount_cents: 0) }
+
+          it "counts its amount like the other days, without listing the charge" do
+            travel_to(timestamp) { fill_service.call }
+
+            usage = subscription.daily_usages.sole.usage
+            expect(usage["amount_cents"]).to eq(1200 - 100)
+            expect(usage["charges_usage"].map { it["charge"]["lago_id"] }).not_to include(seats_charge.id)
+          end
+        end
+
         context "when the subscription is terminating" do
           let(:invoicing_reason) { :subscription_terminating }
 

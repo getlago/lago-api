@@ -56,13 +56,15 @@ module DailyUsages
       charge_ids = renewed_charge_ids(subscription, invoice_subscription)
 
       billed_fees = in_advance_fees(subscription, invoice_subscription) +
-        invoice.fees.charge.select { |f| f.subscription_id == subscription.id && f.non_zero? }
+        invoice.fees.charge.select { |f| f.subscription_id == subscription.id }
 
-      fees = billed_fees.reject { |f| charge_ids.include?(f.charge_id) } +
+      # NOTE: As for the other days, amounts are summed before the empty fees are left out.
+      all_fees = billed_fees.reject { |f| charge_ids.include?(f.charge_id) } +
         renewed_charges_fees(subscription, invoice_subscription, charge_ids)
+      fees = all_fees.select(&:non_zero?)
 
-      amount_cents = fees.sum(&:amount_cents)
-      taxes_amount_cents = fees.sum(&:taxes_amount_cents)
+      amount_cents = all_fees.sum(&:amount_cents)
+      taxes_amount_cents = all_fees.sum(&:taxes_amount_cents)
       total_amount_cents = amount_cents + taxes_amount_cents
 
       Usage.new(
@@ -100,7 +102,7 @@ module DailyUsages
         apply_taxes: false,
         with_cache: false,
         usage_filters: UsageFilters.new(filter_by_charge_id: charge_ids)
-      ).usage.fees.select(&:non_zero?)
+      ).usage.fees
     end
 
     def in_advance_fees(subscription, invoice_subscription)
