@@ -297,6 +297,21 @@ RSpec.describe Api::V1::FeesController do
       end
     end
 
+    context "with a cached count above the fees left", cache: :memory do
+      let(:params) { {page: 1, per_page: 2} }
+
+      before do
+        create_list(:fee, 2, subscription:, invoice: nil)
+        get_with_token(organization, "/api/v1/fees", params)
+        Fee.where(organization_id: organization.id).where.not(id: fee.id).update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      it "counts again on a short page" do
+        subject
+        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+      end
+    end
+
     context "with unknown params", cache: :memory do
       before do
         create(:fee, subscription:, invoice: nil)
