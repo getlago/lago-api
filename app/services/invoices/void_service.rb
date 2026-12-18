@@ -152,79 +152,77 @@ module Invoices
     end
 
     def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
+      return if invoice.creditable_amount_cents.round.zero?
 
-      requested_credit_note_result
+      items = remaining_credit_note_items
+      estimate = CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+      requested = credit_amount + refund_amount
+      if requested.positive?
+        outstanding = invoice.sub_total_including_taxes_amount_cents - invoice.credit_notes.sum(:total_amount_cents)
+        net, tax = Integrations::Aggregator::Taxes::Allocation.call(requested, [estimate.sub_total_excluding_taxes_amount_cents, estimate.taxes_amount_cents])
+        credit_items, items = split_credit_note_items(items, estimate, net, full_credit: requested == outstanding)
+        credit_taxes, taxes = split_taxes(estimate, tax)
+        create_credit_note!(items: credit_items, taxes: credit_taxes, credit: credit_amount, refund: refund_amount)
+        invoice.reload
+        # A fee can be exhausted while a cent of VAT is still outstanding.
+        return if requested >= outstanding || requested >= estimate.total_amount_cents
+      end
+
+      remainder = create_credit_note!(items:, taxes:, credit: estimate.total_amount_cents - requested)
+      CreditNotes::VoidService.call!(credit_note: remainder)
     end
 
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
-    end
-
-    def create_requested_credit_note!
+    def create_credit_note!(items:, taxes:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
+        allocated_taxes: taxes,
+        items:
+      ).credit_note
     end
 
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
-
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
+    def remaining_credit_note_items
+      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        {fee_id: fee.id, amount_cents: amount} if amount.positive?
       end
     end
 
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
-      return [] if base_total.zero?
-
-      ratio = requested_amount_cents.to_f / base_total
-
-      base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
-        }
+    # Allocate each tax once so ties on the two notes cannot both go to the same rate.
+    def split_taxes(estimate, tax)
+      rows = estimate.applied_taxes
+      amounts = Integrations::Aggregator::Taxes::Allocation.call(tax, rows.map(&:amount_cents))
+      credit = {}
+      remainder = {}
+      rows.each_with_index do |row, index|
+        key = [row.tax_code, row.tax_rate]
+        credit[key] = amounts[index]
+        remainder[key] = row.amount_cents - amounts[index]
       end
+      [credit, remainder]
     end
 
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
+    def split_credit_note_items(items, estimate, net, full_credit:)
+      total = estimate.sub_total_excluding_taxes_amount_cents
+      return [[], items] if total.zero?
 
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
+      weights = items.pluck(:amount_cents)
+      gross = weights.sum.to_d * net / total
+      # Legacy notes could book a cent without consuming it on any fee.
+      if full_credit && invoice.progressive_billing_credit_amount_cents.zero? && estimate.precise_coupons_adjustment_amount_cents.zero?
+        gross = weights.sum
       end
+      amounts = Integrations::Aggregator::Taxes::Allocation.call(gross, weights)
+
+      items.zip(amounts).map do |item, amount|
+        base = item.fetch(:amount_cents)
+        share = (base.to_d * net / total).round(CreditNote::DB_PRECISION_SCALE)
+        [item.merge(amount_cents: share, allocated_amount_cents: amount),
+          item.merge(amount_cents: base - share, allocated_amount_cents: base - amount)]
+      end.transpose
     end
   end
 end

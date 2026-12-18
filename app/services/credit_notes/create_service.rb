@@ -4,8 +4,9 @@ module CreditNotes
   class CreateService < BaseService
     Result = BaseResult[:credit_note]
 
-    def initialize(invoice:, **args)
+    def initialize(invoice:, allocated_taxes: nil, **args)
       @invoice = invoice
+      @allocated_taxes = allocated_taxes
       args = args.with_indifferent_access
       @items_attr = args[:items]
       @reason = args[:reason] || :other
@@ -75,6 +76,7 @@ module CreditNotes
             credit_note.offset_amount_cents,
           balance_amount_cents: credit_note.credit_amount_cents
         )
+        reconcile_allocated_amounts if allocated_taxes
         CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:)
 
         next if context == :preview
@@ -120,6 +122,7 @@ module CreditNotes
     private
 
     attr_accessor :invoice,
+      :allocated_taxes,
       :items_attr,
       :reason,
       :description,
@@ -192,20 +195,43 @@ module CreditNotes
     def create_items
       return result.validation_failure!(errors: {items: ["must_be_an_array"]}) unless items_attr.is_a?(Array)
 
-      items_attr.each do |item_attr|
-        amount_cents = parse_item_amount_cents(item_attr[:amount_cents])
-        return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") unless amount_cents
+      amounts = items_attr.map { |item| parse_item_amount_cents(item[:amount_cents]) }
+      return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") if amounts.any?(&:nil?)
 
+      # Fractional items can round to zero individually while consuming a cent together.
+      booked = if allocated_taxes
+        items_attr.pluck(:allocated_amount_cents)
+      elsif amounts.all? { |amount| amount.round.zero? && !amount.negative? } && amounts.sum.round.positive?
+        Integrations::Aggregator::Taxes::Allocation.call(amounts.sum, amounts)
+      else
+        amounts.map(&:round)
+      end
+
+      items_attr.each_with_index do |item_attr, index|
         item = credit_note.items.new(
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
-          amount_cents: amount_cents.round,
-          precise_amount_cents: amount_cents,
+          amount_cents: booked[index],
+          precise_amount_cents: amounts[index],
           amount_currency: invoice.currency
         )
         break unless valid_item?(item)
 
         item.save! unless context == :preview
+      end
+    end
+
+    # Rounding both halves of a split independently can book the same cent twice.
+    def reconcile_allocated_amounts
+      subtotal = credit_note.sub_total_excluding_taxes_amount_cents
+      if credit_note.precise_coupons_adjustment_amount_cents.positive?
+        credit_note.coupons_adjustment_amount_cents = credit_note.items.sum(&:amount_cents) - subtotal
+      end
+
+      credit_note.taxes_amount_cents = allocated_taxes.values.sum
+      credit_note.applied_taxes.each do |row|
+        amount = allocated_taxes.fetch([row.tax_code, row.tax_rate])
+        row.update!(amount_cents: amount) if row.amount_cents != amount
       end
     end
 
@@ -295,7 +321,10 @@ module CreditNotes
     end
 
     def credit_note_for_all_remaining_amount?
-      credit_note.invoice.creditable_amount_cents == 0
+      return false unless invoice.creditable_amount_cents.zero?
+      return true unless allocated_taxes
+
+      invoice.credit_notes.sum(:total_amount_cents) + credit_amount_cents + refund_amount_cents >= invoice.sub_total_including_taxes_amount_cents
     end
 
     def prepaid_credit_wallet
