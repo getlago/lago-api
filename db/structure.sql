@@ -505,6 +505,8 @@ DROP TRIGGER IF EXISTS record_deletions_on_fees ON public.fees;
 DROP TRIGGER IF EXISTS record_deletions_on_customers_taxes ON public.customers_taxes;
 DROP TRIGGER IF EXISTS record_deletions_on_credit_notes_taxes ON public.credit_notes_taxes;
 DROP TRIGGER IF EXISTS record_deletions_on_contract_rate_cards_terms ON public.contract_rate_cards_terms;
+DROP TRIGGER IF EXISTS record_deletions_on_commitments_taxes ON public.commitments_taxes;
+DROP TRIGGER IF EXISTS record_deletions_on_commitments ON public.commitments;
 DROP TRIGGER IF EXISTS record_deletions_on_billing_entities_taxes ON public.billing_entities_taxes;
 DROP TRIGGER IF EXISTS ensure_consistency ON public.roles;
 DROP TRIGGER IF EXISTS before_payment_receipt_insert ON public.payment_receipts;
@@ -1736,7 +1738,6 @@ DROP TABLE IF EXISTS public.subscriptions;
 DROP TABLE IF EXISTS public.rate_cards;
 DROP TABLE IF EXISTS public.rate_card_rates;
 DROP TABLE IF EXISTS public.products;
-DROP TABLE IF EXISTS public.plans;
 DROP TABLE IF EXISTS public.invoices;
 DROP TABLE IF EXISTS public.fixed_charges;
 DROP TABLE IF EXISTS public.fees;
@@ -1755,6 +1756,9 @@ DROP VIEW IF EXISTS public.exports_coupons;
 DROP VIEW IF EXISTS public.exports_contracts;
 DROP VIEW IF EXISTS public.exports_contract_rate_cards_terms;
 DROP VIEW IF EXISTS public.exports_contract_rate_cards;
+DROP VIEW IF EXISTS public.exports_commitments_taxes;
+DROP VIEW IF EXISTS public.exports_commitments;
+DROP TABLE IF EXISTS public.plans;
 DROP VIEW IF EXISTS public.exports_charges;
 DROP VIEW IF EXISTS public.exports_catalog_plans;
 DROP VIEW IF EXISTS public.exports_billing_entities_taxes;
@@ -4608,6 +4612,67 @@ CREATE VIEW public.exports_charges AS
 
 
 --
+-- Name: plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.plans (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    name character varying NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    code character varying NOT NULL,
+    "interval" integer,
+    description character varying,
+    amount_cents bigint,
+    amount_currency character varying NOT NULL,
+    trial_period double precision,
+    pay_in_advance boolean DEFAULT false,
+    bill_charges_monthly boolean,
+    parent_id uuid,
+    deleted_at timestamp(6) without time zone,
+    pending_deletion boolean DEFAULT false NOT NULL,
+    invoice_display_name character varying,
+    bill_fixed_charges_monthly boolean DEFAULT false
+);
+
+
+--
+-- Name: exports_commitments; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.exports_commitments AS
+ SELECT c.organization_id,
+    c.id AS lago_id,
+    c.plan_id AS lago_plan_id,
+        CASE c.commitment_type
+            WHEN 0 THEN 'minimum_commitment'::text
+            ELSE NULL::text
+        END AS commitment_type,
+    c.amount_cents,
+    p.amount_currency,
+    c.invoice_display_name,
+    c.created_at,
+    GREATEST(c.updated_at, p.updated_at) AS updated_at
+   FROM (public.commitments c
+     JOIN public.plans p ON ((p.id = c.plan_id)));
+
+
+--
+-- Name: exports_commitments_taxes; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.exports_commitments_taxes AS
+ SELECT ct.organization_id,
+    ct.id AS lago_id,
+    ct.commitment_id AS lago_commitment_id,
+    ct.tax_id AS lago_tax_id,
+    ct.created_at,
+    ct.updated_at
+   FROM public.commitments_taxes ct;
+
+
+--
 -- Name: exports_contract_rate_cards; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -5194,32 +5259,6 @@ CREATE TABLE public.invoices (
     prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
     prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
     CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
-);
-
-
---
--- Name: plans; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.plans (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organization_id uuid NOT NULL,
-    name character varying NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
-    code character varying NOT NULL,
-    "interval" integer,
-    description character varying,
-    amount_cents bigint,
-    amount_currency character varying NOT NULL,
-    trial_period double precision,
-    pay_in_advance boolean DEFAULT false,
-    bill_charges_monthly boolean,
-    parent_id uuid,
-    deleted_at timestamp(6) without time zone,
-    pending_deletion boolean DEFAULT false NOT NULL,
-    invoice_display_name character varying,
-    bill_fixed_charges_monthly boolean DEFAULT false
 );
 
 
@@ -16050,6 +16089,20 @@ CREATE CONSTRAINT TRIGGER record_deletions_on_billing_entities_taxes AFTER DELET
 
 
 --
+-- Name: commitments record_deletions_on_commitments; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER record_deletions_on_commitments AFTER DELETE ON public.commitments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion();
+
+
+--
+-- Name: commitments_taxes record_deletions_on_commitments_taxes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER record_deletions_on_commitments_taxes AFTER DELETE ON public.commitments_taxes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion();
+
+
+--
 -- Name: contract_rate_cards_terms record_deletions_on_contract_rate_cards_terms; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -20015,6 +20068,8 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261218101149'),
+('20261218101148'),
 ('20261217122606'),
 ('20261216164422'),
 ('20261216164018'),

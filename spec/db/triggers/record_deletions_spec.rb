@@ -199,6 +199,19 @@ RSpec.describe "record_deletion trigger", transaction: false do # rubocop:disabl
           [applied_tax.id, "commitments_taxes", organization.id]
         ])
     end
+
+    it "records the taxes a commitment tax change replaces", :premium do
+      plan = create(:plan, organization:)
+      commitment = create(:commitment, plan:)
+      applied_tax = create(:commitment_applied_tax, commitment:, tax:, organization:)
+      other_tax = create(:tax, organization:)
+
+      Plans::UpdateService.call(plan:, params: {name: plan.name, minimum_commitment: {tax_codes: [other_tax.code]}}).raise_if_error!
+
+      expect(RecordDeletion.where(record_id: applied_tax.id).pluck(:record_table, :organization_id))
+        .to eq([["commitments_taxes", organization.id]])
+      expect(commitment.reload.taxes).to eq([other_tax])
+    end
   end
 
   describe "a tax deletion" do
