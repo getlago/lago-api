@@ -4,8 +4,9 @@ module CreditNotes
   class CreateService < BaseService
     Result = BaseResult[:credit_note]
 
-    def initialize(invoice:, **args)
+    def initialize(invoice:, allocated_subtotal_cents: nil, **args)
       @invoice = invoice
+      @allocated_subtotal_cents = allocated_subtotal_cents
       args = args.with_indifferent_access
       @items_attr = args[:items]
       @reason = args[:reason] || :other
@@ -75,7 +76,7 @@ module CreditNotes
             credit_note.offset_amount_cents,
           balance_amount_cents: credit_note.credit_amount_cents
         )
-        CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:)
+        CreditNotes::AdjustAmountsWithRoundingService.call!(credit_note:, allocated_subtotal_cents:)
 
         next if context == :preview
 
@@ -120,6 +121,7 @@ module CreditNotes
     private
 
     attr_accessor :invoice,
+      :allocated_subtotal_cents,
       :items_attr,
       :reason,
       :description,
@@ -200,7 +202,7 @@ module CreditNotes
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
           amount_cents: amount_cents.round,
-          precise_amount_cents: amount_cents,
+          precise_amount_cents: item_attr[:precise_amount_cents] || amount_cents,
           amount_currency: invoice.currency
         )
         break unless valid_item?(item)
@@ -224,7 +226,7 @@ module CreditNotes
     end
 
     def valid_credit_note?
-      CreditNotes::ValidateService.new(result, item: credit_note).valid?
+      CreditNotes::ValidateService.new(result, item: credit_note, allocated_subtotal_cents:).valid?
     end
 
     def track_credit_note_created
@@ -290,7 +292,7 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: allocated_subtotal_cents.nil? && credit_note_for_all_remaining_amount?)
       result.fail_with_error!(taxes_result.error) unless taxes_result.success?
     end
 

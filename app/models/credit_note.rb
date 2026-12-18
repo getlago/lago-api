@@ -136,15 +136,23 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_including_taxes_amount_cents
-    sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
+    issued_on_void? ? total_amount_cents : sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def sub_total_excluding_taxes_amount_cents
-    (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
+    issued_on_void? ? total_amount_cents - taxes_amount_cents : precise_sub_total_excluding_taxes_amount_cents.round
+  end
+
+  def issued_on_void?
+    persisted? && invoice.voided_at? && created_at >= invoice.voided_at
+  end
+
+  def precise_sub_total_excluding_taxes_amount_cents
+    items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents
   end
 
   def precise_total
-    items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents + precise_taxes_amount_cents
+    precise_sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def taxes_rounding_adjustment

@@ -55,14 +55,6 @@ module CreditNotes
       credited_invoice_amount_cents + refunded_invoice_amount_cents + offset_amount_cents
     end
 
-    def precise_total_items_amount_cents
-      (
-        credit_note.items.sum(&:precise_amount_cents) -
-          credit_note.precise_coupons_adjustment_amount_cents +
-          credit_note.precise_taxes_amount_cents
-      ).round
-    end
-
     def valid_invoice_status?
       if credit_note.refund_amount_cents.positive?
         return true if invoice.payment_succeeded?
@@ -85,10 +77,15 @@ module CreditNotes
       false
     end
 
-    # NOTE: Check if total amount matched the items amount
-    #       The comparison takes care of the rounding precision
+    # A void splits the remaining booked amounts. The precise items can differ
+    # by several cents after earlier notes have rounded independently.
     def valid_items_amount?
-      return true if (total_amount_cents - precise_total_items_amount_cents).abs <= 1
+      if (subtotal = args[:allocated_subtotal_cents])
+        tax = total_amount_cents - subtotal
+        return true if subtotal >= 0 && tax.between?(0, invoice.taxes_amount_cents) && total_amount_cents <= invoice.remaining_invoice_amount_cents
+      elsif (total_amount_cents - credit_note.precise_total.round).abs <= 1
+        return true
+      end
 
       add_error(field: :base, error_code: "does_not_match_item_amounts")
     end

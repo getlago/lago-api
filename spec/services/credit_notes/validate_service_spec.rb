@@ -93,6 +93,15 @@ RSpec.describe CreditNotes::ValidateService do
       end
     end
 
+    context "when a split allocates more than its total before tax" do
+      subject(:validator) { described_class.new(result, item: credit_note, allocated_subtotal_cents: credit_amount_cents + 1) }
+
+      it "rejects the negative tax" do
+        expect(validator).not_to be_valid
+        expect(result.error.messages[:base]).to eq(["does_not_match_item_amounts"])
+      end
+    end
+
     context "when credit amount is higher than invoice amount" do
       let(:credit_amount_cents) { 250 }
       let(:invoice) { create(:invoice, fees_amount_cents: 200, total_amount_cents: 240, taxes_amount_cents: 40, total_paid_amount_cents:) }

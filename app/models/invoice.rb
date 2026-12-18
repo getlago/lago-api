@@ -448,12 +448,21 @@ class Invoice < ApplicationRecord
     total_paid_amount_cents + offset_amount_cents
   end
 
+  def remaining_invoice_amount_cents(limit: sub_total_including_taxes_amount_cents)
+    total = [sub_total_including_taxes_amount_cents, limit].min
+    [total - credit_notes.sum(:total_amount_cents), 0].max
+  end
+
+  def supports_credit_notes?
+    version_number >= CREDIT_NOTES_MIN_VERSION && !draft? && !credit_purchase?
+  end
+
   # amount cents onto which we can issue a credit note
   def available_to_credit_amount_cents
-    if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
-      0
-    else
+    if supports_credit_notes?
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
+    else
+      0
     end
   end
 
@@ -801,10 +810,6 @@ class Invoice < ApplicationRecord
 
   def exact_tax_cents(unit)
     unit.is_a?(Fee) ? unit.taxes_precise_amount_cents : unit.precise_amount_cents
-  end
-
-  def remaining_invoice_amount_cents
-    [sub_total_including_taxes_amount_cents - credit_notes.sum(:total_amount_cents), 0].max
   end
 
   def creditable_share(fee)

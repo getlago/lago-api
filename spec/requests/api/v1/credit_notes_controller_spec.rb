@@ -776,6 +776,32 @@ RSpec.describe Api::V1::CreditNotesController do
 
     include_examples "requires API permission", "credit_note", "write"
 
+    context "when estimating a fractional refund on a prepaid credit invoice" do
+      let(:invoice) do
+        create(:invoice, invoice_type: :credit, organization:, customer:, payment_status: :succeeded,
+          currency: "EUR", fees_amount_cents: 200, total_amount_cents: 200, total_paid_amount_cents: 200, version_number: 3)
+      end
+      let(:wallet) { create(:wallet, customer:, balance_cents: 100) }
+      let(:wallet_transaction) { create(:wallet_transaction, wallet:) }
+      let(:fee) { create(:credit_fee, invoice:, invoiceable: wallet_transaction) }
+
+      {"49.8" => 50, "0.9" => 1}.each do |amount, rounded|
+        context "with #{amount} cents" do
+          let(:estimate_params) { {invoice_id:, items: [{fee_id: fee.id, amount_cents: amount}]} }
+
+          it "rounds the subtotal like the item and refund even when the credit is zero" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            estimate = json.fetch(:estimated_credit_note)
+            expect(estimate).to include(sub_total_excluding_taxes_amount_cents: rounded, max_refundable_amount_cents: rounded,
+              max_creditable_amount_cents: 0, taxes_amount_cents: 0)
+            expect(estimate[:items].sole[:amount_cents]).to eq(rounded)
+          end
+        end
+      end
+    end
+
     it "returns the computed amounts for credit note creation" do
       subject
 

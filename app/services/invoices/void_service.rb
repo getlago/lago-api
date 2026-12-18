@@ -21,12 +21,8 @@ module Invoices
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
       return result.forbidden_failure! unless generate_credit_note_allowed?
-      unless valid_credit_note_amounts?
-        return result.single_validation_failure!(
-          field: :credit_refund_amount,
-          error_code: "total_amount_exceeds_invoice_amount"
-        )
-      end
+      # Reject invalid top-up requests before expiring their payment links.
+      return invalid_credit_note_amounts if generate_credit_note && invoice.credit? && !valid_credit_note_amounts?(0)
 
       if (expiry_error = expire_top_up_payment_links)
         return result.service_failure!(code: "payment_link_expiration_failed", message: expiry_error)
@@ -34,6 +30,11 @@ module Invoices
 
       invoice.with_lock do
         return result.not_allowed_failure!(code: "not_voidable") if invoice.voided?
+
+        if generate_credit_note
+          balance = credit_note_balance
+          return invalid_credit_note_amounts unless valid_credit_note_amounts?(balance)
+        end
 
         invoice.void!
         flag_lifetime_usage_for_refresh
@@ -47,7 +48,7 @@ module Invoices
         # when generate_credit_note, we count the wallet value on the creditable value
         # so we don't need to recredit the wallet
         if generate_credit_note
-          create_credit_notes!
+          create_credit_notes!(balance) if balance.positive?
         else
           invoice.wallet_transactions.outbound.each do |wallet_transaction|
             WalletTransactions::RecreditService.call!(wallet_transaction:) if wallet_transaction.wallet.active?
@@ -141,90 +142,94 @@ module Invoices
       end
     end
 
-    def valid_credit_note_amounts?
-      return true unless generate_credit_note
-
-      return false if credit_amount > invoice.creditable_amount_cents
-      return false if refund_amount > invoice.refundable_amount_cents
-      return false if (credit_amount + refund_amount) > invoice.creditable_amount_cents
-
-      true
+    def valid_credit_note_amounts?(balance)
+      credit_amount <= balance && credit_amount + refund_amount <= balance && refund_amount <= invoice.refundable_amount_cents
     end
 
-    def create_credit_notes!
-      requested_credit_note_result = create_requested_credit_note! if requested_credit_note_total_amount_cents.positive?
-      create_voided_credit_note_for_remaining_amount! if invoice.reload.creditable_amount_cents.round.positive?
-
-      requested_credit_note_result
+    def invalid_credit_note_amounts
+      result.single_validation_failure!(field: :credit_refund_amount, error_code: "total_amount_exceeds_invoice_amount")
     end
 
-    def requested_credit_note_total_amount_cents
-      credit_amount + refund_amount
+    # Subtract earlier notes once, at their booked totals. Their individual
+    # items can round in either direction and are only used to split the balance.
+    def credit_note_balance
+      return 0 if invoice.credit? || !invoice.supports_credit_notes?
+
+      tax = invoice.applied_taxes.empty? ? 0 : invoice.taxes_amount_cents
+      fees_total = invoice.fees.sum(&:sub_total_excluding_taxes_amount_cents).round + tax
+      invoice.remaining_invoice_amount_cents(limit: fees_total)
     end
 
-    def create_requested_credit_note!
+    def create_credit_notes!(total)
+      requested = credit_amount + refund_amount
+      remaining_net = total - remaining_tax_amount_cents
+      items = remaining_items
+
+      # Older invoices can carry a progressive credit only at invoice level.
+      unapplied = invoice.progressive_billing_credit_amount_cents - invoice.fees.sum { it.progressive_billing_credit_amount_cents.to_i }
+      items, = split_items(items, remaining_net, remaining_net + unapplied) if unapplied.positive?
+
+      if requested.positive?
+        net = (remaining_net.to_d * requested / total).round
+        credit, items = split_items(items, requested, total)
+        create_credit_note!(items: credit, net:, credit: credit_amount, refund: refund_amount)
+        remaining_net -= net
+      end
+
+      if requested < total
+        remainder = create_credit_note!(items:, net: remaining_net, credit: total - requested)
+        CreditNotes::VoidService.call!(credit_note: remainder)
+      end
+
+      invoice.reload
+    end
+
+    # Earlier notes may have rounded each item separately. Keep the whole cents
+    # available on each fee and its precise tax and coupon base independently.
+    def remaining_items
+      credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: invoice.credit_notes.select(:id))
+        .group(:fee_id).sum(:precise_amount_cents)
+
+      invoice.fees.sort_by { |fee| [fee.created_at, fee.id] }.filter_map do |fee|
+        amount = fee.creditable_amount_cents
+        precise = [fee.amount_cents - credited.fetch(fee.id, 0), 0].max
+        next unless amount.positive? || precise.positive?
+
+        {fee_id: fee.id, amount_cents: amount, precise_amount_cents: precise}
+      end
+    end
+
+    def remaining_tax_amount_cents
+      return 0 if invoice.applied_taxes.empty?
+
+      [invoice.taxes_amount_cents - invoice.credit_notes.sum(:taxes_amount_cents), 0].max
+    end
+
+    # The second note gets the difference in both whole cents and precise fee bases.
+    def split_items(items, requested, total)
+      return [items, []] if requested == total
+
+      weights = items.pluck(:amount_cents)
+      gross = weights.sum.to_d * requested / total
+      cents = Integrations::Aggregator::Taxes::Allocation.call(gross.round, weights)
+      items.zip(cents).map do |item, amount|
+        precise = item.fetch(:precise_amount_cents)
+        share = (precise.to_d * requested / total).round(CreditNote::DB_PRECISION_SCALE)
+        [item.merge(amount_cents: amount, precise_amount_cents: share),
+          item.merge(amount_cents: item.fetch(:amount_cents) - amount, precise_amount_cents: precise - share)]
+      end.transpose
+    end
+
+    def create_credit_note!(items:, net:, credit:, refund: 0)
       CreditNotes::CreateService.call!(
         invoice:,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: credit_amount,
-        refund_amount_cents: refund_amount,
-        items: credit_note_items_matching_requested_amount(invoice:, requested_amount_cents: requested_credit_note_total_amount_cents)
-      )
-    end
-
-    def create_voided_credit_note_for_remaining_amount!
-      remaining_items = remaining_credit_note_items(invoice:)
-      estimated_credit_note = estimate_credit_note(invoice:, items: remaining_items)
-
-      credit_note_to_void = CreditNotes::CreateService.call!(
-        invoice:,
-        reason: :other,
-        description: "Credit note created due to voided invoice #{invoice.id}",
-        credit_amount_cents: estimated_credit_note.credit_amount_cents,
-        items: credit_note_items_attributes(estimated_credit_note)
-      )
-
-      CreditNotes::VoidService.call!(credit_note: credit_note_to_void.credit_note)
-    end
-
-    def remaining_credit_note_items(invoice:)
-      invoice.fees.filter_map do |fee|
-        next unless fee.creditable_amount_cents.positive?
-
-        {
-          fee_id: fee.id,
-          amount_cents: fee.creditable_amount_cents
-        }
-      end
-    end
-
-    def credit_note_items_matching_requested_amount(invoice:, requested_amount_cents:)
-      base_items = remaining_credit_note_items(invoice:)
-      base_total = estimate_credit_note(invoice:, items: base_items).total_amount_cents.to_f
-      return [] if base_total.zero?
-
-      ratio = requested_amount_cents.to_f / base_total
-
-      base_items.map do |item|
-        {
-          fee_id: item[:fee_id],
-          amount_cents: (item[:amount_cents] * ratio)
-        }
-      end
-    end
-
-    def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
-    end
-
-    def credit_note_items_attributes(credit_note)
-      credit_note.items.map do |item|
-        {
-          fee_id: item.fee_id,
-          amount_cents: item.amount_cents
-        }
-      end
+        credit_amount_cents: credit,
+        refund_amount_cents: refund,
+        allocated_subtotal_cents: net,
+        items:
+      ).credit_note
     end
   end
 end
