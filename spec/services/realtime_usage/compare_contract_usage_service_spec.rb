@@ -114,10 +114,9 @@ RSpec.describe RealtimeUsage::CompareContractUsageService, clickhouse: {clean_be
   context "when the segment opened before the ingestion started" do
     before { organization.update!(realtime_usage_ingestion_started_at: timestamp) }
 
-    it "serves and compares nothing" do
+    it "serves and compares nothing, and does not count the segment as eligible" do
       expect(comparison).to be_success
-      expect(comparison.served_segments_count).to eq(0)
-      expect(comparison.rows).to be_empty
+      expect(comparison).to have_attributes(eligible_segments_count: 0, served_segments_count: 0, rows: [])
     end
   end
 

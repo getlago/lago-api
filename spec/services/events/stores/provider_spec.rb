@@ -10,6 +10,7 @@ RSpec.describe Events::Stores::Provider do
   let(:billing_context) { Billing::Context.from(subscription:) }
   let(:boundaries) { {from_datetime: Time.current.beginning_of_month, to_datetime: Time.current} }
 
+  let(:charges_from_datetime) { boundaries[:from_datetime] }
   let(:billable_metric) { create(:billable_metric, organization:) }
   let(:charge) { create(:standard_charge, plan: subscription.plan, billable_metric:) }
   let(:metered_item) do
@@ -18,7 +19,7 @@ RSpec.describe Events::Stores::Provider do
       boundaries: BillingPeriodBoundaries.new(
         from_datetime: boundaries[:from_datetime],
         to_datetime: boundaries[:to_datetime],
-        charges_from_datetime: boundaries[:from_datetime],
+        charges_from_datetime:,
         charges_to_datetime: boundaries[:to_datetime],
         charges_duration: nil,
         timestamp: nil
@@ -144,6 +145,18 @@ RSpec.describe Events::Stores::Provider do
       before { organization.update!(realtime_usage_serving_starts_at: boundaries[:from_datetime]) }
 
       it "is true" do
+        expect(provider.may_precompute?).to be(true)
+      end
+    end
+
+    # A yearly plan billing its charges monthly opens its charges window months after its period.
+    context "when the charges window opens after the period" do
+      let(:boundaries) { {from_datetime: Time.current.beginning_of_month - 3.months, to_datetime: Time.current} }
+      let(:charges_from_datetime) { Time.current.beginning_of_month }
+
+      before { organization.update!(realtime_usage_serving_starts_at: Time.current.beginning_of_month - 1.month) }
+
+      it "reads the charges window" do
         expect(provider.may_precompute?).to be(true)
       end
     end
