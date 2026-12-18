@@ -22,6 +22,11 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
     })
   end
 
+  # Billing runs just after midnight in the customer's timezone
+  def local_time(year, month, day, hour = 0, minute = 10)
+    ActiveSupport::TimeZone[customer.applicable_timezone].local(year, month, day, hour, minute)
+  end
+
   def usage_on(date)
     usage = subscription.daily_usages.find_by!(usage_date: date).usage
     charge_usage = usage["charges_usage"].sole
@@ -29,7 +34,7 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
   end
 
   before do
-    travel_to(DateTime.new(2025, 1, 1, 1)) do
+    travel_to(local_time(2025, 1, 1, 1, 0)) do
       create_plan({
         name: "Seats",
         code: "seats",
@@ -57,11 +62,11 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
     end
 
     travel_to(DateTime.new(2025, 1, 1, 12)) { %w[a b].each { send_seat(it, "add") } }
-    travel_to(DateTime.new(2025, 2, 1, 0, 10)) { perform_billing }
+    travel_to(local_time(2025, 2, 1)) { perform_billing }
 
     travel_to(DateTime.new(2025, 2, 10, 12)) { send_seat("c", "add") }
-    travel_to(DateTime.new(2025, 2, 28, 0, 10)) { perform_usage_update }
-    travel_to(DateTime.new(2025, 3, 1, 0, 10)) { perform_billing }
+    travel_to(local_time(2025, 2, 28)) { perform_usage_update }
+    travel_to(local_time(2025, 3, 1)) { perform_billing }
   end
 
   it "counts the seats added during the period once" do
@@ -81,22 +86,22 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
   end
 
   it "keeps the seats of a period without events" do
-    travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+    travel_to(local_time(2025, 4, 1)) { perform_billing }
 
     expect(usage_on(Date.new(2025, 3, 31))).to eq([3, 3 * 2800, 3 * 2800])
   end
 
   it "takes a seat removed on the last day into account" do
     travel_to(DateTime.new(2025, 3, 31, 12)) { send_seat("a", "remove") }
-    travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+    travel_to(local_time(2025, 4, 1)) { perform_billing }
 
     expect(usage_on(Date.new(2025, 3, 31))).to eq([2, 2 * 2800, 2 * 2800])
   end
 
   it "reports the same usage as the daily job after a removal" do
     travel_to(DateTime.new(2025, 3, 30, 12)) { send_seat("a", "remove") }
-    travel_to(DateTime.new(2025, 3, 31, 0, 10)) { perform_usage_update }
-    travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+    travel_to(local_time(2025, 3, 31)) { perform_usage_update }
+    travel_to(local_time(2025, 4, 1)) { perform_billing }
 
     expect(usage_on(Date.new(2025, 3, 30))).to eq([2, 2 * 2800, 2 * 2800])
     expect(usage_on(Date.new(2025, 3, 31))).to eq(usage_on(Date.new(2025, 3, 30)))
@@ -123,7 +128,7 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
           properties: {count: 5}
         })
       end
-      travel_to(DateTime.new(2025, 4, 1, 0, 10)) { perform_billing }
+      travel_to(local_time(2025, 4, 1)) { perform_billing }
 
       usage = subscription.daily_usages.find_by!(usage_date: Date.new(2025, 3, 31)).usage
       units = usage["charges_usage"].to_h { [it["billable_metric"]["code"], BigDecimal(it["units"]).to_i] }
@@ -141,34 +146,35 @@ describe "Daily Usages: last day of a period with seats paid in advance", :premi
     end
   end
 
+  shared_examples "a customer in another timezone" do
+    it "counts the seats added during each period once" do
+      travel_to(local_time(2025, 4, 1)) { perform_billing }
+      travel_to(DateTime.new(2025, 4, 10, 12)) { send_seat("d", "add") }
+      travel_to(local_time(2025, 4, 30)) { perform_usage_update }
+      travel_to(local_time(2025, 5, 1)) { perform_billing }
+
+      # 2 seats for 28 days + 1 seat added on Feb 10, for 19 of 28 days
+      february_usage = [3, 2 * 2800 + 1900, 2 * 2800 + 1900]
+      # 3 seats for 30 days + 1 seat added on Apr 10, for 21 of 30 days
+      april_usage = [4, 3 * 2800 + 1960, 3 * 2800 + 1960]
+
+      expect(usage_on(Date.new(2025, 2, 27))).to eq(february_usage)
+      expect(usage_on(Date.new(2025, 2, 28))).to eq(february_usage)
+      expect(usage_on(Date.new(2025, 3, 31))).to eq([3, 3 * 2800, 3 * 2800])
+      expect(usage_on(Date.new(2025, 4, 29))).to eq(april_usage)
+      expect(usage_on(Date.new(2025, 4, 30))).to eq(april_usage)
+    end
+  end
+
   context "when the customer is behind UTC" do
     let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
 
-    it "counts the seats added during the period once" do
-      travel_to(DateTime.new(2025, 4, 1, 4, 10)) { perform_billing }
-      travel_to(DateTime.new(2025, 4, 10, 12)) { send_seat("d", "add") }
-      travel_to(DateTime.new(2025, 5, 1, 4, 10)) { perform_billing }
-
-      # 3 seats for 30 days + 1 seat added on Apr 10, for 21 of 30 days
-      expect(usage_on(Date.new(2025, 4, 30))).to eq([4, 3 * 2800 + 1960, 3 * 2800 + 1960])
-    end
+    it_behaves_like "a customer in another timezone"
   end
 
   context "when the customer is ahead of UTC" do
     let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo") }
 
-    it "counts the seats added during the period once" do
-      # Midnight in Tokyo is 15:00 UTC on the day before
-      travel_to(DateTime.new(2025, 3, 31, 15, 10)) { perform_billing }
-      travel_to(DateTime.new(2025, 4, 10, 12)) { send_seat("d", "add") }
-      travel_to(DateTime.new(2025, 4, 29, 15, 10)) { perform_usage_update }
-      travel_to(DateTime.new(2025, 4, 30, 15, 10)) { perform_billing }
-
-      # 3 seats for 30 days + 1 seat added on Apr 10, for 21 of 30 days
-      expected_usage = [4, 3 * 2800 + 1960, 3 * 2800 + 1960]
-
-      expect(usage_on(Date.new(2025, 4, 29))).to eq(expected_usage)
-      expect(usage_on(Date.new(2025, 4, 30))).to eq(expected_usage)
-    end
+    it_behaves_like "a customer in another timezone"
   end
 end
