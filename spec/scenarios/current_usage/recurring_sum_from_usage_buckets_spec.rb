@@ -10,7 +10,7 @@ describe "Recurring sum current usage from usage buckets", clickhouse: true, tra
   end
   # The reads where the events count an event the buckets do not have yet
   let(:events_only_reads) { {} }
-  let(:feature_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values realtime_usage realtime_usage_recurring_sum] }
+  let(:feature_flags) { %w[realtime_usage realtime_usage_recurring_sum] }
   let(:premium_integrations) { [] }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
   let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "monthly") }

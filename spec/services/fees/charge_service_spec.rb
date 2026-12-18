@@ -958,7 +958,6 @@ RSpec.describe Fees::ChargeService, :premium do
           end
 
           context "with recurring weighted sum aggregation" do
-            let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
             let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
 
             it "stores presentation_breakdowns on each cached aggregation scoped to its group" do
@@ -2854,7 +2853,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with recurring weighted sum aggregation" do
-      let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
       let(:context) { :recurring }
       let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
 
@@ -4752,7 +4750,6 @@ RSpec.describe Fees::ChargeService, :premium do
       have_attributes(call: have_attributes(**attributes))
     end
 
-    let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
     let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "value") }
     let(:snapshots) { RecurringAggregationSnapshot.where(subscription:, charge:) }
     let(:event_values) { [10, 5] }
@@ -4842,7 +4839,7 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with the snapshot_backfill context" do
-      let(:organization) { create_default(:organization) }
+      let(:organization) { create_default(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
       let(:context) { :snapshot_backfill }
       let(:invoice) { nil }
 
@@ -4850,7 +4847,7 @@ RSpec.describe Fees::ChargeService, :premium do
         create(:charge_fee, invoice: nil, organization:, subscription:, charge:, properties: boundaries.to_h)
       end
 
-      it "persists the snapshots without the flag, saving no fee" do
+      it "persists the snapshots even when opted out, saving no fee" do
         expect { charge_subscription_service.call }.not_to change(Fee, :count)
 
         expect(snapshots.sole).to have_attributes(
@@ -5022,7 +5019,7 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with charge filters read in one scan", clickhouse: {clean_before: true} do
-      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan recurring_aggregation_snapshots]) }
+      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan]) }
       let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
       let(:eu_filter) { create(:charge_filter, charge:, properties: {amount: "20"}) }
       let(:us_filter) { create(:charge_filter, charge:, properties: {amount: "20"}) }
@@ -5187,7 +5184,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     describe "initial value" do
-      let(:organization) { create(:organization, feature_flags: ["persisted_recurring_values"]) }
       let(:previous_to_datetime) { boundaries.charges_from_datetime - 1.second }
 
       before do
@@ -5360,7 +5356,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     describe "billing from the snapshots over several periods" do
-      let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots", "persisted_recurring_values"]) }
       let(:march) { [subscription.started_at, Time.zone.parse("2022-03-31").end_of_day] }
       let(:april) { [Time.zone.parse("2022-04-01"), Time.zone.parse("2022-04-30").end_of_day] }
       let(:may) { [Time.zone.parse("2022-05-01"), Time.zone.parse("2022-05-31").end_of_day] }
@@ -5798,7 +5793,7 @@ RSpec.describe Fees::ChargeService, :premium do
         create(
           :organization,
           clickhouse_events_store: true,
-          feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
+          feature_flags: %w[realtime_usage realtime_usage_recurring_sum]
         )
       end
       let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
