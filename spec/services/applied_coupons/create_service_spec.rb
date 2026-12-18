@@ -205,6 +205,71 @@ RSpec.describe AppliedCoupons::CreateService do
           expect(create_result.error.code).to eq("plan_overlapping")
         end
       end
+
+      context "when newly applied coupon is limited to fee types" do
+        let(:coupon) { create(:coupon, status: "active", organization:, allowed_fee_types: ["charge"]) }
+
+        it "fails" do
+          expect { create_result }.not_to change(AppliedCoupon, :count)
+          expect(create_result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(create_result.error.code).to eq("plan_overlapping")
+        end
+      end
+    end
+
+    context "when coupon is already applied with the billable metric limitation" do
+      let(:coupon_old) { create(:coupon, status: "active", organization:, limited_billable_metrics: true) }
+
+      before do
+        create(:coupon_billable_metric, coupon: coupon_old, billable_metric: create(:billable_metric, organization:))
+        create(:applied_coupon, customer:, coupon: coupon_old)
+      end
+
+      context "when newly applied coupon is limited to fee types" do
+        let(:coupon) { create(:coupon, status: "active", organization:, allowed_fee_types: ["subscription"]) }
+
+        it "fails" do
+          expect { create_result }.not_to change(AppliedCoupon, :count)
+          expect(create_result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(create_result.error.code).to eq("plan_overlapping")
+        end
+      end
+    end
+
+    context "when coupon is already applied with the fee type limitation" do
+      let(:coupon_old) { create(:coupon, status: "active", organization:, allowed_fee_types: ["subscription", "fixed_charge"]) }
+
+      before { create(:applied_coupon, customer:, coupon: coupon_old) }
+
+      context "when newly applied coupon is limited to plans" do
+        let(:coupon) { create(:coupon, status: "active", organization:, limited_plans: true) }
+
+        before { create(:coupon_plan, coupon:, plan: create(:plan, organization:)) }
+
+        it "fails" do
+          expect { create_result }.not_to change(AppliedCoupon, :count)
+          expect(create_result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(create_result.error.code).to eq("plan_overlapping")
+        end
+      end
+
+      context "when newly applied coupon shares a fee type" do
+        let(:coupon) { create(:coupon, status: "active", organization:, allowed_fee_types: ["charge", "fixed_charge"]) }
+
+        it "fails" do
+          expect { create_result }.not_to change(AppliedCoupon, :count)
+          expect(create_result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(create_result.error.code).to eq("plan_overlapping")
+        end
+      end
+
+      context "when newly applied coupon is limited to other fee types" do
+        let(:coupon) { create(:coupon, status: "active", organization:, allowed_fee_types: ["charge"]) }
+
+        it "applies the coupon" do
+          expect { create_result }.to change(AppliedCoupon, :count).by(1)
+        end
+      end
     end
 
     context "when coupon is inactive" do

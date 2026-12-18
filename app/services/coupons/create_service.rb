@@ -49,7 +49,7 @@ module Coupons
         return result.not_found_failure!(resource: "billable_metrics")
       end
 
-      if billable_metrics.present? && plans.present?
+      if [plans, billable_metrics, fee_types].count(&:present?) > 1
         return result.not_allowed_failure!(code: "only_one_limitation_type_per_coupon_allowed")
       end
 
