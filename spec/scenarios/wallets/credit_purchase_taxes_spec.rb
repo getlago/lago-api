@@ -12,12 +12,14 @@ describe "Credit purchase waiting for its taxes", :premium do
   let(:wallet) { contract.wallets.find_by!(code: "credits") }
   let(:tax_application) { "tax_on_purchase" }
   let(:wallet_tax_codes) { ["vat_20"] }
+  let(:invoice_requires_successful_payment) { nil }
   let(:wallet_transaction) do
     create(
       :catalog_wallet_transaction,
       :pending,
       organization:,
       catalog_wallet: wallet,
+      invoice_requires_successful_payment:,
       purchase_amount_cents: 8_000,
       credit_amount_cents: 10_000
     )
@@ -298,6 +300,30 @@ describe "Credit purchase waiting for its taxes", :premium do
       expect(invoice.applied_taxes.sole.tax_code).to eq("lago_eu_reverse_charge")
       expect(payment_intent_request(8_000)).to have_been_made.once
       expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
+    end
+
+    context "when the purchase is finalized before its payment" do
+      let(:invoice_requires_successful_payment) { false }
+
+      it "finalizes the invoice once the check ends, then requests the payment" do
+        invoice = build_purchase
+        perform_all_enqueued_jobs
+
+        expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending", total_amount_cents: 0)
+
+        mock_vies_check(vat_number)
+        Customers::ViesCheckJob.perform_now(customer.reload)
+        perform_all_enqueued_jobs
+
+        expect(request_invoice(invoice)[:invoice]).to include(
+          status: "finalized",
+          total_amount_cents: 8_000, # a valid EU VAT number outside France: reverse charge
+          payment_status: "pending"
+        )
+        expect(payment_intent_request(8_000)).to have_been_made.once
+        expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
+        expect(fetch_wallet).to include(balance_cents: 0) # no credit until the payment succeeds
+      end
     end
   end
 end

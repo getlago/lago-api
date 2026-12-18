@@ -49,6 +49,7 @@ RSpec.describe Organization do
         .inverse_of(:sandbox_organization)
       expect(subject).to have_one(:sandbox_organization).class_name("Organization")
         .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
+      expect(subject).to have_one(:deletion_request).class_name("OrganizationDeletionRequest").inverse_of(:organization)
       expect(subject).to have_many(:stripe_payment_providers)
       expect(subject).to have_many(:gocardless_payment_providers)
       expect(subject).to have_many(:adyen_payment_providers)
@@ -594,6 +595,76 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".pending_deletion" do
+    let(:pending) { create(:organization, deletion_requested_at: Time.current) }
+
+    before do
+      pending
+      create(:organization)
+    end
+
+    it "returns the organizations whose deletion was requested only" do
+      expect(described_class.pending_deletion).to eq([pending])
+    end
+  end
+
+  describe "realtime usage ingestion dates" do
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
+    let(:dates) { organization.reload.slice(:realtime_usage_ingestion_started_at, :realtime_usage_serving_starts_at).values }
+
+    before { freeze_time }
+
+    it "stays empty while the flag is off" do
+      organization.enable_feature_flag!(:realtime_usage_alerts)
+
+      expect(dates).to eq([nil, nil])
+    end
+
+    it "records when the flag is added, without opening serving" do
+      organization.enable_feature_flag!(:realtime_usage)
+
+      expect(dates).to eq([Time.current, nil])
+    end
+
+    it "keeps a serving date saved along with the flag" do
+      organization.update!(feature_flags: %w[realtime_usage], realtime_usage_serving_starts_at: 2.hours.from_now)
+
+      expect(dates).to eq([Time.current, 2.hours.from_now])
+    end
+
+    context "when the organization is created with the flag" do
+      let(:feature_flags) { %w[realtime_usage] }
+
+      it "records the creation" do
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+
+    context "when the organization is served from the buckets" do
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: %w[realtime_usage]) }
+
+      it "keeps both dates when another flag changes" do
+        organization.enable_feature_flag!(:realtime_usage_alerts)
+
+        expect(dates).to eq([Time.utc(2000), Time.utc(2000)])
+      end
+
+      it "clears both dates when the flag is removed" do
+        organization.disable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([nil, nil])
+      end
+
+      it "starts over when the flag is removed then added back" do
+        organization.disable_feature_flag!(:realtime_usage)
+        organization.enable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+  end
+
   describe ".with_any_premium_integrations" do
     it do
       create(:organization, premium_integrations: %w[okta xero from_email])
@@ -1049,6 +1120,24 @@ RSpec.describe Organization do
 
       it "is false for a pending organization" do
         expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+  end
+
+  describe "#pending_deletion?" do
+    subject(:organization) { build(:organization, deletion_requested_at:) }
+
+    let(:deletion_requested_at) { Time.current }
+
+    it "is true once a deletion was requested" do
+      expect(organization.pending_deletion?).to be(true)
+    end
+
+    context "without a deletion request" do
+      let(:deletion_requested_at) { nil }
+
+      it "is false" do
+        expect(organization.pending_deletion?).to be(false)
       end
     end
   end

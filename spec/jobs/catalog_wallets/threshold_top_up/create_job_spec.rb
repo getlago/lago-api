@@ -100,7 +100,7 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
       expect { perform }.to change(CatalogWalletTransaction, :count).by(1)
 
       expect(wallet.transactions.sole).to have_attributes(
-        status: "settled",
+        status: "pending",
         allocation_type: "ongoing_balance",
         credit_allocation_id: credit_allocation.id,
         credit_amount_cents: 7_000,
@@ -108,7 +108,7 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
       )
       expect(wallet.transactions.sole.invoice).to have_attributes(
         invoice_type: "credit_purchase",
-        status: "finalized",
+        status: "open",
         total_amount_cents: 5_500
       )
     end
@@ -134,8 +134,9 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
       it "creates one automatic entry with a credit purchase invoice" do
         expect { perform }.to change(CatalogWalletTransaction, :count).by(1)
 
-        expect(wallet.transactions.settled.sole).to have_attributes(allocation_type: "ongoing_balance", credit_amount_cents: 7_000)
-        expect(wallet.transactions.settled.sole.invoice).to have_attributes(invoice_type: "credit_purchase", total_amount_cents: 5_500)
+        expect(wallet.transactions.pending.sole).to have_attributes(allocation_type: "ongoing_balance", credit_amount_cents: 7_000)
+        expect(wallet.transactions.pending.sole.invoice)
+          .to have_attributes(invoice_type: "credit_purchase", status: "open", total_amount_cents: 5_500)
       end
 
       context "when another automatic top-up failed since" do
@@ -157,24 +158,6 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
 
         expect(CatalogWallets::ThresholdTopUp::CreateService).not_to have_received(:call!)
         expect(CatalogWalletTransaction.count).to eq(0)
-      end
-    end
-
-    context "when the purchase builder raises a sequence error" do
-      before { allow(Invoices::CreateCreditPurchaseService).to receive(:call!).and_raise(Sequenced::SequenceError) }
-
-      it "rolls the entry back and retries the job" do
-        expect { perform }.to have_enqueued_job(described_class).with(wallet.id)
-
-        expect(wallet.transactions.count).to eq(0)
-      end
-
-      it "gives up after 15 attempts" do
-        assert_performed_jobs(15, only: [described_class]) do
-          expect { described_class.perform_later(wallet.id) }.to raise_error(Sequenced::SequenceError)
-        end
-
-        expect(wallet.transactions.count).to eq(0)
       end
     end
 

@@ -55,6 +55,8 @@ end
 #  index_catalog_wallet_selectors_on_catalog_wallet_and_target  (catalog_wallet_id,selector_type,fee_type,product_id,product_filter_id) UNIQUE NULLS NOT DISTINCT WHERE (catalog_wallet_id IS NOT NULL)
 #  index_catalog_wallet_selectors_on_organization_id            (organization_id)
 #  index_catalog_wallet_selectors_on_plan_wallet_and_target     (plan_wallet_id,selector_type,fee_type,product_id,product_filter_id) UNIQUE NULLS NOT DISTINCT WHERE (plan_wallet_id IS NOT NULL)
+#  index_catalog_wallet_selectors_on_product_filter_id          (product_filter_id) WHERE (product_filter_id IS NOT NULL)
+#  index_catalog_wallet_selectors_on_product_id                 (product_id) WHERE (product_id IS NOT NULL)
 #
 # Foreign Keys
 #

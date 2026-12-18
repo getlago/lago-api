@@ -129,6 +129,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
     before do
       ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
       organization.update!(clickhouse_events_store: true, feature_flags:)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       # Set up before the segment opened on Feb 1, so nothing sends it back to the events.
       contract.applied_rate_cards.update_all(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
       # The bucket disagrees with the 2 February events: the value tells which one the alert read.

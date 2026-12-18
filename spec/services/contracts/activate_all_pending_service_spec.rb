@@ -33,4 +33,20 @@ RSpec.describe Contracts::ActivateAllPendingService do
     expect(Contracts::ActivateJob).to have_been_enqueued.with(started)
     expect(Contracts::ActivateJob).to have_been_enqueued.with(started_in_tokyo)
   end
+
+  context "with a pending contract of an organization pending deletion" do
+    let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
+    let(:of_closed_organization) do
+      create(:contract, :pending, organization: closed_organization, customer: create(:customer, organization: closed_organization),
+        started_at: Time.zone.parse("2026-09-29T00:00:00Z"))
+    end
+
+    before { of_closed_organization }
+
+    it "activates the contracts of the other organizations only" do
+      expect(result).to be_success
+      expect(Contracts::ActivateJob).to have_been_enqueued.with(started)
+      expect(Contracts::ActivateJob).not_to have_been_enqueued.with(of_closed_organization)
+    end
+  end
 end

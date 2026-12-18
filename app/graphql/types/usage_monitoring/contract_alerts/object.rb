@@ -12,6 +12,7 @@ module Types
         field :contract_external_id, String, null: false
         field :direction, Types::UsageMonitoring::Alerts::DirectionEnum, null: false
         field :scope, [ScopeObject], null: false
+        field :window, WindowObject, null: false
 
         field :code, String, null: false
         field :name, String
@@ -35,6 +36,10 @@ module Types
           target = product_filter ? {product_filters: [product_filter]} : {with_product_filters: object.with_product_filters}
 
           [{type: "contract", product:, **target}]
+        end
+
+        def window
+          {type: object.window_type}
         end
 
         # Same order as the REST serializer: one-time thresholds by value, then the recurring one

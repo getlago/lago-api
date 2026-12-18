@@ -12,7 +12,14 @@ module Agents
 
     def find_storefront
       @storefront = Integrations::AgentStorefrontIntegration.find_by(id: params[:storefront_id])
-      not_found_error(resource: "agent_storefront") unless storefront&.organization&.agent_storefront_enabled?
+      organization = storefront&.organization
+
+      if !organization&.agent_storefront_enabled?
+        not_found_error(resource: "agent_storefront")
+      elsif organization.pending_deletion?
+        # Agents sign up, enroll and pay without a member's session, so the organization gates miss them.
+        forbidden_error(code: "organization_pending_deletion")
+      end
     end
 
     def bearer_token

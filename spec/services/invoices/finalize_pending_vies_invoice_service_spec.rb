@@ -844,7 +844,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
       end
 
-      context "when the entry settles at finalization" do
+      context "when the invoice is finalized before its payment" do
         let(:wallet_transaction) do
           create(
             :catalog_wallet_transaction,
@@ -867,6 +867,14 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         it "finalizes the purchase in a job once the taxes commit" do
           expect { finalize_service.call }
             .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
+        end
+
+        it "leaves the entry pending once the job finalizes the invoice" do
+          perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { finalize_service.call }
+
+          expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "pending", total_amount_cents: 8_000)
+          expect(wallet_transaction.reload).to be_pending
+          expect(catalog_wallet.reload.balance_cents).to eq(0)
         end
 
         it "requests no payment and sends no webhook" do

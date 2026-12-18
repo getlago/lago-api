@@ -135,7 +135,8 @@ module CatalogWallets
           credit_amount_cents: credit_allocation.credit_amount_cents,
           purchase_amount_cents: credit_allocation.purchase_amount_cents,
           priority: credit_allocation.priority,
-          invoice_requires_successful_payment: credit_allocation.invoice_requires_successful_payment,
+          invoice_requires_successful_payment:
+            credit_allocation.purchase_amount_cents.zero? ? nil : credit_allocation.invoice_requires_successful_payment,
           remaining_credit_amount_cents: 0
         )
       end

@@ -20,7 +20,7 @@ module Invoices
 
         invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
 
-        settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
+        finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
 
         # A finalize call stores the calculation Fonoa will commit, so it runs under the lock CommitService takes.
         # The lock holds no transaction, which keeps the HTTP call outside of any.
@@ -28,16 +28,16 @@ module Invoices
           Integrations::Fonoa::Taxes::InvoiceLockService.call(invoice:) do
             # A run that waited for the lock may find the invoice already taxed by the run that held it.
             invoice.reload
-            invoice.tax_pending? && calculate_and_apply(settles_at_finalization)
+            invoice.tax_pending? && calculate_and_apply(finalizes_before_payment)
           end.value
         else
-          calculate_and_apply(settles_at_finalization)
+          calculate_and_apply(finalizes_before_payment)
         end
         return result unless applied
 
         if invoice.gated?
-          # A purchase that settles at finalization requests its payment once finalized.
-          Invoices::Payments::CreateService.call_async(invoice:) unless settles_at_finalization
+          # A purchase finalized before its payment requests it once finalized.
+          Invoices::Payments::CreateService.call_async(invoice:) unless finalizes_before_payment
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")
@@ -77,7 +77,7 @@ module Invoices
       attr_accessor :invoice
 
       # Returns true when the taxes were applied and the side effects of the new status must run.
-      def calculate_and_apply(settles_at_finalization)
+      def calculate_and_apply(finalizes_before_payment)
         # The provider gets the date the invoice is saved with below.
         issuing_date = invoice.issuing_date_on_finalization unless invoice.draft?
         # Keep the projection on failure, and save the date sent to the provider on success.
@@ -125,7 +125,7 @@ module Invoices
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
-          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+          Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if finalizes_before_payment
           if invoice.draft? && old_total_amount_cents != invoice.total_amount_cents
             customer.flag_wallets_for_refresh
             Invoices::FlagContractWalletsForRefreshService.call(invoice:)
