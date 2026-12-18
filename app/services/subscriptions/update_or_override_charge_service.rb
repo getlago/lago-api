@@ -61,6 +61,9 @@ module Subscriptions
     end
 
     def update_charge_override(existing_charge)
+      # A cascade from the parent charge locks the same row: without this, it could overwrite a new conversion rate
+      existing_charge.lock!("FOR NO KEY UPDATE")
+
       existing_charge.properties = params[:properties] if params.key?(:properties)
       existing_charge.min_amount_cents = params[:min_amount_cents] if params.key?(:min_amount_cents)
       existing_charge.invoice_display_name = params[:invoice_display_name] if params.key?(:invoice_display_name)
