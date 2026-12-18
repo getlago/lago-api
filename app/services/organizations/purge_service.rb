@@ -3,6 +3,7 @@
 module Organizations
   # Deletes every row of an organization from PostgreSQL, in SQL so that soft-deleted rows go too and no callback fires.
   # Each batch commits on its own and costs the same whatever the organization's size, so a run can stop at any time.
+  # `on_purged` gets this call's `deleted_counts` in the transaction that deletes the organization row.
   class PurgeService < BaseService
     Result = BaseResult[:finished, :deleted_counts, :versions_cursor]
 
@@ -13,11 +14,12 @@ module Organizations
     VERSIONS_CHUNK = 50_000
 
     # versions_cursor: where the sweep of `versions` stopped in a previous run, as returned in `result.versions_cursor`.
-    def initialize(organization:, time_budget:, batch_size: nil, versions_cursor: 0)
+    def initialize(organization:, time_budget:, batch_size: nil, versions_cursor: 0, on_purged: nil)
       @organization = organization
       @time_budget = time_budget
       @versions_cursor = versions_cursor.to_i
       @batch_size_override = batch_size && Integer(batch_size)
+      @on_purged = on_purged
       super
     end
 
@@ -42,7 +44,7 @@ module Organizations
 
     private
 
-    attr_reader :organization, :time_budget, :batch_size_override, :deadline, :versions_cursor
+    attr_reader :organization, :time_budget, :batch_size_override, :versions_cursor, :on_purged, :deadline
 
     # Returns whether the organization is gone.
     def purge
@@ -155,6 +157,7 @@ module Organizations
       in_batch_transaction do
         delete_versions(Purge::ROOT, [organization.id])
         connection.exec_delete("DELETE FROM organizations WHERE id = $1", "Organizations::Purge", [organization.id])
+        on_purged&.call(result.deleted_counts)
       end
     end
 
