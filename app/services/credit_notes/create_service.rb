@@ -282,6 +282,8 @@ module CreditNotes
         CreditNotes::Refunds::GocardlessCreateJob.perform_later(credit_note)
       when PaymentProviders::AdyenProvider
         CreditNotes::Refunds::AdyenCreateJob.perform_later(credit_note)
+      when PaymentProviders::WhopProvider
+        CreditNotes::Refunds::WhopCreateJob.perform_later(credit_note)
       end
     end
 
