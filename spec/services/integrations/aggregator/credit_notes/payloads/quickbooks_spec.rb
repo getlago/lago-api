@@ -122,6 +122,14 @@ RSpec.describe Integrations::Aggregator::CreditNotes::Payloads::Quickbooks do
         expect(credit_note.coupons_adjustment_amount_cents).to eq(334)
         expect(amounts(payload.body)).to eq([10, 10, -3.33])
       end
+
+      context "when the previous note already took the rounding cent" do
+        let(:total_amount_cents) { 2_000 - 334 }
+
+        it "uses the lower subtotal for the other half of the split" do
+          expect(amounts(payload.body)).to eq([10, 10, -3.34])
+        end
+      end
     end
 
     context "with items prorated to fractions of a cent" do

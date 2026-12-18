@@ -33,6 +33,7 @@ module CreditNotes
     def reconcile_allocation
       credit_note.coupons_adjustment_amount_cents = credit_note.items.sum(&:amount_cents) - allocated_subtotal_cents
       credit_note.taxes_amount_cents = credit_note.total_amount_cents - allocated_subtotal_cents
+      reconcile_coupon if credit_note.precise_coupons_adjustment_amount_cents.positive?
 
       return if invoice.applied_taxes.empty?
 
@@ -52,9 +53,21 @@ module CreditNotes
       end
     end
 
+    def previous_notes
+      invoice.credit_notes.where.not(id: credit_note.id)
+    end
+
+    # Rounding both shares to the database scale can count the last decimal twice.
+    def reconcile_coupon
+      return unless invoice.remaining_invoice_amount_cents == credit_note.total_amount_cents
+
+      discount = invoice.fees.sum(&:precise_coupons_amount_cents)
+      remaining = discount - previous_notes.sum(:precise_coupons_adjustment_amount_cents)
+      credit_note.precise_coupons_adjustment_amount_cents = remaining if remaining >= 0
+    end
+
     def remaining_tax_by_rate
-      previous = invoice.credit_notes.where.not(id: credit_note.id)
-      credited = CreditNote::AppliedTax.where(organization_id: invoice.organization_id, credit_note_id: previous.select(:id))
+      credited = CreditNote::AppliedTax.where(organization_id: invoice.organization_id, credit_note_id: previous_notes.select(:id))
         .group(:tax_code, :tax_rate).sum(:amount_cents)
 
       booked = Hash.new(0)
@@ -71,8 +84,9 @@ module CreditNotes
     def adjust_total
       subtotal = credit_note.total_amount_cents - credit_note.taxes_amount_cents
 
-      if subtotal != credit_note.sub_total_excluding_taxes_amount_cents
-        if subtotal > credit_note.sub_total_excluding_taxes_amount_cents
+      items_subtotal = credit_note.precise_sub_total_excluding_taxes_amount_cents.round
+      if subtotal != items_subtotal
+        if subtotal > items_subtotal
           credit_note.total_amount_cents -= 1
         else
           credit_note.total_amount_cents += 1

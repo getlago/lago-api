@@ -167,7 +167,10 @@ module Invoices
 
       if requested.positive?
         net = (remaining_net.to_d * requested / total).round
-        credit, items = split_items(items, net, subtotal)
+        # A previous note may already have taken a rounding cent. Progressive billing
+        # credits can reduce the invoice independently of the amounts on its fees.
+        base = invoice.progressive_billing_credit_amount_cents.positive? ? subtotal : remaining_net
+        credit, items = split_items(items, net, base)
         create_credit_note!(items: credit, net:, credit: credit_amount, refund: refund_amount)
         remaining_net -= net
       end

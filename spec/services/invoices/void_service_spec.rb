@@ -511,9 +511,32 @@ RSpec.describe Invoices::VoidService do
 
             it "credits only the remaining invoice balance" do
               expect(void_service.call).to be_success
-              remainder = invoice.credit_notes.order(:sequential_id).last
+              notes = invoice.credit_notes.order(:sequential_id)
+              remainder = notes.last
               expect(remainder.total_amount_cents).to eq(300 - discount - 1)
               expect(remainder.sub_total_excluding_taxes_amount_cents).to eq(remainder.total_amount_cents)
+              # The first cent splits equally between credit and coupon. Only the credit rounds up.
+              expect(notes.map(&:coupons_adjustment_amount_cents)).to eq([0, discount])
+              half = 1.to_d / 2
+              expect(notes.map(&:precise_coupons_adjustment_amount_cents)).to eq([half, discount - half])
+              expect(notes.map(&:precise_total)).to eq([half, 300 - discount - half])
+            end
+
+            [1, 100, 249].each do |credit|
+              context "with a further credit of #{credit} cents" do
+                let(:requested) { credit }
+
+                it "splits the remaining net and preserves the precise discount" do
+                  expect(void_service.call).to be_success
+                  notes = invoice.credit_notes.order(:sequential_id).to_a
+                  totals = [1, requested, 300 - discount - 1 - requested].reject(&:zero?)
+                  expect(notes.map(&:total_amount_cents)).to eq(totals)
+                  expect(notes.map(&:sub_total_excluding_taxes_amount_cents)).to eq(totals)
+                  expect(notes.sum(&:precise_total)).to eq(300 - discount)
+                  expect(notes.sum(&:coupons_adjustment_amount_cents)).to eq(discount)
+                  expect(notes.sum(&:precise_coupons_adjustment_amount_cents)).to eq(discount)
+                end
+              end
             end
           end
 
@@ -568,6 +591,12 @@ RSpec.describe Invoices::VoidService do
             end
 
             include_examples "a balanced split"
+
+            context "when the first note's tax rounds up to a cent" do
+              let(:requested) { 4 }
+
+              include_examples "a balanced split"
+            end
 
             context "when a voided note exhausted the 20% fee but left a cent of VAT" do
               before do

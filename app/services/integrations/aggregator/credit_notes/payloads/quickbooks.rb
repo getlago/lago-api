@@ -153,15 +153,14 @@ module Integrations
             end
           end
 
-          # Lago rounds the subtotal once from precise amounts (CreditNote#sub_total_excluding_taxes_amount_cents),
-          # so the item and coupon amounts rounded one by one can miss it by a cent. Each line is rounded from its
-          # precise amount so the lines add up to that subtotal.
+          # Use the note's subtotal so a half cent already allocated to another note stays there.
           def lines
             @lines ||= begin
               precise_lines = credit_note.items.order(created_at: :asc).map { |credit_note_item| item_line(credit_note_item) }
               precise_lines << coupon_line if credit_note.precise_coupons_adjustment_amount_cents.positive?
 
-              round_to(precise_lines, precise_lines.sum { |line| line["precise_amount_cents"] }.round)
+              subtotal = precise_lines.sum { |line| line["precise_amount_cents"] }
+              round_to(precise_lines, credit_note.round_subtotal(subtotal))
             end
           end
 

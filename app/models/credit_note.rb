@@ -140,11 +140,21 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
-    (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
+    round_subtotal(precise_sub_total_excluding_taxes_amount_cents)
+  end
+
+  def precise_sub_total_excluding_taxes_amount_cents
+    items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents
+  end
+
+  # At exactly half a cent either neighbour is valid. Round towards the allocated net.
+  def round_subtotal(precise)
+    net = total_amount_cents - taxes_amount_cents
+    precise.round(half: (net < precise) ? :down : :up).to_i
   end
 
   def precise_total
-    items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents + precise_taxes_amount_cents
+    precise_sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def taxes_rounding_adjustment
