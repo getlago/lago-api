@@ -1279,6 +1279,7 @@ DROP INDEX IF EXISTS public.index_add_ons_on_organization_id;
 DROP INDEX IF EXISTS public.index_add_ons_on_deleted_at;
 DROP INDEX IF EXISTS public.index_active_storage_variant_records_uniqueness;
 DROP INDEX IF EXISTS public.index_active_storage_blobs_on_key;
+DROP INDEX IF EXISTS public.index_active_storage_blobs_on_finance_exports;
 DROP INDEX IF EXISTS public.index_active_storage_attachments_uniqueness;
 DROP INDEX IF EXISTS public.index_active_storage_attachments_on_blob_id;
 DROP INDEX IF EXISTS public.index_active_metric_filters;
@@ -10653,6 +10654,13 @@ CREATE UNIQUE INDEX index_active_storage_attachments_uniqueness ON public.active
 
 
 --
+-- Name: index_active_storage_blobs_on_finance_exports; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_active_storage_blobs_on_finance_exports ON public.active_storage_blobs USING btree (created_at) WHERE ((filename)::text ~~ '%_finance_export.csv'::text);
+
+
+--
 -- Name: index_active_storage_blobs_on_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20004,6 +20012,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261216164018'),
 ('20261215134531'),
 ('20261215101551'),
 ('20261211165146'),

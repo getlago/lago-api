@@ -231,6 +231,13 @@ module Clockwork
       .perform_later
   end
 
+  # After the nightly billing run, which lasts until about 04:00.
+  every(1.day, "schedule:clean_finance_exports", at: "05:00") do
+    Clock::FinanceExportsCleanupJob
+      .set(sentry: {"slug" => "lago_clean_finance_exports", "cron" => "0 5 * * *"})
+      .perform_later
+  end
+
   every(1.day, "schedule:clean_pending_signups", at: "01:40") do
     Clock::PendingSignupsCleanupJob
       .set(sentry: {"slug" => "lago_clean_pending_signups", "cron" => "40 1 * * *"})
