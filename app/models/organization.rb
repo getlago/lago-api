@@ -488,13 +488,14 @@ class Organization < ApplicationRecord
   end
 
   # The pipeline reads the flag when it processes an event, so the buckets miss everything sent before it was added.
-  # Serving is opened separately: adding the flag back must not serve the gap.
+  # Serving is opened separately: adding the flag back must not serve the gap. A serving date saved along with the flag
+  # is kept, as RealtimeUsage.covers? never serves before the ingestion is an hour old.
   def track_realtime_usage_ingestion
     was_ingesting, ingesting = feature_flags_change_to_be_saved.map { Array(it).include?("realtime_usage") }
     return if was_ingesting == ingesting
 
     self.realtime_usage_ingestion_started_at = ingesting ? Time.current : nil
-    self.realtime_usage_serving_starts_at = nil
+    self.realtime_usage_serving_starts_at = nil unless ingesting && will_save_change_to_realtime_usage_serving_starts_at?
   end
 
   def set_hmac_key

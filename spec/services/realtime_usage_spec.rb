@@ -128,6 +128,23 @@ RSpec.describe RealtimeUsage do
       it { expect(covered).to be(false) }
     end
 
+    context "when serving was set before the ingestion is an hour old" do
+      let(:serving_starts_at) { ingestion_started_at }
+      let(:window_start) { ingestion_started_at + 30.minutes }
+
+      it { expect(covered).to be(false) }
+
+      it "covers the windows opened from one hour after the ingestion started" do
+        expect(described_class.covers?(organization, ingestion_started_at + 1.hour)).to be(true)
+      end
+    end
+
+    context "when serving is set without an ingestion date" do
+      let(:ingestion_started_at) { nil }
+
+      it { expect(covered).to be(false) }
+    end
+
     context "when serving is not opened" do
       let(:serving_starts_at) { nil }
       let(:window_start) { ingestion_started_at + 1.month }
@@ -165,11 +182,13 @@ RSpec.describe RealtimeUsage do
   describe ".covers_current_window?" do
     subject(:covered) { described_class.covers_current_window?(subscription) }
 
-    let(:organization) { create(:organization, realtime_usage_serving_starts_at: serving_starts_at) }
+    let(:organization) do
+      create(:organization, realtime_usage_ingestion_started_at: Time.utc(2024, 1, 1), realtime_usage_serving_starts_at: serving_starts_at)
+    end
     let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
     let(:plan) { create(:plan, organization:, interval: "monthly") }
     let(:subscription) do
-      create(:subscription, organization:, customer:, plan:, billing_time: :calendar, started_at: Time.utc(2026, 6, 1))
+      create(:subscription, organization:, customer:, plan:, billing_time: :calendar, started_at: Time.utc(2024, 6, 1))
     end
     let(:serving_starts_at) { Time.utc(2026, 12, 1, 5) } # 1 December, 00:00 in New York
 
@@ -234,6 +253,19 @@ RSpec.describe RealtimeUsage do
 
         expect(covered).to be(true)
         expect(Subscriptions::DatesService).to have_received(:new_instance)
+      end
+    end
+
+    context "when the subscription started after serving opened" do
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, billing_time: :calendar, started_at: Time.utc(2026, 12, 10))
+      end
+
+      it "does not compute the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).not_to have_received(:new_instance)
       end
     end
 

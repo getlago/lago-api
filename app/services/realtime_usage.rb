@@ -90,10 +90,12 @@ module RealtimeUsage
     end
 
     # All the charges of a subscription share one window. Its start costs queries on the invoices, which every alert
-    # trigger and wallet refresh would pay, so a window too short to reach back to the serving date is not computed.
+    # trigger and wallet refresh would pay, so it is not computed when it cannot open before the covered date: it never
+    # opens before the subscription started, nor longer ago than the plan's longest window.
     def covers_current_window?(subscription)
       covered_from = covered_from(subscription.organization)
       return false if covered_from.nil?
+      return true if subscription.started_at && covered_from <= subscription.started_at
 
       longest_window = LONGEST_CURRENT_WINDOWS[subscription.plan.interval]
       return true if longest_window && covered_from <= Time.current - longest_window
@@ -105,8 +107,14 @@ module RealtimeUsage
       covers?(subscription.organization, window_start)
     end
 
+    # A serving date set before the ingestion was old enough, by hand or before a recovery was recorded, would serve the
+    # windows the buckets miss: the later of the two dates wins.
     def covered_from(organization)
-      forced_gate? ? earliest_serving_start(organization) : organization.realtime_usage_serving_starts_at
+      earliest = earliest_serving_start(organization)
+      return earliest if forced_gate?
+
+      serving_starts_at = organization.realtime_usage_serving_starts_at
+      [serving_starts_at, earliest].max if serving_starts_at && earliest
     end
 
     def earliest_serving_start(organization)

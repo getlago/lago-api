@@ -627,6 +627,12 @@ RSpec.describe Organization do
       expect(dates).to eq([Time.current, nil])
     end
 
+    it "keeps a serving date saved along with the flag" do
+      organization.update!(feature_flags: %w[realtime_usage], realtime_usage_serving_starts_at: 2.hours.from_now)
+
+      expect(dates).to eq([Time.current, 2.hours.from_now])
+    end
+
     context "when the organization is created with the flag" do
       let(:feature_flags) { %w[realtime_usage] }
 
