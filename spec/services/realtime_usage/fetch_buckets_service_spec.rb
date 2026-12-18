@@ -481,6 +481,250 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     end
   end
 
+  describe "the window the buckets miss" do
+    # The pipeline learned of the subscription at 00:20, so its buckets are complete from 00:45:
+    # 00:20 plus the 15 min margin, ceiled to the next wall.
+    let(:subscription) do
+      create(:subscription, organization:, customer:, plan:, started_at: from_datetime, created_at: from_datetime,
+        usage_dimensions_changed_at: from_datetime + 20.minutes)
+    end
+    let(:complete_from) { from_datetime + 45.minutes }
+
+    def create_event(timestamp:, value: "21.0", metric: billable_metric, properties: {}, **attributes)
+      create(
+        :clickhouse_events_enriched,
+        organization:, customer:, subscription:, billable_metric: metric,
+        timestamp:, value:, decimal_value: BigDecimal(value), properties:, **attributes
+      )
+    end
+
+    def totals(target_charge = charge, charge_filter_id: "")
+      fetch.usage_buckets.aggregation_result_for(charge_id: target_charge.id, charge_filter_id:)
+    end
+
+    it "reads the events up to the wall and the buckets from it" do
+      create_bucket(bucket: from_datetime, units: "99.0", events_count: 9)
+      create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+      create_event(timestamp: complete_from - 1.second, value: "7.0")
+      create_event(timestamp: complete_from, value: "1000.0")
+      create_bucket(bucket: complete_from, units: "10.0", events_count: 2)
+
+      expect(totals.value).to eq(BigDecimal("22.0")) # 5 + 7 from the events, 10 from the buckets
+      expect(totals.events_count).to eq(4)
+    end
+
+    it "reports the read" do
+      allow(Yabeda.realtime_usage.raw_window_read_duration).to receive(:measure)
+      create_bucket(bucket: complete_from)
+
+      fetch
+
+      expect(Yabeda.realtime_usage.raw_window_read_duration).to have_received(:measure).with({part: "head"}, kind_of(Numeric))
+    end
+
+    context "with a count metric" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+
+      it "adds the events counted before the wall" do
+        create_event(timestamp: from_datetime + 5.minutes)
+        create_event(timestamp: from_datetime + 10.minutes)
+        create_bucket(bucket: complete_from, units: "3.0", events_count: 3)
+
+        expect(totals.value).to eq(BigDecimal("5.0")) # 2 events + 3 in the buckets
+        expect(totals.events_count).to eq(5)
+      end
+    end
+
+    context "with a max metric" do
+      let(:billable_metric) { create(:max_billable_metric, organization:) }
+
+      it "keeps the larger of the two sides" do
+        create_event(timestamp: from_datetime + 5.minutes, value: "50.0")
+        create_bucket(bucket: complete_from, units: "30.0", events_count: 1)
+
+        expect(totals.value).to eq(BigDecimal("50.0"))
+        expect(totals.events_count).to eq(2)
+      end
+    end
+
+    context "with a latest metric" do
+      let(:billable_metric) { create(:latest_billable_metric, organization:) }
+
+      it "keeps the value of the later event" do
+        create_event(timestamp: from_datetime + 5.minutes, value: "8.0")
+        create_bucket(bucket: complete_from, units: "3.0", events_count: 1)
+
+        expect(totals.value).to eq(BigDecimal("3.0"))
+      end
+
+      context "when only the events hold the charge" do
+        let(:other_charge) { create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:)) }
+        let(:charges) { [charge, other_charge] }
+
+        it "takes the value of the events" do
+          create_event(timestamp: from_datetime + 5.minutes, value: "8.0")
+          create_bucket(bucket: complete_from, billed_charge: other_charge, billable_metric: other_charge.billable_metric)
+
+          expect(totals.value).to eq(BigDecimal("8.0"))
+        end
+      end
+    end
+
+    it "groups the events as the buckets, an absent value under nil" do
+      create_event(timestamp: from_datetime + 5.minutes, value: "5.0", properties: {"region" => "eu"})
+      create_event(timestamp: from_datetime + 6.minutes, value: "2.0")
+      create_bucket(bucket: complete_from, units: "10.0", events_count: 1, grouped_by: {"region" => "eu"}.to_json)
+      create_bucket(bucket: complete_from, units: "1.0", events_count: 1, grouped_by: {"region" => "us"}.to_json)
+
+      grouped = fetch.usage_buckets.grouped_aggregation_results_for(charge_id: charge.id, charge_filter_id: "")
+
+      expect(grouped.map { [it.groups, it.value] }).to match_array(
+        [
+          [{"region" => "eu"}, BigDecimal("15.0")],
+          [{"region" => "us"}, BigDecimal("1.0")],
+          [{"region" => nil}, BigDecimal("2.0")]
+        ]
+      )
+    end
+
+    context "with a charge filter" do
+      let(:charge_filter) { create(:charge_filter, charge:) }
+
+      before do
+        create(:charge_filter_value, charge_filter:, values: ["eu"],
+          billable_metric_filter: create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]))
+      end
+
+      it "attributes the events to the filter they match, the others to the default bucket" do
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0", properties: {"region" => "eu"})
+        create_event(timestamp: from_datetime + 6.minutes, value: "2.0", properties: {"region" => "us"})
+        create_bucket(bucket: complete_from, units: "10.0", events_count: 1, charge_filter_id: charge_filter.id)
+
+        expect(totals(charge_filter_id: charge_filter.id).value).to eq(BigDecimal("15.0"))
+        expect(totals.value).to eq(BigDecimal("2.0"))
+      end
+    end
+
+    context "with a recurring metric" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+
+      it "adds the events before the wall to the window" do
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_bucket(bucket: complete_from, units: "10.0", events_count: 1)
+
+        expect(totals.value).to eq(BigDecimal("15.0"))
+      end
+    end
+
+    context "with a dynamic charge" do
+      let(:charge) { create(:dynamic_charge, plan:, billable_metric:) }
+
+      it "adds the precise amounts of the events" do
+        create_event(timestamp: from_datetime + 5.minutes, precise_total_amount_cents: "120.5")
+        create_bucket(bucket: complete_from, precise_total_amount_cents: "10.0")
+
+        expect(fetch.usage_buckets.precise_total_amount_cents_for(charge_id: charge.id, charge_filter_id: ""))
+          .to eq(BigDecimal("130.5"))
+      end
+    end
+
+    context "when the plan was overridden during the window" do
+      let(:parent_plan) { create(:plan, organization:) }
+      let(:parent_charge) { create(:standard_charge, plan: parent_plan, billable_metric:) }
+      let(:plan) { create(:plan, organization:, parent: parent_plan) }
+      let(:charge) { create(:standard_charge, plan:, billable_metric:, parent: parent_charge) }
+
+      it "reads the usage before the switch from the events, whatever charge the buckets keep it under" do
+        create_bucket(bucket: from_datetime, billed_charge: parent_charge, units: "5.0")
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_bucket(bucket: complete_from, units: "10.0", events_count: 1)
+
+        expect(totals.value).to eq(BigDecimal("15.0"))
+      end
+    end
+
+    context "when the buckets hold nothing from the wall" do
+      it "returns no set, so every charge reads its events, a recurring one included" do
+        create_event(timestamp: from_datetime + 5.minutes)
+
+        expect(fetch).to be_success
+        expect(fetch.usage_buckets).to be_nil
+      end
+    end
+
+    context "when the wall comes after the window" do
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, started_at: from_datetime, usage_dimensions_changed_at: to_datetime)
+      end
+
+      it "reads the whole window from the events" do
+        create_bucket(bucket: from_datetime, units: "99.0")
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_event(timestamp: to_datetime, value: "2.0")
+
+        expect(totals.value).to eq(BigDecimal("7.0"))
+      end
+    end
+
+    context "when the wall comes before the window" do
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, started_at: from_datetime - 1.month,
+          usage_dimensions_changed_at: from_datetime - 1.month)
+      end
+
+      it "reads only the buckets" do
+        create_bucket(bucket: from_datetime, units: "10.0")
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+
+        queries = capture_queries { expect(totals.value).to eq(BigDecimal("10.0")) }
+
+        expect(queries.grep(/events_enriched/)).to be_empty
+      end
+    end
+
+    context "when the subscription started before the change was recorded" do
+      # created_at and started_at plus one hour plus the margin, ceiled: 01:15.
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, started_at: from_datetime, created_at: from_datetime,
+          usage_dimensions_changed_at: nil)
+      end
+
+      it "reads the events up to the wall derived from its creation" do
+        create_bucket(bucket: from_datetime + 1.hour, units: "99.0")
+        create_event(timestamp: from_datetime + 70.minutes, value: "5.0")
+        create_bucket(bucket: from_datetime + 75.minutes, units: "10.0")
+
+        expect(totals.value).to eq(BigDecimal("15.0"))
+      end
+    end
+
+    context "when the subscription was terminated inside a bucket" do
+      let(:terminated_at) { from_datetime + 2.days + 5.minutes }
+      let(:subscription) do
+        create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime - 1.month,
+          usage_dimensions_changed_at: from_datetime - 1.month, terminated_at:)
+      end
+
+      it "reads that bucket from the events, up to the termination" do
+        create_bucket(bucket: from_datetime, units: "10.0")
+        create_bucket(bucket: from_datetime + 2.days, units: "99.0") # holds the successor's events
+        create_event(timestamp: terminated_at - 2.minutes, value: "5.0")
+        create_event(timestamp: terminated_at + 2.minutes, value: "1000.0")
+
+        expect(totals.value).to eq(BigDecimal("15.0"))
+      end
+
+      it "reports the read" do
+        allow(Yabeda.realtime_usage.raw_window_read_duration).to receive(:measure)
+        create_bucket(bucket: from_datetime)
+
+        fetch
+
+        expect(Yabeda.realtime_usage.raw_window_read_duration).to have_received(:measure).with({part: "tail"}, kind_of(Numeric))
+      end
+    end
+  end
+
   describe "the gate" do
     before { create_bucket(bucket: from_datetime) }
 

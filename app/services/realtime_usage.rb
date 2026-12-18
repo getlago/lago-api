@@ -7,6 +7,14 @@ module RealtimeUsage
 
   BUCKET_DURATION = 15.minutes
 
+  # RisingWave ties an event to its subscription or contract, product and filters with the rows of the
+  # moment it processes it. The margin covers the replication lag of a change made just before.
+  DIMENSION_CHANGE_MARGIN = 15.minutes
+
+  # Subscriptions started before usage_dimensions_changed_at was recorded: the longest delay measured
+  # between started_at and its write.
+  UNRECORDED_DIMENSION_CHANGE_DELAY = 1.hour
+
   # What the ClickHouse driver raises on a connection it cannot use, plus the two errors the
   # retry helper and the row mapping raise on their own.
   READ_ERRORS = [
@@ -151,6 +159,15 @@ module RealtimeUsage
       floor = floor_to_bucket(time)
 
       (floor == time) ? floor : floor + BUCKET_DURATION
+    end
+
+    # Events processed before the pipeline knew the subscription, or its current charges, are missing
+    # from its buckets: they are complete from this bucket wall on.
+    def buckets_complete_from(subscription)
+      changed_at = subscription.usage_dimensions_changed_at ||
+        ([subscription.created_at, subscription.started_at].compact.max + UNRECORDED_DIMENSION_CHANGE_DELAY)
+
+      ceil_to_bucket(changed_at + DIMENSION_CHANGE_MARGIN)
     end
 
     def supported_charge?(charge)

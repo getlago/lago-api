@@ -25,6 +25,7 @@ module RealtimeUsage
     def call
       return result unless RealtimeUsage.enabled?(organization)
       return result if charges.empty?
+      return result if rows.nil?
 
       result.usage_buckets = Events::Stores::UsageBucketSet.new(totals:, grouped_totals:)
       result
@@ -69,14 +70,54 @@ module RealtimeUsage
       totals ? totals.combine(row_totals) : row_totals
     end
 
+    # Nil when the window is split and its buckets are empty: the pipeline may lag, and an empty set would
+    # serve a recurring charge the events before the wall as zero. Every charge reads its events instead.
     def rows
-      @rows ||= Events::Stores::Utils::ClickhouseConnection.with_retry { fetch_rows }
+      return @rows if defined?(@rows)
+
+      @rows = if bucket_window.nil?
+        raw_rows
+      else
+        bucket_rows = Events::Stores::Utils::ClickhouseConnection.with_retry { fetch_rows }
+
+        if bucket_rows.empty?
+          raw_windows.empty? ? [] : nil
+        else
+          bucket_rows + raw_rows
+        end
+      end
+    end
+
+    def raw_rows
+      return [] if raw_windows.empty?
+
+      started_at = Time.current
+      rows = RawWindowsScan.new(subscription:, charges:, windows: raw_windows).rows
+      log_raw_read(Time.current - started_at, rows.size)
+      rows
+    end
+
+    def log_raw_read(duration, rows_count)
+      Yabeda.realtime_usage.raw_window_read_duration.measure({part: raw_part}, duration)
+      Rails.logger.info(
+        "[realtime_usage] raw window read part=#{raw_part} organization_id=#{organization.id} " \
+        "subscription_id=#{subscription.id} duration_ms=#{(duration * 1000).round} rows=#{rows_count}"
+      )
+    end
+
+    def raw_part
+      return "whole" if bucket_window.nil?
+
+      parts = []
+      parts << "head" if bucket_window.begin > boundaries.charges_from_datetime
+      parts << "tail" if terminated_mid_bucket?
+      parts.join("_and_")
     end
 
     def fetch_rows
       Clickhouse::UsageBucket
         .where(organization_id: organization.id, subscription_id: subscription.id, charge_id: charge_ids)
-        .where(bucket: window, is_deleted: 0)
+        .where(bucket: bucket_window, is_deleted: 0)
         .group(:charge_id, :charge_filter_id, :grouped_by, :aggregation_type)
         .pluck(Arel.sql(<<~SQL.squish))
           charge_id, charge_filter_id, grouped_by, aggregation_type,
@@ -129,14 +170,48 @@ module RealtimeUsage
       JSON.parse(grouped_by.presence || "{}").transform_values(&:presence)
     end
 
-    # The pipeline attributes an event to a subscription only within its lifetime, so widening
-    # the window to whole buckets cannot pull in usage from a neighbouring subscription.
-    def window
-      @window ||= Range.new(
+    # Whole buckets, from the wall the buckets are complete from. The pipeline can tie the events of a
+    # successor to a subscription until it learns of its termination, so a termination inside a bucket
+    # ends the window before that bucket.
+    def bucket_window
+      return @bucket_window if defined?(@bucket_window)
+
+      from = [
         RealtimeUsage.floor_to_bucket(boundaries.charges_from_datetime),
-        RealtimeUsage.ceil_to_bucket(boundaries.charges_to_datetime),
-        true
-      )
+        RealtimeUsage.buckets_complete_from(subscription)
+      ].max
+      to = if terminated_mid_bucket?
+        RealtimeUsage.floor_to_bucket(subscription.terminated_at)
+      else
+        RealtimeUsage.ceil_to_bucket(boundaries.charges_to_datetime)
+      end
+
+      @bucket_window = (from < to) ? Range.new(from, to, true) : nil
+    end
+
+    # The parts of the window the buckets leave out, read from the events.
+    def raw_windows
+      @raw_windows ||= begin
+        from = boundaries.charges_from_datetime
+        to = boundaries.charges_to_datetime
+        to = [to, subscription.terminated_at].min if subscription.terminated_at
+
+        if bucket_window.nil?
+          [RawWindowsScan::Window.new(from:, to:)]
+        else
+          windows = []
+          windows << RawWindowsScan::Window.new(from:, before: bucket_window.begin) if bucket_window.begin > from
+          windows << RawWindowsScan::Window.new(from: bucket_window.end, to:) if terminated_mid_bucket?
+          windows
+        end
+      end
+    end
+
+    def terminated_mid_bucket?
+      terminated_at = subscription.terminated_at
+      return false if terminated_at.nil? || RealtimeUsage.floor_to_bucket(terminated_at) == terminated_at
+
+      RealtimeUsage.floor_to_bucket(terminated_at) < RealtimeUsage.ceil_to_bucket(boundaries.charges_to_datetime)
     end
   end
 end
