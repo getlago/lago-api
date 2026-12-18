@@ -32,7 +32,8 @@ module PaymentIntents
 
     def expire_provider_link(payment_intent)
       # NOTE: the customer's provider was removed, or replaced by one that cannot expire links.
-      #       Lago no longer receives that provider's payments, so the link is expired in Lago only.
+      #       The link is expired in Lago only: it stays payable at the provider until it expires
+      #       there on its own, and a late payment can still reach the invoice through the provider webhook.
       if link_expiry_service
         link_expiry_service.call!(:expire_payment_url, invoice, payment_intent)
       else
