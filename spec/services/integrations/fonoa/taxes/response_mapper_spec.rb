@@ -235,7 +235,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
 
       it "raises amount_mismatch with the rounding message and reports I3" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit") { |e| expect(e.code).to eq("amount_mismatch") }
         expect(Sentry).to have_received(:capture_message)
           .with(kind_of(String), level: :warning, extra: {check: "I3", invoice_id: invoice.id, integration_id: integration.id})
       end
@@ -251,7 +251,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
 
       it "raises amount_mismatch" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
       end
     end
 
@@ -327,7 +327,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         let(:line_tax) { "6.24" }
 
         it "raises amount_mismatch" do
-          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
         end
       end
     end
@@ -362,7 +362,7 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         end
 
         it "raises amount_mismatch" do
-          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa rounding must be breakdown-level with 2 decimals")
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
         end
       end
     end

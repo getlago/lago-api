@@ -6,8 +6,7 @@ module Integrations
       # Turns the parsed answer of POST /tax/v2/calculations into one TaxResult per payload line.
       # Amounts are checked before anything is mapped: a refused answer never reaches the invoice.
       class ResponseMapper
-        ROUNDING_MESSAGE = "Fonoa rounding must be breakdown-level with 2 decimals"
-        MAX_DECIMALS = 2
+        ROUNDING_MESSAGE = "Fonoa tax amount is not a whole number of the currency's smallest unit"
 
         def initialize(payload:, calculation:)
           @payload = payload
@@ -52,7 +51,7 @@ module Integrations
             tax = decimal(item["indirect_tax_amount"]) || BigDecimal(0)
             breakdown_amounts = breakdown_of(item).map { |entry| decimal(entry["amount"]) || BigDecimal(0) }
 
-            valid = ([tax] + breakdown_amounts).all? { |amount| two_decimals?(amount) && whole_cents?(amount) } &&
+            valid = ([tax] + breakdown_amounts).all? { |amount| whole_cents?(amount) } &&
               tax == breakdown_amounts.sum(BigDecimal(0))
 
             refuse!("I3", ROUNDING_MESSAGE) unless valid
@@ -68,11 +67,7 @@ module Integrations
           Array(item["tax_breakdown"])
         end
 
-        def two_decimals?(amount)
-          amount.round(MAX_DECIMALS) == amount
-        end
-
-        # Kept apart so the rule for currencies such as JPY can change without touching the rest.
+        # The payload refuses currencies with more than 2 decimals, so this also bounds amounts to 2 decimals.
         def whole_cents?(amount)
           cents = amount * subunit
           cents == cents.round
