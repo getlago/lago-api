@@ -1798,7 +1798,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
     end
 
     context "when the customer is linked to Fonoa" do
-      let(:billing_entity) { create(:billing_entity, organization:, code: "mistral_fr", country: "FR") }
+      let(:billing_entity) { create(:billing_entity, organization:, code: "entity_fr", country: "FR") }
       let(:customer) { create(:customer, organization:, billing_entity:, country: "FR", timezone: "Europe/Paris") }
       let(:fonoa_integration) { create(:fonoa_integration, organization:) }
       let(:integration_customer_tax) { create(:fonoa_customer, integration: fonoa_integration, customer:) }

@@ -6,7 +6,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
   subject(:result) { described_class.call(invoice:, fees:, finalized:) }
 
   let(:organization) { create(:organization) }
-  let(:billing_entity) { create(:billing_entity, organization:, code: "mistral_fr", country: "FR") }
+  let(:billing_entity) { create(:billing_entity, organization:, code: "entity_fr", country: "FR") }
   let(:integration) { create(:fonoa_integration, organization:) }
   let(:customer) { create(:customer, organization:, billing_entity:, country: "FR", timezone: "Europe/Paris") }
   let(:currency) { "EUR" }
