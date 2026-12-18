@@ -39,7 +39,7 @@ module V2
 
     def currency = model.catalog_wallet.currency
 
-    # A purchase invoice stays hidden until it is finalized; its id would only lead to a 404.
+    # The id of a hidden invoice would only lead to a 404.
     def lago_invoice_id = model.invoice&.visible? ? model.invoice_id : nil
   end
 end

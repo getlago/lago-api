@@ -207,6 +207,47 @@ RSpec.describe Payments::ManualCreateService do
         end
       end
 
+      context "when an invoice other than a credit purchase is hidden until its payment" do
+        context "when it is a v1 top-up invoice" do
+          let(:invoice) { create(:invoice, :credit, :open, customer:, organization:, total_amount_cents: 10000) }
+          let(:wallet_transaction) do
+            create(:wallet_transaction, wallet: create(:wallet, customer:, organization:), invoice:,
+              source: :manual, status: :pending, invoice_requires_successful_payment: true)
+          end
+
+          before { create(:fee, fee_type: :credit, invoice:, invoiceable: wallet_transaction, amount_cents: 10000) }
+
+          it "records the payment and settles the top-up" do
+            result = service.call
+
+            expect(result).to be_success
+            expect(result.payment).to have_attributes(payable: invoice, amount_cents: 10000, payment_type: "manual")
+            expect(invoice.reload.payment_status).to eq("succeeded")
+            expect(Invoices::PrepaidCreditJob).to have_been_enqueued.with(invoice, :succeeded)
+          end
+        end
+
+        context "when it is the invoice of a payment-gated subscription" do
+          let(:subscription) do
+            create(:subscription, :incomplete, :with_activation_rules,
+              activation_rules_config: [{type: "payment", timeout_hours: 48, status: "pending"}],
+              customer:, organization:)
+          end
+          let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 10000, status: :open) }
+
+          before { create(:invoice_subscription, invoice:, subscription:) }
+
+          it "records the payment and resolves the activation" do
+            result = service.call
+
+            expect(result).to be_success
+            expect(result.payment).to have_attributes(payable: invoice, amount_cents: 10000, payment_type: "manual")
+            expect(invoice.reload.payment_status).to eq("succeeded")
+            expect(Subscriptions::ActivationRules::Payment::ResolveJob).to have_been_enqueued.with(subscription, invoice, :succeeded)
+          end
+        end
+      end
+
       context "when invoice's payment request is succeeded" do
         let(:payment_request) { create(:payment_request, payment_status: "succeeded") }
 

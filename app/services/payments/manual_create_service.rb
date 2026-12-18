@@ -68,13 +68,15 @@ module Payments
     end
 
     def invoice
-      @invoice ||= organization.invoices.visible.find_by(id: params[:invoice_id])
+      @invoice ||= organization.invoices.find_by(id: params[:invoice_id])
     end
 
     def check_preconditions
       return result.single_validation_failure!(error_code: "value_is_mandatory", field: "invoice_id") if params[:invoice_id].blank?
       return result.single_validation_failure!(error_code: "invalid_value", field: "amount_cents") unless valid_amount_cents?
       return result.not_found_failure!(resource: "invoice") unless invoice
+      # A hidden purchase is settled only by its payment provider.
+      return result.not_found_failure!(resource: "invoice") if invoice.credit_purchase? && invoice.invisible?
       return result if invoice.paid_advance_charges?
 
       return result.forbidden_failure! if !License.premium?
