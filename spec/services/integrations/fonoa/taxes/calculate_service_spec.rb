@@ -24,7 +24,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
   let(:tax_code) { "fs_0504020000" }
   let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
   let(:json_headers) { {"Content-Type" => "application/json"} }
-  let(:line_ids) { fees.sort_by { |fee| [fee.created_at, fee.id] }.map { |fee| fee.id.delete("-") } }
+  let(:line_ids) { fees.sort_by { |fee| [fee.created_at, fee.id] }.map(&:id) }
   let(:total_net) { "150.00" }
   let(:items) do
     [
@@ -52,7 +52,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
   end
 
   def id_for(line_id)
-    fees.find { |fee| fee.id.delete("-") == line_id }.id
+    fees.find { |fee| fee.id == line_id }.id
   end
 
   it "omits the transaction id when not finalized" do

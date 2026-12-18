@@ -1799,8 +1799,8 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
       end
       let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
       let(:subtotal_cents) { 3_000 }
-      let(:line_ids) { [fee_subscription, fee_charge].sort_by { |fee| [fee.created_at, fee.id] }.map { |fee| fee.id.delete("-") } }
-      let(:tax_by_line) { {fee_subscription.id.delete("-") => "4.00", fee_charge.id.delete("-") => "2.00"} }
+      let(:line_ids) { [fee_subscription, fee_charge].sort_by { |fee| [fee.created_at, fee.id] }.map(&:id) }
+      let(:tax_by_line) { {fee_subscription.id => "4.00", fee_charge.id => "2.00"} }
       let(:calculation_response) do
         items = line_ids.map do |id|
           {id:, indirect_tax_amount: tax_by_line.fetch(id), tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax_by_line.fetch(id), type: "vat"}]}
