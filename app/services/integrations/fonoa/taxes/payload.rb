@@ -18,13 +18,15 @@ module Integrations
         # Public so the response mapper can report which invoice and integration a refused answer belongs to.
         attr_reader :invoice
 
-        def initialize(integration:, integration_customer:, invoice:, fees:, finalized: false)
+        # issuing_date: the date the invoice gets at finalization, set on the invoice only after the call.
+        def initialize(integration:, integration_customer:, invoice:, fees:, finalized: false, issuing_date: nil)
           super(integration:, billing_entity: invoice.billing_entity)
 
           @integration_customer = integration_customer
           @invoice = invoice
           @fees = fees
           @finalized = finalized
+          @issuing_date = issuing_date || invoice.issuing_date
         end
 
         def body
@@ -37,7 +39,7 @@ module Integrations
 
         private
 
-        attr_reader :integration_customer, :fees, :finalized
+        attr_reader :integration_customer, :fees, :finalized, :issuing_date
 
         def build_body
           validate!
@@ -106,13 +108,14 @@ module Integrations
         end
 
         def date
-          invoice.issuing_date
+          issuing_date
             .in_time_zone(invoice.customer.applicable_timezone)
             .strftime(Integrations::Fonoa::Client::TIMESTAMP_FORMAT)
         end
 
+        # No invoice number: the call runs before finalization sets it.
         def description
-          finalized ? "lago_invoice:#{invoice.id} #{invoice.number}" : "lago_invoice:#{invoice.id}"
+          "lago_invoice:#{invoice.id}"
         end
 
         def build_line(fee, index)
