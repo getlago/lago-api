@@ -119,6 +119,19 @@ RSpec.describe DailyUsages::FillHistoryService do
           expect(existing_daily_usage.usage_diff["amount_cents"]).to eq(0)
         end
 
+        context "when no usage is found anymore for the day" do
+          before { Event.where(organization_id: organization.id).delete_all }
+
+          it "empties the daily usage, so that the next day's diff is computed against it" do
+            expect { call_service }.not_to change(DailyUsage, :count)
+
+            existing_daily_usage.reload
+            expect(existing_daily_usage.usage).to include("amount_cents" => 0, "charges_usage" => [])
+            expect(existing_daily_usage.usage_diff["amount_cents"]).to eq(0)
+            expect(existing_daily_usage.updated_at).to eq(now)
+          end
+        end
+
         context "when the subscription was terminated after the day" do
           before { subscription.update!(status: :terminated, terminated_at: Time.zone.parse("2024-12-10 10:00:00")) }
 

@@ -64,7 +64,8 @@ module DailyUsages
 
           usage.fees = usage.fees.select(&:non_zero?)
 
-          if usage.fees.any?
+          # NOTE: With update_existing, a day without usage anymore is emptied: the next day's diff is computed against it.
+          if usage.fees.any? || (update_existing && existing_daily_usage)
             daily_usage = existing_daily_usage || DailyUsage.new
             daily_usage.assign_attributes(
               organization:,
