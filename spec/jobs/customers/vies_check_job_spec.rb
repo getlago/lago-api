@@ -23,7 +23,7 @@ RSpec.describe Customers::ViesCheckJob do
   end
 
   it_behaves_like "a unique job" do
-    let(:job_args) { [customer] }
+    let(:job_args) { [customer, "IE6388047V"] }
   end
 
   it "calls the ViesCheckService" do
@@ -31,7 +31,7 @@ RSpec.describe Customers::ViesCheckJob do
 
     described_class.perform_now(customer)
 
-    expect(Customers::ViesCheckService).to have_received(:call).with(customer:)
+    expect(Customers::ViesCheckService).to have_received(:call).with(customer:, tax_identification_number: "IE6388047V")
   end
 
   context "when ViesCheckService returns a tax code" do
@@ -115,6 +115,68 @@ RSpec.describe Customers::ViesCheckJob do
     end
   end
 
+  context "when the VAT number changes after the VIES check returns" do
+    let(:old_tax_identification_number) { "IE6388047V" }
+    let(:new_tax_identification_number) { "FR12345678901" }
+
+    before do
+      allow(Customers::ViesCheckService).to receive(:call) do
+        customer.update!(tax_identification_number: new_tax_identification_number)
+        create(:pending_vies_check, customer:, tax_identification_number: new_tax_identification_number)
+        Customers::ViesCheckService::Result.new.tap { |result| result.tax_code = "lago_eu_fr_standard" }
+      end
+    end
+
+    it "does not apply the stale tax code and checks the new VAT number" do
+      described_class.perform_now(customer, old_tax_identification_number)
+
+      expect(Customers::ApplyTaxesService).not_to have_received(:call)
+      expect(described_class).to have_been_enqueued.with(customer, new_tax_identification_number)
+    end
+  end
+
+  context "when the VAT number changes while the VIES check is running" do
+    let(:old_tax_identification_number) { "IE6388047V" }
+    let(:new_tax_identification_number) { "FR12345678901" }
+
+    around do |example|
+      ActiveJob::Uniqueness.reset_manager!
+      example.run
+      ActiveJob::Uniqueness.test_mode!
+    end
+
+    before do
+      create(:tax, organization: customer.organization, code: "lago_eu_fr_standard")
+      create(:tax, organization: customer.organization, code: "lago_eu_reverse_charge")
+
+      allow_any_instance_of(Valvat).to receive(:exists?) do |valvat, **| # rubocop:disable RSpec/AnyInstance
+        if valvat.to_s == old_tax_identification_number
+          Customers::UpdateService.call!(
+            customer: Customer.find(customer.id),
+            args: {tax_identification_number: new_tax_identification_number}
+          )
+          {country_code: "IE"}
+        else
+          {country_code: "FR"}
+        end
+      end
+    end
+
+    it "discards the stale result and checks the new VAT number" do
+      described_class.perform_now(customer, old_tax_identification_number)
+
+      expect(Customers::ApplyTaxesService).not_to have_received(:call)
+      expect(customer.reload.pending_vies_check.tax_identification_number).to eq(new_tax_identification_number)
+      expect(described_class).to have_been_enqueued.with(customer, new_tax_identification_number)
+
+      perform_enqueued_jobs(only: described_class)
+
+      expect(customer.reload.tax_identification_number).to eq(new_tax_identification_number)
+      expect(customer.taxes.reload.pluck(:code)).to eq(["lago_eu_fr_standard"])
+      expect(customer.pending_vies_check).to be_nil
+    end
+  end
+
   context "when a customer outside the EU with a tax identification number has a custom tax" do
     let(:customer) { create(:customer, country: "GB", tax_identification_number: "GB123456789") }
     let(:vies_response) { false }
@@ -190,7 +252,7 @@ RSpec.describe Customers::ViesCheckJob do
         perform_enqueued_jobs(only: described_class, at: Time.current) do
           described_class.perform_later(customer)
         end
-      end.to have_enqueued_job(described_class).with(customer)
+      end.to have_enqueued_job(described_class).with(customer, "IE6388047V")
     end
   end
 end
