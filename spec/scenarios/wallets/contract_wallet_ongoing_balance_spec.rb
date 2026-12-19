@@ -558,22 +558,28 @@ describe "Contract wallet ongoing balance" do
         .to have_been_made.once
     end
 
-    it "tops the wallet up again an hour after its charge fails" do
+    it "waits for the next balance change after its charge fails, and tops up once the pause is over" do
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(customer.invoices.credit_purchase.sole, failed_at)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
       expect(customer.invoices.credit_purchase.sole).to have_attributes(status: "closed")
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
 
-      travel_to(failed_at + 59.minutes) { perform_enqueued_jobs(at: Time.current) }
+      create_usage("cw-contract", failed_at + 30.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 35.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+
+      run_wallet_refresh_clock(failed_at + 61.minutes)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
 
-      travel_to(failed_at + 1.hour) do
-        perform_enqueued_jobs(at: Time.current)
-        perform_all_enqueued_jobs
-      end
+      create_usage("cw-contract", failed_at + 90.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 95.minutes)
 
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 0) # 10_000 - 10_000
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(customer.invoices.credit_purchase.order(:created_at).pluck(:status, :total_amount_cents))
         .to eq([["closed", 4_500], ["open", 4_500]])
@@ -624,23 +630,29 @@ describe "Contract wallet ongoing balance" do
       expect(automatic_top_ups.pluck(:status)).to eq(%w[settled])
     end
 
-    it "tops the wallet up again an hour after its charge fails" do
+    it "waits for the next balance change after its charge fails, and tops up once the pause is over" do
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(purchase_invoices.sole, failed_at)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
       expect(wallet.reload.balance_cents).to eq(10_000)
       expect(purchase_invoices.sole).to have_attributes(status: "finalized", payment_status: "failed")
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
 
-      travel_to(failed_at + 59.minutes) { perform_enqueued_jobs(at: Time.current) }
+      create_usage("cw-contract", failed_at + 30.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 35.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+
+      run_wallet_refresh_clock(failed_at + 61.minutes)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
 
-      travel_to(failed_at + 1.hour) do
-        perform_enqueued_jobs(at: Time.current)
-        perform_all_enqueued_jobs
-      end
+      create_usage("cw-contract", failed_at + 90.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 95.minutes)
 
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 0) # 10_000 - 10_000
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(purchase_invoices.pluck(:status, :total_amount_cents)).to eq([["finalized", 4_500], ["finalized", 4_500]])
       expect(a_request(:post, payment_intents_url)).to have_been_made.twice
@@ -659,17 +671,26 @@ describe "Contract wallet ongoing balance" do
       run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
     end
 
-    it "creates the automatic top-up as soon as the charge of the paid top-up fails" do
+    it "waits for the next balance change after the charge of the paid top-up fails" do
       expect(fetch_contract_wallet).to include(ongoing_balance_cents: 2_000) # 10_000 - 8_000
       expect(automatic_top_ups).to be_empty # 2_000 + 5_000 pending = 7_000, above 5_000
 
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(top_up_invoice, failed_at)
+
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
+
       travel_to(failed_at) { perform_all_enqueued_jobs }
 
       expect(fetch_contract_wallet_transactions.find { it[:reason] == "top_up" && it[:purchase_amount_cents] == 4_500 })
         .to include(status: "failed")
-      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending]) # 2_000 + 0 pending, at or below 5_000
+      expect(automatic_top_ups).to be_empty # 2_000 + 0 pending is at or below 5_000, but nothing rechecked it
+
+      create_usage("cw-contract", failed_at + 10.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 15.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending])
       expect(customer.invoices.credit_purchase.order(:created_at).pluck(:status)).to eq(%w[closed open])
     end
   end
