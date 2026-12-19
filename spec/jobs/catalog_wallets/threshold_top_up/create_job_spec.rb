@@ -124,12 +124,12 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
           purchase_amount_cents: 5_500, created_at: failed_at - 1.minute, failed_at:)
       end
 
-      it "ignores it and creates one automatic entry with a credit purchase invoice" do
-        expect { perform }.to change(CatalogWalletTransaction, :count).by(1)
+      before { allow(CatalogWallets::ThresholdTopUp::CreateService).to receive(:call!).and_call_original }
 
-        expect(wallet.transactions.pending.sole).to have_attributes(allocation_type: "ongoing_balance", credit_amount_cents: 7_000)
-        expect(wallet.transactions.pending.sole.invoice)
-          .to have_attributes(invoice_type: "credit_purchase", status: "open", total_amount_cents: 5_500)
+      it "does nothing, even with the wallet under its threshold and the pause over" do
+        expect { perform }.not_to change(CatalogWalletTransaction, :count)
+
+        expect(CatalogWallets::ThresholdTopUp::CreateService).not_to have_received(:call!)
       end
     end
 
