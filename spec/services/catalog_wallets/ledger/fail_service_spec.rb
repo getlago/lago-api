@@ -89,28 +89,6 @@ describe CatalogWallets::Ledger::FailService do
     it "enqueues no top-up check, now or after the pause" do
       expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
     end
-
-    context "when the previous automatic paid top-up failed too" do
-      before do
-        create(:catalog_wallet_transaction, :failed, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
-          purchase_amount_cents: 6_500, created_at: 2.hours.ago, failed_at: 2.hours.ago)
-      end
-
-      it "enqueues no top-up check" do
-        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
-      end
-    end
-
-    context "when the previous automatic paid top-up was settled" do
-      before do
-        create(:catalog_wallet_transaction, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
-          purchase_amount_cents: 6_500, created_at: 2.hours.ago)
-      end
-
-      it "enqueues no top-up check" do
-        expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
-      end
-    end
   end
 
   context "when the entry is a free automatic top-up" do
