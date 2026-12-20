@@ -22,16 +22,33 @@ RSpec.describe Invoices::FinalizeJob do
     expect(Invoices::RefreshDraftAndFinalizeService).to have_received(:call)
   end
 
-  context "when a draft credit cannot be matched" do
+  context "when finalization returns a failure" do
     before do
-      result.single_validation_failure!(error_code: "credit_note_fee_not_matched")
       allow(Invoices::RefreshDraftAndFinalizeService).to receive(:call).with(invoice:).and_return(result)
-      allow(Rails.error).to receive(:report)
     end
 
-    it "reports the validation failure without crashing the job" do
+    it "raises the original validation failure when a draft credit cannot be matched" do
+      result.single_validation_failure!(error_code: "credit_note_fee_not_matched")
+
+      expect { described_class.perform_now(invoice) }.to raise_error(result.error)
+    end
+
+    it "does not raise a different validation error on the same field" do
+      result.single_validation_failure!(error_code: "value_is_invalid")
+
       expect(described_class.perform_now(invoice)).to be(result)
-      expect(Rails.error).to have_received(:report).with(result.error, context: {invoice_id: invoice.id})
+    end
+
+    it "does not raise a tax validation error" do
+      result.single_validation_failure!(field: :tax_error, error_code: "tax_provider_error")
+
+      expect(described_class.perform_now(invoice)).to be(result)
+    end
+
+    it "does not fail the job while the invoice is waiting for taxes" do
+      result.forbidden_failure!(code: "cannot_finalize_with_pending_taxes")
+
+      expect(described_class.perform_now(invoice)).to be(result)
     end
   end
 

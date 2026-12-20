@@ -184,6 +184,19 @@ describe "A contract invoice paid by its contract wallet", :premium do
             fee.update!(properties: fee.properties.merge("from_datetime" => (started_at - 2.months).iso8601))
           end
 
+          let(:membership) { create(:membership, organization:) }
+
+          it "fails the finalization job and keeps the original draft credit attached" do
+            item = invoice.credit_notes.sole.items.sole
+            fee_id = item.fee_id
+
+            expect { Invoices::FinalizeJob.perform_now(invoice) }.to raise_error(BaseService::ValidationFailure) do |error|
+              expect(error.messages).to eq(base: ["credit_note_fee_not_matched"])
+            end
+            expect(invoice.reload).to be_draft
+            expect(item.reload.fee_id).to eq(fee_id)
+          end
+
           %w[v1 v2].each do |version|
             it "returns a validation error through REST #{version}" do
               put_with_token(organization, "/api/#{version}/invoices/#{invoice.id}/finalize")
@@ -193,8 +206,6 @@ describe "A contract invoice paid by its contract wallet", :premium do
               expect(invoice.reload).to be_draft
             end
           end
-
-          let(:membership) { create(:membership, organization:) }
 
           it "returns a validation error through GraphQL" do
             result = execute_graphql(

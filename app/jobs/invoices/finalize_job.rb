@@ -17,7 +17,9 @@ module Invoices
 
     def perform(invoice)
       result = Invoices::RefreshDraftAndFinalizeService.call(invoice:)
-      Rails.error.report(result.error, context: {invoice_id: invoice.id}) if result.error.is_a?(BaseService::ValidationFailure)
+      error = result.error
+      raise error if error.is_a?(BaseService::ValidationFailure) && error.messages[:base]&.include?(RefreshDraftService::FEE_NOT_MATCHED)
+
       result
     end
   end
