@@ -28,7 +28,10 @@ RSpec.describe CreditNotes::CreateService, :premium do
   let(:estimate) { CreditNotes::EstimateService.call!(invoice:, items:).credit_note }
 
   def issue(amount)
-    lines = [{fee_id: fee.id, amount_cents: amount}]
+    issue_items([{fee_id: fee.id, amount_cents: amount}])
+  end
+
+  def issue_items(lines)
     preview = CreditNotes::EstimateService.call!(invoice: invoice.reload, items: lines).credit_note
     described_class.call!(invoice:, items: lines, credit_amount_cents: preview.credit_amount_cents).credit_note
   end
@@ -117,6 +120,66 @@ RSpec.describe CreditNotes::CreateService, :premium do
           else
             expect(payloads.pluck("amount")).to eq(%w[-0.13 -0.12 -0.13 -0.12])
           end
+        end
+      end
+    end
+  end
+
+  context "when partial credits span two VAT rates" do
+    let(:gross) { 2 * 100 }
+    let(:wallet) { 2 * 50 }
+    let(:tax) { 5 + 10 } # 10% and 20% on 50 cents each.
+    let(:rates) { [10, 20] }
+    let(:fees) do
+      rates.zip([SecureRandom.uuid, SecureRandom.uuid].sort).map do |rate, id|
+        vat = create(:tax, organization:, rate:)
+        line = create(:product_fee, id:, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+          precise_wallet_coverage_before_tax_amount_cents: 50, taxes_rate: rate,
+          taxes_amount_cents: rate / 2, taxes_precise_amount_cents: rate / 2)
+        create(:fee_applied_tax, fee: line, tax: vat, amount_cents: rate / 2, precise_amount_cents: rate / 2)
+        create(:invoice_applied_tax, invoice:, tax: vat, amount_cents: rate / 2, fees_amount_cents: 50)
+        line
+      end
+    end
+    let(:notes) do
+      [[25, 0], [25, 25], [50, 75]].map do |amounts|
+        issue_items(fees.zip(amounts).filter_map { |line, amount| {fee_id: line.id, amount_cents: amount} if amount.positive? })
+      end
+    end
+
+    it "keeps each fee's cumulative cents in the VAT bases" do
+      # The first fee has already returned 13 cents. Its next quarter returns 25 - 13, the second fee's first returns 13.
+      bases = notes.map { |note| note.reload.applied_taxes.order(:tax_rate).pluck(:base_amount_cents) }
+      expect(bases).to eq([[13], [12, 13], [50 - 25, 50 - 13]])
+    end
+
+    context "when the higher rate was credited first" do
+      let(:rates) { [20, 10] }
+
+      it "uses the booked basis per rate in both XML formats, even after another credit" do
+        note = notes.second.reload
+        ubl = EInvoices::CreditNotes::Ubl::CreateService.call!(credit_note: note).xml
+        cii = EInvoices::CreditNotes::Cii::CreateService.call!(credit_note: note).xml
+        expect(note.applied_taxes.order(:tax_rate).pluck(:base_amount_cents)).to eq([13, 12])
+        expect(Nokogiri::XML(ubl).remove_namespaces!.xpath("//TaxSubtotal/TaxableAmount").map(&:text)).to eq(%w[-0.13 -0.12])
+        expect(Nokogiri::XML(cii).remove_namespaces!.xpath("//ApplicableHeaderTradeSettlement/ApplicableTradeTax/BasisAmount").map(&:text))
+          .to eq(%w[-0.13 -0.12])
+      end
+    end
+
+    %i[anrok avalara].each do |provider|
+      context "when reporting the second note to #{provider} after the final credit" do
+        let(:integration) { create(:"#{provider}_integration", organization:) }
+        let(:integration_customer) { create(:"#{provider}_customer", integration:, customer:) }
+
+        it "reports the cents credited on each fee at issuance" do
+          payload = Integrations::Aggregator::Taxes::CreditNotes::Payloads::Factory.new_instance(
+            integration:, customer:, integration_customer:, credit_note: notes.second.reload
+          ).body.sole.fetch("fees")
+
+          amount_key = (provider == :anrok) ? "amount_cents" : "amount"
+          amounts = (provider == :anrok) ? [-12, -13] : %w[-0.12 -0.13]
+          expect(payload.pluck("item_id", amount_key)).to match_array(fees.map(&:item_id).zip(amounts))
         end
       end
     end

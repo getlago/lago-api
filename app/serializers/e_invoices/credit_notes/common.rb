@@ -69,12 +69,14 @@ module EInvoices
         Money.new(credit_note.items.sum { |item| line_amount_cents(item) })
       end
 
-      # Negative credit lines use a positive adjustment. Split the recorded cents only across discounted rates.
+      # Negative credit lines use a positive adjustment against the same basis as the booked tax.
       def wallet_allowances_per_tax_rate
-        weights = grouped_items.values.map do |items|
-          items.sum { |item| item.precise_amount_cents - item.precise_sub_total_excluding_taxes_amount_cents }
+        @wallet_allowances_per_tax_rate ||= begin
+          subtotals = ::CreditNotes::WalletCreditAmounts.subtotals_by_item(credit_note)
+          grouped_items.transform_values do |items|
+            items.sum { |item| item.amount_cents - subtotals.fetch(item) }
+          end
         end
-        grouped_items.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, weights)).to_h
       end
 
       def prorated_tax_amount(item, attribute)

@@ -6,37 +6,46 @@ module CreditNotes
   class WalletCreditAmounts
     attr_reader :subtotal, :coupon, :tax
 
-    # Keep whole-cent lines intact. Only fractional shares can absorb the rounding from earlier notes.
     def self.subtotals_by_item(credit_note, items: credit_note.items)
-      fixed, fractional = items.sort_by { |item| [item.fee_id, item.id] }
+      new(credit_note, items:).subtotals_by_item(credit_note.sub_total_excluding_taxes_amount_cents)
+    end
+
+    def subtotals_by_item(booked = subtotal)
+      return @subtotals_by_item if @subtotals_by_item.values.sum == booked
+
+      # A split void sets its own subtotal. Keep whole-cent lines intact when distributing the difference.
+      fixed, fractional = @subtotals_by_item.keys.sort_by { |item| [item.fee_id, item.id] }
         .index_with(&:precise_sub_total_excluding_taxes_amount_cents)
         .partition { |_, amount| amount.frac.zero? }
 
-      subtotal = credit_note.sub_total_excluding_taxes_amount_cents - fixed.sum { |_, amount| amount.to_i }
-      shares = Integrations::Aggregator::Taxes::Allocation.call(subtotal, fractional.map(&:last))
+      remaining = booked - fixed.sum { |_, amount| amount.to_i }
+      shares = Integrations::Aggregator::Taxes::Allocation.call(remaining, fractional.map(&:last))
       fixed.to_h.transform_values(&:to_i).merge(fractional.map(&:first).zip(shares).to_h)
     end
 
-    def initialize(credit_note)
+    def initialize(credit_note, items: credit_note.items)
       invoice = credit_note.invoice
-      previous = invoice.credit_notes.finalized.where.not(id: credit_note.id)
+      previous = invoice.credit_notes.finalized
+      # Documents and provider retries can run after further credits on the same fees.
+      previous = previous.where(sequential_id: ...credit_note.sequential_id) if credit_note.sequential_id
       credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: previous.select(:id))
         .group(:fee_id).sum(:amount_cents)
 
-      @subtotal = 0
       @coupon = 0
       net = net_by_fee(invoice)
-      credit_note.items.group_by(&:fee).each do |fee, items|
-        next if fee.amount_cents.zero?
+      @subtotals_by_item = items.index_with do |item|
+        fee = item.fee
+        next 0 if fee.amount_cents.zero?
 
         before = credited.fetch(fee.id, 0)
-        after = before + items.sum(&:amount_cents)
+        after = before + item.amount_cents
         credited[fee.id] = after
         previous_net, previous_coupon = split(fee, net.fetch(fee.id), before)
         current_net, current_coupon = split(fee, net.fetch(fee.id), after)
-        @subtotal += current_net - previous_net
         @coupon += current_coupon - previous_coupon
+        current_net - previous_net
       end
+      @subtotal = @subtotals_by_item.values.sum
 
       precise, booked, total = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)", "SUM(total_amount_cents)")
       remaining_tax = [invoice.taxes_amount_cents - booked.to_i, 0].max

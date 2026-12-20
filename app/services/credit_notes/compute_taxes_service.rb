@@ -22,7 +22,7 @@ module CreditNotes
         credit_note.coupons_adjustment_amount_cents = wallet.coupon
         credit_note.taxes_amount_cents = wallet.tax
         credit_note.total_amount_cents = wallet.subtotal + wallet.tax
-        subtotals = WalletCreditAmounts.subtotals_by_item(credit_note)
+        subtotals = wallet.subtotals_by_item
         taxes_result.taxable_items.each do |tax, (items, base_rate)|
           tax.base_amount_cents = (items.sum { |item| subtotals.fetch(item) } * base_rate).round
         end
