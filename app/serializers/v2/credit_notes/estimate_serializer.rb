@@ -19,7 +19,7 @@ module V2
           max_refundable_amount_cents: model.refund_amount_cents
         }
 
-        payload[:wallet_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
+        payload[:wallet_credit_before_tax_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
         payload
       end
     end

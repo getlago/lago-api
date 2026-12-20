@@ -20,7 +20,7 @@ RSpec.describe Resolvers::CreditNoteResolver do
           taxesAmountCents
           subTotalExcludingTaxesAmountCents
           couponsAdjustmentAmountCents
-          walletAdjustmentAmountCents
+          walletCreditBeforeTaxAdjustmentAmountCents
           createdAt
           updatedAt
           voidedAt
@@ -71,7 +71,7 @@ RSpec.describe Resolvers::CreditNoteResolver do
     credit_note_response = result["data"]["creditNote"]
 
     expect(credit_note_response["id"]).to eq(credit_note.id)
-    expect(credit_note_response["walletAdjustmentAmountCents"]).to eq("0")
+    expect(credit_note_response["walletCreditBeforeTaxAdjustmentAmountCents"]).to eq("0")
   end
 
   context "when the wallet paid before tax" do
@@ -89,7 +89,7 @@ RSpec.describe Resolvers::CreditNoteResolver do
         permissions: required_permission, query:, variables: {creditNoteId: credit_note.id})
 
       expect(result.dig("data", "creditNote")).to include(
-        "walletAdjustmentAmountCents" => "25", # Half of the 50 cents paid by the wallet.
+        "walletCreditBeforeTaxAdjustmentAmountCents" => "25", # Half of the 50 cents paid by the wallet.
         "couponsAdjustmentAmountCents" => "0",
         "subTotalExcludingTaxesAmountCents" => "25"
       )

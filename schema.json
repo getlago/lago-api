@@ -28001,7 +28001,7 @@
               "deprecationReason": null
             },
             {
-              "name": "walletAdjustmentAmountCents",
+              "name": "walletCreditBeforeTaxAdjustmentAmountCents",
               "description": null,
               "args": [],
               "type": {
@@ -28541,7 +28541,7 @@
               "deprecationReason": null
             },
             {
-              "name": "walletAdjustmentAmountCents",
+              "name": "walletCreditBeforeTaxAdjustmentAmountCents",
               "description": null,
               "args": [],
               "type": {

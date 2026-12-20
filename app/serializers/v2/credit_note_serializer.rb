@@ -38,7 +38,7 @@ module V2
         self_billed: model.invoice.self_billed
       }
 
-      payload[:wallet_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
+      payload[:wallet_credit_before_tax_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
       payload
     end
 

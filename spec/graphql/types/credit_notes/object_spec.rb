@@ -24,7 +24,7 @@ RSpec.describe Types::CreditNotes::Object do
 
     expect(subject).to have_field(:balance_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:coupons_adjustment_amount_cents).of_type("BigInt!")
-    expect(subject).to have_field(:wallet_adjustment_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_before_tax_adjustment_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:credit_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:refund_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:offset_amount_cents).of_type("BigInt!")

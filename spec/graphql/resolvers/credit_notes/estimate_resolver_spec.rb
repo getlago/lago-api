@@ -16,7 +16,7 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
           maxCreditableAmountCents
           maxRefundableAmountCents
           couponsAdjustmentAmountCents
-          walletAdjustmentAmountCents
+          walletCreditBeforeTaxAdjustmentAmountCents
           taxesRate
           items { amountCents fee { id } }
           appliedTaxes { id amountCents }
@@ -77,7 +77,7 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
     expect(estimate_response["maxCreditableAmountCents"]).to eq("50")
     expect(estimate_response["maxRefundableAmountCents"]).to eq("0")
     expect(estimate_response["couponsAdjustmentAmountCents"]).to eq("50")
-    expect(estimate_response["walletAdjustmentAmountCents"]).to eq("0")
+    expect(estimate_response["walletCreditBeforeTaxAdjustmentAmountCents"]).to eq("0")
     expect(estimate_response["items"].first["amountCents"]).to eq("50")
     expect(estimate_response["appliedTaxes"]).to be_blank
   end
@@ -136,7 +136,7 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
           permissions: "credit_notes:create", query:, variables: {invoiceId: invoice.id, items: [{feeId: fee.id, amountCents: 40}]})
 
         expect(result.dig("data", "creditNoteEstimate")).to include(
-          "walletAdjustmentAmountCents" => "20", # 40% of the 50 cents paid by the wallet.
+          "walletCreditBeforeTaxAdjustmentAmountCents" => "20", # 40% of the 50 cents paid by the wallet.
           "subTotalExcludingTaxesAmountCents" => "20"
         )
       end

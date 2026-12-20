@@ -13,7 +13,7 @@ RSpec.describe Types::CreditNotes::Estimate do
     expect(subject).to have_field(:max_refundable_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:max_offsettable_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:coupons_adjustment_amount_cents).of_type("BigInt!")
-    expect(subject).to have_field(:wallet_adjustment_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_before_tax_adjustment_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:taxes_rate).of_type("Float!")
     expect(subject).to have_field(:items).of_type("[CreditNoteItemEstimate!]!")
     expect(subject).to have_field(:applied_taxes).of_type("[CreditNoteAppliedTax!]!")

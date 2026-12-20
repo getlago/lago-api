@@ -111,7 +111,7 @@ RSpec.describe Webhooks::CreditNotes::CreatedService do
       "xml_url" => credit_note.xml_url,
       "self_billed" => invoice.self_billed,
       "customer" => V2::CustomerSerializer.new(customer).serialize.deep_stringify_keys,
-      "wallet_adjustment_amount_cents" => 100,
+      "wallet_credit_before_tax_adjustment_amount_cents" => 100,
       "items" => [{"lago_fee_id" => fee.id, "amount_cents" => 200}],
       "applied_taxes" => [],
       "metadata" => {"key" => "value"}

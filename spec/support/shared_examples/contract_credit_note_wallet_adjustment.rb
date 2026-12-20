@@ -20,7 +20,7 @@ RSpec.shared_examples "a v2 credit note list with wallet adjustments" do
     queries = capture_sql { request }
 
     expect(response).to have_http_status(:ok)
-    expect(json[:credit_notes].pluck(:wallet_adjustment_amount_cents)).to match_array([10, 20, 30])
+    expect(json[:credit_notes].pluck(:wallet_credit_before_tax_adjustment_amount_cents)).to match_array([10, 20, 30])
     expect(queries.grep(/FROM "fees"/)).to be_empty
   end
 end
@@ -44,7 +44,7 @@ RSpec.shared_examples "a contract credit note with a wallet adjustment" do |path
     it "returns the same rounded adjustment in the estimate, creation and retrieval" do
       # Each quarter of the fee leaves 12.5 cents to credit. The cumulative subtotal rounds to 13, then 25.
       [13, 12].each do |subtotal|
-        amounts = {wallet_adjustment_amount_cents: 25 - subtotal, sub_total_excluding_taxes_amount_cents: subtotal}
+        amounts = {wallet_credit_before_tax_adjustment_amount_cents: 25 - subtotal, sub_total_excluding_taxes_amount_cents: subtotal}
 
         post_with_token(organization, "#{path}/estimate", credit_note: params)
         expect(response).to have_http_status(:success)
