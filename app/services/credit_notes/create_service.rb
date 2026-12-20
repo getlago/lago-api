@@ -193,14 +193,24 @@ module CreditNotes
     def create_items
       return result.validation_failure!(errors: {items: ["must_be_an_array"]}) unless items_attr.is_a?(Array)
 
+      gross = 0.to_d
       items_attr.each do |item_attr|
         amount_cents = parse_item_amount_cents(item_attr[:amount_cents])
         return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") unless amount_cents
 
+        # A wallet void splits a single amount across fees. Keep the gross cents even for sub-cent shares.
+        rounded = if invoice.voided? && credit_note.before_tax_wallet?
+          previous = gross
+          gross += amount_cents
+          gross.round - previous.round
+        else
+          amount_cents.round
+        end
+
         item = credit_note.items.new(
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
-          amount_cents: amount_cents.round,
+          amount_cents: rounded,
           precise_amount_cents: amount_cents,
           amount_currency: invoice.currency
         )

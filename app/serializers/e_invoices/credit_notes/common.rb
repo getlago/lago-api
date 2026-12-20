@@ -16,9 +16,9 @@ module EInvoices
       end
 
       def taxes(&block)
-        grouped_items = credit_note.items.group_by { |item| item.fee.taxes_rate }.sort_by(&:first).to_h
+        adjustments = allowances_per_tax_rate
         basis_amounts = grouped_items.map do |tax_rate, items|
-          items.sum(&:precise_amount_cents) - (allowances_per_tax_rate[tax_rate] || 0)
+          items.sum { |item| line_amount_cents(item) } - adjustments.fetch(tax_rate, 0)
         end
         booked_amounts = if credit_note.invoice.provider_taxes?
           Integrations::Aggregator::Taxes::Allocation.by_group(
@@ -39,10 +39,16 @@ module EInvoices
       end
 
       def allowances
+        if credit_note.before_tax_wallet?
+          return credit_note.coupons_adjustment_amount_cents + credit_note.wallet_adjustment_amount_cents
+        end
+
         credit_note.precise_coupons_adjustment_amount_cents
       end
 
       def allowances_per_tax_rate
+        return wallet_allowances_per_tax_rate if credit_note.before_tax_wallet?
+
         credit_note.items.each_with_object(Hash.new(0)) do |item, rates|
           item_fee_rate = item.fee.amount_cents.zero? ? 0 : item.precise_amount_cents.fdiv(item.fee.precise_amount_cents)
           rates[item.fee.taxes_rate] += item.fee.precise_coupons_amount_cents * item_fee_rate
@@ -50,6 +56,26 @@ module EInvoices
       end
 
       private
+
+      def grouped_items
+        @grouped_items ||= credit_note.items.group_by { |item| item.fee.taxes_rate }.sort.to_h
+      end
+
+      def line_amount_cents(item)
+        credit_note.before_tax_wallet? ? item.amount_cents : item.precise_amount_cents
+      end
+
+      def line_total
+        Money.new(credit_note.items.sum { |item| line_amount_cents(item) })
+      end
+
+      # Negative credit lines use a positive adjustment. Split the recorded cents only across discounted rates.
+      def wallet_allowances_per_tax_rate
+        weights = grouped_items.values.map do |items|
+          items.sum { |item| item.precise_amount_cents - item.precise_sub_total_excluding_taxes_amount_cents }
+        end
+        grouped_items.keys.zip(Integrations::Aggregator::Taxes::Allocation.call(allowances, weights)).to_h
+      end
 
       def prorated_tax_amount(item, attribute)
         if item.fee.amount_cents.zero?

@@ -27,8 +27,20 @@ module CreditNotes
         @coupon += current_coupon - previous_coupon
       end
 
-      precise, booked = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)")
+      precise, booked, total = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)", "SUM(total_amount_cents)")
       remaining_tax = [invoice.taxes_amount_cents - booked.to_i, 0].max
+      if invoice.voided?
+        # A void prorates one tax-inclusive amount across all fees. Its second note consumes the balance.
+        if invoice.fees.all? { |fee| credited.fetch(fee.id, 0) == fee.amount_cents }
+          @subtotal = invoice.sub_total_excluding_taxes_amount_cents - (total.to_i - booked.to_i)
+          @tax = remaining_tax
+        else
+          @subtotal = credit_note.items.sum(&:precise_sub_total_excluding_taxes_amount_cents).round
+          @tax = (credit_note.precise_total.round - @subtotal).clamp(0, remaining_tax)
+        end
+        return
+      end
+
       # Stored tax shares lose precision. The last taxed fee settles the invoiced tax exactly.
       @tax = if credit_note.precise_taxes_amount_cents.positive? && all_taxed_fees_credited?(invoice, credited)
         remaining_tax
