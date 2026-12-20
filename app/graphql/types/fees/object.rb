@@ -50,8 +50,9 @@ module Types
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :taxes_precise_amount_cents, GraphQL::Types::Float, null: false
       field :taxes_rate, GraphQL::Types::Float, null: true
-      field :total_amount_cents, GraphQL::Types::BigInt, null: false
+      field :total_amount_cents, GraphQL::Types::BigInt, null: false, method: :total_after_wallet_credits_amount_cents
       field :units, GraphQL::Types::Float, null: false
+      field :wallet_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false
       field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :applied_taxes, [Types::Fees::AppliedTaxes::Object]
@@ -91,10 +92,6 @@ module Types
 
       def rate_model
         (rate_override || rate_card_rate)&.rate_model
-      end
-
-      def wallet_credit_before_tax_amount_cents
-        object.precise_wallet_coverage_before_tax_amount_cents.round
       end
 
       def applied_taxes

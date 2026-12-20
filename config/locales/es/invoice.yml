@@ -97,8 +97,6 @@ es:
     powered_by: Generada por
     prepaid_credit_invoice: Factura anticipada
     prepaid_credits: Créditos prepagados
-    prepaid_credits_after_tax: Créditos prepagados después de impuestos
-    prepaid_credits_before_tax: Créditos prepagados antes de impuestos
     prepaid_credits_with_value: Créditos prepagados - %{wallet_name}
     progressive_billing_credit: Uso ya facturado
     purchase_order_number: Número de orden de compra
@@ -163,6 +161,7 @@ es:
     volume:
       fee_per_unit: Tarifa por unidad
       flat_fee_for_all_units: Tarifa plana para todas las unidades
+    wallet_credits: Créditos del monedero
     week: semana
     weekly: Semanal
     year: año

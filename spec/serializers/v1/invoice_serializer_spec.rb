@@ -29,8 +29,8 @@ RSpec.describe ::V1::InvoiceSerializer do
     it "keeps the legacy credit separate from both wallet stages" do
       expect(JSON.parse(serializer.to_json).fetch("invoice")).to include(
         "prepaid_credit_amount_cents" => 0,
-        "prepaid_credit_before_tax_amount_cents" => 100,
-        "prepaid_credit_after_tax_amount_cents" => 200
+        "wallet_credit_before_tax_amount_cents" => 100,
+        "wallet_credit_after_tax_amount_cents" => 200
       )
     end
   end
@@ -38,6 +38,7 @@ RSpec.describe ::V1::InvoiceSerializer do
   it "serializes the object" do
     result = JSON.parse(serializer.to_json)
 
+    expect(result["invoice"]).not_to include("wallet_credit_before_tax_amount_cents", "wallet_credit_after_tax_amount_cents")
     expect(result["invoice"]).to include(
       "lago_id" => invoice.id,
       "billing_entity_code" => invoice.billing_entity.code,

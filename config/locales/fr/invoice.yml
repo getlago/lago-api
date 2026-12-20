@@ -97,8 +97,6 @@ fr:
     powered_by: Document généré par
     prepaid_credit_invoice: Facture d'acompte
     prepaid_credits: Crédit(s) prépayé(s)
-    prepaid_credits_after_tax: Crédits prépayés après taxes
-    prepaid_credits_before_tax: Crédits prépayés avant taxes
     prepaid_credits_with_value: Crédit(s) prépayé(s) - %{wallet_name}
     progressive_billing_credit: Usage déjà facturé
     purchase_order_number: Nº de bon de commande
@@ -163,6 +161,7 @@ fr:
     volume:
       fee_per_unit: Frais par unité
       flat_fee_for_all_units: Frais fixes pour toutes les unités
+    wallet_credits: Crédits du portefeuille
     week: semaine
     weekly: hebdomadaire
     year: année

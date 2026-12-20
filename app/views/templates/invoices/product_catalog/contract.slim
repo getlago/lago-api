@@ -43,7 +43,7 @@ html lang=I18n.locale
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(credit.amount)
             - if prepaid_credit_before_tax_amount_cents.positive?
               tr.row--summary
-                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.prepaid_credits_before_tax')
+                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.wallet_credits')
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(prepaid_credit_before_tax_amount)
             tr.row--summary
               td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.sub_total_without_tax')
@@ -62,7 +62,7 @@ html lang=I18n.locale
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(credit_notes_amount)
             - if prepaid_credit_after_tax_amount_cents.positive?
               tr.row--summary
-                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.prepaid_credits_after_tax')
+                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.wallet_credits')
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(prepaid_credit_after_tax_amount)
             - if prepaid_granted_credit_amount_cents.present? || prepaid_purchased_credit_amount_cents.present?
               - if prepaid_granted_credit_amount_cents&.positive?

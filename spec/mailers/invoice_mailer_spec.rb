@@ -161,8 +161,8 @@ RSpec.describe InvoiceMailer do
         it "shows the wallet payments on either side of tax" do
           expect(rows).to eq([
             "Invoice total (incl. tax) $48.00", "Amount due $45.00", "Amount (excl. tax) $50.00",
-            "Prepaid credits before tax -$10.00", "Subtotal (excl. tax) $40.00", "Taxes $8.00",
-            "Subtotal (incl. tax) $48.00", "Prepaid credits after tax -$3.00", "Total due $45.00"
+            "Wallet credits -$10.00", "Subtotal (excl. tax) $40.00", "Taxes $8.00",
+            "Subtotal (incl. tax) $48.00", "Wallet credits -$3.00", "Total due $45.00"
           ])
         end
       end

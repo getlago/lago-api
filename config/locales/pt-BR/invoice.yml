@@ -97,8 +97,6 @@ pt-BR:
     powered_by: Desenvolvido por
     prepaid_credit_invoice: Fatura antecipada
     prepaid_credits: Créditos pré-pagos
-    prepaid_credits_after_tax: Créditos pré-pagos após os impostos
-    prepaid_credits_before_tax: Créditos pré-pagos antes dos impostos
     prepaid_credits_with_value: Créditos pré-pagos - %{wallet_name}
     progressive_billing_credit: Uso já faturado
     purchase_order_number: Número do pedido de compra
@@ -163,6 +161,7 @@ pt-BR:
     volume:
       fee_per_unit: Taxa por unidade
       flat_fee_for_all_units: Taxa fixa para todas as unidades
+    wallet_credits: Créditos da carteira
     week: semana
     weekly: Semanal
     year: ano

@@ -9,7 +9,7 @@ table.total-table width="100%" class=('total-table--with-credits' if wallet_cred
   - if prepaid_credit_before_tax_amount_cents.positive?
     tr
       td.body-2
-      td.body-2 = I18n.t('invoice.prepaid_credits_before_tax')
+      td.body-2 = I18n.t('invoice.wallet_credits')
       td.body-2 = '-' + MoneyHelper.format(prepaid_credit_before_tax_amount)
   tr
     td.body-2
@@ -43,7 +43,7 @@ table.total-table width="100%" class=('total-table--with-credits' if wallet_cred
   - if prepaid_credit_after_tax_amount_cents.positive?
     tr
       td.body-2
-      td.body-2 = I18n.t('invoice.prepaid_credits_after_tax')
+      td.body-2 = I18n.t('invoice.wallet_credits')
       td.body-2 = '-' + MoneyHelper.format(prepaid_credit_after_tax_amount)
   == SlimHelper.render('templates/invoices/v4/_prepaid_credits', self)
   tr

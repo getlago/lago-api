@@ -32,8 +32,8 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:coupons_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:credit_notes_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:fees_amount_cents).of_type("BigInt!")
-    expect(subject).to have_field(:prepaid_credit_before_tax_amount_cents).of_type("BigInt!")
-    expect(subject).to have_field(:prepaid_credit_after_tax_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_before_tax_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_after_tax_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_credit_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_granted_credit_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:prepaid_purchased_credit_amount_cents).of_type("BigInt")
@@ -88,6 +88,16 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:regenerated_invoice_id).of_type("String")
     expect(subject).to have_field(:voided_at).of_type("ISO8601DateTime")
     expect(subject).to have_field(:voided_invoice_id).of_type("String")
+  end
+
+  describe "wallet credits" do
+    let(:invoice) { build(:invoice, invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 2_000, prepaid_credit_after_tax_amount_cents: 1_000) }
+
+    it "keeps both stages separate from legacy credit" do
+      expect(run_graphql_field("Invoice.walletCreditBeforeTaxAmountCents", invoice)).to eq(2_000)
+      expect(run_graphql_field("Invoice.walletCreditAfterTaxAmountCents", invoice)).to eq(1_000)
+      expect(run_graphql_field("Invoice.prepaidCreditAmountCents", invoice)).to eq(0)
+    end
   end
 
   describe "#subscriptions" do

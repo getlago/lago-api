@@ -188,7 +188,8 @@ RSpec.describe Api::V2::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract")
+      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract",
+        wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 0)
       expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts)
     end
 
@@ -272,6 +273,25 @@ RSpec.describe Api::V2::InvoicesController do
       expect(json[:invoice][:customer]).to include(lago_id: customer.id, external_id: customer.external_id)
       expect(json[:invoice][:contracts].map { it[:lago_id] }).to eq([contract_rate_card.contract_id])
       expect(json[:invoice]).to include(applied_invoice_custom_sections: [], error_details: [])
+    end
+
+    it "shows the same wallet deductions on the invoice and its fully paid fee" do
+      contract_invoice.update!(fees_amount_cents: 3_000, prepaid_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 1_000, sub_total_including_taxes_amount_cents: 1_000,
+        prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0)
+      fee.update!(amount_cents: 3_000, precise_amount_cents: 3_000, taxes_amount_cents: 0,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
+
+      subject
+
+      amounts = {
+        wallet_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 3_000 - 2_000,
+        wallet_credit_after_tax_amount_cents: 1_000,
+        total_amount_cents: 3_000 - 2_000 - 1_000
+      }
+      expect(json[:invoice]).to include(amounts)
+      expect(json[:invoice][:fees].sole).to include(amounts)
     end
 
     context "with more fees than an expansion holds" do

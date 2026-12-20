@@ -115,7 +115,7 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
 
   it "ends with the v1 totals" do
     expect(rendered_text).to include("Subtotal (excl. tax) €28.00 Tax (0%) €0.00 Subtotal (incl. tax) €28.00 Total €28.00")
-    expect(rendered_text).not_to match(/Prepaid credits (before|after) tax/)
+    expect(rendered_text).not_to include("Wallet credits")
     expect(rendered_text).not_to include("Amount due")
   end
 
@@ -127,8 +127,8 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
     payment.update!(amount_cents: paid)
 
     expect(rendered_text).to include(
-      "€28.00 Prepaid credits before tax -€8.00 Subtotal (excl. tax) €20.00 " \
-      "Tax (0%) €0.00 Subtotal (incl. tax) €20.00 Prepaid credits after tax -€5.00 Total €15.00"
+      "€28.00 Wallet credits -€8.00 Subtotal (excl. tax) €20.00 " \
+      "Tax (0%) €0.00 Subtotal (incl. tax) €20.00 Wallet credits -€5.00 Total €15.00"
     )
   end
 

@@ -8614,6 +8614,7 @@ type Fee implements InvoiceItem {
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!
+  walletCreditAfterTaxAmountCents: BigInt!
   walletCreditBeforeTaxAmountCents: BigInt!
   walletTransaction: WalletTransaction
 }
@@ -9416,9 +9417,7 @@ type Invoice {
   paymentStatus: InvoicePaymentStatusTypeEnum!
   paymentTerm: PaymentTerm!
   payments: [Payment!]
-  prepaidCreditAfterTaxAmountCents: BigInt!
   prepaidCreditAmountCents: BigInt!
-  prepaidCreditBeforeTaxAmountCents: BigInt!
   prepaidGrantedCreditAmountCents: BigInt
   prepaidPurchasedCreditAmountCents: BigInt
   productCatalogContracts: [InvoiceProductCatalogContract!]
@@ -9447,6 +9446,8 @@ type Invoice {
   voidable: Boolean!
   voidedAt: ISO8601DateTime
   voidedInvoiceId: String
+  walletCreditAfterTaxAmountCents: BigInt!
+  walletCreditBeforeTaxAmountCents: BigInt!
   xmlUrl: String
   xmlUrlExpiresAt: ISO8601DateTime
 }

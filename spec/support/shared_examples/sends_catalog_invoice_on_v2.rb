@@ -24,8 +24,8 @@ RSpec.shared_examples "sends the catalog invoice on v2" do
         "lago_id" => catalog_invoice.id,
         "invoice_type" => "contract",
         "applied_taxes" => [],
-        "prepaid_credit_before_tax_amount_cents" => 100,
-        "prepaid_credit_after_tax_amount_cents" => 200,
+        "wallet_credit_before_tax_amount_cents" => 100,
+        "wallet_credit_after_tax_amount_cents" => 200,
         "contracts" => [],
         "applied_invoice_custom_sections" => [],
         "error_details" => []

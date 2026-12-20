@@ -32,9 +32,7 @@ module Types
       field :coupons_amount_cents, GraphQL::Types::BigInt, null: false
       field :credit_notes_amount_cents, GraphQL::Types::BigInt, null: false
       field :fees_amount_cents, GraphQL::Types::BigInt, null: false
-      field :prepaid_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false
       field :prepaid_credit_amount_cents, GraphQL::Types::BigInt, null: false
-      field :prepaid_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false
       field :prepaid_granted_credit_amount_cents, GraphQL::Types::BigInt, null: true
       field :prepaid_purchased_credit_amount_cents, GraphQL::Types::BigInt, null: true
       field :progressive_billing_credit_amount_cents, GraphQL::Types::BigInt, null: false
@@ -46,6 +44,8 @@ module Types
       field :total_due_amount_cents, GraphQL::Types::BigInt, null: false
       field :total_paid_amount_cents, GraphQL::Types::BigInt, null: false
       field :total_settled_amount_cents, GraphQL::Types::BigInt, null: false
+      field :wallet_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false, method: :prepaid_credit_after_tax_amount_cents
+      field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false, method: :prepaid_credit_before_tax_amount_cents
 
       field :expected_finalization_date, GraphQL::Types::ISO8601Date, null: false
       field :issuing_date, GraphQL::Types::ISO8601Date, null: false

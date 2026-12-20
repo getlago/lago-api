@@ -47,8 +47,8 @@ module V1
       }
 
       if model.contract?
-        payload[:prepaid_credit_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
-        payload[:prepaid_credit_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
+        payload[:wallet_credit_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
+        payload[:wallet_credit_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
       end
 
       payload[:x402_payment_url] = model.x402_payment_url if model.organization.x402_payments_enabled?
