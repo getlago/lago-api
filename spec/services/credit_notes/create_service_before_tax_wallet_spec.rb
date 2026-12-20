@@ -56,6 +56,51 @@ RSpec.describe CreditNotes::CreateService, :premium do
       sub_total_including_taxes_amount_cents: 25, precise_total: 25)
   end
 
+  context "when a partial refund rounds down on each fee" do
+    let(:gross) { 2 * 100 }
+    let(:wallet) { 2 * 60 }
+    let(:fees) do
+      create_list(:product_fee, 2, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 60, taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+    end
+    let(:items) { fees.map { |line| {fee_id: line.id, amount_cents: 100 - 31} } }
+
+    it "refunds the recorded balance when the remaining fees are credited" do
+      # Each fee returns 31% of 40 cents, rounded to 12 cents.
+      first_items = fees.map { |line| {fee_id: line.id, amount_cents: 31} }
+      described_class.call!(invoice:, items: first_items, refund_amount_cents: 2 * 12)
+
+      remaining = 2 * (40 - 12)
+      expect(invoice.reload.creditable_amount_cents).to eq(remaining)
+      expect(estimate).to have_attributes(credit_amount_cents: remaining, refund_amount_cents: remaining)
+      described_class.call!(invoice:, items:, refund_amount_cents: estimate.refund_amount_cents)
+      expect(invoice.reload.refundable_amount_cents).to eq(0)
+    end
+  end
+
+  context "when storing each partial credit loses a fraction of the tax" do
+    let(:gross) { 90 }
+    let(:wallet) { 75 }
+    let(:tax) { 2 } # 10% of the uncovered 15 cents rounds from 1.5 to 2.
+    let(:vat) { create(:tax, organization:, rate: 10) }
+
+    before do
+      fee.update!(taxes_rate: 10, taxes_precise_amount_cents: "1.5")
+      create(:fee_applied_tax, fee:, tax: vat, tax_rate: 10, amount_cents: tax, precise_amount_cents: "1.5")
+      create(:invoice_applied_tax, invoice:, tax: vat, tax_rate: 10, amount_cents: tax, fees_amount_cents: net)
+    end
+
+    it "returns all the invoiced tax on the last credit" do
+      # The stored tax shares add up to 0.13333 + 0.13333 + 1.23333 = 1.49999.
+      notes = [8, 8, 90 - 8 - 8].map { |amount| issue(amount) }
+
+      expect(notes.map(&:taxes_amount_cents)).to eq([0, 0, tax])
+      expect(notes.last.applied_taxes.sole.amount_cents).to eq(tax)
+      expect(notes.sum(&:total_amount_cents)).to eq(net + tax)
+      expect(invoice.reload.creditable_amount_cents).to eq(0)
+    end
+  end
+
   context "with a coupon and a one-cent follow-up" do
     let(:gross) { 6000 }
     let(:wallet) { 1000 }

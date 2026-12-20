@@ -20,6 +20,7 @@ module CreditNotes
 
         before = credited.fetch(fee.id, 0)
         after = before + items.sum(&:amount_cents)
+        credited[fee.id] = after
         previous_net, previous_coupon = split(fee, net.fetch(fee.id), before)
         current_net, current_coupon = split(fee, net.fetch(fee.id), after)
         @subtotal += current_net - previous_net
@@ -27,11 +28,24 @@ module CreditNotes
       end
 
       precise, booked = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)")
-      due = (precise.to_d + credit_note.precise_taxes_amount_cents).round - booked.to_i
-      @tax = due.clamp(0, [invoice.taxes_amount_cents - booked.to_i, 0].max)
+      remaining_tax = [invoice.taxes_amount_cents - booked.to_i, 0].max
+      # Stored tax shares lose precision. The last taxed fee settles the invoiced tax exactly.
+      @tax = if credit_note.precise_taxes_amount_cents.positive? && all_taxed_fees_credited?(invoice, credited)
+        remaining_tax
+      else
+        due = (precise.to_d + credit_note.precise_taxes_amount_cents).round - booked.to_i
+        due.clamp(0, remaining_tax)
+      end
     end
 
     private
+
+    def all_taxed_fees_credited?(invoice, credited)
+      invoice.fees.all? do |fee|
+        credited.fetch(fee.id, 0) == fee.amount_cents ||
+          (fee.taxes_amount_cents.zero? && fee.taxes_precise_amount_cents.zero?)
+      end
+    end
 
     # A fractional coupon can leave a fraction of a cent on several fees.
     def net_by_fee(invoice)
