@@ -75,8 +75,8 @@ SELECT
         FROM error_details AS ed
         WHERE ed.owner_id = i.id
     ) AS error_details,
-    i.prepaid_credit_before_tax_amount_cents,
-    i.prepaid_credit_after_tax_amount_cents
+    i.prepaid_credit_before_tax_amount_cents AS wallet_credit_before_tax_amount_cents,
+    i.prepaid_credit_after_tax_amount_cents AS wallet_credit_after_tax_amount_cents
 FROM invoices AS i
 -- Deleted invoices (status 8) are exported on purpose. The Data Pipeline is
 -- upsert-only and cannot propagate a deletion, so filtering them here would

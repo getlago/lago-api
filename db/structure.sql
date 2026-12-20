@@ -5796,8 +5796,8 @@ CREATE VIEW public.exports_invoices AS
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
           WHERE (ed.owner_id = i.id)) AS error_details,
-    i.prepaid_credit_before_tax_amount_cents,
-    i.prepaid_credit_after_tax_amount_cents
+    i.prepaid_credit_before_tax_amount_cents AS wallet_credit_before_tax_amount_cents,
+    i.prepaid_credit_after_tax_amount_cents AS wallet_credit_after_tax_amount_cents
    FROM public.invoices i
   WHERE (i.status = ANY (ARRAY[0, 1, 2, 4, 7, 8]));
 

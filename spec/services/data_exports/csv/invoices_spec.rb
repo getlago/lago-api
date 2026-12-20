@@ -133,14 +133,14 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
 
         expect(rows.fetch(contract_invoice.id).to_h).to include(
           "prepaid_credit_amount_cents" => "0",
-          "prepaid_credit_before_tax_amount_cents" => "800",
-          "prepaid_credit_after_tax_amount_cents" => "500",
+          "wallet_credit_before_tax_amount_cents" => "800",
+          "wallet_credit_after_tax_amount_cents" => "500",
           "total_amount_cents" => "1500"
         )
         expect(rows.fetch(invoice.id).to_h).to include(
           "prepaid_credit_amount_cents" => "300",
-          "prepaid_credit_before_tax_amount_cents" => "0",
-          "prepaid_credit_after_tax_amount_cents" => "0"
+          "wallet_credit_before_tax_amount_cents" => "0",
+          "wallet_credit_after_tax_amount_cents" => "0"
         )
       ensure
         file&.close
