@@ -78,11 +78,79 @@ RSpec.describe CreditNotes::CreateService, :premium do
     end
   end
 
+  context "when four partial credits each cover a quarter of the fee" do
+    let(:tax) { 10 } # 20% of the uncovered 50 cents.
+    let(:vat) { create(:tax, organization:, rate: 20) }
+    let(:items) { [{fee_id: fee.id, amount_cents: gross / 4}] }
+    let(:notes) { Array.new(4) { issue(gross / 4) } }
+
+    before do
+      fee.update!(taxes_rate: vat.rate)
+      create(:fee_applied_tax, fee:, tax: vat, amount_cents: tax, precise_amount_cents: tax)
+      create(:invoice_applied_tax, invoice:, tax: vat, amount_cents: tax, fees_amount_cents: net)
+    end
+
+    it "uses the recorded subtotal for the estimated and issued VAT bases" do
+      issue(gross / 4)
+      expect(estimate.applied_taxes.sole.base_amount_cents).to eq(25 - 13) # Half of 50 less the first credit.
+
+      rest = Array.new(3) { issue(gross / 4) }
+      expect(rest.map { it.reload.applied_taxes.sole.base_amount_cents }).to eq([12, 13, 12])
+      expect(rest.map(&:taxes_amount_cents)).to eq([2, 3, 2]) # Each quarter of 10 cents is 2.5 before rounding.
+    end
+
+    %i[anrok avalara].each do |provider|
+      context "when reporting the issued notes to #{provider}" do
+        let(:integration) { create(:"#{provider}_integration", organization:) }
+        let(:integration_customer) { create(:"#{provider}_customer", integration:, customer:) }
+
+        it "reports the same 50 cents even when the notes are sent after the last credit" do
+          payloads = notes.map do |note|
+            Integrations::Aggregator::Taxes::CreditNotes::Payloads::Factory.new_instance(
+              integration:, customer:, integration_customer:, credit_note: note.reload
+            ).body.sole.fetch("fees").sole
+          end
+
+          # Rounding the cumulative 12.5-cent shares gives 13, 25, 38 and 50 cents.
+          if provider == :anrok
+            expect(payloads.pluck("amount_cents")).to eq([-13, -12, -13, -12])
+          else
+            expect(payloads.pluck("amount")).to eq(%w[-0.13 -0.12 -0.13 -0.12])
+          end
+        end
+      end
+    end
+  end
+
+  context "when only the fee without wallet coverage is taxed" do
+    let(:gross) { 4 * 100 }
+    let(:wallet) { 3 * 50 }
+    let(:tax) { 20 }
+    let(:vat) { create(:tax, organization:, rate: 20) }
+    let(:taxed) { create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100, taxes_rate: 20, taxes_amount_cents: tax) }
+    let(:covered) do
+      create_list(:product_fee, 3, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 50)
+    end
+    let(:items) { [{fee_id: taxed.id, amount_cents: 100}] + covered.map { |line| {fee_id: line.id, amount_cents: 25} } }
+
+    before do
+      create(:fee_applied_tax, fee: taxed, tax: vat, amount_cents: tax, precise_amount_cents: tax)
+      create(:invoice_applied_tax, invoice:, tax: vat, amount_cents: tax, fees_amount_cents: 100)
+    end
+
+    it "keeps the full 100 cents taxable when each wallet share rounds from 12.5 to 13" do
+      expect(estimate.sub_total_excluding_taxes_amount_cents).to eq(100 + 3 * 13)
+      expect(estimate.applied_taxes.sole.base_amount_cents).to eq(100)
+    end
+  end
+
   context "when storing each partial credit loses a fraction of the tax" do
     let(:gross) { 90 }
     let(:wallet) { 75 }
     let(:tax) { 2 } # 10% of the uncovered 15 cents rounds from 1.5 to 2.
     let(:vat) { create(:tax, organization:, rate: 10) }
+    let(:notes) { [8, 8, gross - 8 - 8].map { |amount| issue(amount).reload } }
 
     before do
       fee.update!(taxes_rate: 10, taxes_precise_amount_cents: "1.5")
@@ -90,14 +158,34 @@ RSpec.describe CreditNotes::CreateService, :premium do
       create(:invoice_applied_tax, invoice:, tax: vat, tax_rate: 10, amount_cents: tax, fees_amount_cents: net)
     end
 
+    def ubl_document(note)
+      xml = EInvoices::CreditNotes::Ubl::CreateService.call!(credit_note: note).xml
+      Nokogiri::XML(xml).remove_namespaces!
+    end
+
     it "returns all the invoiced tax on the last credit" do
       # The stored tax shares add up to 0.13333 + 0.13333 + 1.23333 = 1.49999.
-      notes = [8, 8, 90 - 8 - 8].map { |amount| issue(amount) }
-
       expect(notes.map(&:taxes_amount_cents)).to eq([0, 0, tax])
       expect(notes.last.applied_taxes.sole.amount_cents).to eq(tax)
       expect(notes.sum(&:total_amount_cents)).to eq(net + tax)
       expect(invoice.reload.creditable_amount_cents).to eq(0)
+    end
+
+    it "reports the full remaining VAT in the last UBL credit note" do
+      expect(ubl_document(notes.last).at_xpath("//TaxTotal/TaxAmount").text).to eq("-0.02") # 2 cents of VAT, none credited yet.
+    end
+
+    it "reports the second credit's booked payable amount in UBL" do
+      # The first two credits return 3 cents in total (16 × 15 / 90), including 1 cent on the first.
+      expect(ubl_document(notes.second).at_xpath("//LegalMonetaryTotal/PayableAmount").text).to eq("-0.02")
+    end
+
+    it "includes the remaining booked VAT in the last credit's subtotal" do
+      expect(notes.last.sub_total_including_taxes_amount_cents).to eq(net - 3 + tax) # The first two credits returned 1 + 2 cents.
+    end
+
+    it "keeps the VAT rate on the uncovered portion of a partial credit" do
+      expect(notes.first.taxes_rate).to eq(vat.rate)
     end
   end
 

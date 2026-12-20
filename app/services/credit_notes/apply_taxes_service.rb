@@ -2,7 +2,7 @@
 
 module CreditNotes
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
+    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts, :taxable_items]
 
     def initialize(invoice:, items:)
       @invoice = invoice
@@ -13,6 +13,7 @@ module CreditNotes
 
     def call
       result.applied_taxes = []
+      result.taxable_items = {}
       result.precise_tax_amounts = []
       result.coupons_adjustment_amount_cents = coupons_adjustment_amount_cents
 
@@ -24,7 +25,8 @@ module CreditNotes
 
       indexed_items.each do |tax_key, entry|
         invoice_applied_tax = entry[:invoice_applied_tax]
-        precise_base_amount_cents = base_amounts.fetch(tax_key) * taxes_base_rate(invoice_applied_tax)
+        base_rate = taxes_base_rate(invoice_applied_tax)
+        precise_base_amount_cents = base_amounts.fetch(tax_key) * base_rate
         precise_tax_amount_cents = if invoice_applied_tax.provider_tax?
           booked_tax_to_credit(tax_key, entry[:items].uniq)
         else
@@ -37,6 +39,7 @@ module CreditNotes
           tax_amount_cents: precise_tax_amount_cents
         )
         result.applied_taxes << applied_tax
+        result.taxable_items[applied_tax] = [entry[:items], base_rate] if invoice.prepaid_credit_before_tax_amount_cents.positive?
         result.precise_tax_amounts << precise_tax_amount_cents
 
         precise_taxes_amount_cents += precise_tax_amount_cents

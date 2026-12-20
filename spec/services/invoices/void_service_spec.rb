@@ -491,6 +491,15 @@ RSpec.describe Invoices::VoidService do
             expect(invoice.credit_notes.order(:sequential_id).map(&:wallet_adjustment_amount_cents)).to eq([0, 3 * 10])
             expect(invoice.reload.creditable_amount_cents).to eq(0)
           end
+
+          it "preserves the single credited cent across the three CII lines" do
+            expect(void_service.call).to be_success
+            credit_note = invoice.credit_notes.order(:sequential_id).first
+            xml = EInvoices::CreditNotes::Cii::CreateService.call!(credit_note:).xml
+            lines = Nokogiri::XML(xml).remove_namespaces!.xpath("//IncludedSupplyChainTradeLineItem//LineTotalAmount")
+
+            expect(lines.map { |line| line.text.to_d }).to match_array(["-0.01".to_d, 0, 0])
+          end
         end
 
         context "with a requested credit of one quarter of the balance" do

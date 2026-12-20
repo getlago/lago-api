@@ -6,6 +6,17 @@ module CreditNotes
   class WalletCreditAmounts
     attr_reader :subtotal, :coupon, :tax
 
+    # Keep whole-cent lines intact. Only fractional shares can absorb the rounding from earlier notes.
+    def self.subtotals_by_item(credit_note, items: credit_note.items)
+      fixed, fractional = items.sort_by { |item| [item.fee_id, item.id] }
+        .index_with(&:precise_sub_total_excluding_taxes_amount_cents)
+        .partition { |_, amount| amount.frac.zero? }
+
+      subtotal = credit_note.sub_total_excluding_taxes_amount_cents - fixed.sum { |_, amount| amount.to_i }
+      shares = Integrations::Aggregator::Taxes::Allocation.call(subtotal, fractional.map(&:last))
+      fixed.to_h.transform_values(&:to_i).merge(fractional.map(&:first).zip(shares).to_h)
+    end
+
     def initialize(credit_note)
       invoice = credit_note.invoice
       previous = invoice.credit_notes.finalized.where.not(id: credit_note.id)
