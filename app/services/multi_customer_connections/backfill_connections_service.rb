@@ -1,19 +1,25 @@
 # frozen_string_literal: true
 
-# One-time, idempotent backfill for the multi-connection groundwork (ING-452).
+# One-time, idempotent backfill for the multi-connection groundwork.
 #
 # For a single organization it:
 #   * sets `code` on payment_provider_customers   (from payment_provider.code)   where code IS NULL
 #   * sets `code` on integration_customers        (from integration.code)        where code IS NULL
 #   * sets `category` on integration_customers    (derived from the STI type)    where category IS NULL
-#   * marks the single existing connection of each category `is_default = true`
+#   * marks one connection of each (customer, category) `is_default = true`
+#
+# The category of an integration connection is derived from its STI type, never read from the
+# column, which existing rows leave empty.
+#
+# The default is the connection the app uses before multiple connections:
+#   * the only connection of its category;
+#   * for payment, the connection of the customer's `payment_provider` (Customer#provider_customer);
+#   * for accounting, the first one by id (`accounting_kind.first`).
+# Any other group with several connections (CRM, payment without a matching provider) is counted
+# as a conflict and left for the customer to choose.
 #
 # Idempotent: codes/categories only touch NULL rows; defaults only apply when the
 # (customer, category) group has no default yet. Re-running is a no-op once complete.
-#
-# Safety: production data was verified to hold at most one connection per category
-# per customer. Should a group ever contain more than one, we skip it and count it
-# as a conflict instead of writing two defaults.
 module MultiCustomerConnections
   class BackfillConnectionsService < BaseService
     Result = BaseResult[:summary]
@@ -56,9 +62,8 @@ module MultiCustomerConnections
     end
 
     def backfill_integration_codes_and_categories
-      scope = IntegrationCustomers::BaseCustomer
-        .where(organization_id: organization.id)
-        .includes(:integration)
+      base = IntegrationCustomers::BaseCustomer.where(organization_id: organization.id)
+      scope = base.where(code: nil).or(base.where(category: nil)).includes(:integration)
 
       scope.find_each(batch_size:) do |int_customer|
         updates = {}
@@ -75,37 +80,74 @@ module MultiCustomerConnections
     end
 
     def backfill_payment_defaults
-      grouped = PaymentProviderCustomers::BaseCustomer
+      customers = PaymentProviderCustomers::BaseCustomer
         .where(organization_id: organization.id)
-        .group_by(&:customer_id)
+        .select("distinct on (customer_id) customer_id")
 
-      grouped.each_value do |connections|
-        next if connections.any?(&:is_default?)
+      customers.in_batches(of: batch_size) do |batch|
+        scope = PaymentProviderCustomers::BaseCustomer
+          .where(organization_id: organization.id, customer_id: batch.map(&:customer_id))
+          .select(:id, :customer_id, :type, :code, :is_default)
+          .includes(:customer)
+          .group_by(&:customer_id)
 
-        if connections.one?
-          summary[:payment_defaults_set] += 1
-          connections.first.update_columns(is_default: true) unless dry_run # rubocop:disable Rails/SkipsModelValidations
-        else
-          summary[:payment_default_conflicts] += 1
+        scope.each do |customer_id, connections|
+          next if connections.any?(&:is_default?)
+
+          connection = default_payment_connection(connections)
+          mark_as_default(connection, :payment)
         end
       end
     end
 
+    def default_payment_connection(connections)
+      return connections.first if connections.one?
+
+      connections.find do |connection|
+        type = connection.customer.payment_provider
+        code = connection.customer.payment_provider_code
+
+        next if type.blank? && code.blank?
+
+        (type.blank? || connection.type == "PaymentProviderCustomers::#{type.classify}Customer") &&
+          (code.blank? || connection.code == code)
+      end
+    end
+
     def backfill_integration_defaults
-      grouped = IntegrationCustomers::BaseCustomer
+      customers = IntegrationCustomers::BaseCustomer
         .where(organization_id: organization.id)
-        .group_by { |ic| [ic.customer_id, IntegrationCustomers::BaseCustomer.category_for(ic.type)] }
+        .select("distinct on (customer_id) customer_id")
 
-      grouped.each do |(_customer_id, category), connections|
-        next if category.nil? # unknown STI type, nothing to route
-        next if connections.any?(&:is_default?)
+      customers.in_batches(of: batch_size) do |batch|
+        scope = IntegrationCustomers::BaseCustomer
+          .where(organization_id: organization.id, customer_id: batch.map(&:customer_id))
+          .select(:id, :customer_id, :type, :is_default)
+          .order(:customer_id, id: :asc)
+          .group_by { [it.customer_id, IntegrationCustomers::BaseCustomer.category_for(it.type)] }
 
-        if connections.one?
-          summary[:integration_defaults_set] += 1
-          connections.first.update_columns(is_default: true) unless dry_run # rubocop:disable Rails/SkipsModelValidations
-        else
-          summary[:integration_default_conflicts] += 1
+        scope.each do |(_customer_id, category), connections|
+          next if category.nil? # unknown STI type, nothing to route
+          next if connections.any?(&:is_default?)
+
+          connection = default_integration_connection(connections, category)
+          mark_as_default(connection, :integration)
         end
+      end
+    end
+
+    def default_integration_connection(connections, category)
+      return connections.first if connections.one?
+
+      connections.first if category == IntegrationCustomers::BaseCustomer::CATEGORIES[:accounting]
+    end
+
+    def mark_as_default(connection, type)
+      if connection
+        summary[:"#{type}_defaults_set"] += 1
+        connection.update_columns(is_default: true) unless dry_run # rubocop:disable Rails/SkipsModelValidations
+      else
+        summary[:"#{type}_default_conflicts"] += 1
       end
     end
   end

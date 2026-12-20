@@ -32,7 +32,7 @@ namespace :multi_customer_connections do
     puts "Done [#{mode}]. Organizations processed: #{org_count}."
     puts "  Totals: #{totals.inspect}"
     if totals[:payment_default_conflicts].positive? || totals[:integration_default_conflicts].positive?
-      puts "  ⚠️  Conflicts found (more than one connection in a category) — resolve manually; no default was set for those."
+      puts "  ⚠️  Conflicts found (several connections in a category and none the app already uses) — resolve manually; no default was set for those."
     end
   end
 
@@ -54,7 +54,7 @@ namespace :multi_customer_connections do
 
     scope.find_each do |organization|
       org_count += 1
-      summary = MultiCustomerConnections::InvoiceConnectionsBackfill.call!(
+      summary = MultiCustomerConnections::BackfillInvoiceConnectionsService.call!(
         organization:, dry_run:, batch_size:
       ).summary
 
@@ -67,7 +67,7 @@ namespace :multi_customer_connections do
     puts "Done [#{mode}]. Organizations processed: #{org_count}."
     puts "  Totals: #{totals.inspect}"
     if totals[:ambiguous_invoices].positive?
-      output.puts "  ⚠️  Some customers have several connections in a category and no default: their invoices were skipped."
+      puts "  ⚠️  Some customers have several connections in a category and no default: their invoices were skipped."
     end
   end
 end
