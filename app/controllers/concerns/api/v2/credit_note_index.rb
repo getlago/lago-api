@@ -33,9 +33,6 @@ module Api
         )
 
         if result.success?
-          # Only the before-tax wallet adjustment needs the fees behind the items.
-          wallet_notes = result.credit_notes.records.select(&:before_tax_wallet?)
-          ActiveRecord::Associations::Preloader.new(records: wallet_notes, associations: {items: :fee}).call
           render_credit_notes(result.credit_notes)
         else
           render_error_response(result)

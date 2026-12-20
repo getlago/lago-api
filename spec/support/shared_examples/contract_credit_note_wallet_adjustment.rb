@@ -16,14 +16,12 @@ RSpec.shared_examples "a v2 credit note list with wallet adjustments" do
     end
   end
 
-  it "loads fees once for the wallet adjustments on the page" do
-    queries = []
-    subscriber = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "fees"') }
-    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { request }
+  it "returns wallet adjustments without loading fees" do
+    queries = capture_sql { request }
 
     expect(response).to have_http_status(:ok)
     expect(json[:credit_notes].pluck(:wallet_adjustment_amount_cents)).to match_array([10, 20, 30])
-    expect(queries.size).to eq(1)
+    expect(queries.grep(/FROM "fees"/)).to be_empty
   end
 end
 
