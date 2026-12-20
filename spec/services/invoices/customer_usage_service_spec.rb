@@ -157,6 +157,73 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       end
     end
 
+    context "when a charge is split into multiple fees" do
+      let(:timestamp) { Time.zone.parse("2025-06-15") }
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+      let(:charge) do
+        create(:standard_charge, plan:, billable_metric:, properties: {amount: "12.66", grouped_by: ["region"]})
+      end
+      let(:events) do
+        %w[us eu eu].map do |region|
+          create(:event, organization:, subscription:, customer:, code: billable_metric.code, timestamp:, properties: {region:})
+        end
+      end
+      let(:billing_entity_tax_queries) { [] }
+
+      around { |example| travel_to(timestamp) { example.run } }
+
+      def compute_usage_and_record_tax_queries
+        collect = ->(*, payload) { billing_entity_tax_queries << payload[:sql] if payload[:sql].include?('JOIN "billing_entities_taxes"') }
+        ActiveSupport::Notifications.subscribed(collect, "sql.active_record") { usage_service.call }
+      end
+
+      it "looks up fallback taxes once and applies them separately to every fee" do
+        result = compute_usage_and_record_tax_queries
+
+        expect(result).to be_success
+        expect(billing_entity_tax_queries.size).to eq(1)
+        expect(result.usage.fees).to match_array([
+          have_attributes(amount_cents: 1266, taxes_amount_cents: 253), # 1266 * 20% = 253.2
+          have_attributes(amount_cents: 2532, taxes_amount_cents: 506) # 2532 * 20% = 506.4
+        ])
+        expect(result.usage.taxes_amount_cents).to eq(760) # 253.2 + 506.4 = 759.6
+      end
+
+      context "when the billing entity has no taxes" do
+        let(:tax) { create(:tax, organization:) }
+
+        it "looks up the empty fallback once" do
+          result = compute_usage_and_record_tax_queries
+
+          expect(result).to be_success
+          expect(billing_entity_tax_queries.size).to eq(1)
+          expect(result.usage.fees.map(&:taxes_amount_cents)).to eq([0, 0])
+          expect(result.usage.taxes_amount_cents).to eq(0)
+        end
+      end
+
+      context "when another charge overrides the plan taxes" do
+        let(:other_charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "5"}) }
+
+        before do
+          create(:plan_applied_tax, plan:, tax: create(:tax, organization:, rate: 10))
+          create(:charge_applied_tax, charge: other_charge, tax: create(:tax, organization:, rate: 15))
+        end
+
+        it "uses the plan taxes for the grouped charge and the charge taxes for the other" do
+          result = usage_service.call
+
+          expect(result).to be_success
+          expect(result.usage.fees).to match_array([
+            have_attributes(charge_id: charge.id, amount_cents: 1266, taxes_rate: 10),
+            have_attributes(charge_id: charge.id, amount_cents: 2532, taxes_rate: 10),
+            have_attributes(charge_id: other_charge.id, amount_cents: 1500, taxes_rate: 15)
+          ])
+          expect(result.usage.taxes_amount_cents).to eq(605) # 3798 * 10% + 1500 * 15% = 604.8
+        end
+      end
+    end
+
     context "when apply_taxes property is set to false" do
       let(:current_date) { DateTime.parse("2025-06-15") }
       let(:timestamp) { current_date }

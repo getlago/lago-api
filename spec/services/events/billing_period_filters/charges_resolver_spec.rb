@@ -310,6 +310,44 @@ RSpec.describe Events::BillingPeriodFilters::ChargesResolver do
           )
           expect(queried_codes).to eq([billable_metric.code])
         end
+
+        context "with the charge graph preloaded" do
+          let(:resolver) { described_class.new(subscription:, boundaries:, codes:, precomputed_filters:) }
+          let(:preloaded_resolver) do
+            described_class.new(subscription:, boundaries:, codes:, precomputed_filters:, preloaded_charges:)
+          end
+          let(:codes) { [billable_metric.code] }
+          let(:preloaded_charges) do
+            plan.charges.includes(:billable_metric, filters: {values: :billable_metric_filter}).to_a
+          end
+          let(:unused_charge) { create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:)) }
+          let(:first_filter) { create(:charge_filter, charge: delegated_charge, updated_at: boundaries.charges_from_datetime) }
+          let(:second_filter) { create(:charge_filter, charge: delegated_charge, updated_at: boundaries.charges_from_datetime + 1.day) }
+
+          before do
+            create(:event, organization:, customer:, external_subscription_id: subscription.external_id,
+              code: unused_charge.billable_metric.code, timestamp: boundaries.charges_from_datetime + 1.day)
+            create(:charge_filter_value, charge_filter: first_filter, billable_metric_filter:, values: ["eu"])
+            create(:charge_filter_value, charge_filter: second_filter, billable_metric_filter:, values: %w[eu us])
+            preloaded_charges
+          end
+
+          it "matches the same ordered buckets without rehydrating charges or their filter graphs" do
+            instantiated = []
+            subscriber = ->(*, payload) { instantiated << payload[:class_name] }
+
+            targets = ActiveSupport::Notifications.subscribed(subscriber, "instantiation.active_record") do
+              preloaded_resolver.filter_targets
+            end
+
+            expect(targets).to eq(filter_targets)
+            expect(targets.keys).to eq([charge.target_key, delegated_charge.target_key])
+            expect(targets.fetch(charge.target_key)).to eq({nil => nil, charge_filter.id => nil})
+            expect(targets.fetch(delegated_charge.target_key).keys).to eq([first_filter.id, second_filter.id])
+            expect(instantiated & %w[Charge ChargeFilter ChargeFilterValue]).to be_empty
+            expect(preloaded_charges.find { |item| item.id == unused_charge.id }.billable_metric.association(:filters)).not_to be_loaded
+          end
+        end
       end
     end
   end

@@ -7,8 +7,10 @@ module Events
     # precomputed_filters maps a charge served from the pre-aggregated usage buckets to the charge
     # filter ids those buckets hold usage for, nil being the default bucket. Such a charge is
     # resolved from them rather than from the events store.
+    # preloaded_charges limits event matching to the caller's charges, with their metrics, filters
+    # and filter values already loaded.
     def self.for_charges!(subscription:, boundaries:, codes: nil, with_last_seen_at: true, precomputed_filters: {}, combinations_cache_ttl: nil,
-      incremental_combinations: false)
+      incremental_combinations: false, preloaded_charges: nil)
       call!(
         resolver: BillingPeriodFilters::ChargesResolver.new(
           subscription:,
@@ -17,7 +19,8 @@ module Events
           with_last_seen_at:,
           precomputed_filters:,
           combinations_cache_ttl:,
-          incremental_combinations:
+          incremental_combinations:,
+          preloaded_charges:
         )
       )
     end

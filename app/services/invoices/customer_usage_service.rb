@@ -232,9 +232,10 @@ module Invoices
     def compute_amounts
       invoice.fees_amount_cents = invoice.fees.sum(&:amount_cents)
       plan = subscription.plan
+      charge_taxes_cache = {}
 
       invoice.fees.each do |fee|
-        taxes_result = Fees::ApplyTaxesService.call(fee:, customer:, plan:)
+        taxes_result = Fees::ApplyTaxesService.call(fee:, customer:, plan:, charge_taxes_cache:)
         taxes_result.raise_if_error!
       end
 
@@ -355,7 +356,8 @@ module Invoices
         with_last_seen_at: charge_cache_enabled?,
         precomputed_filters:,
         combinations_cache_ttl: (PREFILTER_CACHE_TTL if prefilter_cache_enabled?),
-        incremental_combinations: organization.feature_flag_enabled?(:usage_prefilter_incremental)
+        incremental_combinations: organization.feature_flag_enabled?(:usage_prefilter_incremental),
+        preloaded_charges: charges.to_a
       )
     end
 

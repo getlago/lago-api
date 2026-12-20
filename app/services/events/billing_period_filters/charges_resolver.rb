@@ -12,7 +12,7 @@ module Events
       # incremental_combinations keeps the events store answer and only reads the events ingested
       # since, which misses no event (see IncrementalCombinations).
       def initialize(subscription:, boundaries:, codes: nil, with_last_seen_at: true, precomputed_filters: {}, combinations_cache_ttl: nil,
-        incremental_combinations: false)
+        incremental_combinations: false, preloaded_charges: nil)
         @subscription = subscription
         @boundaries = boundaries
         @codes = codes
@@ -20,12 +20,13 @@ module Events
         @precomputed_filters = precomputed_filters
         @combinations_cache_ttl = combinations_cache_ttl
         @incremental_combinations = incremental_combinations
+        @preloaded_charges = preloaded_charges
       end
 
       private
 
       attr_reader :subscription, :boundaries, :codes, :with_last_seen_at, :precomputed_filters, :combinations_cache_ttl,
-        :incremental_combinations
+        :incremental_combinations, :preloaded_charges
 
       delegate :organization, :plan, to: :subscription
 
@@ -147,6 +148,8 @@ module Events
       end
 
       def targets_with_events(codes)
+        return preloaded_targets_with_events(codes) if preloaded_charges
+
         targets = plan.charges
           .joins(:billable_metric)
           .where(billable_metrics: {code: codes})
@@ -156,6 +159,22 @@ module Events
         # A served charge sharing its code with a delegated one is in the queried codes but takes
         # its filters from the buckets, so the combinations must not reach it.
         targets.where.not(id: precomputed_charge_ids)
+      end
+
+      def preloaded_targets_with_events(codes)
+        return [] if codes.empty?
+
+        event_codes = codes.to_set
+        served_ids = precomputed_charge_ids.to_set
+        targets = preloaded_charges.select do |charge|
+          !served_ids.include?(charge.id) && event_codes.include?(charge.billable_metric.code)
+        end
+
+        # Only metrics with matching events need their filters for the filter index.
+        ActiveRecord::Associations::Preloader.new(
+          records: targets.map(&:billable_metric), associations: :filters
+        ).call
+        targets
       end
 
       def billable_metric_filter_keys
