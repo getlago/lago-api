@@ -2656,6 +2656,14 @@ RSpec.describe Invoice do
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
 
+    context "when the only credit note is a deleted draft" do
+      before { create(:credit_note, :deleted, invoice:) }
+
+      it "returns false" do
+        expect(invoice.has_non_voided_credit_notes?).to be(false)
+      end
+    end
+
     context "when there are no credit notes" do
       it "returns false" do
         expect(invoice.has_non_voided_credit_notes?).to be(false)

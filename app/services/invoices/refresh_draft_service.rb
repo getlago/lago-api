@@ -107,8 +107,15 @@ module Invoices
     def reattach_draft_items(items)
       fees = invoice.fees.group_by { |fee| contract_fee_key(fee) }
       credited = Hash.new(0.to_d)
+      affected_note_ids = []
       items.each do |item|
         matches = fees[contract_fee_key(item.fee)]
+        if matches.nil? && removed_true_up?(item.fee, fees)
+          affected_note_ids << item.credit_note_id
+          item.destroy!
+          next
+        end
+
         unless matches&.one?
           result.single_validation_failure!(field: :fees, error_code: "credit_note_fee_not_matched").raise_if_error!
         end
@@ -120,10 +127,20 @@ module Invoices
         credited[fee.id] += amount
         item.update!(fee:, amount_cents: credited[fee.id].round - previous.round, precise_amount_cents: amount)
       end
+
+      # A wallet payment already triggers recalculation at finalization.
+      if affected_note_ids.any? && invoice.prepaid_credit_before_tax_amount_cents.zero?
+        CreditNotes::RefreshWalletDraftsService.call!(invoice:, credit_notes: invoice.credit_notes.where(id: affected_note_ids))
+      end
     end
 
-    def contract_fee_key(fee)
-      [fee.contract_rate_card_id, fee.rate_card_rate_id, fee.grouped_by, fee.true_up_parent_fee_id.present?,
+    # Late usage can meet the minimum. Only drop the true-up if the same period still has a unique parent fee.
+    def removed_true_up?(fee, fees)
+      fee.true_up_parent_fee_id.present? && fees.fetch(contract_fee_key(fee, true_up: false), []).one?
+    end
+
+    def contract_fee_key(fee, true_up: fee.true_up_parent_fee_id.present?)
+      [fee.contract_rate_card_id, fee.rate_card_rate_id, fee.grouped_by, true_up,
         fee.properties.values_at("from_datetime", "to_datetime", "charges_from_datetime", "charges_to_datetime")]
     end
 

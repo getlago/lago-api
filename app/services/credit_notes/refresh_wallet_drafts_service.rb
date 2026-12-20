@@ -1,23 +1,34 @@
 # frozen_string_literal: true
 
 module CreditNotes
-  class FinalizeWalletDraftsService < BaseService
+  class RefreshWalletDraftsService < BaseService
     Result = BaseResult
 
-    def initialize(invoice:, publish:)
+    def initialize(invoice:, credit_notes: invoice.credit_notes, publish: false)
       @invoice = invoice
+      @credit_notes = credit_notes
       @publish = publish
       super
     end
 
     def call
       # Each partial note must see the credits already booked by earlier notes.
-      invoice.credit_notes.draft.order(:sequential_id).lock.preload(items: {fee: :applied_taxes}).each do |note|
+      credit_notes.draft.order(:sequential_id).lock.preload(items: {fee: :applied_taxes}).each do |note|
+        next if invoice.tax_pending? && note.items.any?
+
         note.applied_taxes.destroy_all
         ComputeTaxesService.call!(credit_note: note)
         total = note.sub_total_excluding_taxes_amount_cents + note.taxes_amount_cents
         adjust_amounts(note, total)
-        note.update!(status: :finalized, total_amount_cents: total, balance_amount_cents: note.credit_amount_cents)
+        note.assign_attributes(total_amount_cents: total, balance_amount_cents: note.credit_amount_cents)
+        if note.items.empty?
+          DeleteService.call!(credit_note: note)
+          next
+        end
+
+        note.status = :finalized if invoice.finalized?
+        note.save!
+        next unless note.finalized?
 
         # A deferred tax result bypasses the notifications in RefreshDraftAndFinalizeService.
         after_commit { PublishFinalizedDraftService.call!(credit_note: note) } if publish
@@ -28,7 +39,7 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :publish
+    attr_reader :invoice, :credit_notes, :publish
 
     def adjust_amounts(note, total)
       weights = [note.credit_amount_cents, note.refund_amount_cents, note.offset_amount_cents]

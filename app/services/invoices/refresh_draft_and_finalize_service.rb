@@ -36,7 +36,7 @@ module Invoices
         Invoices::TransitionToFinalStatusService.call(invoice:)
         invoice.save!
 
-        invoice.credit_notes.each(&:finalized!) unless invoice.prepaid_credit_before_tax_amount_cents.positive?
+        invoice.credit_notes.draft.each(&:finalized!) unless invoice.prepaid_credit_before_tax_amount_cents.positive?
       end
 
       result.invoice = invoice.reload
@@ -51,8 +51,7 @@ module Invoices
           Invoices::Payments::CreateService.call_async(invoice:)
         end
 
-        notes = invoice.prepaid_credit_before_tax_amount_cents.positive? ? invoice.credit_notes.finalized : invoice.credit_notes
-        notes.each { |note| CreditNotes::PublishFinalizedDraftService.call!(credit_note: note) }
+        invoice.credit_notes.finalized.each { |note| CreditNotes::PublishFinalizedDraftService.call!(credit_note: note) }
 
         # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure here
         # would fail a finalization that already committed.

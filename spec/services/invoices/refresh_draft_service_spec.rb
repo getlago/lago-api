@@ -663,6 +663,110 @@ RSpec.describe Invoices::RefreshDraftService do
 
         before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
 
+        context "when late usage removes a credited true-up", :premium do
+          let(:seed_fee) { nil }
+          let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "quantity") }
+          let(:product) { create(:product, :metered, organization:, billable_metric:) }
+          let(:rate_card_rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: timestamp - 1.month,
+              rate_properties: {"amount" => "1"}, min_amount_cents: 5_000)
+          end
+          let(:operation) do
+            create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, invoice:,
+              action_type: "close_metered_arrears", reason: :periodic_continuation, billing_at: timestamp,
+              target_cycle_started_at: timestamp - 1.month, processed_at: timestamp)
+          end
+          let(:wallet_credit) { 1_500 }
+          let(:wallet_attributes) { {tax_application: :tax_on_purchase, balance_cents: wallet_credit} }
+          let(:true_up) { invoice.fees.find { it.true_up_parent_fee_id.present? } }
+          let(:items) { [{fee_id: true_up.id, amount_cents: 1_000}] }
+          let(:amounts) { {credit_amount_cents: 1_000 + 200} }
+          let(:note) { CreditNotes::CreateService.call!(invoice:, items:, **amounts).credit_note }
+
+          before do
+            create(:rate_card_applied_tax, organization:, rate_card:, tax: create(:tax, organization:, rate: 20))
+            if wallet_credit.positive?
+              create(:catalog_wallet_transaction, organization:, catalog_wallet: contract.wallets.sole, credit_amount_cents: wallet_credit)
+            end
+            record_usage(40, timestamp - 10.days)
+            described_class.call!(invoice:)
+            note
+            record_usage(15, timestamp - 1.day)
+          end
+
+          def record_usage(quantity, at)
+            create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+              code: billable_metric.code, timestamp: at, properties: {quantity:})
+          end
+
+          it "finalizes the invoice without issuing an empty credit note" do
+            expect(true_up.amount_cents).to eq(5_000 - 4_000)
+            expect { Invoices::RefreshDraftAndFinalizeService.call!(invoice:) }
+              .not_to have_enqueued_job(CreditNotes::GenerateDocumentsJob)
+
+            expect(invoice.reload).to have_attributes(status: "finalized", fees_amount_cents: 5_500,
+              total_amount_cents: 4_000 + 800) # 55 units less 15 of wallet credit, plus 20% VAT
+            expect(note.reload).to have_attributes(status: "deleted", balance_amount_cents: 0, total_amount_cents: 0)
+            expect(note.items).to be_empty
+            expect(note.applied_taxes).to be_empty
+            expect(invoice).to be_voidable
+          end
+
+          it "keeps the draft intact if the matching usage period is also missing" do
+            true_up.update!(properties: true_up.properties.merge("from_datetime" => (timestamp - 2.months).iso8601))
+
+            result = refresh_service.call
+            expect(result).to be_failure
+            expect(result.error.messages[:fees]).to include("credit_note_fee_not_matched")
+            expect(note.reload).to be_draft
+            expect(note.items.sole.fee_id).to eq(true_up.id)
+          end
+
+          context "when the note also credits half the usage" do
+            let(:items) { super() + [{fee_id: true_up.true_up_parent_fee_id, amount_cents: 4_000 / 2}] }
+            let(:amounts) { {credit_amount_cents: 1_000 + 2_000 + 600} }
+
+            it "retains the credited share through a draft refresh and the wallet payment" do
+              described_class.call!(invoice: invoice.reload)
+              expect(note.reload.items.sole).to have_attributes(fee_id: invoice.fees.sole.id, amount_cents: 5_500 / 2)
+              expect(note).to have_attributes(status: "draft", total_amount_cents: 2_750 + 550)
+
+              Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+              expect(note.reload.items.sole).to have_attributes(fee_id: invoice.reload.fees.sole.id, amount_cents: 5_500 / 2)
+              expect(note).to have_attributes(status: "finalized", balance_amount_cents: 2_000 + 400, taxes_amount_cents: 400)
+              expect(note.applied_taxes.sole.base_amount_cents).to eq((5_500 - 1_500) / 2)
+            end
+
+            it "waits for VIES before pricing the remaining credit" do
+              customer.billing_entity.update!(eu_tax_management: true)
+              check = create(:pending_vies_check, customer:)
+              Invoices::RefreshDraftAndFinalizeService.call!(invoice: invoice.reload)
+              expect(invoice.reload).to be_tax_pending
+              expect(note.reload).to be_draft
+              expect(note.items.sole.fee_id).to eq(invoice.fees.sole.id)
+
+              check.destroy!
+              Invoices::FinalizePendingViesInvoiceService.call!(invoice: invoice.reload)
+              expect(note.reload).to have_attributes(status: "finalized", balance_amount_cents: 2_000 + 400, taxes_amount_cents: 400)
+            end
+          end
+
+          context "when the draft offset is the only item and the wallet is empty" do
+            let(:wallet_credit) { 0 }
+            let(:amounts) { {offset_amount_cents: 1_000 + 200} }
+
+            it "clears the settlement and keeps the empty note deleted at finalization" do
+              described_class.call!(invoice: invoice.reload)
+              expect(note.reload).to be_deleted
+              expect(note.invoice_settlements).to be_empty
+
+              Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+              expect(invoice.reload).to be_finalized
+              expect(note.reload).to have_attributes(status: "deleted", offset_amount_cents: 0)
+            end
+          end
+        end
+
         context "with a draft credit against a fee from a different period", :premium do
           let(:wallet_attributes) { {tax_application: :tax_on_purchase} }
           let(:note) { create(:credit_note, :draft, invoice:, customer:) }
