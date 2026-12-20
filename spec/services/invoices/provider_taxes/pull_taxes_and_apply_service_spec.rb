@@ -555,7 +555,60 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
               response.to_json
             end
 
-            before { create(:catalog_wallet_transaction, organization:, catalog_wallet: before_wallet, credit_amount_cents: credit) }
+            before do
+              invoice.update!(sub_total_excluding_taxes_amount_cents: 2_000 + 1_000)
+              create(:catalog_wallet_transaction, organization:, catalog_wallet: before_wallet, credit_amount_cents: credit)
+            end
+
+            it "sends the same subtotal as the uncovered lines and deducts the credit only once" do
+              stub_request(:post, endpoint).to_return do |request|
+                lines = JSON.parse(request.body).dig("input", 0, "fees")
+                expect(invoice.sub_total_excluding_taxes_amount_cents).to eq(lines.sum { it.fetch("amount_cents") })
+                {status: 200, body:}
+              end
+
+              expect(pull_taxes_service.call.invoice.sub_total_excluding_taxes_amount_cents).to eq(3_000 - credit)
+            end
+
+            context "with a provider request limit" do
+              let(:limiter) { Throttling::Base.new(:anrok) }
+              let(:key) { Digest::SHA2.hexdigest(integration_tax.api_key) }
+
+              before do
+                freeze_time
+                allow(Throttling).to receive(:storage).and_return(ActiveSupport::Cache::MemoryStore.new)
+                allow(Throttling).to receive(:limits).and_return(anrok: {limit: 1, period: 60})
+                allow(Throttling).to receive(:for).with(:anrok).and_return(limiter)
+                allow(CatalogWallets::Ledger::DebitService).to receive(:call!).and_call_original
+              end
+
+              it "retries without writing a debit when the provider is already at its limit" do
+                limiter.check(:client, key)
+
+                expect { pull_taxes_service.call }.to raise_error(BaseService::ThrottlingError)
+                expect(CatalogWallets::Ledger::DebitService).not_to have_received(:call!)
+                expect(nango_action_payloads).to be_empty
+                expect(invoice.reload).to have_attributes(status: "pending", tax_status: "pending")
+              end
+
+              it "counts a partial payment as one provider request" do
+                expect(pull_taxes_service.call.invoice).to be_finalized
+                expect(nango_action_payloads.size).to eq(1)
+                expect(limiter.check(:client, key)).to be(false)
+              end
+
+              context "when the wallet now covers all fees" do
+                let(:credit) { 3_000 }
+
+                it "finalizes even when the provider is at its limit" do
+                  limiter.check(:client, key)
+
+                  expect(pull_taxes_service.call.invoice).to be_finalized
+                  expect(before_wallet.reload.balance_cents).to be_zero
+                  expect(nango_action_payloads).to be_empty
+                end
+              end
+            end
 
             it "reports only the uncovered fee and pays it with the after-tax wallet" do
               stale = Invoice.find(invoice.id)
@@ -609,7 +662,8 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
               it "rolls back coverage and the ledger, then spends once on retry" do
                 expect { pull_taxes_service.call }.not_to change(CatalogWalletTransaction.outbound, :count)
-                expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed", prepaid_credit_before_tax_amount_cents: 0)
+                expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed",
+                  prepaid_credit_before_tax_amount_cents: 0, sub_total_excluding_taxes_amount_cents: 2_000 + 1_000)
                 expect(fixed_product_fee.reload.precise_wallet_coverage_before_tax_amount_cents).to be_zero
                 expect(before_wallet.reload.balance_cents).to eq(credit)
 
