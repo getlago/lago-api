@@ -19,7 +19,8 @@ module Invoices
       use_usage_buckets: false,
       cache_prefilter: false,
       reuse_tax_rates: false,
-      rescue_tax_provider_errors: false
+      rescue_tax_provider_errors: false,
+      plan_charge_cache: nil
     )
       super
 
@@ -35,6 +36,7 @@ module Invoices
       @cache_prefilter = cache_prefilter
       @reuse_tax_rates = reuse_tax_rates
       @rescue_tax_provider_errors = rescue_tax_provider_errors
+      @plan_charge_cache = plan_charge_cache
 
       # NOTE: used to force charges_to_datetime boundary
       @max_timestamp = max_timestamp
@@ -78,7 +80,7 @@ module Invoices
     private
 
     attr_reader :customer, :invoice, :subscription, :timestamp, :apply_taxes, :with_cache, :max_timestamp, :with_projection, :with_zero_units_filters
-    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter, :reuse_tax_rates, :rescue_tax_provider_errors
+    attr_reader :usage_filters, :use_usage_buckets, :cache_prefilter, :reuse_tax_rates, :rescue_tax_provider_errors, :plan_charge_cache
 
     delegate :plan, to: :subscription
     delegate :billing_entity, to: :customer
@@ -86,19 +88,27 @@ module Invoices
     def charges
       return @charges if defined?(@charges)
 
-      charges = subscription
-        .plan
-        .charges
+      @charges = if plan_charge_cache && usage_filters.equal?(UsageFilters::WITHOUT_PRESENTATION_FILTER)
+        # Share only the loaded pricing configuration, not the metered items or their subscription windows.
+        plan_charge_cache[[subscription.organization_id, subscription.plan_id]] ||= charge_scope.load
+      else
+        charge_scope
+      end
+    end
+
+    def charge_scope
+      scope = plan.charges
         .joins(:billable_metric)
         .includes(:taxes, :applied_pricing_unit, billable_metric: :organization, filters: {values: :billable_metric_filter})
       if usage_filters.filter_by_charge_id.present?
-        charges = charges.where(id: usage_filters.filter_by_charge_id)
+        scope.where(id: usage_filters.filter_by_charge_id)
       elsif usage_filters.filter_by_charge_code.present?
-        charges = charges.where(code: usage_filters.filter_by_charge_code)
+        scope.where(code: usage_filters.filter_by_charge_code)
       elsif usage_filters.filter_by_metric_code.present?
-        charges = charges.where(billable_metrics: {code: usage_filters.filter_by_metric_code})
+        scope.where(billable_metrics: {code: usage_filters.filter_by_metric_code})
+      else
+        scope
       end
-      @charges = charges
     end
 
     # NOTE: Since computing customer usage could take some time as it as to
