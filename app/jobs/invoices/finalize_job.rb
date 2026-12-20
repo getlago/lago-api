@@ -16,7 +16,9 @@ module Invoices
     retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
     def perform(invoice)
-      Invoices::RefreshDraftAndFinalizeService.call(invoice:)
+      result = Invoices::RefreshDraftAndFinalizeService.call(invoice:)
+      Rails.error.report(result.error, context: {invoice_id: invoice.id}) if result.error.is_a?(BaseService::ValidationFailure)
+      result
     end
   end
 end

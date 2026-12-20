@@ -712,19 +712,153 @@ RSpec.describe Invoices::RefreshDraftService do
             expect(invoice).to be_voidable
           end
 
-          it "keeps the draft intact if the matching usage period is also missing" do
-            true_up.update!(properties: true_up.properties.merge("from_datetime" => (timestamp - 2.months).iso8601))
+          context "when the matching usage period is also missing" do
+            before { true_up.update!(properties: true_up.properties.merge("from_datetime" => (timestamp - 2.months).iso8601)) }
 
-            result = refresh_service.call
-            expect(result).to be_failure
-            expect(result.error.messages[:fees]).to include("credit_note_fee_not_matched")
-            expect(note.reload).to be_draft
-            expect(note.items.sole.fee_id).to eq(true_up.id)
+            it "keeps the draft intact on refresh" do
+              result = refresh_service.call
+              expect(result.error.messages[:fees]).to include("credit_note_fee_not_matched")
+              expect(note.reload).to be_draft
+              expect(note.items.sole.fee_id).to eq(true_up.id)
+            end
+
+            shared_examples "a failed finalization" do
+              it "returns a validation error and rolls back fees, draft items and tax work" do
+                fee_ids = invoice.reload.fees.ids
+                tax_status = invoice.tax_status
+                item = note.items.sole
+
+                result = Invoices::RefreshDraftAndFinalizeService.call(invoice:)
+
+                expect(result.error).to be_a(BaseService::ValidationFailure)
+                expect(result.error.messages).to eq(base: ["credit_note_fee_not_matched"])
+                expect(invoice.reload).to have_attributes(status: "draft", tax_status:)
+                expect(invoice.fees.ids).to match_array(fee_ids)
+                expect(item.reload.fee_id).to eq(true_up.id)
+                expect(Invoices::ProviderTaxes::PullTaxesAndApplyJob).not_to have_been_enqueued
+              end
+            end
+
+            include_examples "a failed finalization"
+
+            context "when waiting for VIES" do
+              before do
+                customer.billing_entity.update!(eu_tax_management: true)
+                create(:pending_vies_check, customer:)
+              end
+
+              include_examples "a failed finalization"
+            end
+
+            context "when waiting for provider taxes" do
+              before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+              include_examples "a failed finalization"
+            end
+          end
+
+          context "when the replacement belongs to another group" do
+            before { true_up.update!(grouped_by: {"region" => "eu"}) }
+
+            it "does not drop the true-up against an unrelated usage fee" do
+              expect(refresh_service.call.error).to have_attributes(messages: {fees: ["credit_note_fee_not_matched"]})
+              expect(note.reload.items.sole.fee_id).to eq(true_up.id)
+            end
+          end
+
+          context "when the same usage fee occurs twice after refresh" do
+            before do
+              allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+                result = original.call(**args)
+                invoice.fees << invoice.fees.sole.dup
+                result
+              end
+            end
+
+            it "keeps the true-up when its replacement parent is ambiguous" do
+              expect(refresh_service.call.error).to have_attributes(messages: {fees: ["credit_note_fee_not_matched"]})
+              expect(note.reload.items.sole.fee_id).to eq(true_up.id)
+            end
+
+            context "when the note credits usage directly" do
+              let(:items) { [{fee_id: true_up.true_up_parent_fee_id, amount_cents: 1_000}] }
+
+              it "refuses to choose between matching fees" do
+                expect(refresh_service.call.error).to have_attributes(messages: {fees: ["credit_note_fee_not_matched"]})
+                expect(note.reload.items.sole.fee_id).to eq(true_up.true_up_parent_fee_id)
+              end
+            end
+          end
+
+          context "when an empty wallet leaves the full usage taxable" do
+            let(:wallet_credit) { 0 }
+            let(:items) { [{fee_id: true_up.true_up_parent_fee_id, amount_cents: 2_000}] }
+            let(:amounts) { {credit_amount_cents: 2_000 + 400} }
+
+            it "refreshes the credit and VAT for half of the new usage even without a wallet debit" do
+              described_class.call!(invoice: invoice.reload)
+              expect(note.reload).to have_attributes(status: "draft", total_amount_cents: 2_750 + 550)
+
+              Invoices::RefreshDraftAndFinalizeService.call!(invoice: invoice.reload)
+              expect(invoice.reload.total_amount_cents).to eq(5_500 + 1_100)
+              expect(note.reload.items.sole.amount_cents).to eq(5_500 / 2)
+              expect(note).to have_attributes(status: "finalized", sub_total_excluding_taxes_amount_cents: 2_750,
+                taxes_amount_cents: 550, total_amount_cents: 3_300, credit_amount_cents: 3_300, balance_amount_cents: 3_300)
+            end
+
+            context "with two partial credits on the same fee" do
+              let(:items) { [{fee_id: true_up.true_up_parent_fee_id, amount_cents: 100}] }
+              let(:amounts) { {credit_amount_cents: 100 + 20} }
+              let(:second_note) { CreditNotes::CreateService.call!(invoice:, items:, **amounts).credit_note }
+
+              before { second_note }
+
+              it "preserves the combined amount when each share becomes 137.5 cents" do
+                described_class.call!(invoice: invoice.reload)
+                expect([note, second_note].map { it.reload.items.sole.amount_cents }).to eq([138, 137])
+              end
+            end
           end
 
           context "when the note also credits half the usage" do
             let(:items) { super() + [{fee_id: true_up.true_up_parent_fee_id, amount_cents: 4_000 / 2}] }
             let(:amounts) { {credit_amount_cents: 1_000 + 2_000 + 600} }
+
+            context "when the wallet has no balance" do
+              let(:wallet_credit) { 0 }
+
+              it "uses the latest usage even after an earlier refresh removed the true-up" do
+                described_class.call!(invoice: invoice.reload)
+                expect(note.reload.total_amount_cents).to eq(2_750 + 550)
+                record_usage(5, timestamp - 2.hours)
+
+                Invoices::RefreshDraftAndFinalizeService.call!(invoice: invoice.reload)
+                expect(note.reload.items.sole.amount_cents).to eq(6_000 / 2)
+                expect(note).to have_attributes(status: "finalized", taxes_amount_cents: 600, total_amount_cents: 3_000 + 600)
+              end
+
+              it "waits for VIES and then reprices the remaining usage even without a payment" do
+                customer.billing_entity.update!(eu_tax_management: true)
+                check = create(:pending_vies_check, customer:)
+                Invoices::RefreshDraftAndFinalizeService.call!(invoice: invoice.reload)
+                expect(invoice.reload).to be_tax_pending
+                expect(note.reload).to have_attributes(status: "draft", total_amount_cents: 3_000 + 600)
+
+                check.destroy!
+                Invoices::FinalizePendingViesInvoiceService.call!(invoice: invoice.reload)
+                expect(note.reload.items.sole.amount_cents).to eq(5_500 / 2)
+                expect(note).to have_attributes(status: "finalized", taxes_amount_cents: 550, credit_amount_cents: 2_750 + 550)
+              end
+            end
+
+            context "with a webhook endpoint" do
+              before { create(:webhook_endpoint, organization:) }
+
+              it "publishes the credit once on immediate finalization" do
+                expect { Invoices::RefreshDraftAndFinalizeService.call!(invoice: invoice.reload) }
+                  .to have_enqueued_job(SendWebhookJob).with("credit_note.created", note).once
+              end
+            end
 
             it "retains the credited share through a draft refresh and the wallet payment" do
               described_class.call!(invoice: invoice.reload)
@@ -771,6 +905,19 @@ RSpec.describe Invoices::RefreshDraftService do
           let(:wallet_attributes) { {tax_application: :tax_on_purchase} }
           let(:note) { create(:credit_note, :draft, invoice:, customer:) }
           let(:item) { create(:credit_note_item, credit_note: note, fee: seed_fee) }
+
+          context "with only an after-tax wallet" do
+            let(:wallet_attributes) { {tax_application: :tax_on_consumption} }
+
+            before do
+              seed_fee.update!(properties: {"from_datetime" => (timestamp - 2.months).iso8601})
+              item
+            end
+
+            it "does not require a before-tax fee match" do
+              expect(refresh_service.call).to be_success
+            end
+          end
 
           it "rolls back the refresh instead of crediting a different fee on the same card" do
             seed_fee.update!(properties: {"from_datetime" => (timestamp - 2.months).iso8601})

@@ -22,6 +22,19 @@ RSpec.describe Invoices::FinalizeJob do
     expect(Invoices::RefreshDraftAndFinalizeService).to have_received(:call)
   end
 
+  context "when a draft credit cannot be matched" do
+    before do
+      result.single_validation_failure!(error_code: "credit_note_fee_not_matched")
+      allow(Invoices::RefreshDraftAndFinalizeService).to receive(:call).with(invoice:).and_return(result)
+      allow(Rails.error).to receive(:report)
+    end
+
+    it "reports the validation failure without crashing the job" do
+      expect(described_class.perform_now(invoice)).to be(result)
+      expect(Rails.error).to have_received(:report).with(result.error, context: {invoice_id: invoice.id})
+    end
+  end
+
   context "when there was a tax fetching error in RefreshDraftAndFinalize service" do
     let(:integration_customer) { create(:anrok_customer, customer: invoice.customer) }
     let(:response) { instance_double(Net::HTTPOK) }

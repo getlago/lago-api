@@ -24,7 +24,7 @@ module Invoices
       if should_finalize_invoice?
         pending_taxes = invoice.pending?
         Invoices::FinalizeService.call!(invoice: invoice)
-        if invoice.contract? && invoice.prepaid_credit_before_tax_amount_cents.positive?
+        if refresh_wallet_drafts?(pending_taxes)
           CreditNotes::RefreshWalletDraftsService.call!(invoice:, publish: pending_taxes)
         end
       else
@@ -47,5 +47,13 @@ module Invoices
     private
 
     attr_reader :invoice, :customer, :billing_entity
+
+    def refresh_wallet_drafts?(pending_taxes)
+      return false unless invoice.contract?
+      return true if invoice.prepaid_credit_before_tax_amount_cents.positive?
+
+      # A deferred refresh rescaled the items but could not price them until taxes arrived.
+      pending_taxes && invoice.organization.catalog_wallets_enabled? && invoice.credit_notes.draft.exists? && invoice.has_before_tax_wallet?
+    end
   end
 end

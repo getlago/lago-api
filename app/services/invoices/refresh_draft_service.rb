@@ -3,6 +3,7 @@
 module Invoices
   class RefreshDraftService < BaseService
     Result = BaseResult[:invoice]
+    FEE_NOT_MATCHED = "credit_note_fee_not_matched"
 
     def initialize(invoice:, context: :refresh)
       @invoice = invoice
@@ -17,7 +18,8 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.draft?
 
-      ActiveRecord::Base.transaction do
+      # A failed fee match must undo the refresh even inside the finalizer's invoice lock.
+      ActiveRecord::Base.transaction(requires_new: invoice.contract?) do
         invoice.update!(ready_to_be_refreshed: false) if invoice.ready_to_be_refreshed?
         old_total_amount_cents = invoice.total_amount_cents
         product_catalog_invoice = product_catalog_invoice?
@@ -96,7 +98,7 @@ module Invoices
 
       items = invoice_credit_note_items.where(credit_note: {status: :draft}).order("credit_note.sequential_id", :id).to_a
       return [] if items.empty?
-      return [] unless invoice.customer.catalog_wallets.tax_on_purchase.where(contract_id: invoice.contract_fees.select(:contract_id)).exists?
+      return [] unless invoice.has_before_tax_wallet?
 
       # Preserve the old fees in memory while their replacement is calculated.
       invoice_credit_note_items.where(id: items.map(&:id)).update_all(fee_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
@@ -107,17 +109,15 @@ module Invoices
     def reattach_draft_items(items)
       fees = invoice.fees.group_by { |fee| contract_fee_key(fee) }
       credited = Hash.new(0.to_d)
-      affected_note_ids = []
       items.each do |item|
         matches = fees[contract_fee_key(item.fee)]
         if matches.nil? && removed_true_up?(item.fee, fees)
-          affected_note_ids << item.credit_note_id
           item.destroy!
           next
         end
 
         unless matches&.one?
-          result.single_validation_failure!(field: :fees, error_code: "credit_note_fee_not_matched").raise_if_error!
+          result.single_validation_failure!(field: :fees, error_code: FEE_NOT_MATCHED).raise_if_error!
         end
 
         fee = matches.first
@@ -129,8 +129,8 @@ module Invoices
       end
 
       # A wallet payment already triggers recalculation at finalization.
-      if affected_note_ids.any? && invoice.prepaid_credit_before_tax_amount_cents.zero?
-        CreditNotes::RefreshWalletDraftsService.call!(invoice:, credit_notes: invoice.credit_notes.where(id: affected_note_ids))
+      if invoice.prepaid_credit_before_tax_amount_cents.zero?
+        CreditNotes::RefreshWalletDraftsService.call!(invoice:, credit_notes: invoice.credit_notes.where(id: items.map(&:credit_note_id)))
       end
     end
 

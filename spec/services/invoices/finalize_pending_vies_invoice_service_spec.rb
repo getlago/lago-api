@@ -246,6 +246,20 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
             create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
           end
 
+          context "when resuming a pending invoice" do
+            before do
+              allow(invoice).to receive(:lock!).and_call_original
+              allow(Credits::ApplyWalletsService).to receive(:call!).and_call_original
+            end
+
+            it "locks the invoice before applying the before-tax payment" do
+              finalize_service.call
+
+              expect(invoice).to have_received(:lock!).ordered
+              expect(Credits::ApplyWalletsService).to have_received(:call!).with(invoice:, before_tax: true).ordered
+            end
+          end
+
           it "loads the contract's tax sources once for all fees after VIES" do
             create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 20))
             4.times { create_contract_fee(100) }

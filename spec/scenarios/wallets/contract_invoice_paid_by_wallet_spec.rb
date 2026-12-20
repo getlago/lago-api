@@ -176,6 +176,39 @@ describe "A contract invoice paid by its contract wallet", :premium do
           end
         end
 
+        context "when the draft fee no longer matches the billing period" do
+          include GraphQLHelper
+
+          before do
+            fee = invoice.fees.sole
+            fee.update!(properties: fee.properties.merge("from_datetime" => (started_at - 2.months).iso8601))
+          end
+
+          %w[v1 v2].each do |version|
+            it "returns a validation error through REST #{version}" do
+              put_with_token(organization, "/api/#{version}/invoices/#{invoice.id}/finalize")
+
+              expect(response).to have_http_status(:unprocessable_content)
+              expect(response.body).to include("credit_note_fee_not_matched")
+              expect(invoice.reload).to be_draft
+            end
+          end
+
+          let(:membership) { create(:membership, organization:) }
+
+          it "returns a validation error through GraphQL" do
+            result = execute_graphql(
+              current_user: membership.user, current_organization: organization, permissions: "invoices:update",
+              query: "mutation($input: FinalizeInvoiceInput!) { finalizeInvoice(input: $input) { id } }",
+              variables: {input: {id: invoice.id}}
+            )
+
+            expect(result.dig("errors", 0, "extensions", "status")).to eq(422)
+            expect(result.dig("errors", 0, "extensions", "details")).to eq("base" => ["credit_note_fee_not_matched"])
+            expect(invoice.reload).to be_draft
+          end
+        end
+
         it "credits only the remaining fee and its VAT after finalization" do
           note = invoice.credit_notes.sole
           item = note.items.sole

@@ -21,6 +21,11 @@ module Invoices
 
         invoice.issuing_date = invoice.issuing_date_on_finalization if invoice.subscription?
         refresh_result = Invoices::RefreshDraftService.call(invoice:, context: :finalize)
+        if refresh_result.error.is_a?(BaseService::ValidationFailure) &&
+            refresh_result.error.messages[:fees]&.include?(RefreshDraftService::FEE_NOT_MATCHED)
+          invoice.reload
+          return result.single_validation_failure!(error_code: RefreshDraftService::FEE_NOT_MATCHED)
+        end
         if invoice.tax_pending?
           # Keep the draft date until taxes are resolved.
           invoice.update!(issuing_date: drafted_issuing_date) if invoice.subscription?

@@ -286,6 +286,10 @@ class Invoice < ApplicationRecord
     applied_taxes.any?(&:provider_tax?)
   end
 
+  def has_before_tax_wallet?
+    customer.catalog_wallets.tax_on_purchase.where(contract_id: contract_fees.select(:contract_id)).exists?
+  end
+
   def preload_contract_fee_taxes
     customer.taxes.load
     ActiveRecord::Associations::Preloader.new(
