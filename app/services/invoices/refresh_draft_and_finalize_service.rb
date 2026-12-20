@@ -36,7 +36,7 @@ module Invoices
         Invoices::TransitionToFinalStatusService.call(invoice:)
         invoice.save!
 
-        invoice.credit_notes.each(&:finalized!)
+        invoice.credit_notes.each(&:finalized!) unless invoice.prepaid_credit_before_tax_amount_cents.positive?
       end
 
       result.invoice = invoice.reload
@@ -51,12 +51,8 @@ module Invoices
           Invoices::Payments::CreateService.call_async(invoice:)
         end
 
-        invoice.credit_notes.each do |credit_note|
-          track_credit_note_created(credit_note)
-          SendWebhookJob.perform_later("credit_note.created", credit_note)
-          Utils::ActivityLog.produce(credit_note, "credit_note.created")
-          CreditNotes::GenerateDocumentsJob.perform_later(credit_note)
-        end
+        notes = invoice.prepaid_credit_before_tax_amount_cents.positive? ? invoice.credit_notes.finalized : invoice.credit_notes
+        notes.each { |note| CreditNotes::PublishFinalizedDraftService.call!(credit_note: note) }
 
         # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure here
         # would fail a finalization that already committed.
@@ -69,19 +65,6 @@ module Invoices
     private
 
     attr_accessor :invoice, :result
-
-    def track_credit_note_created(credit_note)
-      SegmentTrackJob.perform_later(
-        membership_id: CurrentContext.membership,
-        event: "credit_note_issued",
-        properties: {
-          organization_id: credit_note.organization.id,
-          credit_note_id: credit_note.id,
-          invoice_id: credit_note.invoice_id,
-          credit_note_method: "credit"
-        }
-      )
-    end
 
     def should_deliver_email?
       License.premium? &&

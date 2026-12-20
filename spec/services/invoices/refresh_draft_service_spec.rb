@@ -663,6 +663,22 @@ RSpec.describe Invoices::RefreshDraftService do
 
         before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
 
+        context "with a draft credit against a fee from a different period", :premium do
+          let(:wallet_attributes) { {tax_application: :tax_on_purchase} }
+          let(:note) { create(:credit_note, :draft, invoice:, customer:) }
+          let(:item) { create(:credit_note_item, credit_note: note, fee: seed_fee) }
+
+          it "rolls back the refresh instead of crediting a different fee on the same card" do
+            seed_fee.update!(properties: {"from_datetime" => (timestamp - 2.months).iso8601})
+            item
+
+            result = refresh_service.call
+            expect(result.error.messages[:fees]).to include("credit_note_fee_not_matched")
+            expect(invoice.reload.fees.sole).to eq(seed_fee)
+            expect(item.reload.fee_id).to eq(seed_fee.id)
+          end
+        end
+
         it "flags the contract for the clock without enqueueing a refresh" do
           expect { refresh_service.call }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
 

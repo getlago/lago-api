@@ -22,7 +22,11 @@ module Invoices
       return result if invoice.credit_purchase?
 
       if should_finalize_invoice?
+        pending_taxes = invoice.pending?
         Invoices::FinalizeService.call!(invoice: invoice)
+        if invoice.contract? && invoice.prepaid_credit_before_tax_amount_cents.positive?
+          CreditNotes::FinalizeWalletDraftsService.call!(invoice:, publish: pending_taxes)
+        end
       else
         invoice.status = :closed
       end
