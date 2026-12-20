@@ -113,6 +113,8 @@ module CreditNotes
     end
 
     def compute_creditable_amount(taxes_result)
+      return credit_note.total_amount_cents if credit_note.before_tax_wallet?
+
       (
         credit_note.items.sum(&:amount_cents) -
         taxes_result.coupons_adjustment_amount_cents +

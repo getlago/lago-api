@@ -1,0 +1,55 @@
+# frozen_string_literal: true
+
+module CreditNotes
+  # Credit the difference between two cumulative amounts. Four quarters of
+  # a 50-cent balance then return 13, 12, 13 and 12 cents.
+  class WalletCreditAmounts
+    attr_reader :subtotal, :coupon, :tax
+
+    def initialize(credit_note)
+      invoice = credit_note.invoice
+      previous = invoice.credit_notes.finalized.where.not(id: credit_note.id)
+      credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: previous.select(:id))
+        .group(:fee_id).sum(:amount_cents)
+
+      @subtotal = 0
+      @coupon = 0
+      net = net_by_fee(invoice)
+      credit_note.items.group_by(&:fee).each do |fee, items|
+        next if fee.amount_cents.zero?
+
+        before = credited.fetch(fee.id, 0)
+        after = before + items.sum(&:amount_cents)
+        previous_net, previous_coupon = split(fee, net.fetch(fee.id), before)
+        current_net, current_coupon = split(fee, net.fetch(fee.id), after)
+        @subtotal += current_net - previous_net
+        @coupon += current_coupon - previous_coupon
+      end
+
+      precise, booked = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)")
+      due = (precise.to_d + credit_note.precise_taxes_amount_cents).round - booked.to_i
+      @tax = due.clamp(0, [invoice.taxes_amount_cents - booked.to_i, 0].max)
+    end
+
+    private
+
+    # A fractional coupon can leave a fraction of a cent on several fees.
+    def net_by_fee(invoice)
+      fees = invoice.fees.sort_by { [it.created_at, it.id] }
+      amounts = Integrations::Aggregator::Taxes::Allocation.call(
+        invoice.sub_total_excluding_taxes_amount_cents, fees.map(&:sub_total_excluding_taxes_amount_cents)
+      )
+      fees.map(&:id).zip(amounts).to_h
+    end
+
+    def split(fee, net, gross)
+      subtotal = (gross.to_d * net / fee.amount_cents).round
+      discount = fee.amount_cents - net
+      return [subtotal, 0] if discount.zero?
+
+      # Only split the cents left after rounding the subtotal so neither adjustment can go negative.
+      coupon = discount - fee.wallet_credit_before_tax_amount_cents
+      [subtotal, ((gross - subtotal).to_d * coupon / discount).round]
+    end
+  end
+end

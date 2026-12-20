@@ -16,12 +16,19 @@ module CreditNotes
       return result.fail_with_error!(taxes_result.error) unless taxes_result.success?
 
       credit_note.precise_coupons_adjustment_amount_cents = taxes_result.coupons_adjustment_amount_cents
-      credit_note.coupons_adjustment_amount_cents = taxes_result.coupons_adjustment_amount_cents.round
       credit_note.precise_taxes_amount_cents = taxes_result.precise_taxes_amount_cents
-      if adjust_rounding
-        credit_note.precise_taxes_amount_cents -= credit_note.invoice.credit_notes.sum(&:taxes_rounding_adjustment)
+      if credit_note.before_tax_wallet?
+        wallet = WalletCreditAmounts.new(credit_note)
+        credit_note.coupons_adjustment_amount_cents = wallet.coupon
+        credit_note.taxes_amount_cents = wallet.tax
+        credit_note.total_amount_cents = wallet.subtotal + wallet.tax
+      else
+        credit_note.coupons_adjustment_amount_cents = taxes_result.coupons_adjustment_amount_cents.round
+        if adjust_rounding
+          credit_note.precise_taxes_amount_cents -= credit_note.invoice.credit_notes.sum(&:taxes_rounding_adjustment)
+        end
+        credit_note.taxes_amount_cents = credit_note.precise_taxes_amount_cents.round
       end
-      credit_note.taxes_amount_cents = credit_note.precise_taxes_amount_cents.round
       credit_note.taxes_rate = taxes_result.taxes_rate
 
       amounts = Integrations::Aggregator::Taxes::Allocation.call(credit_note.taxes_amount_cents, taxes_result.precise_tax_amounts)
