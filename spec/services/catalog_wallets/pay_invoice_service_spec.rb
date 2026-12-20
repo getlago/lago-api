@@ -238,11 +238,15 @@ describe CatalogWallets::PayInvoiceService do
     end
 
     context "when finalization is retried" do
-      before { described_class.call!(invoice:, tax_application:) }
+      before do
+        described_class.call!(invoice:, tax_application:)
+        invoice.reload
+      end
 
       it "recovers the original coverage without spending the remaining credit" do
         expect { result }.not_to change(CatalogWalletTransaction.outbound, :count)
         expect(result.prepaid_credit_amount_cents).to eq(120 + 30)
+        expect(invoice.prepaid_credit_before_tax_amount_cents).to eq(120 + 30)
         expect(wallet.reload.balance_cents).to eq(160 - 150)
       end
     end

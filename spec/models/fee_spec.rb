@@ -970,10 +970,33 @@ RSpec.describe Fee do
     end
   end
 
+  describe "#sub_total_including_taxes_amount_cents" do
+    let(:fee) do
+      build(:fee, amount_cents: 100, precise_coupons_amount_cents: 10,
+        precise_wallet_coverage_before_tax_amount_cents: 30, taxes_amount_cents: 12)
+    end
+
+    it "adds taxes to the amount left after the coupon and before-tax payment" do
+      expect(fee.sub_total_including_taxes_amount_cents).to eq(100 - 10 - 30 + 12)
+    end
+  end
+
   describe "#sub_total_excluding_taxes_precise_amount_cents" do
     subject(:method_call) { fee.sub_total_excluding_taxes_precise_amount_cents }
 
     let(:fee) { create(:fee, precise_amount_cents: 200.00456000123, precise_coupons_amount_cents: 150.00123) }
+
+    context "without wallet coverage when the amount rounds to zero" do
+      let(:fee) { build(:fee, amount_cents: 0, precise_amount_cents: "0.4") }
+
+      it { expect(method_call).to eq("0.4".to_d) }
+    end
+
+    context "without wallet coverage when the amount is negative" do
+      let(:fee) { build(:fee, amount_cents: -100, precise_amount_cents: "-100.4") }
+
+      it { expect(method_call).to eq("-100.4".to_d) }
+    end
 
     context "when part of the fee was paid before tax" do
       let(:fee) do
