@@ -27,6 +27,7 @@ module Invoices
           invoice.lock!
           next unless invoice.pending? && invoice.tax_pending?
 
+          invoice.preload_contract_fee_taxes
           Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
         end
         invoice.issuing_date = invoice.issuing_date_on_finalization

@@ -13,17 +13,16 @@ module Credits
     end
 
     def call
-      paid = if invoice.contract? && invoice.organization.catalog_wallets_enabled?
+      result.prepaid_credit_amount_cents = if invoice.contract? && invoice.organization.catalog_wallets_enabled?
         stage = before_tax ? :tax_on_purchase : :tax_on_consumption
         CatalogWallets::PayInvoiceService.call!(invoice:, tax_application: CatalogWalletSettings::TAX_APPLICATIONS.fetch(stage))
+          .prepaid_credit_amount_cents
       elsif before_tax
-        result.prepaid_credit_amount_cents = 0
-        return result
+        0
       else
-        AppliedPrepaidCreditsService.call!(invoice:)
+        AppliedPrepaidCreditsService.call!(invoice:).prepaid_credit_amount_cents
       end
 
-      result.prepaid_credit_amount_cents = paid.prepaid_credit_amount_cents
       result
     end
 

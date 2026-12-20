@@ -240,8 +240,23 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
 
         context "with a wallet taxed on purchase" do
+          let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
           let(:wallet) do
             create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
+          end
+
+          it "loads the contract's tax sources once for all fees after VIES" do
+            create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 20))
+            4.times { create_contract_fee(100) }
+
+            queries = ActiveRecord::Base.uncached { capture_sql { finalize_service.call } }
+
+            expect(invoice.reload.taxes_amount_cents).to eq(180) # (2,000 + 1,000 + 4 * 100 - 2,500) * 20%
+            %w[fees_taxes rate_card_rates rate_cards_taxes plans_taxes billing_entities_taxes].each do |table|
+              reads = queries.grep(/SELECT .* FROM "#{table}"/)
+              expect(reads.size).to be <= 1, "expected at most one read of #{table}, got #{reads.size}"
+            end
           end
 
           it "taxes only the amount left after the wallet payment" do

@@ -78,13 +78,6 @@ module BillingOperations
       invoice.association(:fees).target = ids.filter_map { computed[it] || others[it] }
     end
 
-    def preload_fee_taxes
-      ActiveRecord::Associations::Preloader.new(
-        records: invoice.fees.to_a,
-        associations: [:applied_taxes, :contract_rate_card, {rate_card_rate: {rate_card: :taxes}, billing_entity: :taxes}]
-      ).call
-    end
-
     def attach_fixed_fees(segments)
       segments.each do |segment|
         fees = compute_fixed_fees(segment)
@@ -139,7 +132,7 @@ module BillingOperations
       # Provider-linked invoices can still fall back to local taxes based on the current fees.
       unless customer_provider_taxation? && invoice.should_apply_provider_tax?
         preload_segment_taxes if customer_provider_taxation?
-        preload_fee_taxes
+        invoice.preload_contract_fee_taxes
       end
 
       totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice:, finalizing: context == :finalize)
