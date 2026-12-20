@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module CatalogWallets
-  # Pays an invoice's contract fees from the contract wallets of one tax stage, as v1's
-  # Credits::AppliedPrepaidCreditsService pays from v1 wallets: it records the credit on the fees and the
-  # invoice, and the caller lowers the invoice's total. Called at finalization only, never on a draft.
+  # At finalization, record one stage's credit on the fees and invoice. ComputeAmountsFromFees
+  # deducts before-tax credit from the subtotal, so the caller deducts only after-tax credit from the total.
   class PayInvoiceService < BaseService
     Result = BaseResult[:prepaid_credit_amount_cents]
 
