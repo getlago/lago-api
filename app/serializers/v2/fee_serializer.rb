@@ -28,7 +28,7 @@ module V2
     ].freeze
 
     def serialize
-      payload = {
+      {
         lago_id: model.id,
         lago_invoice_id: model.invoice_id,
         fee_type: model.fee_type,
@@ -69,6 +69,7 @@ module V2
         # fee, is fractional, and unit_amount_cents rounds it.
         precise_unit_amount_cents: model.precise_unit_amount * model.amount.currency.subunit_to_unit,
         amount_cents: model.amount_cents,
+        wallet_credit_before_tax_amount_cents: model.precise_wallet_coverage_before_tax_amount_cents.round,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
         taxes_amount_cents: model.taxes_amount_cents,
         total_amount_cents: model.total_amount_cents,
@@ -76,8 +77,6 @@ module V2
         pricing_unit_details:,
         payment_status: model.payment_status
       }
-      payload[:wallet_coverage_before_tax_amount_cents] = model.precise_wallet_coverage_before_tax_amount_cents.round if model.product?
-      payload
     end
 
     private

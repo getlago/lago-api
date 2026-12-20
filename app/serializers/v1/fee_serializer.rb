@@ -62,7 +62,7 @@ module V1
       }
 
       if model.product?
-        payload[:precise_wallet_coverage_before_tax_amount_cents] = model.precise_wallet_coverage_before_tax_amount_cents
+        payload[:wallet_credit_before_tax_amount_cents] = model.precise_wallet_coverage_before_tax_amount_cents.round
       end
 
       payload.merge!(model.date_boundaries) if model.charge? || model.subscription? || model.add_on? || model.fixed_charge?

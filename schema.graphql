@@ -8594,7 +8594,6 @@ type Fee implements InvoiceItem {
   preciseCouponsAmountCents: Float!
   preciseTotalAmountCents: Float!
   preciseUnitAmount: Float!
-  preciseWalletCoverageBeforeTaxAmountCents: Float!
   presentationBreakdowns: [PresentationBreakdownUsage!]
   pricingUnitUsage: PricingUnitUsage
   product: Product
@@ -8615,6 +8614,7 @@ type Fee implements InvoiceItem {
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!
+  walletCreditBeforeTaxAmountCents: BigInt!
   walletTransaction: WalletTransaction
 }
 

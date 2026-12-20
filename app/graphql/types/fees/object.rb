@@ -43,7 +43,6 @@ module Types
       field :precise_coupons_amount_cents, GraphQL::Types::Float, null: false
       field :precise_total_amount_cents, GraphQL::Types::Float, null: false
       field :precise_unit_amount, GraphQL::Types::Float, null: false
-      field :precise_wallet_coverage_before_tax_amount_cents, GraphQL::Types::Float, null: false
       field :progressive_billing_credit_amount_cents, GraphQL::Types::BigInt, null: true
       field :sub_total_excluding_taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :sub_total_excluding_taxes_precise_amount_cents, GraphQL::Types::Float, null: false
@@ -53,6 +52,7 @@ module Types
       field :taxes_rate, GraphQL::Types::Float, null: true
       field :total_amount_cents, GraphQL::Types::BigInt, null: false
       field :units, GraphQL::Types::Float, null: false
+      field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :applied_taxes, [Types::Fees::AppliedTaxes::Object]
 
@@ -91,6 +91,10 @@ module Types
 
       def rate_model
         (rate_override || rate_card_rate)&.rate_model
+      end
+
+      def wallet_credit_before_tax_amount_cents
+        object.precise_wallet_coverage_before_tax_amount_cents.round
       end
 
       def applied_taxes

@@ -109,7 +109,7 @@ RSpec.describe V2::FeeSerializer do
       "unit_amount_cents" => 10,
       "precise_unit_amount_cents" => "1050.0",
       "amount_cents" => 126,
-      "wallet_coverage_before_tax_amount_cents" => 20,
+      "wallet_credit_before_tax_amount_cents" => 20,
       "sub_total_excluding_taxes_amount_cents" => 126 - 6 - 20,
       "taxes_amount_cents" => 24,
       "total_amount_cents" => 150,
@@ -195,6 +195,7 @@ RSpec.describe V2::FeeSerializer do
         "unit_amount_cents" => 80,
         "precise_unit_amount_cents" => "80.0", # 0.8 per credit * 100 cents
         "amount_cents" => 8_000,
+        "wallet_credit_before_tax_amount_cents" => 0,
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
         "total_amount_cents" => 9_600, # 8000 + 1600 of tax

@@ -41,7 +41,6 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:precise_coupons_amount_cents).of_type("Float!")
     expect(subject).to have_field(:precise_total_amount_cents).of_type("Float!")
     expect(subject).to have_field(:precise_unit_amount).of_type("Float!")
-    expect(subject).to have_field(:precise_wallet_coverage_before_tax_amount_cents).of_type("Float!")
     expect(subject).to have_field(:progressive_billing_credit_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:sub_total_excluding_taxes_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:sub_total_excluding_taxes_precise_amount_cents).of_type("Float!")
@@ -51,6 +50,7 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:taxes_rate).of_type("Float")
     expect(subject).to have_field(:total_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:units).of_type("Float!")
+    expect(subject).to have_field(:wallet_credit_before_tax_amount_cents).of_type("BigInt!")
 
     expect(subject).to have_field(:applied_taxes).of_type("[FeeAppliedTax!]")
 
@@ -218,6 +218,26 @@ RSpec.describe Types::Fees::Object do
       it "returns nil while the wallet transaction is set" do
         expect(subject).to be_nil
         expect(run_graphql_field("Fee.walletTransaction", fee)).to eq(fee.invoiceable)
+      end
+    end
+  end
+
+  describe "#wallet_credit_before_tax_amount_cents" do
+    subject { run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee) }
+
+    context "when a wallet paid part of the fee before tax" do
+      let(:fee) { build(:fee, fee_type: "product", precise_wallet_coverage_before_tax_amount_cents: 2_000) }
+
+      it "returns the credit in cents" do
+        expect(subject).to eq(2_000)
+      end
+    end
+
+    context "when no wallet paid the fee before tax" do
+      let(:fee) { build(:charge_fee) }
+
+      it "returns zero" do
+        expect(subject).to eq(0)
       end
     end
   end

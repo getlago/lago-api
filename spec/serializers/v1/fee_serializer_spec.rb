@@ -343,7 +343,7 @@ RSpec.describe ::V1::FeeSerializer do
 
     it "serializes the product and its filter" do
       expect(result["fee"]).to include(
-        "precise_wallet_coverage_before_tax_amount_cents" => "100.0",
+        "wallet_credit_before_tax_amount_cents" => 100,
         "sub_total_excluding_taxes_amount_cents" => 379 - 100 - 100,
         "lago_subscription_id" => nil,
         "external_subscription_id" => nil
