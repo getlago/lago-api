@@ -162,11 +162,16 @@ class Contract < ApplicationRecord
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
+  # A period that ended on a contract of this external id, a replaced one included, and that the billing run has not
+  # billed yet: billing writes its fees and moves the card's clock in one transaction.
+  def awaiting_billing?(timestamp)
+    ContractRateCard.due_for_billing(timestamp).exists?(organization_id:, contracts: {external_id:})
+  end
+
   # Rate cards are edited while draft or pending only: once the agreement is
   # active (or ended) they are signed, and an active one only takes new cards.
   # Unit changes on an active contract are a lifecycle concern priced by the
   # billing engine, not an authoring edit.
-  # The contract's own settings follow Contracts::UpdateService instead.
   def editable?
     draft? || pending?
   end
