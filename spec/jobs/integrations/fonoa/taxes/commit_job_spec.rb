@@ -48,7 +48,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
     context "when Fonoa is unavailable" do
       before do
         allow(Integrations::Fonoa::Taxes::CommitService).to receive(:call!)
-          .and_raise(Integrations::Fonoa::TransientError.new("Fonoa answered HTTP 503", http_status: 503))
+          .and_raise(Integrations::Fonoa::TransientError.new("Fonoa answered HTTP 503"))
       end
 
       it "retries the commit" do
