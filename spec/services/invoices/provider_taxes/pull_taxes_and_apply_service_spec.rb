@@ -1916,6 +1916,17 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
+        context "when Fonoa is unavailable" do
+          before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+          it "raises for the job to retry and leaves the invoice pending" do
+            expect { pull_taxes_service.call }.to raise_error(Integrations::Fonoa::TransientError)
+
+            expect(invoice.reload).to have_attributes(status: "pending", tax_status: "pending")
+            expect(invoice.error_details.tax_error).to be_empty
+          end
+        end
+
         it "takes the invoice lock around the call, with no open transaction" do
           allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:new).and_call_original
           open_transactions = ActiveRecord::Base.connection.open_transactions
