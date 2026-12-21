@@ -151,6 +151,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
       end
     end
 
+    context "when February's invoice is closed because it has a zero amount" do
+      let(:february) { create(:invoice, organization:, customer:, status: :closed) }
+
+      it "counts its fees" do
+        expect(result.value).to eq(1_050_000)
+      end
+    end
+
     context "with fees that are not billed periods of the scope" do
       before do
         billed(card_of(llm_tokens, opus, on: create(:contract, organization:, customer:)), "2026-02-01", "2026-03-01", units: 1)
@@ -475,6 +483,19 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
     it "weights each segment by its own days" do
       # 6 GPUs now + (6 GPUs × 10 days + 6 GPUs × 20 days) ÷ 31 May days
       expect(result.value).to eq(6 + BigDecimal(6 * 10 + 6 * 20) / 31)
+    end
+
+    context "when the open cycle has a rate change" do
+      let(:now) { Time.utc(2026, 5, 30) }
+      let(:rate_card_usages) do
+        [open_read(card, ["2026-05-01", "2026-05-28", [open_fee(6)]], ["2026-05-28", "2026-06-01", [open_fee(6)]])]
+      end
+
+      it "keeps the history on the scale of the cycle" do
+        # 6 + 6 GPUs for the two open segments + (6 GPUs × 10 days + 6 GPUs × 20 days) ÷ 31 May days, not ÷ the
+        # 4 days of the last segment
+        expect(result.value).to eq(6 + 6 + BigDecimal(6 * 10 + 6 * 20) / 31)
+      end
     end
   end
 
