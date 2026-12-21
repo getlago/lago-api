@@ -73,6 +73,18 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
       expect(invoice.error_details.tax_error.to_a).to eq([other])
     end
 
+    it "commits the calculation under the invoice lock" do
+      lock_held = []
+      stub_request(:post, "#{calculation_url}/commit").to_return do |_request|
+        lock_held << ActiveRecord::Base.advisory_lock_exists?("fonoa-invoice-#{invoice.id}")
+        {status: 202, body: ""}
+      end
+
+      result
+
+      expect(lock_held).to eq([true])
+    end
+
     context "when the customer is no longer linked to Fonoa" do
       before { customer.fonoa_customer.destroy! }
 
@@ -99,8 +111,28 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
 
     it "records a commit_failed tax error" do
       expect(result).to be_success
-      expect(commit_failed_errors.size).to eq(1)
+      expect(commit_failed_errors.map(&:details)).to eq([
+        {"tax_error" => "commit_failed", "tax_error_message" => "Fonoa has no calculation with this id"}
+      ])
       expect(WebMock).not_to have_requested(:post, "#{calculation_url}/commit")
+    end
+  end
+
+  context "when the calculation is not found after an accepted commit" do
+    before do
+      stub_request(:get, calculation_url).to_return(
+        {status: 200, body: calculation_body("calculated")},
+        {status: 404, body: ""}
+      )
+      stub_request(:post, "#{calculation_url}/commit").to_return(status: 202, body: "")
+    end
+
+    it "records a commit_failed tax error" do
+      expect(result).to be_success
+      expect(commit_failed_errors.map(&:details)).to eq([
+        {"tax_error" => "commit_failed", "tax_error_message" => "Fonoa has no calculation with this id"}
+      ])
+      expect(WebMock).to have_requested(:get, calculation_url).twice
     end
   end
 
