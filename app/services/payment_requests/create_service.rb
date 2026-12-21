@@ -91,7 +91,7 @@ module PaymentRequests
       end
 
       if different_accounting_connections?
-        return result.not_allowed_failure!(code: "invoices_have_different_accounting_connections")
+        return result.forbidden_failure!(code: "invoices_have_different_accounting_connections")
       end
 
       valid_payment_method?

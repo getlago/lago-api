@@ -393,6 +393,26 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       end
     end
 
+    context "with multi_connection when the invoice snapshotted a link other than the customer default" do
+      let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: false) }
+      let(:default_integration) { create(:xero_integration, organization:) }
+      let(:response) { instance_double(Net::HTTPOK, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices/success_hash_response.json"))) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        create(:xero_customer, integration: default_integration, customer:)
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+      end
+
+      it "sends it with the connection of the snapshotted link" do
+        expect(service_call).to be_success
+        expect(lago_client).to have_received(:post_with_response).with({action_name:, input: params}, headers)
+        expect(lago_client).not_to have_received(:post_with_response)
+          .with(anything, hash_including("Connection-Id" => default_integration.connection_id))
+      end
+    end
+
     context "when the invoice skipped the accounting connection" do
       let(:response) { instance_double(Net::HTTPOK, body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/invoices/success_hash_response.json"))) }
 

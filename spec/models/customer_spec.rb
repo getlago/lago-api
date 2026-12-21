@@ -26,10 +26,10 @@ RSpec.describe Customer do
   it { is_expected.to have_many(:catalog_wallets) }
   it { is_expected.to have_many(:usage_attribution_values) }
 
-  it { is_expected.to have_one(:netsuite_customer) }
+  it { is_expected.to have_one(:netsuite_customer).order(%i[created_at id]) }
   it { is_expected.to have_one(:anrok_customer) }
-  it { is_expected.to have_one(:xero_customer) }
-  it { is_expected.to have_one(:quickbooks_customer) }
+  it { is_expected.to have_one(:xero_customer).order(%i[created_at id]) }
+  it { is_expected.to have_one(:quickbooks_customer).order(%i[created_at id]) }
   it { is_expected.to have_one(:hubspot_customer).class_name("IntegrationCustomers::HubspotCustomer").order(%i[created_at id]) }
   it { is_expected.to have_one(:salesforce_customer).class_name("IntegrationCustomers::SalesforceCustomer").order(%i[created_at id]) }
 
@@ -1674,7 +1674,7 @@ RSpec.describe Customer do
     let(:customer) { create(:customer, organization:) }
     let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
     let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
-    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:, created_at: 2.days.ago) }
 
     before do
       create(:hubspot_customer, customer:)
@@ -1682,8 +1682,9 @@ RSpec.describe Customer do
       netsuite_customer
     end
 
-    it "returns the first accounting connection" do
-      expect(method_call).to eq(xero_customer)
+    # The ids run against the creation order: the oldest link wins, so adding a link never moves the syncs.
+    it "returns the oldest accounting connection" do
+      expect(method_call).to eq(netsuite_customer)
     end
   end
 
