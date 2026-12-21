@@ -147,16 +147,16 @@ class Customer < ApplicationRecord
   has_one :cashfree_customer, class_name: "PaymentProviderCustomers::CashfreeCustomer"
   has_one :adyen_customer, class_name: "PaymentProviderCustomers::AdyenCustomer"
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
+  has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
   has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
-  has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
-  has_one :fonoa_customer, class_name: "IntegrationCustomers::FonoaCustomer"
-  has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
-  has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
+  has_one :fonoa_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::FonoaCustomer"
+  has_one :netsuite_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::NetsuiteCustomer"
+  has_one :xero_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::XeroCustomer"
+  has_one :quickbooks_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::HubspotCustomer"
   has_one :salesforce_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::SalesforceCustomer"
-  has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
 
   has_one :default_payment_method, -> { where(is_default: true) }, class_name: "PaymentMethod"
   has_one :pending_vies_check
@@ -432,15 +432,6 @@ class Customer < ApplicationRecord
     payment_provider_customers.find_by(is_default: true)
   end
 
-  # Without multi_connection, the customer's first accounting link, as before default connections.
-  def accounting_integration_customer
-    if organization.feature_flag_enabled?(:multi_connection)
-      integration_connection(:accounting)
-    else
-      integration_customers.accounting_kind.first
-    end
-  end
-
   def integration_connection(category, code = nil)
     if code.present?
       integration_customers.find_by(category:, code:)
@@ -482,6 +473,10 @@ class Customer < ApplicationRecord
 
   def legacy_crm_customer(type)
     integration_customers.where(type: type.name).order(:created_at, :id).first
+  end
+
+  def legacy_accounting_customer
+    integration_customers.accounting_kind.order(:created_at, :id).first
   end
 
   def address_changed?
