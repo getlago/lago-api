@@ -404,6 +404,7 @@ RSpec.describe Api::V2::CreditNotesController do
         :invoice,
         organization:,
         customer:,
+        invoice_type: :contract,
         status: invoice_status,
         payment_status: invoice_payment_status,
         currency: "EUR",
@@ -457,7 +458,7 @@ RSpec.describe Api::V2::CreditNotesController do
         end
       end
 
-      ["pending", "failed"].each do |status|
+      ["draft", "pending", "failed"].each do |status|
         context "when the source invoice status is #{status}" do
           let(:invoice_status) { status }
 

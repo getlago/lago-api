@@ -286,6 +286,17 @@ class Invoice < ApplicationRecord
     applied_taxes.any?(&:provider_tax?)
   end
 
+  def preload_contract_fee_taxes
+    customer.taxes.load
+    ActiveRecord::Associations::Preloader.new(
+      records: fees.to_a,
+      associations: [
+        :applied_taxes, :contract_rate_card,
+        {rate_card_rate: {rate_card: :taxes}, contract: {catalog_plan: :taxes}, billing_entity: :taxes}
+      ]
+    ).call
+  end
+
   def booked_tax_by_fee
     # Native credit notes tax the credited amount at its rate and never read the per-row split.
     if provider_taxes?

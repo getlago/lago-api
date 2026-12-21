@@ -592,6 +592,22 @@ RSpec.describe Api::V1::CreditNotesController do
       end
     end
 
+    context "when the subscription invoice is still in draft" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:invoice) { create(:invoice, :draft, customer:, invoice_type: :subscription, fees_amount_cents: 100, total_amount_cents: 100) }
+      let(:fee1) { create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+      let(:create_params) do
+        {invoice_id:, reason: "other", offset_amount_cents: 50, items: [{fee_id: fee1.id, amount_cents: 50}]}
+      end
+
+      it "keeps the requested offset on a draft credit note" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(invoice.credit_notes.sole).to have_attributes(status: "draft", offset_amount_cents: 50)
+      end
+    end
+
     context "when invoice is a credit purchase" do
       let(:invoice) do
         create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
