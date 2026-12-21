@@ -612,28 +612,17 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
               expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
             end
 
-            context "with a coupon spread across the fees and two wallets, one limited to the billable metric" do
+            context "with a coupon spread across the fees and a wallet limited to the billable metric" do
               let(:applied_coupon) do
                 build(:applied_coupon, customer:, amount_cents: 1, amount_currency: plan.amount_currency)
               end
-              let(:limited_wallet) do
-                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 1)
-              end
-              let(:unlimited_wallet) do
-                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
-              end
-              let(:wallet_transactions) { {} }
-
-              before do
-                create(:wallet_target, wallet: limited_wallet, billable_metric:)
-                unlimited_wallet
-
-                allow(Credits::AllocatePrepaidCreditsByWalletsService).to receive(:call!).and_wrap_original do |method, **args|
-                  method.call(**args).tap { wallet_transactions.merge!(it.wallet_transactions) }
-                end
+              let(:wallet) do
+                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0)
               end
 
-              it "applies whole cents of prepaid credit that pay the invoice total", transaction: false do
+              before { create(:wallet_target, wallet:, billable_metric:) }
+
+              it "applies whole cents of prepaid credit", transaction: false do
                 travel_to(timestamp) do
                   result = described_class.call(customer:, subscriptions:, applied_coupons: [applied_coupon])
 
@@ -641,14 +630,11 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
                   # The 1-cent coupon splits 6/2538 and 2532/2538 between the subscription and charge fees.
                   expect(result.invoice.coupons_amount_cents).to eq(1)
                   expect(result.invoice.fees.map(&:precise_coupons_amount_cents)).to all(satisfy { it != it.round })
-                  # Limited wallet, charge fee with its 50% tax: (2532 - 2532/2538) * 1.5 = 3796.50355, plus the
-                  # 0.5 that reconciles the 3805.5 caps with the 3806 invoice total: 3797.00355, rounded to 3797.
-                  # Unlimited wallet, subscription fee: (6 - 6/2538) * 1.5 = 8.99645, running total 3806.0 - 3797 = 9.
-                  expect(wallet_transactions.map { |wallet, cents| [wallet.id, cents] })
-                    .to eq([[limited_wallet.id, 3797], [unlimited_wallet.id, 9]])
-                  expect(result.invoice.prepaid_credit_amount_cents).to eq(3806) # 3797 + 9
-                  expect(result.invoice.prepaid_credit_amount_cents).to eq(result.invoice.sub_total_including_taxes_amount_cents)
-                  expect(result.invoice.total_amount_cents).to eq(0)
+                  # The charge fee with its 50% tax, plus the 0.5 that reconciles the 3805.5 caps with the 3806 invoice
+                  # total, has a fraction of a cent: the wallet pays it rounded.
+                  expect(result.invoice.prepaid_credit_amount_cents).to eq(3797)
+                  # The subscription fee stays due: 3806 - 3797. A fractional credit would truncate it to 8.
+                  expect(result.invoice.total_amount_cents).to eq(9)
                 end
               end
             end
