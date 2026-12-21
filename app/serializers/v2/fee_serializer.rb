@@ -74,7 +74,7 @@ module V2
         taxes_amount_cents: model.taxes_amount_cents,
         wallet_credit_after_tax_amount_cents: model.wallet_credit_after_tax_amount_cents,
         total_amount_cents: model.total_amount_cents,
-        total_due_amount_cents: model.total_due_amount_cents,
+        total_after_credits_amount_cents: model.total_after_credits_amount_cents,
         amount_details: ::RateProperties.present(model.amount_details),
         pricing_unit_details:,
         payment_status: model.payment_status

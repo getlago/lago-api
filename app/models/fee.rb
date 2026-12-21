@@ -319,7 +319,7 @@ class Fee < ApplicationRecord
   end
 
   # The subtotal already includes coupons and before-tax wallet credit. Payments settle the invoice as a whole.
-  def total_due_amount_cents
+  def total_after_credits_amount_cents
     remaining = sub_total_including_taxes_amount_cents - precise_credit_notes_amount_cents - precise_wallet_coverage_after_tax_amount_cents
     [remaining.round, 0].max
   end

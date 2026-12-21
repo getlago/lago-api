@@ -290,7 +290,29 @@ RSpec.describe Api::V2::InvoicesController do
         wallet_credit_after_tax_amount_cents: 1_000
       }
       expect(json[:invoice]).to include(deductions.merge(total_amount_cents: 3_000 - 2_000 - 1_000))
-      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_due_amount_cents: 0))
+      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_after_credits_amount_cents: 0))
+    end
+
+    context "when a card payment settles the invoice after wallet credit" do
+      let(:contract_invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :contract, payment_status: :succeeded,
+          fees_amount_cents: 10_000, prepaid_credit_before_tax_amount_cents: 5_000,
+          sub_total_excluding_taxes_amount_cents: 5_000, taxes_amount_cents: 1_000,
+          sub_total_including_taxes_amount_cents: 6_000, total_amount_cents: 6_000, total_paid_amount_cents: 6_000)
+      end
+      let(:fee) do
+        create(:fee, **fee_attributes, amount_cents: 10_000, precise_amount_cents: 10_000,
+          precise_wallet_coverage_before_tax_amount_cents: 5_000, taxes_amount_cents: 1_000)
+      end
+
+      it "keeps the fee total after credits separate from the outstanding invoice balance" do
+        subject
+
+        expect(json[:invoice][:total_due_amount_cents]).to eq(0)
+        line = json[:invoice][:fees].sole
+        expect(line).to include(total_amount_cents: 10_000 + 1_000, total_after_credits_amount_cents: 10_000 - 5_000 + 1_000)
+        expect(line).not_to have_key(:total_due_amount_cents)
+      end
     end
 
     context "with more fees than an expansion holds" do

@@ -175,7 +175,7 @@ RSpec.describe Api::V2::FeesController do
         subject
 
         expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 12_000,
-          sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 10_000 + 2_000, total_due_amount_cents: 0)
+          sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 10_000 + 2_000, total_after_credits_amount_cents: 0)
       end
     end
 

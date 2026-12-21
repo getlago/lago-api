@@ -24,7 +24,7 @@ RSpec.describe Webhooks::Fees::PayInAdvanceCreatedService do
 
       payload = Webhook.order(created_at: :desc).first.payload["fee"]
       expect(payload).to eq(JSON.parse(V1::FeeSerializer.new(fee, root_name: "fee").to_json)["fee"])
-      expect(payload).not_to have_key("total_due_amount_cents")
+      expect(payload).not_to have_key("total_after_credits_amount_cents")
       expect(payload).to include("lago_id" => fee.id, "lago_subscription_id" => subscription.id, "progressive_billing_credit_amount_cents" => 0)
     end
 
@@ -70,7 +70,7 @@ RSpec.describe Webhooks::Fees::PayInAdvanceCreatedService do
           "lago_wallet_transaction_id" => nil,
           "billing_timing" => "advance",
           "total_amount_cents" => 5_000 + 1_000,
-          "total_due_amount_cents" => 5_000 + 1_000 - 2_000,
+          "total_after_credits_amount_cents" => 5_000 + 1_000 - 2_000,
           "event_transaction_id" => "tx_1"
         )
       end

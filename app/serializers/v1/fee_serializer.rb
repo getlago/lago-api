@@ -64,7 +64,7 @@ module V1
       if model.product?
         payload[:wallet_credit_before_tax_amount_cents] = model.wallet_credit_before_tax_amount_cents
         payload[:wallet_credit_after_tax_amount_cents] = model.wallet_credit_after_tax_amount_cents
-        payload[:total_due_amount_cents] = model.total_due_amount_cents
+        payload[:total_after_credits_amount_cents] = model.total_after_credits_amount_cents
       end
 
       payload.merge!(model.date_boundaries) if model.charge? || model.subscription? || model.add_on? || model.fixed_charge?
