@@ -38,7 +38,8 @@ end
 # Database name: primary
 #
 #  id                  :uuid             not null, primary key
-#  secret              :text             not null
+#  expires_at          :datetime
+#  secret              :string           not null
 #  created_at          :datetime         not null
 #  updated_at          :datetime         not null
 #  organization_id     :uuid             not null
@@ -46,11 +47,12 @@ end
 #
 # Indexes
 #
+#  index_webhook_endpoint_signing_keys_on_expires_at           (expires_at)
 #  index_webhook_endpoint_signing_keys_on_organization_id      (organization_id)
 #  index_webhook_endpoint_signing_keys_on_webhook_endpoint_id  (webhook_endpoint_id)
 #
 # Foreign Keys
 #
 #  fk_rails_...  (organization_id => organizations.id)
-#  fk_rails_...  (webhook_endpoint_id => webhook_endpoints.id) ON DELETE => cascade
+#  fk_rails_...  (webhook_endpoint_id => webhook_endpoints.id)
 #
