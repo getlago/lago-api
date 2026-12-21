@@ -13,14 +13,14 @@ module IntegrationCustomers
       super(nil)
     end
 
-    # Fonoa keeps no customer record: each tax calculation sends the customer details, so the link only lives in Lago.
+    # Fonoa keeps no customer record: each tax calculation sends the customer details, so the link only lives in Lago
+    # and has no external customer id.
     def create
       new_integration_customer = IntegrationCustomers::BaseCustomer.create!(
         organization_id: integration.organization_id,
         integration:,
         customer:,
-        type: "IntegrationCustomers::FonoaCustomer",
-        external_customer_id: params[:external_customer_id].presence
+        type: "IntegrationCustomers::FonoaCustomer"
       )
 
       result.integration_customer = new_integration_customer

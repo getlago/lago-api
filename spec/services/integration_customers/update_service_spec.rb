@@ -107,7 +107,7 @@ RSpec.describe IntegrationCustomers::UpdateService do
         context "with fonoa customer" do
           let(:external_customer_id) { SecureRandom.uuid }
           let(:integration) { create(:fonoa_integration, organization:) }
-          let(:integration_customer) { create(:fonoa_customer, integration:, customer:, external_customer_id: nil) }
+          let(:integration_customer) { create(:fonoa_customer, integration:, customer:) }
 
           it "keeps the link without calling the aggregator" do
             result = service_call

@@ -313,7 +313,7 @@ RSpec.describe Mutations::Customers::Update do
 
     context "when the customer has the link" do
       let(:fonoa_customer) do
-        create(:fonoa_customer, customer:, integration: fonoa_integration, external_customer_id: nil, is_default: true)
+        create(:fonoa_customer, customer:, integration: fonoa_integration, is_default: true)
       end
       let(:fonoa_input) { {id: fonoa_customer.id, integrationType: "fonoa", integrationCode: "fonoa_prod"} }
 

@@ -736,6 +736,24 @@ RSpec.describe Api::V1::CustomersController do
           )
         end
 
+        context "when the item sends an external_customer_id" do
+          let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", external_customer_id: "fonoa-58"} }
+
+          it "links the customer to Fonoa and ignores the external id" do
+            subject
+
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+            customer = organization.customers.find_by!(external_id: create_params[:external_id])
+            expect(customer.integration_customers.sole).to have_attributes(
+              type: "IntegrationCustomers::FonoaCustomer",
+              external_customer_id: nil
+            )
+          end
+        end
+
         context "when no Fonoa integration of the organization matches the integration code" do
           let(:fonoa_integration) { create(:fonoa_integration, organization: create(:organization), code: "fonoa_prod") }
 

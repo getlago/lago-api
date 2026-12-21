@@ -122,12 +122,12 @@ RSpec.describe IntegrationCustomers::CreateService do
       context "when customer external id is present" do
         let(:external_customer_id) { "fonoa-58" }
 
-        it "links the customer without calling Fonoa" do
+        it "links the customer without the external id and without calling Fonoa" do
           expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
 
           expect(service_call).to be_success
           expect(service_call.integration_customer).to have_attributes(
-            external_customer_id: "fonoa-58",
+            external_customer_id: nil,
             category: "tax",
             is_default: true,
             code: integration.code,

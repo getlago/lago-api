@@ -42,7 +42,6 @@ FactoryBot.define do
     customer
     organization { customer&.organization || integration&.organization || association(:organization) }
     type { "IntegrationCustomers::FonoaCustomer" }
-    external_customer_id { SecureRandom.uuid }
   end
 
   factory :xero_customer, class: "IntegrationCustomers::XeroCustomer" do
