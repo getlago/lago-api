@@ -104,6 +104,20 @@ RSpec.describe IntegrationCustomers::UpdateService do
           end
         end
 
+        context "with fonoa customer" do
+          let(:external_customer_id) { SecureRandom.uuid }
+          let(:integration) { create(:fonoa_integration, organization:) }
+          let(:integration_customer) { create(:fonoa_customer, integration:, customer:, external_customer_id: nil) }
+
+          it "keeps the link without calling the aggregator" do
+            result = service_call
+
+            expect(result).to be_success
+            expect(Integrations::Aggregator::Contacts::UpdateService).not_to have_received(:call)
+            expect(integration_customer.reload.external_customer_id).to be_nil
+          end
+        end
+
         context "with salesforce customer" do
           let(:external_customer_id) { SecureRandom.uuid }
           let(:integration) { create(:salesforce_integration, organization:) }

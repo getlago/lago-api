@@ -145,6 +145,40 @@ RSpec.describe Mutations::Customers::Create do
     expect(result_data["billingEntity"]["code"]).to eq(billing_entity.code)
   end
 
+  context "with a Fonoa link" do
+    let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+
+    before { fonoa_integration }
+
+    it "creates the Fonoa link as the default tax connection" do
+      perform_enqueued_jobs(only: IntegrationCustomers::CreateJob) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permissions,
+          query: mutation,
+          variables: {
+            input: {
+              name: "Acme",
+              externalId: "acme_1",
+              integrationCustomers: [{integrationType: "fonoa", integrationCode: "fonoa_prod", syncWithProvider: true}]
+            }
+          }
+        )
+      end
+
+      customer = organization.customers.find_by!(external_id: "acme_1")
+      expect(customer.integration_customers.sole).to have_attributes(
+        type: "IntegrationCustomers::FonoaCustomer",
+        integration: fonoa_integration,
+        category: "tax",
+        is_default: true,
+        sync_with_provider: true
+      )
+      expect(customer.tax_customer).to eq(customer.integration_customers.sole)
+    end
+  end
+
   context "with an integration customer" do
     let(:integration) { create(:netsuite_integration, organization:, code: "netsuite_1") }
 

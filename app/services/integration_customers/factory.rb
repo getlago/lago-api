@@ -14,6 +14,8 @@ module IntegrationCustomers
         IntegrationCustomers::AnrokService
       when "Integrations::AvalaraIntegration"
         IntegrationCustomers::AvalaraService
+      when "Integrations::FonoaIntegration"
+        IntegrationCustomers::FonoaService
       when "Integrations::XeroIntegration"
         IntegrationCustomers::XeroService
       when "Integrations::QuickbooksIntegration"

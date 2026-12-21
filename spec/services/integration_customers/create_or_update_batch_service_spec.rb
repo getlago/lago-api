@@ -157,8 +157,24 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
       context "when the request does not send it" do
         let(:integration_customers) { [] }
 
-        it "keeps the Fonoa link" do
+        it "removes the Fonoa link" do
           service_call
+
+          expect(IntegrationCustomers::BaseCustomer.count).to eq(0)
+        end
+      end
+
+      context "when the request sends it" do
+        let(:integration_customers) do
+          [{id: fonoa_customer.id, integration_type: "fonoa", integration_code: fonoa_integration.code, sync_with_provider: true}]
+        end
+
+        it "keeps the Fonoa link and calls update job" do
+          expect { service_call }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            integration_customer: fonoa_customer
+          )
 
           expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
         end
