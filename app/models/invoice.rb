@@ -755,18 +755,12 @@ class Invoice < ApplicationRecord
   private
 
   def crm_integration_customer(type)
-    if organization.feature_flag_disabled?(:multi_connection)
-      return customer.legacy_crm_customer(type)
+    if organization.feature_flag_enabled?(:multi_connection)
+      integration_customer = crm_connection&.integration_customer
+      integration_customer if integration_customer.is_a?(type)
+    else
+      customer.legacy_crm_customer(type)
     end
-
-    integration_customer =
-      if crm_connection
-        crm_connection.integration_customer
-      else
-        customer.integration_connection(:crm)
-      end
-
-    integration_customer if integration_customer.is_a?(type)
   end
 
   def document_url_anchor_date
