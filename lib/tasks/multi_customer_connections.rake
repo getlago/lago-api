@@ -36,9 +36,11 @@ namespace :multi_customer_connections do
     end
   end
 
-  desc "Snapshot on existing invoices the connections of their customer. " \
+  desc "Snapshot on existing invoices the default connections of their customer, " \
+    "skipping invoices whose customer has no connection. Run after backfill_connections. " \
     "Usage: rake multi_customer_connections:backfill_invoice_connections[organization_id] " \
-    "(omit organization_id to run for every organization). DRY_RUN=false to persist, BATCH_SIZE to tune."
+    "(omit organization_id to run for every organization). DRY_RUN=false to persist, " \
+    "BATCH_SIZE to tune the size of both the customer and the invoice batches."
   task :backfill_invoice_connections, [:organization_id] => :environment do |_task, args|
     dry_run = ENV.fetch("DRY_RUN", "true") != "false"
     batch_size = (ENV["BATCH_SIZE"] || 1000).to_i
@@ -66,7 +68,7 @@ namespace :multi_customer_connections do
 
     puts "Done [#{mode}]. Organizations processed: #{org_count}."
     puts "  Totals: #{totals.inspect}"
-    if totals[:ambiguous_invoices].positive?
+    if totals[:ambiguous_customers].positive?
       puts "  ⚠️  Some customers have several connections in a category and no default: their invoices were skipped."
     end
   end

@@ -136,6 +136,9 @@ module MultiCustomerConnections
       end
     end
 
+    # Tax - a customer can only have one tax connection, and it's always marked as the default.
+    # Accounting - it picks the first connection by id, the same one accounting_kind.first uses in main.
+    # CRM - a single connection becomes the default. Several are a conflict, with no default set.
     def default_integration_connection(connections, category)
       return connections.first if connections.one?
 

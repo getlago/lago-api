@@ -7,9 +7,9 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
-  let(:payment_connection) { create(:stripe_customer, customer:, organization:) }
-  let(:tax_connection) { create(:anrok_customer, customer:, organization:) }
-  let(:accounting_connection) { create(:netsuite_customer, customer:, organization:) }
+  let(:payment_connection) { create(:stripe_customer, customer:, organization:, is_default: true) }
+  let(:tax_connection) { create(:anrok_customer, customer:, organization:, is_default: true) }
+  let(:accounting_connection) { create(:netsuite_customer, customer:, organization:, is_default: true) }
   let(:invoice) { create(:invoice, customer:, organization:) }
   let(:dry_run) { false }
   let(:batch_size) { 1000 }
@@ -28,15 +28,14 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
   end
 
   describe "#call" do
-    it "snapshots the customer connection of every category, without connection when there is none" do
+    it "snapshots the customer default connection of every category that has one" do
       expect(result).to be_success
       expect(result.summary).to eq({invoices_snapshotted: 1})
 
       expect(snapshot_of(invoice)).to contain_exactly(
         ["payment", payment_connection.id, nil],
         ["tax", nil, tax_connection.id],
-        ["accounting", nil, accounting_connection.id],
-        ["crm", nil, nil]
+        ["accounting", nil, accounting_connection.id]
       )
       expect(invoice.invoice_connections.pluck(:organization_id).uniq).to eq([organization.id])
     end
@@ -50,15 +49,61 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
       end
     end
 
-    context "when the invoices span several batches" do
+    context "when the customer has several invoices" do
       let(:other_invoice) { create(:invoice, customer:, organization:) }
-      let(:batch_size) { 1 }
 
       before { other_invoice }
 
       it "snapshots every invoice" do
         expect(result.summary).to eq({invoices_snapshotted: 2})
-        expect(InvoiceConnection.where(invoice: [invoice, other_invoice]).count).to eq(8) # 2 invoices x 4 categories
+        expect(InvoiceConnection.where(invoice: [invoice, other_invoice]).count).to eq(6) # 2 invoices x 3 categories
+      end
+
+      context "when the invoices span several batches" do
+        let(:batch_size) { 1 }
+
+        it "snapshots every invoice" do
+          expect(result.summary).to eq({invoices_snapshotted: 2})
+          expect(InvoiceConnection.where(invoice: [invoice, other_invoice]).count).to eq(6)
+        end
+      end
+    end
+
+    context "when a snapshot row is written while the backfill runs" do
+      let(:concurrent_connection) do
+        build(:invoice_connection, invoice:, organization:, category: "payment", payment_provider_customer: nil)
+      end
+
+      before do
+        allow(InvoiceConnection).to receive(:insert_all).and_wrap_original do |original, *args, **kwargs|
+          concurrent_connection.save!
+          original.call(*args, **kwargs)
+        end
+      end
+
+      it "keeps the existing row and inserts the others" do
+        expect(result.summary).to eq({invoices_snapshotted: 1})
+        expect(snapshot_of(invoice)).to contain_exactly(
+          ["payment", nil, nil],
+          ["tax", nil, tax_connection.id],
+          ["accounting", nil, accounting_connection.id]
+        )
+      end
+    end
+
+    context "when the customers span several batches" do
+      let(:other_customer) { create(:customer, organization:) }
+      let(:other_invoice) { create(:invoice, customer: other_customer, organization:) }
+      let(:batch_size) { 1 }
+
+      before do
+        create(:stripe_customer, customer: other_customer, organization:, is_default: true)
+        other_invoice
+      end
+
+      it "snapshots the invoices of every customer" do
+        expect(result.summary).to eq({invoices_snapshotted: 2})
+        expect(other_invoice.invoice_connections.count).to eq(1)
       end
     end
 
@@ -74,6 +119,14 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
         expect(invoice.invoice_connections.reload).to eq([existing_connection])
         expect(existing_connection.reload.payment_provider_customer_id).to be_nil
       end
+
+      context "when dry_run is true" do
+        let(:dry_run) { true }
+
+        it "does not count it" do
+          expect(result.summary).to eq({})
+        end
+      end
     end
 
     context "when the customer is discarded" do
@@ -81,17 +134,51 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
 
       it "snapshots its invoices" do
         expect(result.summary).to eq({invoices_snapshotted: 1})
-        expect(invoice.invoice_connections.count).to eq(4)
+        expect(invoice.invoice_connections.count).to eq(3)
+      end
+    end
+
+    context "when the customer has no connection" do
+      let(:payment_connection) { nil }
+      let(:tax_connection) { nil }
+      let(:accounting_connection) { nil }
+
+      it "skips its invoices" do
+        expect(result.summary).to eq({})
+        expect(invoice.invoice_connections.count).to eq(0)
+      end
+    end
+
+    context "when the customer only has a discarded connection" do
+      let(:tax_connection) { nil }
+      let(:accounting_connection) { nil }
+
+      before { payment_connection.discard }
+
+      it "skips its invoices" do
+        expect(result.summary).to eq({})
+        expect(invoice.invoice_connections.count).to eq(0)
+      end
+    end
+
+    context "when the customer has a connection in a single category" do
+      let(:tax_connection) { nil }
+      let(:accounting_connection) { nil }
+
+      it "snapshots only that category" do
+        expect(result.summary).to eq({invoices_snapshotted: 1})
+        expect(snapshot_of(invoice)).to eq([["payment", payment_connection.id, nil]])
       end
     end
 
     context "when the customer has several connections in a category" do
+      let(:accounting_connection) { create(:netsuite_customer, customer:, organization:) }
       let(:other_accounting_connection) { create(:xero_customer, customer:, organization:) }
 
       before { other_accounting_connection }
 
       it "skips its invoices when none is the default" do
-        expect(result.summary).to eq({ambiguous_invoices: 1})
+        expect(result.summary).to eq({ambiguous_customers: 1})
         expect(invoice.invoice_connections.count).to eq(0)
       end
 
@@ -109,11 +196,13 @@ RSpec.describe MultiCustomerConnections::BackfillInvoiceConnectionsService do
     context "when an invoice belongs to another organization" do
       let(:other_invoice) { create(:invoice) }
 
-      before { other_invoice }
+      before do
+        create(:stripe_customer, customer: other_invoice.customer, organization: other_invoice.organization, is_default: true)
+      end
 
       it "does not snapshot it" do
         expect(result.summary).to eq({invoices_snapshotted: 1})
-        expect(invoice.invoice_connections.count).to eq(4)
+        expect(invoice.invoice_connections.count).to eq(3)
         expect(other_invoice.invoice_connections.count).to eq(0)
       end
     end

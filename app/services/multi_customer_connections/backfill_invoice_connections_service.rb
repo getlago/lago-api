@@ -2,12 +2,13 @@
 
 # Records on existing invoices the connection of each category (payment, tax, accounting, CRM)
 # they were issued under, as Invoices::SnapshotConnectionsService does for new invoices.
-# Before multiple connections, a customer has at most one connection per category, so each
-# invoice takes its customer's current one, or a row without connection when there is none.
+# Runs after BackfillConnectionsService has marked the existing connections as default, so each
+# invoice takes its customer's default connections: a row per category with one, none without.
 #
-# Only inserts rows, in batches of invoices, and never updates existing ones: invoices that already
-# have a snapshot are skipped, so the task can be re-run. A customer with several connections in a
-# category and no default is ambiguous: its invoices are left without snapshot and reported.
+# Iterates customers in batches and, for a customer with a connection, inserts the rows of its
+# invoices in batches of ids: batch_size sizes both. Only inserts rows, for invoices without any
+# snapshot yet, and ignores rows written meanwhile, so the task can be re-run. A customer with several
+# connections in a category and no default is ambiguous: its invoices are left without snapshot and reported.
 module MultiCustomerConnections
   class BackfillInvoiceConnectionsService < BaseService
     Result = BaseResult[:summary]
@@ -21,8 +22,11 @@ module MultiCustomerConnections
     end
 
     def call
-      scope.in_batches(of: batch_size) do |batch|
-        process_batch(batch)
+      customers = Customer.with_discarded.where(organization:)
+        .includes(:payment_provider_customers, :integration_customers)
+
+      customers.find_each(batch_size:) do |customer|
+        process_customer(customer)
       end
 
       result.summary = summary.dup
@@ -33,56 +37,62 @@ module MultiCustomerConnections
 
     attr_reader :organization, :dry_run, :batch_size, :summary
 
-    def scope
-      organization.invoices.where.missing(:invoice_connections)
+    def process_customer(customer)
+      if InvoiceConnection::CATEGORIES.values.any? { |category| ambiguous?(customer, category) }
+        summary[:ambiguous_customers] += 1
+        return
+      end
+
+      snapshot = base_snapshot(customer)
+      return if snapshot.nil?
+
+      count = dry_run ? invoices(customer).count : insert_snapshot(customer, snapshot)
+      summary[:invoices_snapshotted] += count if count.positive?
     end
 
-    def process_batch(batch)
-      invoices = batch.includes(
-        customer: [:payment_provider_customers, :integration_customers]
-      ).group_by(&:customer)
-
-      rows = invoices.flat_map do |customer, customer_invoices|
-        invoice_connections(customer, customer_invoices)
-      end
-
-      InvoiceConnection.insert_all(rows, unique_by: %i[invoice_id category]) if !dry_run && rows.any? # rubocop:disable Rails/SkipsModelValidations
+    def invoices(customer)
+      Invoice.where(organization_id: organization.id, customer_id: customer.id).where.missing(:invoice_connections)
     end
 
-    def invoice_connections(customer, invoices)
-      invoices.map(&:id)
+    # Returns the number of invoices snapshotted.
+    def insert_snapshot(customer, snapshot)
+      count = 0
 
-      if customer.nil?
-        # puts "customer=#{customer_id.inspect} invoices=#{invoices.map(:id).join(",")}} skipped: customer not found"
-        summary[:invoices_without_customer] += invoices.size
-        return []
+      invoices(customer).in_batches(of: batch_size) do |batch|
+        inserted = InvoiceConnection.insert_all( # rubocop:disable Rails/SkipsModelValidations
+          invoice_connections(batch, snapshot),
+          unique_by: %i[invoice_id category],
+          returning: %i[invoice_id]
+        )
+
+        count += inserted.rows.flatten.uniq.size
       end
 
-      ambiguous = InvoiceConnection::CATEGORIES.values.select { |category| ambiguous?(customer, category) }
-      if ambiguous.any?
-        summary[:ambiguous_invoices] += invoices.size
-        return []
-      end
+      count
+    end
 
+    def invoice_connections(invoices, snapshot)
+      invoices.pluck(:id).flat_map do |invoice_id|
+        snapshot.map { |connection| {invoice_id:, **connection} }
+      end
+    end
+
+    def base_snapshot(customer)
       snapshot = customer.connection_snapshot
-      # puts "customer=#{customer.id} invoices=#{invoices.map(:id).join(",")} " +
-      # snapshot.map { |category, connection| "#{category}=#{connection&.id || "none"}" }.join(" ")
+      return if snapshot.empty?
 
-      invoices.flat_map do |invoice|
-        summary[:invoices_snapshotted] += 1
-
-        snapshot.map do |category, connection|
-          payment = category == InvoiceConnection::CATEGORIES[:payment]
-
-          {
-            invoice_id: invoice.id,
-            organization_id: organization.id,
-            category:,
-            payment_provider_customer_id: (connection&.id if payment),
-            integration_customer_id: (connection&.id unless payment)
-          }
-        end
+      snapshot.map do |category, connection|
+        {
+          organization_id: customer.organization_id,
+          category:,
+          payment_provider_customer_id: (connection.id if payment?(category)),
+          integration_customer_id: (connection.id unless payment?(category))
+        }
       end
+    end
+
+    def payment?(category)
+      category == InvoiceConnection::CATEGORIES[:payment]
     end
 
     def ambiguous?(customer, category)
