@@ -240,7 +240,7 @@ RSpec.describe Subscriptions::InvoiceGroupingService do
 
         context "when a subscription skips a connection the other one inherits" do
           before do
-            create(:anrok_customer, customer:)
+            create(:anrok_customer, customer:, is_default: true)
             create(:billing_object_connection, owner: subscription1, organization:, category: "tax", behavior: "skip")
           end
 
@@ -251,7 +251,7 @@ RSpec.describe Subscriptions::InvoiceGroupingService do
 
         context "when a subscription pins the connection the other one inherits" do
           before do
-            create_connection(subscription1, "crm", integration_customer: create(:hubspot_customer, customer:))
+            create_connection(subscription1, "crm", integration_customer: create(:hubspot_customer, customer:, is_default: true))
           end
 
           it "returns a single group" do
@@ -283,8 +283,21 @@ RSpec.describe Subscriptions::InvoiceGroupingService do
           end
         end
 
+        context "when a pinned payment connection was soft-deleted" do
+          before do
+            create(:stripe_customer, customer:, is_default: true)
+            gocardless_customer = create(:gocardless_customer, customer:)
+            create_connection(subscription1, "payment", payment_provider_customer: gocardless_customer)
+            gocardless_customer.discard!
+          end
+
+          it "falls back to the customer default and returns a single group" do
+            expect(result.subscription_groups).to eq([[subscription1, subscription2]])
+          end
+        end
+
         context "when subscriptions have no connection override" do
-          before { create(:netsuite_customer, customer:) }
+          before { create(:netsuite_customer, customer:, is_default: true) }
 
           it "returns a single group" do
             expect(result.subscription_groups).to eq([[subscription1, subscription2]])

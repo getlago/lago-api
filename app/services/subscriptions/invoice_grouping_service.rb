@@ -113,12 +113,8 @@ module Subscriptions
       subscription_groups.flat_map do |subscriptions|
         next [subscriptions] if subscriptions.size <= 1
 
-        subscriptions.group_by { |sub| connection_key(sub) }.values
+        subscriptions.group_by(&:connection_snapshot).values
       end
-    end
-
-    def connection_key(subscription)
-      subscription.connection_routing.map(&:connection_id)
     end
 
     # NOTE: Returns array of subscription groups
