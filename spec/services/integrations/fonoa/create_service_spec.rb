@@ -17,6 +17,8 @@ RSpec.describe Integrations::Fonoa::CreateService do
     let(:env_url) { url }
     let(:body) { "code,label\nFR-1, Standard \nFR-2,Reduced\n" }
     let(:environment) { "test" }
+    let(:calculations_url) { %r{\Ahttps://api(-demo)?\.fonoa\.com/tax/v2/calculations\z} }
+    let(:check_status) { 200 }
 
     let(:create_args) do
       {
@@ -32,6 +34,8 @@ RSpec.describe Integrations::Fonoa::CreateService do
     before do
       stub_const("ENV", ENV.to_h.merge("LAGO_FONOA_TAX_CODES_URL" => env_url))
       stub_request(:get, url).to_return(status: 200, body:)
+      stub_request(:post, calculations_url)
+        .to_return(status: check_status, body: {data: {id: "calc_1", result: {items: []}}}.to_json)
     end
 
     shared_examples "a failure that saves nothing" do |error_class|
@@ -77,8 +81,9 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
       it_behaves_like "a failure that saves nothing", BaseService::ForbiddenFailure
 
-      it "returns the premium integration missing code" do
-        expect(service_call.error.code).to eq("premium_integration_missing")
+      it "returns the feature unavailable code without calling Fonoa" do
+        expect(service_call.error.code).to eq("feature_unavailable")
+        expect(a_request(:post, calculations_url)).not_to have_been_made
       end
     end
 
@@ -105,6 +110,15 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
         it "returns an integration in result object" do
           expect(service_call.integration).to be_a(Integrations::FonoaIntegration)
+        end
+
+        it "checks the API key with Fonoa before saving" do
+          service_call
+
+          expect(
+            a_request(:post, "https://api-demo.fonoa.com/tax/v2/calculations")
+              .with(headers: {"Ocp-Apim-Subscription-Key" => "123456789"})
+          ).to have_been_made.once
         end
 
         context "when the URL has a query string" do
@@ -262,14 +276,39 @@ RSpec.describe Integrations::Fonoa::CreateService do
         it_behaves_like "an invalid file"
       end
 
+      context "when Fonoa refuses the API key" do
+        let(:check_status) { 401 }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+        it "answers invalid_api_key without downloading the file" do
+          expect(service_call.error.messages).to eq(api_key: ["invalid_api_key"])
+          expect(a_request(:get, url)).not_to have_been_made
+        end
+      end
+
+      context "when Fonoa is unavailable during the check" do
+        let(:check_status) { 503 }
+
+        before { stub_const("LagoHttpClient::Client::RETRY_BACKOFF_RANGE", 0.0..0.0) }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ThirdPartyFailure
+
+        it "returns the Fonoa failure" do
+          expect(service_call.error.error_code).to eq("service_unavailable")
+          expect(a_request(:get, url)).not_to have_been_made
+        end
+      end
+
       context "with a validation error" do
         let(:environment) { "unknown" }
 
         it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
 
-        it "does not download the file" do
+        it "does not call Fonoa or download the file" do
           service_call
 
+          expect(a_request(:post, calculations_url)).not_to have_been_made
           expect(a_request(:get, url)).not_to have_been_made
         end
 
@@ -313,8 +352,9 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
           it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
 
-          it "refuses the environment without downloading the file" do
+          it "refuses the environment without calling Fonoa or downloading the file" do
             expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+            expect(a_request(:post, calculations_url)).not_to have_been_made
             expect(a_request(:get, url)).not_to have_been_made
           end
 

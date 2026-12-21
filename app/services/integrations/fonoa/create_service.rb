@@ -23,9 +23,7 @@ module Integrations
       def call(**args)
         organization = Organization.find_by(id: args[:organization_id])
 
-        unless organization&.fonoa_enabled?
-          return result.forbidden_failure!(code: "premium_integration_missing")
-        end
+        return result.forbidden_failure! unless organization&.fonoa_enabled?
 
         url = ENV["LAGO_FONOA_TAX_CODES_URL"]
         return result.forbidden_failure!(code: "fonoa_tax_codes_not_configured") if url.blank?
@@ -42,6 +40,9 @@ module Integrations
         return result.record_validation_failure!(record: integration) unless integration.valid?
         # Checked again under the lock below: this early answer only saves the download.
         return sandbox_failure if organization.sandbox? && integration.environment == "production"
+
+        connection = Integrations::Fonoa::ConnectionCheckService.call(integration:)
+        return result.fail_with_error!(connection.error) unless connection.success?
 
         # Downloaded before any write, so a failure leaves nothing behind.
         codes = parse(download(url))
