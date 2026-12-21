@@ -41,9 +41,12 @@ RSpec.describe PaymentProviders::Whop::Customers::CreateService do
       let!(:whop_customer) { create(:whop_customer, customer:, payment_provider: whop_provider, provider_customer_id: "mber_Old1234567890") }
       let!(:old_method) { create(:payment_method, customer:, payment_provider_customer: whop_customer) }
 
-      it "discards the old member's methods" do
+      it "discards the old member's methods and the setup link still out" do
+        whop_customer.update!(setup_checkout_configuration_id: "ch_Old1234567890")
+
         expect(result).to be_success
         expect(old_method.reload).to be_discarded
+        expect(whop_customer.reload.setup_checkout_configuration_id).to be_nil
         expect(PaymentProviderCustomers::WhopCreateJob).to have_been_enqueued.with(whop_customer)
       end
     end
