@@ -2,7 +2,7 @@
 
 module UsageMonitoring
   # outcome is :evaluated, :partial when some alerts were left to the sweep, or :skipped when all were.
-  # reason says why alerts were left: :no_alert, :events_path, or why the bucket wait gave up.
+  # reason says why alerts were left: :no_alert, :events_path, :billing_pending, or why the bucket wait gave up.
   class EvaluateRealtimeContractAlertsService < BaseService
     Result = BaseResult[:outcome, :reason]
 
@@ -60,6 +60,13 @@ module UsageMonitoring
     def evaluate
       # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
       measured_at = Time.current
+
+      # A lifetime value misses a closed period until billing writes its fees: the sweep holds those alerts until then
+      alerts = alerts_moved_by_codes
+      held = alerts.any?(&:window_lifetime?) && contract.awaiting_billing?(measured_at)
+      alerts = alerts.reject(&:window_lifetime?) if held
+      return skip(:billing_pending) if alerts.empty?
+
       usage = Contracts::CurrentUsageService.call!(
         contract:,
         timestamp: measured_at,
@@ -72,13 +79,13 @@ module UsageMonitoring
 
       # The wait only proves that the buckets landed. Raw events land seconds later, so a usage read from them could
       # miss the event that sent the trigger.
-      served_alerts, events_alerts = alerts_moved_by_codes.partition { served_from_buckets?(it, usage, measured_at) }
+      served_alerts, events_alerts = alerts.partition { served_from_buckets?(it, usage, measured_at) }
       return skip(:events_path) if served_alerts.empty?
 
       process(served_alerts, usage, measured_at)
 
-      result.outcome = events_alerts.empty? ? :evaluated : :partial
-      result.reason = :events_path if events_alerts.any?
+      result.reason = (:events_path if events_alerts.any?) || (:billing_pending if held)
+      result.outcome = result.reason ? :partial : :evaluated
     end
 
     # A contract-wide alert reads every card; product alerts only read the cards of their products.

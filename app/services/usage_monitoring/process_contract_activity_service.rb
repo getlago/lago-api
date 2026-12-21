@@ -19,6 +19,13 @@ module UsageMonitoring
       # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
       # Bucket-served segments may trail it by the pipeline lag; the contract's next activity catches up.
       measured_at = Time.current
+
+      # A period that just closed leaves the usage before billing writes its fees, so a lifetime value would dip:
+      # lifetime alerts wait for the billing run, and the activity goes back to the clock until then.
+      @held = alerts.any?(&:window_lifetime?) && contract.awaiting_billing?(measured_at)
+      alerts = alerts.reject(&:window_lifetime?) if held
+      return finish_activity if alerts.empty?
+
       begin
         usage = Contracts::CurrentUsageService.call!(
           contract:,
@@ -28,8 +35,9 @@ module UsageMonitoring
           latency_caller: "alerts"
         )
       rescue
-        # As for subscriptions, a usage that failed to build is not retried: the next activity evaluates the contract again
-        delete_activity
+        # As for subscriptions, a usage that failed to build is not retried: the next activity, or the next tick for a
+        # held one, evaluates the contract again
+        finish_activity
         raise
       end
 
@@ -41,7 +49,7 @@ module UsageMonitoring
         exception_to_raise ||= e
       end
 
-      delete_activity
+      finish_activity
       raise exception_to_raise if exception_to_raise
 
       result
@@ -49,13 +57,23 @@ module UsageMonitoring
 
     private
 
-    attr_reader :contract_activity
+    attr_reader :contract_activity, :held
 
     delegate :contract, to: :contract_activity
 
     def delete_activity
       contract_activity.delete
       result
+    end
+
+    # The clock enqueues a held activity again on its next tick
+    def finish_activity
+      if held
+        contract_activity.update!(enqueued: false, enqueued_at: nil)
+        result
+      else
+        delete_activity
+      end
     end
   end
 end

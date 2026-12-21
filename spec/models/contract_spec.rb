@@ -561,6 +561,78 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#awaiting_billing?" do
+    subject(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 11, 1)) }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:timestamp) { Time.utc(2026, 12, 1, 0, 5) }
+    let(:priced_rate_card) { create(:rate_card_rate, organization:).rate_card }
+    let(:rate_card) { priced_rate_card }
+    # A monthly card billed in arrears: its clock is due at the end of November
+    let(:next_billing_at) { Time.utc(2026, 12, 1) }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 11, 1), next_billing_at:)
+    end
+
+    before { contract_rate_card }
+
+    it "is true while a closed period waits for the billing run" do
+      expect(contract.awaiting_billing?(timestamp)).to be(true)
+    end
+
+    context "when the billing run moved the clock" do
+      let(:next_billing_at) { Time.utc(2027, 1, 1) }
+
+      it { expect(contract.awaiting_billing?(timestamp)).to be(false) }
+    end
+
+    context "when the card keeps no clock" do
+      before { contract_rate_card.update!(next_billing_at: nil) }
+
+      it { expect(contract.awaiting_billing?(timestamp)).to be(false) }
+    end
+
+    context "when the card has no price, so billing never moves its clock" do
+      let(:rate_card) { create(:rate_card, organization:) }
+
+      it { expect(contract.awaiting_billing?(timestamp)).to be(false) }
+    end
+
+    context "with a contract it replaced, still billing its last period" do
+      let(:next_billing_at) { Time.utc(2027, 1, 1) }
+
+      before do
+        replaced = create(:contract, :terminated, organization:, customer:, external_id: contract.external_id,
+          started_at: Time.utc(2026, 10, 1), terminated_at: Time.utc(2026, 12, 1))
+        create(:contract_rate_card, organization:, contract: replaced, rate_card: priced_rate_card,
+          effective_date: Date.new(2026, 10, 1), next_billing_at: Time.utc(2026, 12, 1))
+      end
+
+      it { expect(contract.awaiting_billing?(timestamp)).to be(true) }
+    end
+
+    context "with the due clock of another external id, or of another organization" do
+      let(:next_billing_at) { Time.utc(2027, 1, 1) }
+
+      before do
+        other_contract = create(:contract, organization:, customer:, started_at: Time.utc(2026, 11, 1))
+        create(:contract_rate_card, organization:, contract: other_contract, rate_card: priced_rate_card,
+          effective_date: Date.new(2026, 11, 1), next_billing_at: Time.utc(2026, 12, 1))
+
+        other_organization = create(:organization)
+        other_customer = create(:customer, organization: other_organization, timezone: "UTC")
+        same_external_id = create(:contract, organization: other_organization, customer: other_customer,
+          external_id: contract.external_id, started_at: Time.utc(2026, 11, 1))
+        create(:contract_rate_card, organization: other_organization, contract: same_external_id,
+          rate_card: create(:rate_card_rate, organization: other_organization).rate_card,
+          effective_date: Date.new(2026, 11, 1), next_billing_at: Time.utc(2026, 12, 1))
+      end
+
+      it { expect(contract.awaiting_billing?(timestamp)).to be(false) }
+    end
+  end
+
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }

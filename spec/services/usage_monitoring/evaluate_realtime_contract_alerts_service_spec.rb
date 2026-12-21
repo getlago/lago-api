@@ -174,6 +174,49 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     end
   end
 
+  context "with a lifetime alert" do
+    let(:product_alert) do
+      create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: contract.external_id, product:, thresholds: [5])
+    end
+
+    # Billed in arrears, so the clock of the card is due at the end of February
+    before { contract.applied_rate_cards.sole.update!(next_billing_at: Time.zone.parse("2027-03-01")) }
+
+    it "evaluates it on the buckets" do
+      expect(result).to have_attributes(outcome: :evaluated, reason: nil)
+
+      expect(product_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 5)
+      expect(product_alert.reload).to have_attributes(previous_value: 5, last_processed_at: now)
+    end
+
+    context "when a closed period waits for the billing run" do
+      before { contract.applied_rate_cards.sole.update!(next_billing_at: now - 1.hour) }
+
+      it "leaves it to the sweep without reading the usage" do
+        expect(result).to have_attributes(outcome: :skipped, reason: :billing_pending)
+
+        expect(Contracts::CurrentUsageService).not_to have_received(:call!)
+        expect(product_alert.reload.last_processed_at).to be_nil
+        expect(product_alert.all_triggered_alerts).to be_empty
+      end
+
+      context "with a contract-interval alert" do
+        let(:interval_alert) do
+          create(:contract_usage_units_alert, organization:, contract_external_id: contract.external_id, product:, thresholds: [5])
+        end
+
+        before { interval_alert }
+
+        it "evaluates the interval alert and leaves the lifetime one to the sweep" do
+          expect(result).to have_attributes(outcome: :partial, reason: :billing_pending)
+
+          expect(interval_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 5)
+          expect(product_alert.reload.last_processed_at).to be_nil
+        end
+      end
+    end
+  end
+
   context "when the buckets do not reach the watermark in time" do
     before do
       allow(RealtimeUsage::WaitForBucketsService).to receive(:call)

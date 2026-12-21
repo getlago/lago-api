@@ -31,7 +31,7 @@ module UsageMonitoring
         # the lock keeps an older balance from overwriting previous_value and triggering the threshold twice
         current_metrics.reload if alertable.is_a?(Wallet)
         # NOTE: read inside the lock so the metric selection and the thresholds come from the same configuration
-        current = alert.find_value(current_metrics)
+        current = current_value
 
         # NOTE: current is nil if the alert is set for a billable metric which is not part of any charges of the plan
         evaluate(current, now) unless current.nil?
@@ -56,10 +56,19 @@ module UsageMonitoring
       measured_at.present? && alert.last_processed_at.present? && alert.last_processed_at > measured_at
     end
 
+    def current_value
+      if alert.is_a?(ContractAlert) && alert.window_lifetime?
+        ContractAlerts::LifetimeValueService.call!(alert:, usage: current_metrics).value
+      else
+        alert.find_value(current_metrics)
+      end
+    end
+
     def evaluate(current, now)
       # The cards of a contract rebaseline one by one. Its types never roll over as a whole (period_rolled_over?),
       # so resolution still runs, on the cards still in their window: a renewal alone resolves nothing.
-      if alert.is_a?(ContractAlert)
+      # A lifetime value spans renewals: it keeps no windows and never rebaselines.
+      if alert.is_a?(ContractAlert) && alert.window_contract_interval?
         windows = alert.windows_in_scope(current_metrics)
         rebaseline_renewed_windows(windows)
       end

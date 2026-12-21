@@ -15,6 +15,12 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
 
   let(:now) { Time.zone.parse("2027-02-10 12:00:00") }
   let(:billing_scope) { :cycle }
+  # Billed in arrears, so its clock is due at the end of February
+  let(:next_billing_at) { Time.zone.parse("2027-03-01") }
+  let(:contract_rate_card) do
+    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, next_billing_at:,
+      effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+  end
   let(:contract_activity) { create(:contract_activity, organization:, contract:, enqueued: true, enqueued_at: now) }
   let(:alert) do
     create(:contract_usage_units_alert, organization:, contract_external_id: contract.external_id, product:, thresholds: [1, 2])
@@ -33,8 +39,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
 
   before do
     travel_to(now)
-    create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:,
-      effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
+    contract_rate_card
     alert
     allow(Contracts::CurrentUsageService).to receive(:call!).and_call_original
   end
@@ -46,6 +51,28 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
 
   def contract_activity_kept?
     UsageMonitoring::ContractActivity.exists?(contract_activity.id)
+  end
+
+  # A closed period of the card, billed at 2 EUR per event
+  def bill(from, to, units, invoice: create(:invoice, :draft, organization:, customer:))
+    from = Time.zone.parse(from)
+    to = Time.zone.parse(to)
+    create(
+      :product_fee,
+      organization:, invoice:, subscription: nil, rate_card_rate: RateCardRate.find_by!(rate_card_id: rate_card.id),
+      contract:, contract_rate_card:, units:, events_count: units, amount_cents: units * 200,
+      properties: {
+        "charges_from_datetime" => from.utc.iso8601(6),
+        "charges_to_datetime" => BillingSegment.inclusive_end(to).utc.iso8601(6),
+        "charges_duration" => Billing::Days.between(from, to, timezone: "UTC")
+      }
+    )
+  end
+
+  def record_alarm(threshold)
+    threshold.update!(notify_on: %w[triggered resolved])
+    create(:contract_triggered_alert, alert:, organization:, contract:,
+      crossed_thresholds: [{code: threshold.code, value: threshold.value.to_s, recurring: false}])
   end
 
   it "triggers every threshold the usage is already past, from 0, at the first evaluation (B1)" do
@@ -175,6 +202,102 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
         expect(alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 2)
         expect(Yabeda.realtime_usage.contract_usage_duration).to have_received(:measure).with({caller: "alerts", path: "events"}, anything)
       end
+    end
+  end
+
+  context "with a lifetime alert, right after February closed" do
+    let(:now) { Time.zone.parse("2027-03-01 00:05:00") }
+    let(:last_processed_at) { Time.zone.parse("2027-02-28 12:00:00") }
+    # Evaluated last on Feb 28, at January's billed event + February's 2 events
+    let(:alert) do
+      create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: contract.external_id, product:,
+        thresholds: [3], previous_value: 1 + 2, last_processed_at:)
+    end
+
+    before do
+      bill("2027-01-01", "2027-02-01", 1)
+      record_alarm(alert.thresholds.sole)
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id,
+        code: billable_metric.code, timestamp: Time.zone.parse("2027-03-01 00:01:00"))
+    end
+
+    it "holds the alert while February waits for the billing run, and gives the activity back to the clock" do
+      expect(result).to be_success
+
+      expect(Contracts::CurrentUsageService).not_to have_received(:call!)
+      expect(alert.reload).to have_attributes(previous_value: 3, last_processed_at:)
+      expect(SendWebhookJob).not_to have_been_enqueued
+      expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+    end
+
+    it "evaluates it on the next tick once February is billed, without a reset (QA 2)" do
+      described_class.call!(contract_activity:)
+
+      # The billing run bills February and moves the clock, then the clock enqueues the activity again
+      travel_to(Time.zone.parse("2027-03-01 01:17:00"))
+      bill("2027-02-01", "2027-03-01", 2)
+      contract_rate_card.update!(next_billing_at: Time.zone.parse("2027-04-01"))
+      described_class.call!(contract_activity: contract_activity.reload)
+
+      expect(alert.all_triggered_alerts.count).to eq(1) # the alarm of Feb 28
+      expect(SendWebhookJob).not_to have_been_enqueued
+      expect(alert.reload).to have_attributes(
+        previous_value: 1 + 2 + 1, # January and February billed + the Mar 1 event
+        last_processed_at: Time.zone.parse("2027-03-01 01:17:00")
+      )
+      expect(contract_activity_kept?).to be(false)
+    end
+
+    context "with a contract-interval alert" do
+      let(:interval_alert) do
+        create(:contract_usage_units_alert, organization:, contract_external_id: contract.external_id, product:, thresholds: [1])
+      end
+
+      before { interval_alert }
+
+      it "evaluates it on the March window and holds only the lifetime alert" do
+        expect(result).to be_success
+
+        expect(interval_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 1) # the Mar 1 event
+        expect(alert.reload).to have_attributes(previous_value: 3, last_processed_at:)
+        expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+      end
+
+      context "when the usage cannot be read" do
+        before { allow(Contracts::CurrentUsageService).to receive(:call!).and_raise(ActiveRecord::QueryCanceled) }
+
+        it "gives the activity back to the clock and raises the error" do
+          expect { result }.to raise_error(ActiveRecord::QueryCanceled)
+
+          expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+        end
+      end
+    end
+  end
+
+  context "when an invoice counted by a lifetime alert is voided" do
+    let(:january_invoice) { create(:invoice, organization:, customer:, status: :finalized) }
+    # Evaluated last at January's billed event + February's 2 events
+    let(:alert) do
+      create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: contract.external_id, product:,
+        thresholds: [3], previous_value: 1 + 2)
+    end
+
+    before do
+      bill("2027-01-01", "2027-02-01", 1, invoice: january_invoice)
+      record_alarm(alert.thresholds.sole)
+    end
+
+    it "resolves the threshold the value went back under (QA 11)" do
+      Invoices::VoidService.call!(invoice: january_invoice)
+      described_class.call!(contract_activity: UsageMonitoring::ContractActivity.find_by!(contract:))
+
+      resolved = alert.all_triggered_alerts.find_by!(kind: :resolved)
+      expect(resolved).to have_attributes(
+        resolution_reason: "recovered", previous_value: 3, current_value: 2, # February's 2 events, without January
+        in_alarm_thresholds: [], fully_resolved: true
+      )
+      expect(SendWebhookJob).to have_been_enqueued.once.with("alert.resolved", resolved)
     end
   end
 
