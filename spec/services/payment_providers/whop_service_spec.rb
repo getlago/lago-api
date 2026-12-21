@@ -22,7 +22,7 @@ RSpec.describe PaymentProviders::WhopService do
     end
 
     context "when creating a new provider" do
-      it "creates the provider" do
+      it "creates the provider and registers its webhook" do
         result = whop_service.create_or_update(**args)
 
         expect(result).to be_success
@@ -35,6 +35,7 @@ RSpec.describe PaymentProviders::WhopService do
           success_redirect_url: "https://example.com/success",
           sandbox?: false
         )
+        expect(PaymentProviders::Whop::RegisterWebhookJob).to have_been_enqueued.with(result.whop_provider, kind_of(String))
       end
 
       it "keeps the sandbox choice" do
@@ -58,7 +59,7 @@ RSpec.describe PaymentProviders::WhopService do
         create(:whop_provider, organization:, code: "whop_1", api_key: "apik_old", account_id: "biz_Old1234567890")
       end
 
-      it "updates the name and redirect url but keeps the credentials" do
+      it "updates the name and redirect url, keeps the credentials and registers the webhook again" do
         result = whop_service.create_or_update(**args.except(:api_key), id: existing_provider.id, name: "Renamed")
 
         expect(result).to be_success
@@ -69,6 +70,7 @@ RSpec.describe PaymentProviders::WhopService do
           account_id: "biz_Old1234567890",
           success_redirect_url: "https://example.com/success"
         )
+        expect(PaymentProviders::Whop::RegisterWebhookJob).to have_been_enqueued.with(existing_provider, kind_of(String))
       end
 
       context "when a new API key is sent" do
