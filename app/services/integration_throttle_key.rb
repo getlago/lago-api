@@ -123,7 +123,7 @@ module IntegrationThrottleKey
   end
 
   def self.multi_connection?(organization_id)
-    Organization.where(id: organization_id).pick(:feature_flags)&.include?("multi_connection") || false
+    Organization.find_by(id: organization_id)&.feature_flag_enabled?(:multi_connection) || false
   end
 
   def self.snapshot_accounting_integration(invoice_id)

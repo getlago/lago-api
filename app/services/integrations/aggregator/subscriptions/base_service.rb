@@ -23,12 +23,7 @@ module Integrations
         end
 
         def integration_customer
-          @integration_customer ||=
-            if subscription&.organization&.feature_flag_enabled?(:multi_connection)
-              subscription.effective_accounting_connection
-            else
-              customer&.legacy_accounting_customer
-            end
+          @integration_customer ||= customer&.integration_customers&.accounting_kind&.first
         end
       end
     end

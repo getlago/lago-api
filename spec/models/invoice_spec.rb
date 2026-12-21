@@ -1140,6 +1140,45 @@ RSpec.describe Invoice do
         end
       end
 
+      context "when the customer has two accounting links with different settings" do
+        let(:customer) { create(:customer, organization:) }
+        let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+        # NetSuite is the oldest link despite its higher id, so it is the customer's first accounting link.
+        let(:netsuite_customer) do
+          create(:netsuite_customer, id: link_ids.last, customer:, created_at: 2.days.ago,
+            integration: create(:netsuite_integration, organization:, sync_invoices: false))
+        end
+        let(:xero_customer) do
+          create(:xero_customer, id: link_ids.first, customer:, is_default: false,
+            integration: create(:xero_integration, organization:, sync_invoices: true))
+        end
+
+        before do
+          netsuite_customer
+          xero_customer
+        end
+
+        it "returns false, following the first link only" do
+          expect(method_call).to eq(false)
+        end
+
+        context "with multi_connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+          it "returns true when the invoice snapshotted the link that syncs" do
+            create(:invoice_connection, invoice: invoice, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer)
+
+            expect(method_call).to eq(true)
+          end
+
+          it "returns false when the invoice snapshotted the link that does not sync" do
+            create(:invoice_connection, invoice: invoice, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
+
+            expect(method_call).to eq(false)
+          end
+        end
+      end
+
       context "when the invoice skipped the accounting connection" do
         let(:customer) { create(:customer, organization:) }
         let(:integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
