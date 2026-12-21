@@ -27,7 +27,7 @@ module Integrations
             if subscription&.organization&.feature_flag_enabled?(:multi_connection)
               subscription.effective_accounting_connection
             else
-              customer&.accounting_integration_customer
+              customer&.legacy_accounting_customer
             end
         end
       end
