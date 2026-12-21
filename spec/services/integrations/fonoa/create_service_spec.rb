@@ -81,8 +81,8 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
       it_behaves_like "a failure that saves nothing", BaseService::ForbiddenFailure
 
-      it "returns the feature unavailable code without calling Fonoa" do
-        expect(service_call.error.code).to eq("feature_unavailable")
+      it "returns the premium integration missing code without calling Fonoa" do
+        expect(service_call.error.code).to eq("premium_integration_missing")
         expect(a_request(:post, calculations_url)).not_to have_been_made
       end
     end

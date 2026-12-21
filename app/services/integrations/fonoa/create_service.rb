@@ -23,7 +23,7 @@ module Integrations
       def call(**args)
         organization = Organization.find_by(id: args[:organization_id])
 
-        return result.forbidden_failure! unless organization&.fonoa_enabled?
+        return result.forbidden_failure!(code: "premium_integration_missing") unless organization&.fonoa_enabled?
 
         url = ENV["LAGO_FONOA_TAX_CODES_URL"]
         return result.forbidden_failure!(code: "fonoa_tax_codes_not_configured") if url.blank?

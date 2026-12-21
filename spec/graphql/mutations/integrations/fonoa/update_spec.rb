@@ -102,10 +102,10 @@ RSpec.describe Mutations::Integrations::Fonoa::Update, :premium do
   context "without the Fonoa premium integration" do
     let(:organization) { create(:organization, premium_integrations: []) }
 
-    it "answers feature_unavailable without calling Fonoa" do
+    it "answers premium_integration_missing without calling Fonoa" do
       result = execute_query(query: mutation, input:)
 
-      expect_graphql_error(result:, message: "feature_unavailable")
+      expect_graphql_error(result:, message: "premium_integration_missing")
       expect(a_request(:post, calculations_url)).not_to have_been_made
       expect(integration.reload.api_key).to eq("old-fonoa-key")
     end

@@ -61,11 +61,11 @@ RSpec.describe Integrations::Fonoa::UpdateService do
     context "when the organization does not have the Fonoa premium integration" do
       let(:integration) { create(:fonoa_integration, organization: create(:organization, premium_integrations: [])) }
 
-      it "returns the feature unavailable code and makes no Fonoa request" do
+      it "returns the premium integration missing code and makes no Fonoa request" do
         result = service_call
 
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
-        expect(result.error.code).to eq("feature_unavailable")
+        expect(result.error.code).to eq("premium_integration_missing")
         expect(a_request(:post, calculations_url)).not_to have_been_made
       end
     end

@@ -12,7 +12,7 @@ module Integrations
 
       def call
         return result.not_found_failure!(resource: "integration") unless integration.is_a?(::Integrations::FonoaIntegration)
-        return result.forbidden_failure! unless integration.organization.fonoa_enabled?
+        return result.forbidden_failure!(code: "premium_integration_missing") unless integration.organization.fonoa_enabled?
 
         integration.name = params[:name] if params.key?(:name)
         integration.code = params[:code] if params.key?(:code)
