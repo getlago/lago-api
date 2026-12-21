@@ -43,6 +43,26 @@ RSpec.describe BillingOperations::ScheduleService do
     expect(contract_rate_card.billing_operations.count).to eq(1)
   end
 
+  context "when the organization is pending deletion" do
+    let(:ended_contract) { create(:contract, :terminated, organization:, customer:, started_at:, terminated_at: cursor) }
+    let(:ended_card) do
+      create(:contract_rate_card, organization:, contract: ended_contract, rate_card:, next_billing_at: cursor,
+        effective_date:, billing_anchor_date: effective_date)
+    end
+
+    before do
+      ended_card
+      organization.update!(deletion_requested_at: cursor - 1.hour)
+    end
+
+    it "schedules only final coverage for a customer with both active and terminated contracts" do
+      expect(result).to be_success
+      expect(result.billing_operations.sole).to have_attributes(contract_rate_card: ended_card, coverage_ended_at: cursor)
+      expect(contract_rate_card.billing_operations).to be_empty
+      expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+    end
+  end
+
   context "when a due card has no periodic action" do
     let(:billable_metric) do
       create(:billable_metric, organization:, aggregation_type: :sum_agg, recurring: false, field_name: "units")

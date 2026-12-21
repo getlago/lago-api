@@ -18,7 +18,7 @@ module BillingOperations
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
           ContractRateCard.due_for_billing(timestamp)
-            .where(organization_id: customer.organization_id, contracts: {organization_id: customer.organization_id, customer_id: customer.id})
+            .where(organization_id: customer.organization_id).merge(schedulable_contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
             .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
             .find_in_batches do |cards|
@@ -41,6 +41,14 @@ module BillingOperations
     private
 
     attr_reader :customer, :timestamp
+
+    def schedulable_contracts
+      # A queued job can outlive the deletion request. Share the row lock with other
+      # schedulers while keeping deletion from starting between this check and the writes.
+      organization = Organization.select(:id, :deletion_requested_at).lock("FOR SHARE").find(customer.organization_id)
+      contracts = customer.contracts.where(organization_id: customer.organization_id)
+      organization.pending_deletion? ? contracts.terminated : contracts
+    end
 
     def schedule_card(contract_rate_card, previous_operation, units_history)
       schedule = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:).schedule

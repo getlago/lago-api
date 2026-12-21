@@ -48,6 +48,38 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
   end
 
+  context "when the organization requests deletion before the next renewal" do
+    let(:next_cycle) { Time.utc(2026, 2, 1) }
+    let(:change_time) { next_cycle - 10.minutes }
+    let(:timestamp) { next_cycle + 17.minutes }
+
+    before do
+      described_class.call!(customer:, timestamp: renewal_at)
+      Organization.find(organization.id).update!(deletion_requested_at: next_cycle - 5.minutes)
+    end
+
+    it "bills the saved increase without starting a new prepaid cycle" do
+      expect(result).to be_success
+      expect(result.invoices.sole.fees.sole.units).to eq(2)
+      expect(change.reload.processed_at).to eq(timestamp)
+      expect(card.billing_operations.fixed_advance_renewals).to eq([periodic])
+      expect(card.reload.next_billing_at).to eq(next_cycle)
+      expect(result.has_more_operations).to be(false)
+    end
+
+    it "still bills the last day once the contract has ended" do
+      ended_at = next_cycle + 1.day
+      Contracts::TerminateService.call!(contract:, timestamp: ended_at)
+
+      scheduled = BillingOperations::ScheduleService.call!(customer:, timestamp: ended_at)
+      expect(scheduled.billing_operations.sole).to have_attributes(coverage_started_at: next_cycle, coverage_ended_at: ended_at)
+      described_class.call!(customer:, timestamp: ended_at)
+      # Ten units at 3100 cents for one day in February.
+      expect(scheduled.billing_operations.sole.reload.invoice.total_amount_cents).to eq((10 * 3100.to_d / 28).round)
+      expect(card.reload.next_billing_at).to be_nil
+    end
+  end
+
   context "when the renewal and units change are due at the same instant" do
     let(:contract) { create(:contract, organization:, customer:, started_at: cursor, consolidate_invoice: false) }
     let(:change_time) { renewal_at }
