@@ -6,10 +6,7 @@
 #   * an override row (billing_object_connections) with behavior "specific" pins its connection
 #   * an override row with behavior "skip" resolves to nil (no connection for that category)
 #   * no override row means "inherit": fall back to fallback_record connection if defined,
-#     otherwise use the customer's default connection.
-#
-# For a single-connection customer with no overrides this returns that connection, so behaviour
-# is unchanged.
+#     otherwise use the customer's default connection (the one flagged is_default).
 module ConnectionResolvable
   extend ActiveSupport::Concern
 
@@ -93,24 +90,8 @@ module ConnectionResolvable
     if fallback_record
       fallback_record.effective_connection(category, cache:)
     else
-      customer_default_connection(category)
+      customer&.default_connection(category)
     end
-  end
-
-  def customer_default_connection(category)
-    return unless customer
-
-    if category == CATEGORIES[:payment]
-      default_among(customer.payment_provider_customers.to_a)
-    else
-      default_among(customer.integration_customers.select { it.category == category })
-    end
-  end
-
-  def default_among(connections)
-    return connections.first if connections.one?
-
-    connections.detect(&:is_default?)
   end
 
   def routing_behavior(override, category)

@@ -451,18 +451,18 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
 
   describe "before the connection backfill" do
     context "when the customer's only connection is not flagged as default" do
-      let!(:only_connection) do
-        create(:stripe_customer, customer: resolution_customer, organization:, is_default: false)
+      before do
+        create(:stripe_customer, customer: resolution_customer, organization:, code: "stripe_us", is_default: false)
       end
 
-      it "resolves it as the customer default" do
-        expect(resolvable.effective_payment_connection).to eq(only_connection)
+      it "resolves nothing until the connection is flagged as default" do
+        expect(resolvable.effective_payment_connection).to be_nil
       end
 
-      it "reports it on the routing" do
+      it "reports no connection on the routing" do
         routing = resolvable.connection_routing.index_by(&:category)
 
-        expect(routing["payment"]).to have_attributes(behavior: "inherit", code: only_connection.code)
+        expect(routing["payment"]).to have_attributes(behavior: "inherit", code: nil)
       end
     end
 
