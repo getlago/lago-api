@@ -48,7 +48,12 @@ module Integrations
           end
 
           def integration_customer
-            @integration_customer ||= invoice.accounting_integration_customer
+            @integration_customer ||=
+              if invoice.is_a?(Invoice)
+                invoice&.accounting_integration_customer
+              else
+                customer&.default_connection(:accounting)
+              end
           end
         end
       end

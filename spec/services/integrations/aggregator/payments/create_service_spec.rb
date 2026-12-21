@@ -45,7 +45,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
     }
   end
   let(:integration) { create(:netsuite_integration, organization:) }
-  let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
+  let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
 
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:customer) { create_default(:customer, organization:) }
@@ -102,7 +102,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
         allow(lago_client).to receive(:post_with_response)
       end
 
-      it "does not send it to the customer's live accounting connection" do
+      it "does not send it to the customer's accounting connection" do
         expect(service_call).to be_success
         expect(lago_client).not_to have_received(:post_with_response)
       end
@@ -291,7 +291,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
     context "with a QuickBooks integration" do
       let(:integration) { create(:quickbooks_integration, organization:) }
-      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: true) }
       let(:quickbooks_input) do
         Integrations::Aggregator::Payments::Payloads::Quickbooks.new(integration:, payment:).body
       end
@@ -513,7 +513,7 @@ RSpec.describe Integrations::Aggregator::Payments::CreateService do
 
     context "with a Xero integration" do
       let(:integration) { create(:xero_integration, organization:) }
-      let(:integration_customer) { create(:xero_customer, integration:, customer:) }
+      let(:integration_customer) { create(:xero_customer, integration:, customer:, is_default: true) }
 
       it "triggers the xero-create-payment action" do
         service_call
