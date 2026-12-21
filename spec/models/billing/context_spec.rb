@@ -70,7 +70,24 @@ RSpec.describe Billing::Context do
       expect(context.active?).to eq(subscription.active?)
       expect(context).not_to respond_to(:plan)
       expect(context.timezone).to eq(subscription.customer.applicable_timezone)
-      expect(context.connection_snapshot).to eq(subscription.connection_snapshot)
+    end
+
+    context "with connections" do
+      let(:subscription) { create(:subscription) }
+      let(:stripe) { create(:stripe_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: subscription.customer, organization: subscription.organization) }
+      let(:xero) { create(:xero_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+
+      before do
+        stripe
+        xero
+        create(:billing_object_connection, owner: subscription, organization: subscription.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "returns the subscription overrides over the customer default connections" do
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
+      end
     end
 
     context "when the subscription has a billing entity" do
@@ -271,12 +288,7 @@ RSpec.describe Billing::Context do
       end
 
       it "returns the customer default connections" do
-        expect(context.connection_snapshot).to eq(
-          "payment" => gocardless,
-          "tax" => nil,
-          "accounting" => xero,
-          "crm" => nil
-        )
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
       end
     end
 

@@ -208,6 +208,36 @@ RSpec.describe Wallets::ThresholdTopUpService do
       end
     end
 
+    context "when rule has connection overrides" do
+      let(:gocardless) { create(:gocardless_customer, customer: wallet.customer, organization: wallet.organization, code: "gocardless_eu") }
+
+      before do
+        wallet.organization.enable_feature_flag!(:multi_connection)
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization: wallet.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "forwards them as connections params to the job" do
+        expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          .with(
+            organization_id: wallet.organization.id,
+            params: hash_including(connections: {payment: {behavior: "specific", code: "gocardless_eu"}}),
+            unique_transaction: true
+          )
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { wallet.organization.disable_feature_flag!(:multi_connection) }
+
+        it "does not forward them" do
+          top_up_service.call
+
+          expect(WalletTransactions::CreateJob).to have_been_enqueued
+            .with(organization_id: wallet.organization.id, params: hash_excluding(:connections), unique_transaction: true)
+        end
+      end
+    end
+
     context "when rule has invoice custom sections" do
       let(:invoice_custom_section) { create(:invoice_custom_section, organization: wallet.organization) }
 

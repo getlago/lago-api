@@ -276,6 +276,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
           expect(wallet.reload.balance_cents).to eq(100 - 12)
         end
       end
+
       context "when the multi_connection flag is enabled" do
         let!(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
         let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
@@ -287,9 +288,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
 
           expect(invoice.invoice_connections).to match_array([
             have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
-            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
-            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id),
-            have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
           ])
         end
       end
@@ -658,9 +657,7 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
 
           expect(invoice.invoice_connections).to match_array([
             have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
-            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
-            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id),
-            have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
           ])
         end
       end

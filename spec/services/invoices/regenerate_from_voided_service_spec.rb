@@ -314,28 +314,35 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
     context "with connections" do
       let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
       let(:netsuite) { create(:netsuite_customer, customer:, organization:) }
+      let(:stripe) { create(:stripe_customer, customer:, organization:, is_default: true) }
 
       before do
         organization.enable_feature_flag!(:multi_connection)
-        create(:stripe_customer, customer:, organization:, is_default: true)
+        stripe
       end
 
       context "when the voided invoice has a connection snapshot" do
         before do
           create(:invoice_connection, invoice: voided_invoice, category: :payment, payment_provider_customer: gocardless)
-          create(:invoice_connection, invoice: voided_invoice, category: :tax, payment_provider_customer: nil)
           create(:invoice_connection, invoice: voided_invoice, category: :accounting,
             payment_provider_customer: nil, integration_customer: netsuite)
-          create(:invoice_connection, invoice: voided_invoice, category: :crm, payment_provider_customer: nil)
         end
 
         it "carries the voided invoice's connections instead of the live routing" do
           expect(regenerate_result.invoice.invoice_connections).to match_array([
             have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
-            have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
-            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id),
-            have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
           ])
+        end
+
+        context "when the snapshotted provider customer was deleted" do
+          before { gocardless.discard! }
+
+          it "snapshots no payment connection rather than the customer default" do
+            expect(regenerate_result.invoice.invoice_connections).to match_array([
+              have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
+            ])
+          end
         end
       end
 

@@ -50,6 +50,19 @@ module ConnectionResolvable
     end
   end
 
+  # The record's own overrides as `connections` params, to give a record created from this one (such
+  # as the wallet transactions of a recurring rule) the same overrides. Reads only the override rows:
+  # a category that inherits is left out, and so is a pinned connection that no longer exists.
+  def connection_params
+    billing_object_connections.each_with_object({}) do |override, params|
+      if override.skip?
+        params[override.category.to_sym] = {behavior: override.behavior}
+      elsif (code = pinned_connection(override)&.code)
+        params[override.category.to_sym] = {behavior: override.behavior, code:}
+      end
+    end
+  end
+
   # The connection in effect for every category that has one: a skipped category, or one that
   # resolves to no connection, is left out.
   def connection_snapshot
@@ -92,6 +105,14 @@ module ConnectionResolvable
   def override_connection(override, category, cache:)
     if category == CATEGORIES[:payment]
       override.payment_provider_customer || fallback_connection(category, cache:)
+    else
+      override.integration_customer
+    end
+  end
+
+  def pinned_connection(override)
+    if override.category == CATEGORIES[:payment]
+      override.payment_provider_customer
     else
       override.integration_customer
     end

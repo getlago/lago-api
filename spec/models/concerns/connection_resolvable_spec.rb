@@ -62,4 +62,52 @@ RSpec.describe ConnectionResolvable do
       expect(one).to eq(three)
     end
   end
+
+  describe "#connection_params" do
+    subject(:connection_params) { recurring_transaction_rule.connection_params }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:wallet) { create(:wallet, customer:, organization:) }
+    let(:recurring_transaction_rule) { create(:recurring_transaction_rule, wallet:, organization:) }
+    let(:gocardless) { create(:gocardless_customer, customer:, organization:, code: "gocardless_eu") }
+    let(:netsuite) { create(:netsuite_customer, customer:, organization:, code: "netsuite_main") }
+
+    before do
+      create(:stripe_customer, customer:, organization:, is_default: true)
+      create(:billing_object_connection, owner: wallet, organization:, category: :crm, behavior: :skip)
+    end
+
+    context "with overrides" do
+      before do
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization:, category: :accounting,
+          behavior: :specific, integration_customer: netsuite)
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization:, category: :tax, behavior: :skip)
+      end
+
+      it "returns its own overrides, not the inherited ones" do
+        expect(connection_params).to eq(
+          payment: {behavior: "specific", code: "gocardless_eu"},
+          tax: {behavior: "skip"},
+          accounting: {behavior: "specific", code: "netsuite_main"}
+        )
+      end
+
+      context "when the pinned provider customer was deleted" do
+        before { gocardless.discard! }
+
+        it "leaves it out" do
+          expect(connection_params).to eq(
+            tax: {behavior: "skip"},
+            accounting: {behavior: "specific", code: "netsuite_main"}
+          )
+        end
+      end
+    end
+
+    context "without overrides" do
+      it { is_expected.to eq({}) }
+    end
+  end
 end
