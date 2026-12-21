@@ -14,7 +14,8 @@
       "lago_payment_id": "LAGO_PAYMENT_ID",
       "lago_payable_id": "LAGO_PAYABLE_ID",
       "lago_payable_type": "Invoice",
-      "lago_organization_id": "LAGO_ORGANIZATION_ID"
+      "lago_organization_id": "LAGO_ORGANIZATION_ID",
+      "lago_payment_provider_id": "LAGO_PAYMENT_PROVIDER_ID"
     }
   }
 }
