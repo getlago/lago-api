@@ -1759,12 +1759,10 @@ RSpec.describe Customer do
     end
 
     context "with a single payment connection that is not flagged as default" do
-      let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us", is_default: false) }
+      before { create(:stripe_customer, customer:, code: "stripe_us", is_default: false) }
 
-      before { stripe_connection }
-
-      it "returns that connection" do
-        expect(customer.default_connection("payment")).to eq(stripe_connection)
+      it "returns nil" do
+        expect(customer.default_connection("payment")).to be_nil
       end
     end
 
@@ -1794,7 +1792,7 @@ RSpec.describe Customer do
 
     context "with integration connections in several categories" do
       let(:xero_connection) { create(:xero_customer, customer:, code: "xero_main", is_default: true) }
-      let(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main", is_default: false) }
+      let(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main", is_default: true) }
 
       before do
         xero_connection
@@ -1806,7 +1804,7 @@ RSpec.describe Customer do
         expect(customer.default_connection("accounting")).to eq(xero_connection)
       end
 
-      it "returns the single connection of another category" do
+      it "returns the default of another category" do
         expect(customer.default_connection("crm")).to eq(hubspot_connection)
       end
 
@@ -1816,7 +1814,7 @@ RSpec.describe Customer do
     end
 
     context "with a tax connection" do
-      let(:avalara_connection) { create(:avalara_customer, customer:, code: "avalara_main") }
+      let(:avalara_connection) { create(:avalara_customer, customer:, code: "avalara_main", is_default: true) }
 
       before { avalara_connection }
 
@@ -1828,9 +1826,9 @@ RSpec.describe Customer do
 
   describe "#connection_snapshot" do
     let(:customer) { create(:customer) }
-    let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
-    let(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main") }
-    let(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
+    let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+    let(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main", is_default: true) }
+    let(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
 
     before do
       stripe_connection
@@ -1846,8 +1844,8 @@ RSpec.describe Customer do
       )
     end
 
-    context "when a category has several connections and no default" do
-      before { create(:gocardless_customer, customer:, code: "gocardless_eu", is_default: false) }
+    context "when a category has a single connection that is not flagged as default" do
+      let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us", is_default: false) }
 
       it "leaves that category out" do
         expect(customer.connection_snapshot).to eq(

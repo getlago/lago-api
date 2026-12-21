@@ -12,8 +12,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
   let_it_be(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu", is_default: false) }
   let_it_be(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
   let_it_be(:xero_connection) { create(:xero_customer, customer:, code: "xero_main", is_default: false) }
-  let_it_be(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main") }
-  let_it_be(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main") }
+  let_it_be(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main", is_default: true) }
+  let_it_be(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main", is_default: true) }
 
   let(:defaults) do
     {
@@ -144,8 +144,12 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
 
       let(:other_customer) { create(:customer, organization:) }
       let(:params) { {} }
-      let(:other_stripe_connection) { create(:stripe_customer, customer: other_customer, code: "stripe_us") }
-      let(:other_anrok_connection) { create(:anrok_customer, customer: other_customer, code: "anrok_main") }
+      let(:other_stripe_connection) do
+        create(:stripe_customer, customer: other_customer, code: "stripe_us", is_default: true)
+      end
+      let(:other_anrok_connection) do
+        create(:anrok_customer, customer: other_customer, code: "anrok_main", is_default: true)
+      end
 
       before do
         other_stripe_connection
@@ -158,6 +162,20 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
           "payment" => other_stripe_connection,
           "tax" => other_anrok_connection
         )
+      end
+    end
+
+    context "when the customer has a single payment connection that is not flagged as default" do
+      subject(:result) { described_class.call(customer: other_customer, params:) }
+
+      let(:other_customer) { create(:customer, organization:) }
+      let(:params) { {} }
+
+      before { create(:stripe_customer, customer: other_customer, code: "stripe_us", is_default: false) }
+
+      it "leaves the payment category out" do
+        expect(result).to be_success
+        expect(result.connection_snapshot).to eq({})
       end
     end
 

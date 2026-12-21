@@ -448,8 +448,7 @@ class Customer < ApplicationRecord
   end
 
   def default_connection(category)
-    connections = connections_for(category)
-    connections.one? ? connections.first : connections.detect(&:is_default?)
+    connections_for(category).detect(&:is_default?)
   end
 
   def connections_for(category)

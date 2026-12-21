@@ -6,10 +6,7 @@
 #   * an override row (billing_object_connections) with behavior "specific" pins its connection
 #   * an override row with behavior "skip" resolves to nil (no connection for that category)
 #   * no override row means "inherit": fall back to fallback_record connection if defined,
-#     otherwise use the customer's default connection.
-#
-# For a single-connection customer with no overrides this returns that connection, so behaviour
-# is unchanged.
+#     otherwise use the customer's default connection (the one flagged is_default).
 module ConnectionResolvable
   extend ActiveSupport::Concern
 
