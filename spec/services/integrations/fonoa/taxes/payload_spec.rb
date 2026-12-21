@@ -297,6 +297,22 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
         expect(payload.body[:transaction][:items].first[:unit_price].json).to eq("6.67")
       end
     end
+
+    context "with a coupon split over several fees" do
+      let(:fee_amounts) { [1_000, 1_000, 1_000] }
+      let(:fees) do
+        fee_amounts.map do |amount_cents|
+          build(:fee, invoice:, organization:, billing_entity:, amount_cents:, precise_coupons_amount_cents: BigDecimal("333.3333"))
+        end
+      end
+
+      it "gives the cents lost by flooring to the largest remainders, in line order on ties" do
+        # Each line is 1000 - 333.3333 = 666.6667 cents. Floored: 3 * 666 = 1998.
+        # Subtotal: (3 * 666.6667).round = 2000, so the first 2 lines get 1 more cent.
+        expect(payload.lines.map(&:amount_cents)).to eq([667, 667, 666])
+        expect(payload.lines.sum(&:amount_cents)).to eq(2_000)
+      end
+    end
   end
 
   describe "#currency" do
