@@ -32,8 +32,9 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
       {id: line_ids[1], indirect_tax_amount: "10.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "10.00", type: "vat"}]}
     ]
   end
+  let(:total_taxes) { [{type: "indirect", tax_type: "VAT", amount: format("%.2f", items.sum { it[:indirect_tax_amount].to_d })}] }
   let(:calculation_response) do
-    {data: {id: "calc_1", result: {total_net:, items:}}}.to_json
+    {data: {id: "calc_1", result: {total_net:, total_taxes:, items:}}}.to_json
   end
 
   before do
@@ -59,6 +60,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     result
 
     expect(WebMock).to have_requested(:post, calculations_url).with { |req| JSON.parse(req.body)["transaction"]["id"].nil? }
+    expect(IntegrationResource.where(syncable: invoice)).to be_empty
   end
 
   context "when finalized" do
@@ -71,8 +73,26 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
         .with { |req| JSON.parse(req.body)["transaction"]["id"] == invoice.id }
     end
 
+    it "stores the calculation id" do
+      expect(result).to be_success
+      expect(IntegrationResource.where(syncable: invoice).sole).to have_attributes(
+        organization_id: organization.id, integration:, external_id: "calc_1", resource_type: "invoice"
+      )
+    end
+
+    context "when a calculation is already stored" do
+      before do
+        create(:integration_resource, organization:, integration:, syncable: invoice, resource_type: :invoice, external_id: "calc_0")
+      end
+
+      it "replaces it" do
+        expect { result }.not_to change(IntegrationResource, :count)
+        expect(IntegrationResource.where(syncable: invoice).sole.external_id).to eq("calc_1")
+      end
+    end
+
     context "when Fonoa answers without a calculation id" do
-      let(:calculation_response) { {data: {result: {total_net:, items:}}}.to_json }
+      let(:calculation_response) { {data: {result: {total_net:, total_taxes:, items:}}}.to_json }
 
       it "fails with calculation_id_missing" do
         expect(result).not_to be_success
@@ -82,7 +102,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
   end
 
   context "when not finalized and Fonoa answers without a calculation id" do
-    let(:calculation_response) { {data: {result: {total_net:, items:}}}.to_json }
+    let(:calculation_response) { {data: {result: {total_net:, total_taxes:, items:}}}.to_json }
 
     it "returns the taxes" do
       expect(result).to be_success
