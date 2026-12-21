@@ -1691,6 +1691,32 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#preload_contract_fee_taxes" do
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:contract) { create(:contract, organization:, customer: invoice.customer, catalog_plan:) }
+    let(:contract_tax) { create(:tax, organization:, rate: 20) }
+
+    before do
+      create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 10))
+      create(:contract_applied_tax, contract:, tax: contract_tax)
+      2.times do
+        contract_rate_card = create(:contract_rate_card, organization:, contract:)
+        rate_card_rate = create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        create(:product_fee, invoice:, contract:, contract_rate_card:, rate_card_rate:, organization:, amount_cents: 1_000, precise_amount_cents: 1_000)
+      end
+    end
+
+    it "loads each fee's contract taxes, which taxing the fees then reads without a query" do
+      loaded = described_class.find(invoice.id)
+      loaded.preload_contract_fee_taxes
+
+      queries = capture_sql { loaded.fees.each { Fees::ApplyTaxesService.call!(fee: it, customer: loaded.customer) } }
+
+      expect(loaded.fees.map { it.applied_taxes.map(&:tax_code) }).to eq([[contract_tax.code]] * 2)
+      expect(queries.grep(/"(?:contracts_taxes|plans_taxes)"/)).to be_empty
+    end
+  end
+
   describe "#fee_total_amount_cents" do
     let(:organization) { create(:organization, name: "LAGO") }
     let(:customer) { create(:customer, organization:) }

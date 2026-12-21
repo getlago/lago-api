@@ -2340,6 +2340,11 @@ type Contract {
   Whether the contract follows its plan
   """
   syncFromPlan: Boolean!
+
+  """
+  The contract's own taxes, which its fees take before its plan's
+  """
+  taxes: [Tax!]!
   terminatedAt: ISO8601DateTime
   updatedAt: ISO8601DateTime!
 }
@@ -4359,6 +4364,7 @@ input CreateContractInput {
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
   status: CreateContractStatusEnum
+  taxCodes: [String!]
 }
 
 """
@@ -18955,6 +18961,7 @@ input UpdateContractInput {
   planCode: String
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
+  taxCodes: [String!]
 }
 
 """

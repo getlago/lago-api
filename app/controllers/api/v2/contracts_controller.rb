@@ -106,7 +106,8 @@ module Api
           :ended_at,
           :consolidate_invoice,
           :purchase_order_number,
-          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
+          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}],
+          tax_codes: []
         )
 
         keep_status(permitted)
@@ -125,7 +126,8 @@ module Api
           :ended_at,
           :consolidate_invoice,
           :purchase_order_number,
-          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
+          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}],
+          tax_codes: []
         )
 
         keep_status(permitted)

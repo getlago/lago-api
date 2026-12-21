@@ -60,7 +60,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
   end
 
   def tax_source_reads(queries)
-    queries.grep(/SELECT .* FROM "(?:taxes|rate_cards_taxes|plans_taxes|customers_taxes|billing_entities_taxes)"/)
+    queries.grep(/SELECT .* FROM "(?:taxes|rate_cards_taxes|contracts_taxes|plans_taxes|customers_taxes|billing_entities_taxes)"/)
   end
 
   it "invoices fees with no taxes when no source applies" do
@@ -115,9 +115,9 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       it "uses the fee's billing entity taxes without repeating tax-source queries per fee" do
         queries = ActiveRecord::Base.uncached { capture_sql { result } }
 
-        # 9 = 2 rate-card + 1 plan + 1 customer + 2 billing-entity link reads,
+        # 10 = 2 rate-card + 1 contract + 1 plan + 1 customer + 2 billing-entity link reads,
         # plus 2 tax-record reads by the preloaders and 1 invoice tax lookup.
-        expect(tax_source_reads(queries).size).to be <= 9
+        expect(tax_source_reads(queries).size).to be <= 10
         expect_no_applied_tax_read(queries)
         expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
       end
@@ -167,6 +167,36 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         it "prefers the rate card tax to plan, customer, and entity taxes" do
           expect_invoice_taxes(tax: rate_card_tax, cents_per_fee: 300) # 30% of $10.
         end
+      end
+    end
+
+    context "when the contract has its own tax" do
+      let(:contract_tax) { create(:tax, organization:, rate: 25) }
+
+      before do
+        create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+        create(:contract_applied_tax, contract:, tax: contract_tax)
+      end
+
+      it "prefers the contract tax to the plan tax" do
+        expect_invoice_taxes(tax: contract_tax, cents_per_fee: 250) # 25% of $10.
+      end
+
+      it "prefers the rate card tax to the contract tax" do
+        create(:rate_card_applied_tax, organization:, rate_card:, tax: rate_card_tax)
+
+        expect_invoice_taxes(tax: rate_card_tax, cents_per_fee: 300) # 30% of $10.
+      end
+
+      it "reads the contract's current taxes when refreshing the same draft after they change" do
+        expect_invoice_taxes(tax: contract_tax, cents_per_fee: 250) # 25% of $10.
+        operation.update!(invoice:, processed_at: ended_at)
+        Contracts::ApplyTaxesService.call!(contract:, tax_codes: [])
+
+        expect(invoice.reload.ready_to_be_refreshed).to be(true)
+        expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
+        expect(invoice).to have_attributes(taxes_amount_cents: 200, total_amount_cents: 1_200) # the plan's 20% of $10.
+        expect(invoice.fees.sole.applied_taxes.map(&:tax_code)).to eq([plan_tax.code])
       end
     end
 
@@ -468,9 +498,9 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
             .to eq([[100, [invoice_entity_tax.code]]] * card_count)
           expect(computed_fees).to all(have_received(:save!).once)
           expect_no_applied_tax_read(queries)
-          # 6 = rate-card, plan, customer and billing-entity link reads by the preloader,
+          # 7 = rate-card, contract, plan, customer and billing-entity link reads by the preloader,
           # 1 tax-record read by it and 1 invoice tax lookup, whatever the number of cards.
-          expect(tax_source_reads(queries).size).to eq(6)
+          expect(tax_source_reads(queries).size).to eq(7)
         end
       end
 
@@ -500,7 +530,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
             # $10 of usage and a $5 true-up to the $15 minimum per card, taxed at 10%
             expect(result.invoice).to have_attributes(fees_amount_cents: 1_500 * card_count, taxes_amount_cents: 150 * card_count)
             expect(computed_fees.size).to eq(2 * card_count)
-            expect(tax_source_reads(queries).size).to eq(6)
+            expect(tax_source_reads(queries).size).to eq(7)
             expect(queries.grep(/FROM "(rate_card_rates|invoices)" WHERE "\1"\."id" = /)).to be_empty
           end
         end

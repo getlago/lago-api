@@ -472,6 +472,63 @@ RSpec.describe Fees::ApplyTaxesService do
               expect(result.applied_taxes.map(&:tax_code)).to eq([tax3.code])
             end
           end
+
+          context "when the contract has taxes" do
+            let(:contract_tax) { create(:tax, organization:, rate: 20) }
+
+            before do
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) if catalog_plan
+              create(:contract_applied_tax, contract:, tax: contract_tax)
+            end
+
+            it "uses the contract taxes before the contract plan and customer taxes" do
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              expect(fee).to have_attributes(taxes_amount_cents: 200, taxes_rate: 20) # 20% of 1000 cents
+            end
+
+            it "uses the rate card taxes before the contract taxes" do
+              create(:rate_card_applied_tax, rate_card:, tax: rate_card_tax, organization:)
+
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([rate_card_tax.code])
+            end
+
+            it "uses the contract taxes before the taxes of a passed plan" do
+              passed_plan = create(:catalog_plan, organization:)
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan: passed_plan, tax: tax3)
+
+              result = described_class.call(fee:, plan: passed_plan)
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+            end
+
+            it "reads the taxes the passed contract has loaded" do
+              passed_contract = Contract.find(contract.id)
+              passed_contract.taxes.load
+
+              queries = ActiveRecord::Base.uncached { capture_sql { described_class.call!(fee:, contract: passed_contract) } }
+
+              expect(fee.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              expect(queries.grep(/"contracts_taxes"/)).to be_empty
+            end
+
+            context "without a plan" do
+              let(:catalog_plan) { nil }
+
+              it "uses the contract taxes before the customer taxes" do
+                result = apply_service.call
+
+                expect(result).to be_success
+                expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              end
+            end
+          end
         end
       end
 
@@ -734,6 +791,46 @@ RSpec.describe Fees::ApplyTaxesService do
 
           expect(result).to be_success
           expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+        end
+      end
+
+      context "when the contract has taxes" do
+        let(:contract_tax) { create(:tax, organization:, rate: 20) }
+
+        before do
+          create(:plan_applied_tax, :catalog_plan, catalog_plan:, tax: tax2) if catalog_plan
+          create(:customer_applied_tax, customer:, tax: tax1)
+          create(:contract_applied_tax, contract:, tax: contract_tax)
+        end
+
+        it "applies the contract taxes, not the plan's or the customer's" do
+          result = apply_service.call
+
+          expect(result).to be_success
+          expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+          expect(fee).to have_attributes(taxes_amount_cents: 1600, taxes_rate: 20) # 8000 * 20 / 100
+        end
+
+        context "when the wallet has taxes" do
+          before { create(:catalog_wallet_applied_tax, organization:, catalog_wallet: wallet, tax: tax3) }
+
+          it "applies the wallet taxes, not the contract's" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax3.code])
+          end
+        end
+
+        context "when the contract has no plan" do
+          let(:catalog_plan) { nil }
+
+          it "applies the contract taxes, not the customer's" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+          end
         end
       end
 

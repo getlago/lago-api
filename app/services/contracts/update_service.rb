@@ -18,7 +18,7 @@ module Contracts
     # An allowlist, so a field added later starts locked on active contracts.
     EDITABLE_WHILE_ACTIVE = %i[
       name ended_at purchase_order_number billing_entity_id
-      consolidate_invoice payment_method invoice_custom_section
+      consolidate_invoice payment_method invoice_custom_section tax_codes
     ].freeze
 
     Result = BaseResult[:contract, :payment_method]
@@ -128,6 +128,8 @@ module Contracts
       lifecycle_moved = start_moved || contract.billing_anchor_date_changed?
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
+      # Omitted or null keeps the taxes, and an empty list removes them.
+      Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
 
       # Activation resets the clocks itself when moving the start makes the contract due.
       activate_now = start_moved && contract.activation_due?(at: Time.current)

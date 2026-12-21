@@ -70,6 +70,7 @@ RSpec.describe Webhooks::Contracts::PublishedService do
           "skip_invoice_custom_sections" => true,
           "created_at" => contract.created_at.iso8601,
           "updated_at" => contract.updated_at.iso8601,
+          "taxes" => [],
           "applied_rate_cards" => [{
             "lago_id" => applied_rate_card.id,
             "external_contract_id" => "contract_external_id",

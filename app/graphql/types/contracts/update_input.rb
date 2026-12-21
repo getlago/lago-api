@@ -21,6 +21,8 @@ module Types
       argument :invoice_custom_section, Types::InvoiceCustomSections::ReferenceInput, required: false
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
       argument :purchase_order_number, String, required: false
+      # The contract's own taxes, before its plan's. Omit or null to keep them, [] to remove them.
+      argument :tax_codes, [String], required: false
     end
   end
 end

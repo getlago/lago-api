@@ -4,11 +4,13 @@ module Fees
   class ApplyTaxesService < BaseService
     Result = BaseResult[:applied_taxes]
 
-    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil)
+    # A caller billing a batch passes the contract and plan whose taxes it preloaded.
+    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, contract: nil)
       @fee = fee
       @tax_codes = tax_codes
       @customer = customer || fee.invoice&.customer || fee.subscription.customer
       @plan = plan || fee.subscription&.plan
+      @contract = contract
 
       super
     end
@@ -59,7 +61,7 @@ module Fees
 
     private
 
-    attr_reader :fee, :tax_codes, :customer, :plan
+    attr_reader :fee, :tax_codes, :customer, :plan, :contract
 
     def applicable_taxes
       # organization.taxes - are all taxes created on the organization
@@ -85,7 +87,7 @@ module Fees
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan || fee.contract&.catalog_plan)
+        catalog_fallback_taxes(contract || fee.contract)
       end
     end
 
@@ -96,11 +98,15 @@ module Fees
       if wallet.taxes.any?
         wallet.taxes
       else
-        catalog_fallback_taxes(plan || wallet.contract.catalog_plan)
+        catalog_fallback_taxes(contract || wallet.contract)
       end
     end
 
-    def catalog_fallback_taxes(catalog_plan)
+    # A contract's own taxes come before its plan's, whether it follows the plan or not.
+    def catalog_fallback_taxes(contract)
+      return contract.taxes if contract&.taxes&.any?
+
+      catalog_plan = plan || contract&.catalog_plan
       return catalog_plan.taxes if catalog_plan&.taxes&.any?
 
       if customer.taxes.any?

@@ -58,6 +58,8 @@ class Contract < ApplicationRecord
   has_many :selected_invoice_custom_sections,
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
+  has_many :applied_taxes, class_name: "Contract::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
   has_many :contract_alerts,
     ->(contract) { where(organization_id: contract.organization_id) },
     class_name: "UsageMonitoring::ContractAlert",
