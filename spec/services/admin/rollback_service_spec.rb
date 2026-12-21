@@ -217,6 +217,47 @@ RSpec.describe Admin::RollbackService do
       end
     end
 
+    context "when the audit log is a deletion retry" do
+      subject(:service) { described_class.new(actor:, audit_log: original_log, reason: "Trying to undo a deletion retry") }
+
+      let(:original_log) do
+        create(:cs_admin_audit_log, actor_user: actor, action: :deletion_retried, organization:, feature_type: :organization,
+          feature_key: SecureRandom.uuid, before_value: false, after_value: true, reason: "The purge failed on a lock timeout")
+      end
+
+      it "refuses it as a deletion request" do
+        expect(service.call.error.messages[:feature_type]).to eq(["cannot_rollback_deletion_request"])
+      end
+    end
+
+    context "when the audit log is a deactivation" do
+      subject(:service) { described_class.new(actor:, audit_log: original_log, reason: "Trying to undo a deactivation") }
+
+      let(:original_log) do
+        create(:cs_admin_audit_log, actor_user: actor, action: :org_deactivated, organization:, feature_type: :organization,
+          feature_key: "fraud", before_value: true, after_value: false, reason: "Deactivated (fraud)")
+      end
+
+      it "refuses it with its own code" do
+        expect(service.call.error.messages[:feature_type]).to eq(["cannot_rollback_activation_change"])
+        expect(CsAdminAuditLog.count).to eq(1)
+      end
+    end
+
+    context "when the audit log is a reactivation" do
+      subject(:service) { described_class.new(actor:, audit_log: original_log, reason: "Trying to undo a reactivation") }
+
+      let(:original_log) do
+        create(:cs_admin_audit_log, actor_user: actor, action: :org_reactivated, organization:, feature_type: :organization,
+          feature_key: "fraud", before_value: false, after_value: true, reason: "Reactivated: Cleared by legal")
+      end
+
+      it "refuses it with its own code" do
+        expect(service.call.error.messages[:feature_type]).to eq(["cannot_rollback_activation_change"])
+        expect(CsAdminAuditLog.count).to eq(1)
+      end
+    end
+
     context "when the audit log was already rolled back" do
       subject(:service) do
         described_class.new(

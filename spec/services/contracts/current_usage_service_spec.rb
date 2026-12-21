@@ -883,6 +883,18 @@ RSpec.describe Contracts::CurrentUsageService do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(taxes_amount_cents: 40)
       expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 40, total_amount_cents: 240)
     end
+
+    context "with instant billing and a taxed plan" do
+      let(:billing_timing) { :advance }
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2027-01-01")) }
+
+      it "applies the plan tax before the customer tax" do
+        create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 50))
+
+        expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 200 * 50 / 100)
+      end
+    end
   end
 
   context "when the customer is linked to a tax provider" do

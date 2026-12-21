@@ -35,4 +35,34 @@ RSpec.describe OrganizationDeletionRequest do
       expect(deletion_request).to validate_numericality_of(:attempts).only_integer.is_greater_than_or_equal_to(0)
     end
   end
+
+  describe "#hold_reason" do
+    let(:organization) { create(:organization, :with_sandbox) }
+    let(:deletion_request) { build(:organization_deletion_request, organization_id: organization.id) }
+
+    it "is nil when nothing holds the purge" do
+      create(:invoice, organization:, status: :finalized)
+      create(:payment, organization:, payable_payment_status: :succeeded)
+
+      expect(deletion_request.hold_reason).to be_nil
+    end
+
+    it "names an invoice of the sandbox still generating" do
+      create(:invoice, organization: organization.sandbox_organization, status: :generating)
+
+      expect(deletion_request.hold_reason).to eq("invoice_generating")
+    end
+
+    it "names a payment still processing" do
+      create(:payment, organization:, payable_payment_status: :processing)
+
+      expect(deletion_request.hold_reason).to eq("payment_pending")
+    end
+
+    it "ignores another organization" do
+      create(:invoice, organization: create(:organization), status: :generating)
+
+      expect(deletion_request.hold_reason).to be_nil
+    end
+  end
 end

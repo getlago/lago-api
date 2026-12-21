@@ -50,6 +50,7 @@ module IntegrationCustomers
     belongs_to :organization
 
     has_many :billing_object_connections, foreign_key: :integration_customer_id, dependent: :destroy
+    has_many :invoice_connections, foreign_key: :integration_customer_id, dependent: :nullify
 
     scope :accounting_kind, -> do
       where(type: CATEGORY_BY_TYPE.select { |_, category| category == CATEGORIES[:accounting] }.keys)

@@ -11,7 +11,10 @@ RSpec.shared_examples "sends the catalog invoice on v2" do
   end
 
   context "with a catalog invoice" do
-    let(:catalog_invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
+    let(:catalog_invoice) do
+      create(:invoice, organization:, customer:, invoice_type: :contract,
+        prepaid_credit_before_tax_amount_cents: 100, prepaid_credit_after_tax_amount_cents: 200)
+    end
 
     it "sends the v2 payload" do
       described_class.new(object: catalog_invoice).call
@@ -21,6 +24,8 @@ RSpec.shared_examples "sends the catalog invoice on v2" do
         "lago_id" => catalog_invoice.id,
         "invoice_type" => "contract",
         "applied_taxes" => [],
+        "wallet_credit_before_tax_amount_cents" => 100,
+        "wallet_credit_after_tax_amount_cents" => 200,
         "contracts" => [],
         "applied_invoice_custom_sections" => [],
         "error_details" => []
