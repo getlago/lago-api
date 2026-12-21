@@ -1066,6 +1066,24 @@ RSpec.describe Invoice do
           it "returns true" do
             expect(method_call).to eq(true)
           end
+
+          context "with multi_connection" do
+            let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+            it "returns false without an accounting snapshot" do
+              expect(method_call).to eq(false)
+            end
+
+            context "when the invoice snapshotted the connection" do
+              before do
+                create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer:)
+              end
+
+              it "returns true" do
+                expect(method_call).to eq(true)
+              end
+            end
+          end
         end
 
         context "when sync invoices is false" do
@@ -1211,34 +1229,13 @@ RSpec.describe Invoice do
       let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
 
       context "without a snapshot" do
-        context "when the customer has one accounting connection" do
-          before { netsuite_customer }
-
-          it "returns it" do
-            expect(method_call).to eq(netsuite_customer)
-          end
+        before do
+          netsuite_customer
+          xero_customer
         end
 
-        context "when the customer has several accounting connections" do
-          before do
-            netsuite_customer
-            xero_customer
-          end
-
-          it "returns the default one" do
-            expect(method_call).to eq(netsuite_customer)
-          end
-        end
-
-        context "when the customer has several accounting connections and no default" do
-          before do
-            netsuite_customer.update(is_default: false)
-            xero_customer
-          end
-
-          it "returns nil" do
-            expect(method_call).to be_nil
-          end
+        it "returns nil, ignoring the customer's accounting connections" do
+          expect(method_call).to be_nil
         end
       end
 

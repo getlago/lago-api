@@ -133,8 +133,8 @@ RSpec.describe Resolvers::CreditNoteResolver do
     context "with multi_connection" do
       before { membership.organization.enable_feature_flag!(:multi_connection) }
 
-      it "returns the external id of the customer's default connection" do
-        expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => "netsuite-id")
+      it "returns no external id when the invoice has no snapshot" do
+        expect(execute_credit_note_query.dig("data", "creditNote")).to eq("externalIntegrationId" => nil)
       end
 
       context "when the invoice snapshotted the xero connection" do
