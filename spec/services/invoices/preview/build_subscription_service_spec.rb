@@ -161,7 +161,7 @@ RSpec.describe Invoices::Preview::BuildSubscriptionService do
             have_attributes(category: "payment", behavior: "specific", payment_provider_customer: gocardless, new_record?: true),
             have_attributes(category: "crm", behavior: "skip", integration_customer: nil, new_record?: true)
           ])
-          expect(subscriptions.first.connection_snapshot).to include("payment" => gocardless, "crm" => nil)
+          expect(subscriptions.first.connection_snapshot).to eq("payment" => gocardless)
         end
 
         context "when a connection code is unknown" do
@@ -170,23 +170,6 @@ RSpec.describe Invoices::Preview::BuildSubscriptionService do
           it "fails with a validation error" do
             expect(result).to be_failure
             expect(result.error.messages[:connections]).to eq(["connection_not_found"])
-          end
-        end
-
-        context "when connections are invalid" do
-          let(:connections) { {payment: {code: "gocardless_eu", behavior: "skip"}} }
-
-          it "fails with a validation error" do
-            expect(result).to be_failure
-            expect(result.error.messages[:connections]).to eq(["invalid_connection_choice"])
-          end
-        end
-
-        context "when the multi_connection flag is disabled" do
-          before { customer.organization.disable_feature_flag!(:multi_connection) }
-
-          it "returns a forbidden failure" do
-            expect(result.error).to be_a(BaseService::ForbiddenFailure)
           end
         end
       end

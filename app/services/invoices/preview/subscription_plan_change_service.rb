@@ -16,8 +16,6 @@ module Invoices
         return result.not_found_failure!(resource: "subscription") unless current_subscription
         return result.not_found_failure!(resource: "plan") unless target_plan
         return result unless PaymentTerms::ValidateService.new(result, payment_term: params[:payment_term]).valid?
-        return result unless valid_connections?
-        return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
 
         if target_plan.id == current_subscription.plan_id
           return result.single_validation_failure!(
@@ -40,14 +38,6 @@ module Invoices
       attr_reader :current_subscription, :target_plan_code, :params
 
       delegate :organization, :customer, to: :current_subscription
-
-      def valid_connections?
-        validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
-        return true if validator.valid?
-
-        result.validation_failure!(errors: {connections: validator.error_codes})
-        false
-      end
 
       def terminated_current_subscription
         current_subscription.terminated_at = termination_date

@@ -248,6 +248,8 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
 
       context "when no connections are sent" do
         let(:params) { {} }
+        # Not the customer default, so only a carried-over override can resolve to it.
+        let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us") }
 
         it "carries over the connections of the current subscription" do
           expect { result }.not_to change(BillingObjectConnection, :count)
@@ -263,7 +265,7 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
               new_record?: true
             )
           )
-          expect(result.subscriptions.second.effective_payment_connection).to eq(stripe)
+          expect(result.subscriptions.second.connection_snapshot).to eq("payment" => stripe)
         end
 
         context "when the current subscription skips a category" do
@@ -305,23 +307,6 @@ RSpec.describe Invoices::Preview::SubscriptionPlanChangeService do
         it "fails with a validation error" do
           expect(result).to be_failure
           expect(result.error.messages[:connections]).to eq(["connection_not_found"])
-        end
-      end
-
-      context "when connections are invalid" do
-        let(:connections) { {unknown: {behavior: "skip"}} }
-
-        it "fails with a validation error" do
-          expect(result).to be_failure
-          expect(result.error.messages[:connections]).to eq(["invalid_connection_category"])
-        end
-      end
-
-      context "when the multi_connection flag is disabled" do
-        before { organization.disable_feature_flag!(:multi_connection) }
-
-        it "returns a forbidden failure" do
-          expect(result.error).to be_a(BaseService::ForbiddenFailure)
         end
       end
     end

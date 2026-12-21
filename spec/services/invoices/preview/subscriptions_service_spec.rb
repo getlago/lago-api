@@ -28,6 +28,64 @@ RSpec.describe Invoices::Preview::SubscriptionsService do
       end
     end
 
+    context "with connections" do
+      let(:organization) { create(:organization) }
+      let(:customer) { create(:customer, organization:) }
+      let(:subscription) { create(:subscription, customer:, organization:) }
+      let(:connections) { {payment: {code: "stripe_us", behavior: "skip"}} }
+
+      before { organization.enable_feature_flag!(:multi_connection) }
+
+      context "when previewing a termination" do
+        let(:params) { {subscriptions: {external_ids: [subscription.external_id], terminated_at: Time.current}, connections:} }
+
+        it "fails with a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages).to eq(connections: ["invalid_connection_choice"])
+        end
+      end
+
+      context "when previewing existing subscriptions" do
+        let(:params) { {subscriptions: {external_ids: [subscription.external_id]}, connections:} }
+
+        it "fails with a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages).to eq(connections: ["invalid_connection_choice"])
+        end
+
+        context "when the multi_connection flag is disabled" do
+          let(:connections) { {payment: {behavior: "skip"}} }
+
+          before { organization.disable_feature_flag!(:multi_connection) }
+
+          it "returns a forbidden failure" do
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+            expect(result.error.code).to eq("feature_unavailable")
+          end
+        end
+      end
+
+      context "when previewing a new subscription" do
+        let(:plan) { create(:plan, organization:) }
+        let(:params) { {plan_code: plan.code, connections: {unknown: {behavior: "skip"}}} }
+
+        it "fails with a validation error" do
+          expect(result).to be_failure
+          expect(result.error.messages).to eq(connections: ["invalid_connection_category"])
+        end
+
+        context "when the multi_connection flag is disabled" do
+          let(:params) { {plan_code: plan.code, connections: {crm: {behavior: "skip"}}} }
+
+          before { organization.disable_feature_flag!(:multi_connection) }
+
+          it "returns a forbidden failure" do
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          end
+        end
+      end
+    end
+
     context "when customer and organization are present" do
       let(:organization) { create(:organization) }
       let(:customer) { create(:customer, organization:) }

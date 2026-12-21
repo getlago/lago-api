@@ -16,6 +16,8 @@ module Invoices
       def call
         return result.not_found_failure!(resource: "organization") unless organization
         return result.not_found_failure!(resource: "customer") unless customer
+        return result unless valid_connections?
+        return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
 
         if context != :proposal && customer.new_record?
           return result.single_validation_failure!(
@@ -61,6 +63,14 @@ module Invoices
       private
 
       attr_reader :params, :organization, :customer, :billing_entity
+
+      def valid_connections?
+        validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
+        return true if validator.valid?
+
+        result.validation_failure!(errors: {connections: validator.error_codes})
+        false
+      end
 
       def context
         return @context if defined?(@context)
