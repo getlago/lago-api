@@ -112,6 +112,49 @@ RSpec.describe IntegrationCustomers::CreateService do
       end
     end
 
+    context "with fonoa integration" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:integration_type) { "fonoa" }
+      let(:integration_code) { integration.code }
+      let(:subsidiary_id) { nil }
+
+      context "when customer external id is present" do
+        let(:external_customer_id) { "fonoa-58" }
+        let(:sync_with_provider) { false }
+
+        it "links the customer without calling Fonoa" do
+          expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
+
+          expect(service_call).to be_success
+          expect(service_call.integration_customer).to have_attributes(
+            external_customer_id: "fonoa-58",
+            category: "tax",
+            is_default: true,
+            code: integration.code,
+            sync_with_provider: false
+          )
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+
+      context "when sync with provider is true and customer external id is not present" do
+        let(:external_customer_id) { nil }
+        let(:sync_with_provider) { true }
+
+        it "creates the link without calling Fonoa" do
+          expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
+
+          expect(service_call.integration_customer).to have_attributes(
+            external_customer_id: nil,
+            category: "tax",
+            is_default: true,
+            sync_with_provider: true
+          )
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+    end
+
     context "with netsuite premium integration present", :premium do
       let(:integration_code) { integration.code }
       let(:external_customer_id) { nil }

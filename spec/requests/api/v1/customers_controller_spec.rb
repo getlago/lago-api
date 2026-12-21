@@ -773,7 +773,7 @@ RSpec.describe Api::V1::CustomersController do
             }
           end
 
-          it "refuses the Fonoa link with tax_integration_exists" do
+          it "answers success and fails the link job with tax_integration_exists" do
             subject
 
             expect(response).to have_http_status(:success)
@@ -785,13 +785,15 @@ RSpec.describe Api::V1::CustomersController do
 
         context "when the customer has the Fonoa link" do
           let(:customer) { create(:customer, organization:) }
-          let!(:fonoa_customer) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
+          let(:fonoa_customer) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
           let(:fonoa_params) do
             {id: fonoa_customer.id, integration_type: "fonoa", integration_code: "fonoa_prod", sync_with_provider: true}
           end
           let(:create_params) do
             {external_id: customer.external_id, name: "Foo Bar", integration_customers: [fonoa_params]}
           end
+
+          before { fonoa_customer }
 
           it "keeps the link without calling a provider" do
             expect { subject }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
