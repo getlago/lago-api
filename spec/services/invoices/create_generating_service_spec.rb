@@ -226,21 +226,35 @@ RSpec.describe Invoices::CreateGeneratingService do
       end
 
       context "with connections" do
-        subject(:create_service) do
-          described_class.new(customer:, invoice_type:, currency:, datetime:, connections:)
+        subject(:result) do
+          create_service.call do |invoice|
+            connections_in_block << invoice.invoice_connections.count
+
+            invoice.invoice_subscriptions.create!(
+              organization: customer.organization,
+              subscription:,
+              recurring:,
+              from_datetime: datetime.beginning_of_month,
+              to_datetime: datetime.end_of_month,
+              charges_from_datetime: datetime.end_of_month,
+              charges_to_datetime: datetime.end_of_month
+            )
+          end
         end
 
+        let(:create_service) do
+          described_class.new(customer:, invoice_type:, currency:, datetime:, connections:)
+        end
         let(:connections) do
           {
             "payment" => payment_connection,
             "tax" => tax_connection,
-            "accounting" => nil,
-            "crm" => nil
+            "accounting" => nil
           }
         end
-
         let(:payment_connection) { create(:stripe_customer, customer:, is_default: true) }
         let(:tax_connection) { create(:anrok_customer, customer:, is_default: true) }
+        let(:connections_in_block) { [] }
 
         before do
           payment_connection
@@ -250,37 +264,33 @@ RSpec.describe Invoices::CreateGeneratingService do
         context "when the multi_connection flag is enabled" do
           before { customer.organization.enable_feature_flag!(:multi_connection) }
 
-          it "snapshots them on the invoice" do
-            result = create_service.call
-
+          it "snapshots them on the invoice after the block" do
             expect(result).to be_success
+            expect(connections_in_block).to eq([0])
+            expect(result.invoice.invoice_subscriptions.count).to eq(1)
             expect(result.invoice.invoice_connections.reload).to match_array([
               have_attributes(category: "payment", payment_provider_customer_id: payment_connection.id),
-              have_attributes(category: "tax", integration_customer_id: tax_connection.id),
-              have_attributes(category: "accounting", integration_customer_id: nil),
-              have_attributes(category: "crm", integration_customer_id: nil)
+              have_attributes(category: "tax", integration_customer_id: tax_connection.id)
             ])
           end
 
           context "when the snapshot fails" do
-            before do
-              allow(Invoices::SnapshotConnectionsService).to receive(:call!).and_raise(ActiveRecord::RecordNotUnique)
-            end
+            let(:connections) { {"payment" => tax_connection} }
 
-            it "rolls back the invoice" do
-              expect { create_service.call }.to raise_error(ActiveRecord::RecordNotUnique)
+            it "rolls back the invoice and what the block created" do
+              expect { result }.to raise_error(BaseService::FailedResult)
 
               expect(Invoice.count).to eq(0)
               expect(InvoiceSubscription.count).to eq(0)
+              expect(InvoiceConnection.count).to eq(0)
             end
           end
         end
 
         context "when the multi_connection flag is disabled" do
           it "creates no connection" do
-            result = create_service.call
-
             expect(result).to be_success
+            expect(result.invoice.invoice_subscriptions.count).to eq(1)
             expect(result.invoice.invoice_connections.count).to eq(0)
           end
         end

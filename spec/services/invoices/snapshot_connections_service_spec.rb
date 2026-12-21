@@ -22,18 +22,17 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     }
   end
 
-  def expect_valid_snapshot(
-    payment_connection_id: payment_connection.id,
-    tax_connection_id: tax_connection.id,
-    accounting_connection_id: accounting_connection.id,
-    crm_connection_id: crm_connection.id
-  )
-    expect(invoice.invoice_connections.reload).to match_array([
-      have_attributes(category: "payment", organization_id: organization.id, payment_provider_customer_id: payment_connection_id, integration_customer_id: nil),
-      have_attributes(category: "tax", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: tax_connection_id),
-      have_attributes(category: "accounting", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: accounting_connection_id),
-      have_attributes(category: "crm", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: crm_connection_id)
-    ])
+  let(:payment_row) do
+    have_attributes(category: "payment", organization_id: organization.id, payment_provider_customer_id: payment_connection.id, integration_customer_id: nil)
+  end
+  let(:tax_row) do
+    have_attributes(category: "tax", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: tax_connection.id)
+  end
+  let(:accounting_row) do
+    have_attributes(category: "accounting", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: accounting_connection.id)
+  end
+  let(:crm_row) do
+    have_attributes(category: "crm", organization_id: organization.id, payment_provider_customer_id: nil, integration_customer_id: crm_connection.id)
   end
 
   before { organization.enable_feature_flag!(:multi_connection) }
@@ -41,10 +40,19 @@ RSpec.describe Invoices::SnapshotConnectionsService do
   it "snapshots the connection of every category" do
     expect(result).to be_success
     expect(result.invoice).to eq(invoice)
-    expect_valid_snapshot
+    expect(invoice.invoice_connections.reload).to match_array([payment_row, tax_row, accounting_row, crm_row])
   end
 
-  context "when payment is skipped" do
+  context "with symbol keys" do
+    let(:connections) { {payment: payment_connection, tax: tax_connection} }
+
+    it "snapshots the connections" do
+      expect(result).to be_success
+      expect(invoice.invoice_connections.reload).to match_array([payment_row, tax_row])
+    end
+  end
+
+  context "when payment has no connection" do
     let(:connections) do
       {
         "payment" => nil,
@@ -54,29 +62,36 @@ RSpec.describe Invoices::SnapshotConnectionsService do
       }
     end
 
-    it "sets payment_provider_customer_id to nil" do
+    it "creates no payment row" do
       expect(result).to be_success
-      expect_valid_snapshot(payment_connection_id: nil)
+      expect(invoice.invoice_connections.reload).to match_array([tax_row, accounting_row, crm_row])
     end
   end
 
-  context "when tax, accounting and crm are skipped" do
-    let(:connections) do
-      {
-        "payment" => payment_connection,
-        "tax" => nil,
-        "accounting" => nil,
-        "crm" => nil
-      }
-    end
+  context "when some categories are missing" do
+    let(:connections) { {"payment" => payment_connection} }
 
-    it "sets integration_customer_id to nil" do
+    it "creates no row for the missing categories" do
       expect(result).to be_success
-      expect_valid_snapshot(
-        tax_connection_id: nil,
-        accounting_connection_id: nil,
-        crm_connection_id: nil
-      )
+      expect(invoice.invoice_connections.reload).to match_array([payment_row])
+    end
+  end
+
+  context "when every connection is nil" do
+    let(:connections) { {"payment" => nil, "tax" => nil} }
+
+    it "creates no connection" do
+      expect(result).to be_success
+      expect(invoice.invoice_connections.count).to eq(0)
+    end
+  end
+
+  context "when the connections are empty" do
+    let(:connections) { {} }
+
+    it "creates no connection" do
+      expect(result).to be_success
+      expect(invoice.invoice_connections.count).to eq(0)
     end
   end
 
@@ -89,30 +104,45 @@ RSpec.describe Invoices::SnapshotConnectionsService do
     end
   end
 
-  context "when some categories are missing" do
-    let(:connections) { {"payment" => payment_connection} }
-
-    it "snapshots the missing categories as skipped" do
-      expect(result).to be_success
-      expect_valid_snapshot(
-        tax_connection_id: nil,
-        accounting_connection_id: nil,
-        crm_connection_id: nil
-      )
+  context "when the connections are invalid" do
+    shared_examples "an invalid snapshot" do
+      it "fails without creating any connection" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(connections: ["value_is_invalid"])
+        expect(invoice.invoice_connections.count).to eq(0)
+      end
     end
-  end
 
-  context "when the connections are empty" do
-    let(:connections) { {} }
+    context "with an unknown category" do
+      let(:connections) { {"payment" => payment_connection, "taxes" => tax_connection} }
 
-    it "snapshots every category as skipped" do
-      expect(result).to be_success
-      expect_valid_snapshot(
-        payment_connection_id: nil,
-        tax_connection_id: nil,
-        accounting_connection_id: nil,
-        crm_connection_id: nil
-      )
+      it_behaves_like "an invalid snapshot"
+    end
+
+    context "with an integration customer as the payment connection" do
+      let(:connections) { {"payment" => tax_connection} }
+
+      it_behaves_like "an invalid snapshot"
+    end
+
+    context "with a payment provider customer as an integration connection" do
+      let(:connections) { {"tax" => payment_connection} }
+
+      it_behaves_like "an invalid snapshot"
+    end
+
+    context "with an integration customer of another category" do
+      let(:connections) { {"crm" => tax_connection} }
+
+      it_behaves_like "an invalid snapshot"
+    end
+
+    context "with a connection of another customer" do
+      let(:other_customer) { create(:customer, organization:) }
+      let(:connections) { {"payment" => create(:stripe_customer, customer: other_customer, organization:)} }
+
+      it_behaves_like "an invalid snapshot"
     end
   end
 
