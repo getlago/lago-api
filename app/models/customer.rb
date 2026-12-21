@@ -461,8 +461,9 @@ class Customer < ApplicationRecord
   end
 
   def connection_snapshot
-    BillingObjectConnection::CATEGORIES.values.index_with do |category|
-      default_connection(category)
+    BillingObjectConnection::CATEGORIES.values.each_with_object({}) do |category, snapshot|
+      connection = default_connection(category)
+      snapshot[category] = connection if connection
     end
   end
 

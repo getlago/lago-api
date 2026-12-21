@@ -1838,13 +1838,31 @@ RSpec.describe Customer do
       netsuite_connection
     end
 
-    it "returns the default connection of every category" do
+    it "returns the default connection of every category that has one" do
       expect(customer.connection_snapshot).to eq(
         "payment" => stripe_connection,
         "tax" => anrok_connection,
-        "accounting" => netsuite_connection,
-        "crm" => nil
+        "accounting" => netsuite_connection
       )
+    end
+
+    context "when a category has several connections and no default" do
+      before { create(:gocardless_customer, customer:, code: "gocardless_eu", is_default: false) }
+
+      it "leaves that category out" do
+        expect(customer.connection_snapshot).to eq(
+          "tax" => anrok_connection,
+          "accounting" => netsuite_connection
+        )
+      end
+    end
+
+    context "when the customer has no connection" do
+      let(:other_customer) { create(:customer, organization: customer.organization) }
+
+      it "returns an empty snapshot" do
+        expect(other_customer.connection_snapshot).to eq({})
+      end
     end
   end
 

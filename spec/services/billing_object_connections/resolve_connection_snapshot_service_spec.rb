@@ -62,8 +62,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
     context "with skip" do
       let(:params) { {connections: {crm: {behavior: "skip"}}} }
 
-      it "resolves no connection for that category, even though the customer has a default" do
-        expect(result.connection_snapshot).to eq(defaults.merge("crm" => nil))
+      it "leaves that category out, even though the customer has a default" do
+        expect(result.connection_snapshot).to eq(defaults.except("crm"))
       end
     end
 
@@ -91,8 +91,7 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
         expect(result.connection_snapshot).to eq(
           "payment" => gocardless_connection,
           "tax" => anrok_connection,
-          "accounting" => xero_connection,
-          "crm" => nil
+          "accounting" => xero_connection
         )
       end
     end
@@ -100,8 +99,8 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
     context "with tax skipped" do
       let(:params) { {connections: {tax: {behavior: "skip"}}} }
 
-      it "resolves no tax connection" do
-        expect(result.connection_snapshot).to eq(defaults.merge("tax" => nil))
+      it "leaves the tax category out" do
+        expect(result.connection_snapshot).to eq(defaults.except("tax"))
       end
     end
 
@@ -134,8 +133,43 @@ RSpec.describe BillingObjectConnections::ResolveConnectionSnapshotService do
         create(:gocardless_customer, customer: other_customer, code: "gocardless_eu", is_default: false)
       end
 
-      it "resolves no payment connection" do
-        expect(result.connection_snapshot["payment"]).to be_nil
+      it "leaves the payment category out" do
+        expect(result).to be_success
+        expect(result.connection_snapshot).to eq({})
+      end
+    end
+
+    context "when the customer has connections in some categories only" do
+      subject(:result) { described_class.call(customer: other_customer, params:) }
+
+      let(:other_customer) { create(:customer, organization:) }
+      let(:params) { {} }
+      let(:other_stripe_connection) { create(:stripe_customer, customer: other_customer, code: "stripe_us") }
+      let(:other_anrok_connection) { create(:anrok_customer, customer: other_customer, code: "anrok_main") }
+
+      before do
+        other_stripe_connection
+        other_anrok_connection
+      end
+
+      it "includes only the categories that have a connection" do
+        expect(result).to be_success
+        expect(result.connection_snapshot).to eq(
+          "payment" => other_stripe_connection,
+          "tax" => other_anrok_connection
+        )
+      end
+    end
+
+    context "when the customer has no connection" do
+      subject(:result) { described_class.call(customer: other_customer, params:) }
+
+      let(:other_customer) { create(:customer, organization:) }
+      let(:params) { {connections: {payment: {behavior: "inherit"}}} }
+
+      it "returns an empty snapshot" do
+        expect(result).to be_success
+        expect(result.connection_snapshot).to eq({})
       end
     end
   end

@@ -4,8 +4,8 @@ module BillingObjectConnections
   # Resolves params[:connections] into a connection snapshot in the form of a hash { category => connection }.
   # For each connection category, the hash contains either:
   #   * the connection resolved from the provided code,
-  #   * nil if the behavior is set to skip,
-  #   * the customer's default connection otherwise.
+  #   * the customer's default connection when no code is given and the behavior is not skip.
+  # A category is left out when its behavior is skip or the customer has no default connection for it.
   # Fails with the error of ResolveConnectionsService, such as connection_not_found for an unknown code.
   class ResolveConnectionSnapshotService < BaseService
     Result = BaseResult[:connection_snapshot]
@@ -35,8 +35,9 @@ module BillingObjectConnections
     def resolve_snapshot
       BillingObjectConnection::CATEGORIES.values.each_with_object({}) do |category, snapshot|
         choice = resolved_connections[category]
+        connection = resolve_choice(category, choice)
 
-        snapshot[category] = resolve_choice(category, choice)
+        snapshot[category] = connection if connection
       end
     end
 
