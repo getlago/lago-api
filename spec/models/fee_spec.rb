@@ -961,10 +961,71 @@ RSpec.describe Fee do
     end
   end
 
+  describe "#sub_total_excluding_taxes_amount_cents" do
+    it "leaves no taxable amount when wallet coverage rounds up after a fractional coupon" do
+      fee = build(:fee, amount_cents: 100, precise_coupons_amount_cents: "33.333", precise_wallet_coverage_before_tax_amount_cents: 67)
+
+      expect(fee.sub_total_excluding_taxes_amount_cents).to be_zero
+      expect(fee).not_to be_taxable
+    end
+  end
+
+  describe "#sub_total_including_taxes_amount_cents" do
+    let(:fee) do
+      build(:fee, amount_cents: 100, precise_coupons_amount_cents: 10,
+        precise_wallet_coverage_before_tax_amount_cents: 30, taxes_amount_cents: 12)
+    end
+
+    it "adds taxes to the amount left after the coupon and before-tax payment" do
+      expect(fee.sub_total_including_taxes_amount_cents).to eq(100 - 10 - 30 + 12)
+    end
+  end
+
   describe "#sub_total_excluding_taxes_precise_amount_cents" do
     subject(:method_call) { fee.sub_total_excluding_taxes_precise_amount_cents }
 
     let(:fee) { create(:fee, precise_amount_cents: 200.00456000123, precise_coupons_amount_cents: 150.00123) }
+
+    context "without wallet coverage when the amount rounds to zero" do
+      let(:fee) { build(:fee, amount_cents: 0, precise_amount_cents: "0.4") }
+
+      it { expect(method_call).to eq("0.4".to_d) }
+    end
+
+    context "without wallet coverage when the amount is negative" do
+      let(:fee) { build(:fee, amount_cents: -100, precise_amount_cents: "-100.4") }
+
+      it { expect(method_call).to eq("-100.4".to_d) }
+    end
+
+    context "when part of the fee was paid before tax" do
+      let(:fee) do
+        build(:fee, amount_cents: 201, precise_amount_cents: "200.5", precise_coupons_amount_cents: 10,
+          precise_wallet_coverage_before_tax_amount_cents: 100)
+      end
+
+      it { expect(method_call).to eq("200.5".to_d - 10 - 100) }
+    end
+
+    context "when coverage exceeds the precise subtotal but not the rounded one" do
+      let(:fee) do
+        build(:fee, amount_cents: 100, precise_amount_cents: "99.6", precise_coupons_amount_cents: "0.8",
+          precise_wallet_coverage_before_tax_amount_cents: 99)
+      end
+
+      it "clamps only the precise subtotal" do
+        expect(fee.sub_total_excluding_taxes_amount_cents).to eq("0.2".to_d)
+        expect(method_call).to be_zero # 99.6 - 0.8 - 99 = -0.2
+      end
+    end
+
+    context "when the entire rounded fee was paid before tax" do
+      let(:fee) { build(:fee, amount_cents: 150, precise_amount_cents: "150.2", precise_wallet_coverage_before_tax_amount_cents: 150) }
+
+      it "leaves no fractional tax weight for the after-tax stage" do
+        expect(method_call).to be_zero
+      end
+    end
 
     it "returns sub total minus coupons amount cents" do
       expect(subject).to eq(50.00333000123)

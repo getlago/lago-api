@@ -69,6 +69,7 @@ module V2
         # fee, is fractional, and unit_amount_cents rounds it.
         precise_unit_amount_cents: model.precise_unit_amount * model.amount.currency.subunit_to_unit,
         amount_cents: model.amount_cents,
+        wallet_credit_before_tax_amount_cents: model.precise_wallet_coverage_before_tax_amount_cents.round,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
         taxes_amount_cents: model.taxes_amount_cents,
         total_amount_cents: model.total_amount_cents,

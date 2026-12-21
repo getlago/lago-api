@@ -54,6 +54,7 @@ RSpec.describe V2::FeeSerializer do
       amount_cents: 126,
       precise_amount_cents: BigDecimal("126"),
       precise_coupons_amount_cents: BigDecimal("6"),
+      precise_wallet_coverage_before_tax_amount_cents: 20,
       taxes_amount_cents: 24,
       taxes_precise_amount_cents: BigDecimal("24"),
       grouped_by: {"country" => "fr"},
@@ -108,7 +109,8 @@ RSpec.describe V2::FeeSerializer do
       "unit_amount_cents" => 10,
       "precise_unit_amount_cents" => "1050.0",
       "amount_cents" => 126,
-      "sub_total_excluding_taxes_amount_cents" => 120,
+      "wallet_credit_before_tax_amount_cents" => 20,
+      "sub_total_excluding_taxes_amount_cents" => 126 - 6 - 20,
       "taxes_amount_cents" => 24,
       "total_amount_cents" => 150,
       "amount_details" => {},
@@ -193,6 +195,7 @@ RSpec.describe V2::FeeSerializer do
         "unit_amount_cents" => 80,
         "precise_unit_amount_cents" => "80.0", # 0.8 per credit * 100 cents
         "amount_cents" => 8_000,
+        "wallet_credit_before_tax_amount_cents" => 0,
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
         "total_amount_cents" => 9_600, # 8000 + 1600 of tax

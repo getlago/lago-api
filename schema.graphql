@@ -8614,6 +8614,7 @@ type Fee implements InvoiceItem {
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!
+  walletCreditBeforeTaxAmountCents: BigInt!
   walletTransaction: WalletTransaction
 }
 

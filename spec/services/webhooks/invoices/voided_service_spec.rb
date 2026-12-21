@@ -137,6 +137,7 @@ RSpec.describe Webhooks::Invoices::VoidedService do
                 "unit_amount_cents" => 80,
                 "precise_unit_amount_cents" => "80.0",
                 "amount_cents" => 8_000,
+                "wallet_credit_before_tax_amount_cents" => 0,
                 "sub_total_excluding_taxes_amount_cents" => 8_000,
                 "taxes_amount_cents" => 0,
                 "total_amount_cents" => 8_000,

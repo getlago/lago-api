@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
 module CatalogWallets
-  # Pays an invoice's contract fees from the contract wallets of one tax stage, as v1's
-  # Credits::AppliedPrepaidCreditsService pays from v1 wallets: it records the credit on the fees and the
-  # invoice, and the caller lowers the invoice's total. Called at finalization only, never on a draft.
+  # At finalization, record one stage's credit on the fees and invoice. ComputeAmountsFromFees
+  # deducts before-tax credit from the subtotal, so the caller deducts only after-tax credit from the total.
   class PayInvoiceService < BaseService
     Result = BaseResult[:prepaid_credit_amount_cents]
 
     STAGE_COLUMNS = {
+      CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase] => {
+        fee: :precise_wallet_coverage_before_tax_amount_cents,
+        invoice: :prepaid_credit_before_tax_amount_cents
+      },
       CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption] => {
         fee: :precise_wallet_coverage_after_tax_amount_cents,
         invoice: :prepaid_credit_after_tax_amount_cents
@@ -25,7 +28,8 @@ module CatalogWallets
     def call
       result.prepaid_credit_amount_cents = 0
       return result unless invoice.organization.catalog_wallets_enabled?
-      return result unless invoice.total_amount_cents.positive?
+      # Before tax the invoice has no total yet. SpendingRules caps the payment at the fees' subtotals.
+      return result if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption] && !invoice.total_amount_cents.positive?
       return result if fee_inputs.empty?
       return result unless contract_wallets?
 

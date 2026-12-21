@@ -193,8 +193,70 @@ describe CatalogWallets::PayInvoiceService do
   context "with the before-tax stage" do
     let(:tax_application) { "tax_on_purchase" }
 
-    it "refuses it until it is built" do
-      expect { result }.to raise_error(ArgumentError, "Unsupported tax_application: tax_on_purchase")
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR", total_amount_cents: 0) }
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: credit, tax_application:) }
+
+    it "pays only the fees before tax even when the invoice has no total" do
+      expect(result.prepaid_credit_amount_cents).to eq(120 + 30)
+      expect(invoice).to have_attributes(prepaid_credit_before_tax_amount_cents: 120 + 30,
+        prepaid_credit_after_tax_amount_cents: 0, prepaid_credit_amount_cents: 0)
+      expect(api_calls_fee.reload.precise_wallet_coverage_before_tax_amount_cents).to eq(120)
+      expect(support_fee.reload.precise_wallet_coverage_before_tax_amount_cents).to eq(30)
+      expect(wallet.reload.balance_cents).to eq(160 - 150)
+      expect(entry.reload.remaining_credit_amount_cents).to eq(160 - 150)
+    end
+
+    context "with a wallet for each tax stage" do
+      let(:credit) { 100 }
+      let(:after_tax_wallet) do
+        create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100,
+          tax_application: "tax_on_consumption", priority: 20)
+      end
+
+      it "debits each wallet once and keeps the stages separate on retry" do
+        create(:catalog_wallet_transaction, organization:, catalog_wallet: after_tax_wallet, credit_amount_cents: 100)
+        expect(result.prepaid_credit_amount_cents).to eq(100)
+        expect(after_tax_wallet.reload.balance_cents).to eq(100)
+        expect(after_tax_wallet.transactions.outbound).to be_empty
+
+        # Tax applies to the remaining 20 of API calls and all 30 of support.
+        api_calls_fee.update!(taxes_amount_cents: 5, taxes_precise_amount_cents: 5)
+        invoice.update!(taxes_amount_cents: 5 + 6, total_amount_cents: 20 + 30 + 5 + 6)
+        invoice.reload
+        2.times do
+          payment = described_class.call!(invoice:, tax_application: "tax_on_consumption")
+          expect(payment.prepaid_credit_amount_cents).to eq(25 + 36)
+        end
+
+        expect(invoice).to have_attributes(prepaid_credit_before_tax_amount_cents: 100, prepaid_credit_after_tax_amount_cents: 25 + 36)
+        expect(api_calls_fee.reload).to have_attributes(precise_wallet_coverage_before_tax_amount_cents: 100, precise_wallet_coverage_after_tax_amount_cents: 20 + 5)
+        expect(support_fee.reload).to have_attributes(precise_wallet_coverage_before_tax_amount_cents: 0, precise_wallet_coverage_after_tax_amount_cents: 30 + 6)
+        expect(wallet.transactions.outbound.sole.credit_amount_cents).to eq(100)
+        expect(after_tax_wallet.transactions.outbound.sole.credit_amount_cents).to eq(25 + 36)
+        expect(after_tax_wallet.reload.balance_cents).to eq(100 - 25 - 36)
+      end
+    end
+
+    context "when finalization is retried" do
+      before do
+        described_class.call!(invoice:, tax_application:)
+        invoice.reload
+      end
+
+      it "recovers the original coverage without spending the remaining credit" do
+        expect { result }.not_to change(CatalogWalletTransaction.outbound, :count)
+        expect(result.prepaid_credit_amount_cents).to eq(120 + 30)
+        expect(invoice.prepaid_credit_before_tax_amount_cents).to eq(120 + 30)
+        expect(wallet.reload.balance_cents).to eq(160 - 150)
+      end
+    end
+  end
+
+  context "with an unknown stage" do
+    let(:tax_application) { "unknown" }
+
+    it "rejects the stage" do
+      expect { result }.to raise_error(ArgumentError, "Unsupported tax_application: unknown")
     end
   end
 end
