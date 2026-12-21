@@ -23,10 +23,11 @@ module Invoices
           next result.not_allowed_failure!(code: "invalid_status") unless invoice.failed? && wallet_transaction.failed?
           next result.forbidden_failure!(code: "contract_not_active") unless wallet.contract.open_for_wallet_credit?
           next result.not_found_failure!(resource: "contract_wallet") if wallet.discarded?
+          next result.forbidden_failure!(code: "wallet_terminated") if wallet.terminated_at?
           next result.forbidden_failure!(code: "automatic_top_up_pending") if automatic_top_up_pending?(wallet_transaction)
 
-          wallet_transaction.update!(status: :pending, failed_at: nil)
-          invoice.update!(status: :open, tax_status: :pending)
+          CatalogWallets::Ledger::ReopenService.call!(wallet_transaction:)
+          reopen_invoice
           Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
           result.invoice = invoice
         end
@@ -40,6 +41,13 @@ module Invoices
     private
 
     attr_reader :invoice
+
+    # Dated as on its finalization, so the provider taxes the retry day rather than the failed purchase's.
+    def reopen_invoice
+      invoice.issuing_date = invoice.issuing_date_on_finalization
+      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+      invoice.update!(status: :open, tax_status: :pending)
+    end
 
     # The wallet keeps one pending automatic top-up at a time (index_catalog_wallet_transactions_one_pending_ongoing_balance).
     def automatic_top_up_pending?(wallet_transaction)

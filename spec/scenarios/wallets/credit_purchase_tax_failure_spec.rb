@@ -96,11 +96,11 @@ describe "Credit purchase failed on its taxes", :premium do
     end
   end
 
-  def create_credit_allocation
+  def create_credit_allocation(invoice_requires_successful_payment: false)
     create(
       :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet,
       threshold_amount_cents: 5_000, credit_amount_cents: 10_000, purchase_amount_cents: 8_000,
-      invoice_requires_successful_payment: false
+      invoice_requires_successful_payment:
     )
   end
 
@@ -259,6 +259,32 @@ describe "Credit purchase failed on its taxes", :premium do
 
     it_behaves_like "a failed purchase retried by hand"
 
+    it "dates the invoice on the retry day, for the provider and once finalized" do
+      invoice = top_up
+      travel_to(Time.zone.parse("2026-12-05 10:00:00"))
+      fix_mapping
+      retry_taxes(invoice)
+      perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
+
+      retry_requests = nango_action_payloads.drop(1) # the first one is the purchase's, refused on 2026-12-02
+      expect(retry_requests.map { [it["action_name"], it.dig("input", 0, "issuing_date"), it.dig("input", 0, "tax_date")] }).to eq([
+        ["anrok-create-ephemeral-transaction", "2026-12-05", "2026-12-05"],
+        ["anrok-create-or-update-transaction", "2026-12-05", "2026-12-05"]
+      ])
+      expect(fetch_invoice(invoice)).to include(status: "finalized", issuing_date: "2026-12-05", total_amount_cents: 9_600)
+    end
+
+    it "refuses a manual payment on the failed invoice" do
+      invoice = top_up
+      create_payment(customer, invoice, 9_600, perform_jobs: false, raise_on_error: false)
+
+      expect(response).to have_http_status(:forbidden)
+      perform_all_enqueued_jobs
+      expect(fetch_invoice(invoice)).to include(status: "failed", payment_status: "pending", total_paid_amount_cents: 0)
+      expect(purchase_entry).to include(status: "failed")
+      expect(balance_cents).to eq(0)
+    end
+
     it "refuses a retry once the contract is terminated" do
       invoice = top_up
       api_call { delete_with_token(organization, "/api/v2/contracts/acme-pro") }
@@ -372,5 +398,39 @@ describe "Credit purchase failed on its taxes", :premium do
     end
 
     it_behaves_like "a failed purchase retried by hand"
+
+    context "when the provider times out on every attempt" do
+      before do
+        fix_mapping
+        stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError)
+      end
+
+      it "keeps the invoice visible as failed" do
+        create_credit_allocation
+        fund_wallet(external_id: "funding-1")
+        # The last attempt fails the purchase, then re-raises.
+        expect { fund_wallet(external_id: "funding-2") }.to raise_error(Integrations::Aggregator::TimeoutError)
+        perform_all_enqueued_jobs
+
+        invoice = wallet.transactions.paid.sole.invoice
+        expect_failed(invoice, tax_error: "tax_provider_unavailable")
+        expect(tax_error_webhooks.count).to eq(1)
+      end
+    end
+
+    context "when the allocation's purchases wait for their payment" do
+      it "closes and hides the invoice, fails the credits and notifies the customer" do
+        create_credit_allocation(invoice_requires_successful_payment: true)
+        fund_wallet(external_id: "funding-1")
+        fund_wallet(external_id: "funding-2")
+
+        invoice = wallet.transactions.paid.sole.invoice
+        request_invoice(invoice, version: "v2")
+        expect(response).to have_http_status(:not_found)
+        expect(purchase_entry).to include(status: "failed", allocation_type: "ongoing_balance")
+        expect(balance_cents).to eq(funded_cents)
+        expect(tax_error_webhooks.count).to eq(1)
+      end
+    end
   end
 end

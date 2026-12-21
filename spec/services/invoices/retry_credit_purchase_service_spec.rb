@@ -11,7 +11,11 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
   let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents: 5_000) }
   let(:invoice_status) { :failed }
   let(:invoice) do
-    create(:invoice, :credit_purchase, organization:, customer:, status: invoice_status, tax_status: :failed)
+    create(
+      :invoice, :credit_purchase,
+      organization:, customer:, status: invoice_status, tax_status: :failed,
+      issuing_date: Date.new(2026, 12, 1), payment_due_date: Date.new(2026, 12, 31), net_payment_term: 30
+    )
   end
   let(:wallet_transaction) do
     create(
@@ -57,6 +61,15 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     expect(wallet_transaction.reload).to have_attributes(status: "pending", failed_at: nil, invoice_id: invoice.id)
   end
 
+  it "dates the invoice on the retry day, as its finalization will" do
+    travel_to(Time.zone.parse("2026-12-05 10:00:00")) { result }
+
+    expect(invoice.reload).to have_attributes(
+      issuing_date: Date.new(2026, 12, 5),
+      payment_due_date: Date.new(2027, 1, 4) # 30 days of payment term after the retry day
+    )
+  end
+
   context "when a second retry runs on a copy loaded before the first" do
     let(:stale_invoice) { Invoice.find(invoice.id) }
 
@@ -86,6 +99,12 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     let(:contract) { create(:contract, :terminated, organization:, customer:) }
 
     it_behaves_like "a refused retry", BaseService::ForbiddenFailure, "contract_not_active"
+  end
+
+  context "when the wallet is terminated" do
+    let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents: 5_000, terminated_at: 1.day.ago) }
+
+    it_behaves_like "a refused retry", BaseService::ForbiddenFailure, "wallet_terminated"
   end
 
   context "when the wallet is deleted" do
