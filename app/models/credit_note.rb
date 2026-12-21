@@ -140,6 +140,8 @@ class CreditNote < ApplicationRecord
   end
 
   def sub_total_excluding_taxes_amount_cents
+    return items.sum(&:precise_sub_total_excluding_taxes_amount_cents).round if invoice.prepaid_credit_before_tax_amount_cents.positive?
+
     (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
   end
 
