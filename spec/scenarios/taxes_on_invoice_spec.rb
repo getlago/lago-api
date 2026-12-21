@@ -353,4 +353,68 @@ describe "Taxes on Invoice Scenarios", :premium do
       )
     end
   end
+
+  context "when the customer is linked to Fonoa" do
+    let(:fonoa_integration) { create(:fonoa_integration, organization:) }
+    let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+    let(:calculation_url) { "#{calculations_url}/calc_1" }
+    let(:calculation_requests) { [] }
+
+    before do
+      organization.update!(premium_integrations: ["fonoa"])
+      organization.default_billing_entity.update!(country: "FR")
+      create(:fonoa_collection_mapping, integration: fonoa_integration, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+
+      # 20% VAT on each line Lago sends.
+      stub_request(:post, calculations_url).to_return do |request|
+        body = JSON.parse(request.body)
+        calculation_requests << body
+        items = body.dig("transaction", "items").map do |item|
+          tax = format("%.2f", item["unit_price"].to_d * 0.2)
+          {id: item["id"], indirect_tax_amount: tax, tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax, type: "vat"}]}
+        end
+        total_net = format("%.2f", body.dig("transaction", "items").sum { it["unit_price"].to_d })
+        {status: 200, body: {data: {id: "calc_1", result: {total_net:, items:}}}.to_json, headers: {"Content-Type" => "application/json"}}
+      end
+      stub_request(:get, calculation_url).to_return(
+        {status: 200, body: {data: {id: "calc_1", status: "calculated"}}.to_json, headers: {"Content-Type" => "application/json"}},
+        {status: 200, body: {data: {id: "calc_1", status: "commited"}}.to_json, headers: {"Content-Type" => "application/json"}}
+      )
+      stub_request(:post, "#{calculation_url}/commit").to_return(status: 202, body: "")
+    end
+
+    it "finalizes the invoice with the Fonoa taxes and commits the calculation once" do
+      travel_to(DateTime.new(2023, 1, 1)) do
+        create_or_update_customer({external_id: "customer-1", country: "FR", currency: "EUR"})
+        create(:fonoa_customer, integration: fonoa_integration, customer: organization.customers.find_by(external_id: "customer-1"))
+
+        create_plan({name: "P1", code: "plan_code", interval: "monthly", amount_cents: 10_000, amount_currency: "EUR", pay_in_advance: false})
+        create_subscription({external_customer_id: "customer-1", external_id: "sub_external_id", plan_code: "plan_code"})
+      end
+
+      travel_to(DateTime.new(2023, 2, 1)) do
+        perform_billing
+        perform_all_enqueued_jobs
+      end
+
+      invoice = organization.customers.find_by(external_id: "customer-1").invoices.sole
+      expect(invoice).to have_attributes(
+        status: "finalized",
+        tax_status: "succeeded",
+        fees_amount_cents: 10_000,
+        taxes_amount_cents: 2_000, # 20% of the 100 EUR subscription fee
+        total_amount_cents: 12_000
+      )
+      expect(invoice.fees.sole).to have_attributes(taxes_amount_cents: 2_000, taxes_rate: 20.0)
+      expect(invoice.error_details.tax_error).to be_empty
+
+      expect(calculation_requests.sole.dig("transaction", "id")).to eq(invoice.id)
+      expect(IntegrationResource.where(syncable: invoice).sole).to have_attributes(
+        integration: fonoa_integration,
+        external_id: "calc_1",
+        resource_type: "invoice"
+      )
+      expect(WebMock).to have_requested(:post, "#{calculation_url}/commit").once
+    end
+  end
 end
