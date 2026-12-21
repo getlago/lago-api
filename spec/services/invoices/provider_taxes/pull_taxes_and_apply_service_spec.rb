@@ -504,7 +504,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
-        context "with a contract wallet" do
+        context "with catalog wallets enabled on a contract invoice" do
           let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
           let(:customer) { create(:customer, organization:, billing_entity:, currency: "EUR") }
           let(:contract) { create(:contract, organization:, customer:) }
@@ -524,8 +524,74 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
           before do
             invoice.update!(invoice_type: :contract)
-            create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 3_000)
+            create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 3_000) if wallet
             v1_wallet
+          end
+
+          shared_examples "a tax request without locking the invoice" do
+            it "requests taxes without locking the invoice and skips a stale retry" do
+              stale = Invoice.find(invoice.id)
+              queries = capture_sql { described_class.call!(invoice:) }
+
+              expect(invoice).to be_finalized
+              expect(queries.grep(/FROM "invoices".*FOR UPDATE/)).to be_empty
+              described_class.call!(invoice: stale)
+              expect(WebMock).to have_requested(:post, endpoint).once
+            end
+          end
+
+          context "without any wallets" do
+            let(:wallet) { nil }
+            let(:v1_wallet) { nil }
+
+            it_behaves_like "a tax request without locking the invoice"
+          end
+
+          context "with only after-tax credit" do
+            it_behaves_like "a tax request without locking the invoice"
+          end
+
+          context "with an empty before-tax wallet" do
+            before { create(:catalog_wallet, organization:, customer:, contract:, tax_application: :tax_on_purchase) }
+
+            it_behaves_like "a tax request without locking the invoice"
+          end
+
+          context "with before-tax credit on another contract" do
+            before { create(:catalog_wallet, organization:, customer:, tax_application: :tax_on_purchase, balance_cents: 3_000) }
+
+            it_behaves_like "a tax request without locking the invoice"
+          end
+
+          context "when the only before-tax wallet has been terminated" do
+            before do
+              create(:catalog_wallet, organization:, customer:, contract:, tax_application: :tax_on_purchase,
+                balance_cents: 3_000, terminated_at: Time.current)
+            end
+
+            it_behaves_like "a tax request without locking the invoice"
+          end
+
+          context "when the funded wallet only covers another product" do
+            let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application: :tax_on_purchase, balance_cents: 3_000) }
+
+            before do
+              create(:catalog_wallet_transaction, organization:, catalog_wallet: other_wallet, credit_amount_cents: 3_000)
+              create(:catalog_wallet_selector, organization:, catalog_wallet: other_wallet,
+                selector_type: :product, product: create(:product, organization:), fee_type: nil)
+            end
+
+            it "releases the locks before requesting taxes" do
+              outer_transactions = ApplicationRecord.connection.open_transactions
+              stub_nango_action(lambda { |_request|
+                expect(ApplicationRecord.connection.open_transactions).to eq(outer_transactions)
+                {status: 200, body:}
+              })
+
+              expect(described_class.call!(invoice:).invoice).to be_finalized
+              expect(WebMock).to have_requested(:post, endpoint).once
+              expect(other_wallet.reload.balance_cents).to eq(3_000)
+            end
           end
 
           context "when all contract fees are zero" do
@@ -560,14 +626,37 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
               create(:catalog_wallet_transaction, organization:, catalog_wallet: before_wallet, credit_amount_cents: credit)
             end
 
-            it "sends the same subtotal as the uncovered lines and deducts the credit only once" do
+            it "keeps the invoice locked while submitting the uncovered subtotal and deducts the credit once" do
+              outer_transactions = ApplicationRecord.connection.open_transactions
               stub_request(:post, endpoint).to_return do |request|
+                expect(ApplicationRecord.connection.open_transactions).to be > outer_transactions
                 lines = JSON.parse(request.body).dig("input", 0, "fees")
                 expect(invoice.sub_total_excluding_taxes_amount_cents).to eq(lines.sum { it.fetch("amount_cents") })
                 {status: 200, body:}
               end
 
-              expect(pull_taxes_service.call.invoice.sub_total_excluding_taxes_amount_cents).to eq(3_000 - credit)
+              queries = capture_sql { described_class.call!(invoice:) }
+              expect(queries).to include(a_string_matching(/FROM "invoices".*FOR UPDATE/))
+              expect(invoice.sub_total_excluding_taxes_amount_cents).to eq(3_000 - credit)
+            end
+
+            context "when an earlier debit emptied the before-tax wallet" do
+              before do
+                Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
+                invoice.reload
+              end
+
+              it "reuses the debit and sends only the uncovered fee on retry" do
+                expect(before_wallet.reload.balance_cents).to be_zero
+                expect(described_class.call!(invoice:).invoice).to have_attributes(
+                  status: "finalized", prepaid_credit_before_tax_amount_cents: credit,
+                  sub_total_excluding_taxes_amount_cents: 3_000 - credit
+                )
+                expect(nango_action_payloads.sole.dig("input", 0, "fees")).to contain_exactly(
+                  hash_including("item_id" => usage_product_fee.id, "amount_cents" => 1_000)
+                )
+                expect(before_wallet.transactions.outbound.count).to eq(1)
+              end
             end
 
             context "with a provider request limit" do

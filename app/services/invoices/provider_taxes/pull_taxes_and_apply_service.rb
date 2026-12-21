@@ -20,15 +20,23 @@ module Invoices
 
         @requested_on = @contract_issuing_date = nil
         finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
-        if invoice.contract? && invoice.pending? && invoice.organization.catalog_wallets_enabled?
+        wallet_contract = invoice.contract? && invoice.pending? && invoice.organization.catalog_wallets_enabled?
+        if wallet_contract && before_tax_payment_possible?
           rate_limit_error = Integrations::Aggregator::Taxes::Invoices::CreateService.new(invoice:).rate_limit_error
           invoice.with_lock do
             next unless invoice.pending? && invoice.tax_pending?
 
-            clear_tax_errors
             finalize_contract(rate_limit_error)
           end
-        else
+        end
+
+        unless result.invoice
+          # A stale job must not submit an invoice another worker has already finalized.
+          if wallet_contract
+            invoice.reload
+            return result unless invoice.pending? && invoice.tax_pending?
+          end
+
           clear_tax_errors
           taxes_result = fetch_taxes
           return record_failure(taxes_result.error) unless taxes_result.success?
@@ -76,15 +84,29 @@ module Invoices
 
       attr_accessor :invoice
 
+      def before_tax_payment_possible?
+        wallets = customer.catalog_wallets.with_discarded.tax_on_purchase
+          .where(contract_id: invoice.contract_fees.select(:contract_id))
+        # A retry must reuse an earlier debit even if the wallet is now empty or closed.
+        debits = CatalogWalletTransaction.outbound.invoice_application.where(organization_id: invoice.organization_id, invoice:)
+        wallets.kept.not_terminated.where(balance_cents: 1..)
+          .or(wallets.where(id: debits.select(:catalog_wallet_id))).exists?
+      end
+
       # A failed request must leave the original fees and wallet entries available for a retry.
       # Keep the invoice lock while recording the failure, but roll the payment back first.
       def finalize_contract(rate_limit_error)
         taxes_result = nil
         ActiveRecord::Base.transaction(requires_new: true) do
           paid = Credits::ApplyWalletsService.call!(invoice:, before_tax: true, full_coverage_only: rate_limit_error.present?)
-          unless paid.prepaid_credit_amount_cents.positive? && invoice.fees.none?(&:taxable?)
-            raise rate_limit_error if rate_limit_error
+          fully_covered = paid.prepaid_credit_amount_cents.positive? && invoice.fees.none?(&:taxable?)
+          raise rate_limit_error if rate_limit_error && !fully_covered
 
+          # The wallet may cover none of these products. Fetch taxes after releasing the locks in that case.
+          next if paid.prepaid_credit_amount_cents.zero?
+
+          clear_tax_errors
+          unless fully_covered
             invoice.sub_total_excluding_taxes_amount_cents -= paid.prepaid_credit_amount_cents
             taxes_result = fetch_taxes
             taxes_result.raise_if_error!
