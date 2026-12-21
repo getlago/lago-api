@@ -11,7 +11,9 @@ module IntegrationCustomers
       result = super
       return result if result.error
 
-      res = if external_customer_id.present?
+      res = if customer_type == "IntegrationCustomers::FonoaCustomer"
+        sync_customer!
+      elsif external_customer_id.present?
         link_customer!
       elsif sync_with_provider
         sync_customer!

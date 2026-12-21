@@ -20,7 +20,7 @@ module IntegrationCustomers
         integration:,
         customer:,
         type: "IntegrationCustomers::FonoaCustomer",
-        sync_with_provider: true
+        external_customer_id: params[:external_customer_id].presence
       )
 
       result.integration_customer = new_integration_customer

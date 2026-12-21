@@ -295,7 +295,7 @@ RSpec.describe Mutations::Customers::Update do
         integrationCustomers: [fonoa_input]
       }
     end
-    let(:fonoa_input) { {integrationType: "fonoa", integrationCode: "fonoa_prod", syncWithProvider: true} }
+    let(:fonoa_input) { {integrationType: "fonoa", integrationCode: "fonoa_prod"} }
 
     before { fonoa_integration }
 
@@ -307,7 +307,7 @@ RSpec.describe Mutations::Customers::Update do
         integration: fonoa_integration,
         category: "tax",
         is_default: true,
-        sync_with_provider: true
+        settings: {}
       )
     end
 
@@ -315,7 +315,7 @@ RSpec.describe Mutations::Customers::Update do
       let(:fonoa_customer) do
         create(:fonoa_customer, customer:, integration: fonoa_integration, external_customer_id: nil, is_default: true)
       end
-      let(:fonoa_input) { {id: fonoa_customer.id, integrationType: "fonoa", integrationCode: "fonoa_prod", syncWithProvider: true} }
+      let(:fonoa_input) { {id: fonoa_customer.id, integrationType: "fonoa", integrationCode: "fonoa_prod"} }
 
       it "keeps the link and returns it" do
         result = execute_query(query: mutation, input:)

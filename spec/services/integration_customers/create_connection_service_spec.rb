@@ -97,6 +97,25 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
       end
     end
 
+    context "with a Fonoa integration and neither external_customer_id nor sync_with_provider" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+      let(:params) { {integration_id: integration.id} }
+
+      it "creates the Fonoa connection without calling Fonoa" do
+        expect(result).to be_success
+        expect(result.integration_customer).to have_attributes(
+          type: "IntegrationCustomers::FonoaCustomer",
+          integration:,
+          code: "fonoa_main",
+          category: "tax",
+          is_default: true,
+          external_customer_id: nil,
+          settings: {}
+        )
+        expect(a_request(:any, /.*/)).not_to have_been_made
+      end
+    end
+
     context "with a valid integration" do
       it "creates the integration customer" do
         expect { create_service.call }.to change(IntegrationCustomers::NetsuiteCustomer, :count).by(1)

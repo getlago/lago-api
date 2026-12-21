@@ -117,10 +117,10 @@ RSpec.describe IntegrationCustomers::CreateService do
       let(:integration_type) { "fonoa" }
       let(:integration_code) { integration.code }
       let(:subsidiary_id) { nil }
+      let(:sync_with_provider) { nil }
 
       context "when customer external id is present" do
         let(:external_customer_id) { "fonoa-58" }
-        let(:sync_with_provider) { false }
 
         it "links the customer without calling Fonoa" do
           expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
@@ -131,15 +131,14 @@ RSpec.describe IntegrationCustomers::CreateService do
             category: "tax",
             is_default: true,
             code: integration.code,
-            sync_with_provider: false
+            settings: {}
           )
           expect(a_request(:any, /.*/)).not_to have_been_made
         end
       end
 
-      context "when sync with provider is true and customer external id is not present" do
+      context "when neither sync with provider nor customer external id is present" do
         let(:external_customer_id) { nil }
-        let(:sync_with_provider) { true }
 
         it "creates the link without calling Fonoa" do
           expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
@@ -148,7 +147,7 @@ RSpec.describe IntegrationCustomers::CreateService do
             external_customer_id: nil,
             category: "tax",
             is_default: true,
-            sync_with_provider: true
+            settings: {}
           )
           expect(a_request(:any, /.*/)).not_to have_been_made
         end

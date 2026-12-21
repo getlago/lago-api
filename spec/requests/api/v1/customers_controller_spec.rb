@@ -695,14 +695,14 @@ RSpec.describe Api::V1::CustomersController do
 
       context "with a Fonoa integration" do
         let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
-        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", sync_with_provider: true} }
+        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod"} }
         let(:create_params) do
           {external_id: SecureRandom.uuid, name: "Foo Bar", integration_customers: [fonoa_params]}
         end
 
         before { fonoa_integration }
 
-        it "links the customer to Fonoa and returns the link as type fonoa" do
+        it "links the customer to Fonoa without sync_with_provider and returns the link as type fonoa" do
           expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
             integration_customer_params: fonoa_params,
             integration: fonoa_integration,
@@ -730,22 +730,10 @@ RSpec.describe Api::V1::CustomersController do
                 integration_code: "fonoa_prod",
                 code: "fonoa_prod",
                 is_default: true,
-                category: "tax",
-                sync_with_provider: true
+                category: "tax"
               }
             ]
           )
-        end
-
-        context "without sync_with_provider or external_customer_id" do
-          let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod"} }
-
-          it "stores no link and returns the customer" do
-            expect { subject }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
-
-            expect(response).to have_http_status(:success)
-            expect(IntegrationCustomers::FonoaCustomer.count).to eq(0)
-          end
         end
 
         context "when no Fonoa integration of the organization matches the integration code" do
@@ -787,7 +775,7 @@ RSpec.describe Api::V1::CustomersController do
           let(:customer) { create(:customer, organization:) }
           let(:fonoa_customer) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
           let(:fonoa_params) do
-            {id: fonoa_customer.id, integration_type: "fonoa", integration_code: "fonoa_prod", sync_with_provider: true}
+            {id: fonoa_customer.id, integration_type: "fonoa", integration_code: "fonoa_prod"}
           end
           let(:create_params) do
             {external_id: customer.external_id, name: "Foo Bar", integration_customers: [fonoa_params]}

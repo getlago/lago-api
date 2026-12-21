@@ -21,7 +21,7 @@ RSpec.describe IntegrationCustomers::FonoaService do
         customer_id: customer.id,
         external_customer_id: nil,
         category: "tax",
-        sync_with_provider: true
+        settings: {}
       )
       expect(a_request(:any, /.*/)).not_to have_been_made
     end

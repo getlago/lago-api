@@ -161,7 +161,7 @@ RSpec.describe Mutations::Customers::Create do
             input: {
               name: "Acme",
               externalId: "acme_1",
-              integrationCustomers: [{integrationType: "fonoa", integrationCode: "fonoa_prod", syncWithProvider: true}]
+              integrationCustomers: [{integrationType: "fonoa", integrationCode: "fonoa_prod"}]
             }
           }
         )
@@ -173,7 +173,7 @@ RSpec.describe Mutations::Customers::Create do
         integration: fonoa_integration,
         category: "tax",
         is_default: true,
-        sync_with_provider: true
+        settings: {}
       )
       expect(customer.tax_customer).to eq(customer.integration_customers.sole)
     end

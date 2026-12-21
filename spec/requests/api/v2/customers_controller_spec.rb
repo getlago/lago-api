@@ -279,7 +279,7 @@ RSpec.describe Api::V2::CustomersController do
 
     context "with a Fonoa link" do
       let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
-      let(:fonoa_params) { {integration_type: "fonoa", integration_code: fonoa_integration.code, sync_with_provider: true} }
+      let(:fonoa_params) { {integration_type: "fonoa", integration_code: fonoa_integration.code} }
       let(:attributes) { super().merge(integration_customers: [fonoa_params]) }
 
       it "links the customer to Fonoa and returns the link as type fonoa" do
@@ -306,15 +306,14 @@ RSpec.describe Api::V2::CustomersController do
               integration_code: "fonoa_prod",
               code: "fonoa_prod",
               is_default: true,
-              category: "tax",
-              sync_with_provider: true
+              category: "tax"
             }
           ]
         )
       end
 
       context "when no Fonoa integration of the organization matches the integration code" do
-        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "unknown", sync_with_provider: true} }
+        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "unknown"} }
 
         it "stores no link and returns the customer" do
           expect { request }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
@@ -633,7 +632,7 @@ RSpec.describe Api::V2::CustomersController do
       context "with a Fonoa link" do
         let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
         let(:attributes) do
-          {integration_customers: [{integration_type: "fonoa", integration_code: fonoa_integration.code, sync_with_provider: true}]}
+          {integration_customers: [{integration_type: "fonoa", integration_code: fonoa_integration.code}]}
         end
 
         it "links the customer to Fonoa" do
@@ -647,7 +646,7 @@ RSpec.describe Api::V2::CustomersController do
             integration: fonoa_integration,
             category: "tax",
             is_default: true,
-            sync_with_provider: true
+            settings: {}
           )
           expect(a_request(:any, /.*/)).not_to have_been_made
         end

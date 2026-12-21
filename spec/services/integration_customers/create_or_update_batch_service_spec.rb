@@ -178,7 +178,7 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
 
       context "when the request sends it" do
         let(:integration_customers) do
-          [{id: fonoa_customer.id, integration_type: "fonoa", integration_code: fonoa_integration.code, sync_with_provider: true}]
+          [{id: fonoa_customer.id, integration_type: "fonoa", integration_code: fonoa_integration.code}]
         end
 
         it "keeps the Fonoa link and calls update job" do
