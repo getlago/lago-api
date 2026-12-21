@@ -106,7 +106,7 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
         expect(result.integration_customer).to have_attributes(
           type: "IntegrationCustomers::FonoaCustomer",
           integration:,
-          code: nil,
+          code: "fonoa_main",
           category: "tax",
           is_default: true,
           external_customer_id: nil,
@@ -120,9 +120,9 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
       let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
       let(:params) { {integration_id: integration.id, code: "my_tax"} }
 
-      it "creates the Fonoa connection without a code" do
+      it "creates the Fonoa connection with the integration code" do
         expect(result).to be_success
-        expect(result.integration_customer.reload.code).to be_nil
+        expect(result.integration_customer.reload.code).to eq("fonoa_main")
       end
     end
 

@@ -17,10 +17,10 @@ module IntegrationCustomers
 
     private
 
-    # A Fonoa link only records that the customer uses Fonoa for its taxes, so it has no connection
-    # code: a code set by a caller is dropped on save.
+    # A customer has at most one Fonoa link, so its connection code is always the integration code:
+    # a code set by a caller is replaced on save.
     def set_code
-      self.code = nil
+      self.code = integration&.code
     end
   end
 end

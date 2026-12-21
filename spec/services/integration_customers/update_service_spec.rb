@@ -120,9 +120,9 @@ RSpec.describe IntegrationCustomers::UpdateService do
           context "when a code is provided" do
             let(:params) { {integration_type: "fonoa", integration_code: integration.code, code: "my_tax"} }
 
-            it "keeps the code nil" do
+            it "keeps the integration code" do
               expect(service_call).to be_success
-              expect(integration_customer.reload.code).to be_nil
+              expect(integration_customer.reload.code).to eq(integration.code)
             end
           end
         end

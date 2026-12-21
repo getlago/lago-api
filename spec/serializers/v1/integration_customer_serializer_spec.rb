@@ -35,7 +35,7 @@ RSpec.describe ::V1::IntegrationCustomerSerializer do
         "external_customer_id" => integration_customer.external_customer_id,
         "type" => "fonoa",
         "integration_code" => integration_customer.integration.code,
-        "code" => nil,
+        "code" => integration_customer.integration.code,
         "is_default" => integration_customer.is_default,
         "category" => integration_customer.category
       )

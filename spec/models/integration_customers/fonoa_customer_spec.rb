@@ -35,14 +35,16 @@ RSpec.describe IntegrationCustomers::FonoaCustomer do
   end
 
   describe "#code" do
-    subject(:fonoa_customer) { create(:fonoa_customer, code: "custom_code") }
+    subject(:fonoa_customer) { create(:fonoa_customer, integration:, code: "custom_code") }
 
-    it "is never stored, neither from the caller nor from the integration" do
-      expect(fonoa_customer.reload.code).to be_nil
+    let(:integration) { create(:fonoa_integration, code: "fonoa_main") }
+
+    it "is always the integration code, whatever the caller sets" do
+      expect(fonoa_customer.reload.code).to eq("fonoa_main")
 
       fonoa_customer.update!(code: "other_code")
 
-      expect(fonoa_customer.reload.code).to be_nil
+      expect(fonoa_customer.reload.code).to eq("fonoa_main")
     end
   end
 

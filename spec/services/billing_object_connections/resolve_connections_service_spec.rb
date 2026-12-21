@@ -79,6 +79,22 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           end
         end
 
+        context "with the integration code of a Fonoa link" do
+          # A customer of its own: the shared one may hold a cached list of its integration customers.
+          let(:customer) { create(:customer, organization:) }
+          let(:params) { {connections: {tax: {code: "fonoa_main"}}} }
+          let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+          let(:fonoa_connection) { create(:fonoa_customer, customer:, integration: fonoa_integration, code: "ignored") }
+
+          before { fonoa_connection }
+
+          it "resolves the Fonoa link" do
+            expect(result.connections).to eq({
+              "tax" => {behavior: "specific", code: "fonoa_main", connection: fonoa_connection}
+            })
+          end
+        end
+
         context "with string keys" do
           let(:params) { {"connections" => {"payment" => {"code" => "stripe_us"}}}.with_indifferent_access }
 

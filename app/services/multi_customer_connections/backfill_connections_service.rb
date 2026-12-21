@@ -62,8 +62,7 @@ module MultiCustomerConnections
 
       scope.find_each(batch_size:) do |int_customer|
         updates = {}
-        # A Fonoa link has no connection code (IntegrationCustomers::FonoaCustomer#set_code).
-        updates[:code] = int_customer.integration&.code if int_customer.code.nil? && !int_customer.is_a?(IntegrationCustomers::FonoaCustomer)
+        updates[:code] = int_customer.integration&.code if int_customer.code.nil?
         updates[:category] = IntegrationCustomers::BaseCustomer.category_for(int_customer.type) if int_customer.category.nil?
         updates.delete(:code) if updates[:code].blank?
         updates.delete(:category) if updates[:category].blank?

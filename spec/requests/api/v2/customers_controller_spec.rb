@@ -304,7 +304,7 @@ RSpec.describe Api::V2::CustomersController do
               external_customer_id: nil,
               type: "fonoa",
               integration_code: "fonoa_prod",
-              code: nil,
+              code: "fonoa_prod",
               is_default: true,
               category: "tax"
             }
