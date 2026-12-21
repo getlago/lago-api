@@ -19,6 +19,11 @@ module UsageMonitoring
       # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
       # Bucket-served segments may trail it by the pipeline lag; the contract's next activity catches up.
       measured_at = Time.current
+
+      # The billing run tracks the contract again once it wrote the fees the held lifetime alerts wait for
+      alerts = alerts.reject(&:window_lifetime?) if contract.lifetime_alerts_held?(alerts, measured_at)
+      return delete_activity if alerts.empty?
+
       begin
         usage = Contracts::CurrentUsageService.call!(
           contract:,

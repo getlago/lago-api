@@ -1124,6 +1124,62 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
         end
       end
 
+      context "with the lifetime window" do
+        let(:opus_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:, product: llm_tokens, product_filter: opus))
+        end
+        let(:alert) do
+          create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: contract.external_id,
+            product: llm_tokens, product_filter: opus, thresholds:)
+        end
+
+        # November, billed on a draft invoice
+        def bill_november(units)
+          create(
+            :product_fee,
+            organization:, invoice: create(:invoice, :draft, organization:, customer: contract.customer), subscription: nil,
+            rate_card_rate: create(:rate_card_rate, organization:, rate_card: opus_card.rate_card),
+            contract:, contract_rate_card: opus_card, product_filter_id: opus.id, units:,
+            properties: {
+              "charges_from_datetime" => "2026-11-01T00:00:00.000000Z",
+              "charges_to_datetime" => "2026-11-30T23:59:59.999999Z",
+              "charges_duration" => 30
+            }
+          )
+        end
+
+        context "when the alert is created after billed periods" do
+          before { bill_november(1_200_000) }
+
+          it "adds them to the current period, and triggers every threshold already passed, from 0" do
+            evaluate(card_usage(opus_card, "2026-12-01", 900_000))
+
+            triggered = alert.all_triggered_alerts.sole
+            expect(triggered).to have_attributes(previous_value: 0, current_value: 1_200_000 + 900_000) # November billed + December so far
+            expect(triggered.crossed_thresholds).to eq([
+              {"code" => "warn1000000", "value" => "1000000.0", "recurring" => false},
+              {"code" => "warn2000000", "value" => "2000000.0", "recurring" => false}
+            ])
+            expect(alert.reload).to have_attributes(previous_value: 2_100_000, previous_windows: {}, last_processed_at: Time.current)
+          end
+        end
+
+        it "keeps its value across a renewal, without crossing a threshold again" do
+          # Nov 20
+          evaluate(card_usage(opus_card, "2026-11-01", 1_200_000))
+          first = alert.all_triggered_alerts.sole
+          expect(first).to have_attributes(previous_value: 0, current_value: 1_200_000)
+
+          # Dec 3, once November is billed
+          bill_november(1_200_000)
+          evaluate(card_usage(opus_card, "2026-12-01", 50_000))
+
+          expect(alert.all_triggered_alerts).to eq([first])
+          expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", first)
+          expect(alert.reload).to have_attributes(previous_value: 1_200_000 + 50_000, previous_windows: {}) # November billed + December so far
+        end
+      end
+
       context "when the card meters a recurring metric" do
         let_it_be(:seats) do
           create(:product, organization:, billable_metric: create(:sum_billable_metric, :recurring, organization:))

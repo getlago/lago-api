@@ -142,6 +142,34 @@ RSpec.describe BillingOperations::ProcessService do
     end
   end
 
+  context "when the contract of the billed card has a lifetime alert", :premium do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+    let(:alert) { create(:contract_usage_amount_alert, :lifetime, organization:, contract_external_id: contract.external_id) }
+
+    before { alert }
+
+    def tracked_contract_ids
+      UsageMonitoring::ContractActivity.where(organization:).pluck(:contract_id)
+    end
+
+    it "tracks the contract, so its lifetime alerts read the fees billing wrote" do
+      expect(result).to be_success
+
+      expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
+      expect(tracked_contract_ids).to eq([contract.id])
+    end
+
+    context "when the alert watches the contract interval" do
+      let(:alert) { create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id) }
+
+      it "tracks nothing" do
+        expect(result).to be_success
+
+        expect(tracked_contract_ids).to be_empty
+      end
+    end
+  end
+
   context "when the pending operation has no saved segments" do
     let(:operation) do
       create(:billing_operation, organization:, customer:, contract_rate_card:,

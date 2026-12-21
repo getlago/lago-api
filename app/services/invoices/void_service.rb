@@ -37,6 +37,7 @@ module Invoices
 
         invoice.void!
         flag_lifetime_usage_for_refresh
+        track_lifetime_alert_activities
         cancel_open_provider_payment
         fail_pending_top_ups
 
@@ -89,6 +90,11 @@ module Invoices
 
     def flag_lifetime_usage_for_refresh
       LifetimeUsages::FlagRefreshFromInvoiceService.call(invoice:).raise_if_error!
+    end
+
+    # The voided usage leaves the value of the lifetime alerts on its contracts' external ids
+    def track_lifetime_alert_activities
+      UsageMonitoring::TrackLifetimeAlertActivitiesService.call!(organization: invoice.organization, contracts: invoice.contracts)
     end
 
     # an open provider payment keeps collecting after the void, e.g. a Stripe bank transfer intent

@@ -396,6 +396,32 @@ RSpec.describe Invoices::VoidService do
       end
     end
 
+    context "when the invoice bills a contract watched by a lifetime alert", :premium do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:contract) { create(:contract, organization:, customer:) }
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized) }
+
+      before do
+        create(:product_fee, organization:, invoice:, subscription: nil, contract:,
+          contract_rate_card: create(:contract_rate_card, organization:, contract:))
+        create(:contract_usage_amount_alert, :lifetime, organization:, contract_external_id: contract.external_id)
+      end
+
+      def tracked_contract_ids
+        UsageMonitoring::ContractActivity.where(organization:).pluck(:contract_id)
+      end
+
+      it "tracks the contract once the void commits, so the alert reads the voided usage out of its value" do
+        ApplicationRecord.transaction do
+          expect(void_service.call).to be_success
+          expect(tracked_contract_ids).to be_empty
+        end
+
+        expect(tracked_contract_ids).to eq([contract.id])
+      end
+    end
+
     describe "when generate credit note is true" do
       let(:params) { {generate_credit_note: true} }
 
