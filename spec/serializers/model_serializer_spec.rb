@@ -163,6 +163,21 @@ RSpec.describe ModelSerializer do
     end
   end
 
+  describe "#webhook_includes" do
+    subject(:webhook_includes) { serializer_class.new(Struct.new(:id).new("record")).webhook_includes }
+
+    let(:serializer_class) do
+      Class.new(described_class) do
+        expandable :first, serializer: ModelSerializer, webhooks: true
+        expandable :second, serializer: ModelSerializer
+      end
+    end
+
+    it "lists the expansions of the class by default" do
+      expect(webhook_includes).to eq(%i[first])
+    end
+  end
+
   describe "#serialize" do
     subject(:payload) { serializer_class.new(model, options).serialize }
 
@@ -238,7 +253,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: true, includes: %i[first]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
 
@@ -246,7 +261,7 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: true, includes: [{first: []}]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
         end
       end
@@ -262,8 +277,69 @@ RSpec.describe ModelSerializer do
           let(:options) { {webhook: false, includes: %i[second]} }
 
           it "raises, since only webhooks: true embeds an expansion in a webhook" do
-            expect { payload }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
           end
+        end
+      end
+    end
+
+    context "with a serializer adding an expansion to the webhooks of some records" do
+      let(:model) { Struct.new(:first, :second, :third).new(first_record, "extended", first_record) }
+
+      let(:serializer_class) do
+        embedded_serializer = self.embedded_serializer
+
+        Class.new(described_class) do
+          expandable :first, serializer: embedded_serializer
+          expandable :third, serializer: embedded_serializer, webhooks: true
+
+          def webhook_includes = model.second ? [:first, *super] : super
+
+          def serialize = {code: "parent"}
+        end
+      end
+
+      it "keeps the class list to the expansions declared with webhooks" do
+        expect(serializer_class.webhook_includes).to eq(%i[third])
+      end
+
+      context "with webhook: true" do
+        let(:options) { {webhook: true} }
+
+        it "embeds the added expansion for that record" do
+          expect(payload).to eq(code: "parent", first: {code: "first", options: {}}, third: {code: "first", options: {}})
+        end
+
+        context "with a record the serializer does not extend" do
+          let(:model) { Struct.new(:first, :second, :third).new(first_record, nil, first_record) }
+
+          it "embeds the expansions declared with webhooks only" do
+            expect(payload).to eq(code: "parent", third: {code: "first", options: {}})
+          end
+        end
+
+        context "with the added expansion in its includes" do
+          let(:options) { {webhook: true, includes: %i[first]} }
+
+          it "raises, since only the webhook list embeds an expansion in a webhook" do
+            expect { payload }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
+          end
+        end
+      end
+
+      context "with webhook: false" do
+        let(:options) { {webhook: false} }
+
+        it "renders its own payload only" do
+          expect(payload).to eq(code: "parent")
+        end
+      end
+
+      context "with a webhook render asked by the webhook service" do
+        subject(:payload) { serializer_class.new(model, {}).for_webhook!.serialize }
+
+        it "embeds the added expansion for that record" do
+          expect(payload).to eq(code: "parent", first: {code: "first", options: {}}, third: {code: "first", options: {}})
         end
       end
     end
@@ -502,7 +578,7 @@ RSpec.describe ModelSerializer do
       let(:options) { {includes: %i[first]} }
 
       it "raises, since only webhooks: true embeds an expansion in a webhook" do
-        expect { webhook_serializer }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+        expect { webhook_serializer }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
       end
     end
 
@@ -525,7 +601,7 @@ RSpec.describe ModelSerializer do
         let(:options) { {includes: %i[first]} }
 
         it "raises, since only webhooks: true embeds an expansion in a webhook" do
-          expect { webhook_serializer }.to raise_error(ArgumentError, /only through `webhooks: true`/)
+          expect { webhook_serializer }.to raise_error(ArgumentError, /only through `#webhook_includes`/)
         end
       end
     end

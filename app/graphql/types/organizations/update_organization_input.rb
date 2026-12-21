@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class UpdateOrganizationInput < BaseInputObject
+      graphql_name "UpdateOrganizationInput"
+
       description "Update Organization input arguments"
 
       argument :authentication_methods, [Types::Organizations::AuthenticationMethodsEnum], required: false, permission: "authentication_methods:update"

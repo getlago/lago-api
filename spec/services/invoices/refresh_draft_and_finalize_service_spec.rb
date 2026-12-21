@@ -88,6 +88,12 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       expect(Invoices::TransitionToFinalStatusService).to have_received(:call).with(invoice:)
     end
 
+    it "enqueues no contract snapshot cleanup for a subscription invoice" do
+      described_class.call(invoice:)
+
+      expect(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).not_to have_been_enqueued
+    end
+
     context "with a non-recurring invoice" do
       let(:billing_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
 
@@ -100,6 +106,131 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
           expect { finalize_service.call }
             .to change { invoice.reload.issuing_date }.to(current_date)
             .and change { invoice.reload.payment_due_date }.to(current_date)
+        end
+      end
+    end
+
+    context "with a billing operation invoice" do
+      let(:contract_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
+      let(:reason) { :contract_activation }
+      let(:billing_at) { Time.utc(2026, 2, 1, 5) }
+      let(:invoice) do
+        create(:invoice, :draft, organization:, customer:, invoice_type: :contract, billing_entity: contract_entity,
+          currency: "EUR", timezone: "America/New_York", created_at: Time.utc(2026, 2, 2, 2), issuing_date: Date.new(2026, 2, 4))
+      end
+      let(:contract) { create(:contract, organization:, customer:, billing_entity: contract_entity, started_at: Time.utc(2026, 1, 1, 5)) }
+      let(:product) { create(:product, :fixed, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "arrears") }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1), units: 1)
+      end
+
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2025, 1, 1),
+          billing_interval_count: 1, billing_interval_unit: "month", rate_properties: {"amount" => "10.00"})
+        create(:billing_operation, organization:, customer:, contract_rate_card:, invoice:,
+          action_type: "close_fixed_arrears", reason:, billing_at:,
+          target_cycle_started_at: Time.utc(2026, 1, 1, 5))
+        customer.update!(timezone: "America/New_York")
+      end
+
+      it "issues an activation invoice on the customer's finalization day" do
+        travel_to(Time.utc(2026, 2, 3, 2)) { described_class.call!(invoice:) }
+
+        expect(invoice.reload).to have_attributes(
+          status: "finalized", issuing_date: Date.new(2026, 2, 2), payment_due_date: Date.new(2026, 2, 2)
+        )
+      end
+
+      context "when the draft refresh crosses local midnight" do
+        before do
+          allow(Invoices::RefreshDraftService).to receive(:call).and_wrap_original do |original, **kwargs|
+            travel 2.seconds
+            original.call(**kwargs)
+          end
+        end
+
+        it "uses the day the invoice is finalized" do
+          travel_to(Time.utc(2026, 2, 3, 4, 59, 59))
+          described_class.call!(invoice:)
+
+          expect(invoice.reload).to have_attributes(
+            finalized_at: Time.utc(2026, 2, 3, 5, 0, 1),
+            issuing_date: Date.new(2026, 2, 3), payment_due_date: Date.new(2026, 2, 3)
+          )
+        end
+      end
+
+      context "with a periodic continuation" do
+        let(:reason) { :periodic_continuation }
+
+        it "uses the renewal anchor even if the draft still has the old grace projection" do
+          queries = travel_to(Time.utc(2026, 2, 3, 2)) { capture_sql { described_class.call!(invoice:) } }
+
+          expect(queries.grep(/FROM "billing_operations"/).size).to eq(1)
+          expect(invoice.reload).to have_attributes(
+            status: "finalized", issuing_date: Date.new(2026, 2, 1), payment_due_date: Date.new(2026, 2, 1)
+          )
+        end
+
+        context "when catching up a previous billing day" do
+          let(:billing_at) { Time.utc(2026, 2, 1, 4) }
+
+          it "uses the finalization date instead of the anchor" do
+            travel_to(Time.utc(2026, 2, 3, 2)) { described_class.call!(invoice:) }
+
+            expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 2, 2))
+          end
+        end
+      end
+
+      context "when the contract is terminated and the operation processed" do
+        let(:contract) do
+          create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 1, 1, 5), terminated_at: Time.utc(2026, 2, 1, 5))
+        end
+        let(:other_contract) { create(:contract, :terminated, organization:, customer:) }
+        let(:metered_product) { create(:product, organization:) }
+
+        before do
+          contract_rate_card.update!(next_billing_at: nil)
+          invoice.billing_operations.sole.update!(processed_at: Time.utc(2026, 2, 1, 5))
+          create(:contract_recurring_aggregation_snapshot, organization:, contract:, product: metered_product)
+          create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product: metered_product)
+        end
+
+        it "deletes the recurring snapshots of the contract only" do
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
+
+          expect(ContractRecurringAggregationSnapshot.pluck(:contract_id)).to eq([other_contract.id])
+        end
+
+        context "when the cleanup fails" do
+          before do
+            allow(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsService).to receive(:call!).and_raise(ActiveRecord::LockWaitTimeout)
+          end
+
+          it "finalizes the invoice and leaves the cleanup to a job enqueued after the commit" do
+            expect { described_class.call(invoice:) }
+              .to have_enqueued_job_after_commit(RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob).with(invoice)
+            expect(invoice.reload).to be_finalized
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice)
+          end
+        end
+
+        context "with another draft of the contract" do
+          before do
+            create(:billing_operation, organization:, customer:, contract_rate_card:,
+              invoice: create(:invoice, :draft, organization:, customer:, invoice_type: :contract),
+              action_type: "close_fixed_arrears", billing_at: Time.utc(2026, 1, 15, 5),
+              target_cycle_started_at: Time.utc(2026, 1, 1, 5), processed_at: Time.utc(2026, 1, 15, 5))
+          end
+
+          it "keeps them for that draft" do
+            perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) { described_class.call!(invoice:) }
+
+            expect(ContractRecurringAggregationSnapshot.where(contract:).count).to eq(1)
+          end
         end
       end
     end
@@ -268,7 +399,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
       end

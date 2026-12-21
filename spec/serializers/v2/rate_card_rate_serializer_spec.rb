@@ -9,7 +9,10 @@ RSpec.describe V2::RateCardRateSerializer do
   around { |example| travel_to(Time.zone.parse("2026-06-15T10:30:00Z")) { example.run } }
 
   let(:rate_card) { create(:rate_card, code: "standard") }
-  let(:rate) { create(:rate_card_rate, organization: rate_card.organization, rate_card:, code: "monthly_rate") }
+  let(:rate) do
+    create(:rate_card_rate, organization: rate_card.organization, rate_card:, code: "monthly_rate",
+      rate_properties: {amount: "10", pricing_group_keys: ["region"]})
+  end
   let(:flat_payload) do
     {
       lago_id: rate.id,

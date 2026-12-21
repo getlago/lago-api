@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class GocardlessInput < BaseInputObject
+      graphql_name "GocardlessInput"
+
       description "Gocardless input arguments"
 
       argument :access_code, String, required: false

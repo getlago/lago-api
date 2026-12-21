@@ -165,6 +165,7 @@ module Credits
       ordered_remaining_amounts
     end
 
+    # The events processor repeats this rule in SQL (topWalletCodeQuery): change both together. Compared in wallet_spec.rb.
     def applicable_fee?(fee_key:, targets:, types:, wallet:)
       target_wallet_code = fee_key[2]
 
@@ -185,8 +186,23 @@ module Credits
       @wallets ||= begin
         scope = customer.wallets.active.includes(:wallet_targets).with_positive_balance
         scope = scope.where(balance_currency: invoice.currency) if invoice.currency.present?
-        scope.in_application_order
+        expiring_wallet_first(scope.in_application_order.reject { reserved_for_another_invoice?(it) })
       end
+    end
+
+    def reserved_for_another_invoice?(wallet)
+      wallet.id != expiring_wallet_id && wallet.reserved_for_expiration_invoice?
+    end
+
+    # The invoice issued when a wallet expires spends that wallet before the customer's other wallets.
+    def expiring_wallet_first(wallets)
+      wallets.partition { it.id == expiring_wallet_id }.flatten
+    end
+
+    def expiring_wallet_id
+      return @expiring_wallet_id if defined?(@expiring_wallet_id)
+
+      @expiring_wallet_id = (invoice.applied_wallet_expiration&.wallet_id if invoice.triggered_by_wallet_expiration?)
     end
   end
 end

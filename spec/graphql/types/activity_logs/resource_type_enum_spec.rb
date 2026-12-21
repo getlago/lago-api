@@ -30,6 +30,10 @@ RSpec.describe Types::ActivityLogs::ResourceTypeEnum do
         quote
         order_form
         order
+        plan_wallet
+        contract_wallet
+        contract_wallet_credit_allocation
+        plan_wallet_credit_allocation
       ]
     )
   end

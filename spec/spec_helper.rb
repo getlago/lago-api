@@ -91,15 +91,22 @@ RSpec.configure do |config|
   config.include ScenariosHelper
   config.include LicenseHelper
   config.include PdfHelper
+  config.include InvoiceEmailHelper, type: :mailer
+  config.include InvoiceEmailHelper, file_path: %r{/spec/scenarios/}
   config.include StripeHelper
+  config.include NangoHelper
   config.include GocardlessHelper
   config.include AdyenHelper
+  config.include AnrokHelper
+  config.include ViesHelper
   config.include QueuesHelper
   config.include XMLHelper
   config.include AdvisoryLockHelper
   config.include EmailLockHelper
+  config.include EntitlementHelper
   config.include RecaptchaHelper
   config.include SqlCaptureHelper
+  config.include LockWaitHelper
   config.include ActiveSupport::Testing::TimeHelpers
   config.include ActiveStorageValidations::Matchers
   config.include Karafka::Testing::RSpec::Helpers
@@ -141,6 +148,7 @@ RSpec.configure do |config|
 
   config.example_status_persistence_file_path = "tmp/rspec_examples.txt"
   config.filter_run_when_matching :focus
+  config.filter_run_excluding billing_scale: true
 
   # Filter lines from Rails gems in backtraces.
   config.filter_rails_from_backtrace!
@@ -193,19 +201,27 @@ RSpec.configure do |config|
         DatabaseCleaner[:active_record, db: Clickhouse::BaseRecord].clean_with(:deletion)
       end
     end
-
-    if metadata[:cache]
-      Rails.cache = if example.metadata[:cache].to_sym == :memory
-        ActiveSupport::Cache.lookup_store(:memory_store)
-      elsif metadata[:cache].to_sym == :null
-        ActiveSupport::Cache.lookup_store(:null_store)
-      elsif metadata[:cache].to_sym == :redis
-        ActiveSupport::Cache.lookup_store(:redis_cache_store)
-      else
-        raise "Unknown cache store: #{example.metadata[:cache]}"
-      end
-    end
   end
+
+  config.around(:example, :cache) do |example|
+    previous_cache = Rails.cache
+    Rails.cache = case example.metadata[:cache].to_sym
+    when :memory
+      ActiveSupport::Cache.lookup_store(:memory_store)
+    when :null
+      ActiveSupport::Cache.lookup_store(:null_store)
+    when :redis
+      ActiveSupport::Cache.lookup_store(:redis_cache_store)
+    else
+      raise "Unknown cache store: #{example.metadata[:cache]}"
+    end
+    example.run
+  ensure
+    Rails.cache = previous_cache
+  end
+
+  # Knapsack runs many files in one process: state set by one example must not reach the next file.
+  config.after { CurrentContext.reset }
 
   config.around do |example|
     # Important to set the strategy in this block as otherwise the cleaning will always use the transaction strategy

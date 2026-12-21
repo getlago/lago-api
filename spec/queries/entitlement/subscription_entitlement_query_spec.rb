@@ -154,6 +154,23 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
         end
       end
 
+      context "without privileges" do
+        subject do
+          described_class.call(organization:, filters: {subscription_id:, plan_id:, without_privileges: true})
+        end
+
+        it "returns the features without reading their privileges" do
+          queries = []
+          callback = ->(*, payload) { queries << payload[:name] }
+          features = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { subject }
+
+          expect(features.map(&:code)).to match_array(%w[seats storage support])
+          expect(features.map(&:privileges)).to eq([nil, nil, nil])
+          expect(queries).to include("subscription_entitlement_features")
+          expect(queries).not_to include("subscription_entitlement_privileges")
+        end
+      end
+
       context "when a plan feature was removed" do
         it "doesn't return the removed feature" do
           create(:subscription_feature_removal, subscription:, feature: seats)
@@ -184,6 +201,14 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
               {code: "type", value: "ram", plan_value: "rom", subscription_value: "ram"}
             ]}
           })
+        end
+
+        it "does not carry the removed privilege apart" do
+          create(:subscription_feature_removal, subscription:, privilege: seats_reset)
+
+          expect(subject.flat_map(&:removed_privileges)).to eq([])
+          expect(subject.flat_map(&:privileges).map(&:code)).not_to include("reset")
+          expect(subject.map(&:values_with_removed)).to eq(subject.map(&:privileges))
         end
       end
     end
@@ -354,6 +379,316 @@ RSpec.describe Entitlement::SubscriptionEntitlementQuery do
             ]}
           })
         end
+      end
+    end
+
+    context "when the owner is a contract" do
+      subject do
+        described_class.call(organization:, filters: {contract_id: contract.id, catalog_plan_id: catalog_plan&.id})
+      end
+
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:contract) { create(:contract, organization:, catalog_plan:) }
+
+      def create_owned_entitlement(feature:, values: {}, **owner)
+        entitlement = create(:entitlement, feature:, plan: nil, **owner)
+        values.each { |privilege, value| create(:entitlement_value, entitlement:, privilege:, value:) }
+        entitlement
+      end
+
+      # code => [plan_id, subscription_id, {privilege code => [value, plan_value, subscription_value]}]
+      def summary
+        subject.to_h do |entitlement|
+          privileges = entitlement.privileges.to_h { [it.code, [it.value, it.plan_value, it.subscription_value]] }
+          [entitlement.code, [entitlement.plan_id, entitlement.subscription_id, privileges]]
+        end
+      end
+
+      context "when the catalog plan grants a value" do
+        before { create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50}) }
+
+        it "returns the catalog plan value without override" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+        end
+      end
+
+      context "when the contract overrides a catalog plan value" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(contract:, feature: seats, values: {seats_max => 60})
+        end
+
+        it "returns the contract value as override" do
+          expect(summary).to eq("seats" => [catalog_plan.id, contract.id, {"max" => ["60", "50", "60"]}])
+        end
+      end
+
+      context "when the contract override is deleted" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create(:entitlement, :contract, contract:, feature: seats, deleted_at: Time.current).tap do |entitlement|
+            create(:entitlement_value, entitlement:, privilege: seats_max, value: 60)
+          end
+        end
+
+        it "returns the catalog plan value" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+        end
+      end
+
+      context "when the contract removes a catalog plan feature" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(catalog_plan:, feature: storage)
+          create(:subscription_feature_removal, :contract, contract:, feature: storage)
+        end
+
+        it "leaves the removed feature out" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+        end
+      end
+
+      context "when the contract removes a catalog plan privilege" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset)
+        end
+
+        it "leaves the removed privilege out of the privileges and carries it apart" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          expect(subject.sole.removed_privileges.map(&:attributes)).to eq([
+            {
+              "organization_id" => organization.id,
+              "entitlement_feature_id" => seats.id,
+              "code" => "reset",
+              "value" => nil,
+              "value_type" => "boolean",
+              "plan_value" => "true",
+              "subscription_value" => nil,
+              "name" => "Password Reset",
+              "config" => "{}",
+              "ordering_date" => subject.sole.removed_privileges.sole.ordering_date,
+              "plan_entitlement_id" => subject.sole.plan_entitlement_id,
+              "sub_entitlement_id" => nil,
+              "plan_entitlement_value_id" => Entitlement::EntitlementValue.find_by!(privilege: seats_reset, entitlement_entitlement_id: subject.sole.plan_entitlement_id).id,
+              "sub_entitlement_value_id" => nil
+            }
+          ])
+          expect(subject.sole.removed_privileges.sole.value).to be_nil
+        end
+      end
+
+      context "when the contract also sets a value for the removed privilege" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create_owned_entitlement(contract:, feature: seats, values: {seats_reset => "false"})
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset)
+        end
+
+        it "returns the privilege in neither list" do
+          expect(summary).to eq("seats" => [catalog_plan.id, contract.id, {"max" => ["50", "50", nil]}])
+          expect(subject.sole.removed_privileges).to eq([])
+        end
+      end
+
+      context "when the contract sets a value the catalog plan does not have" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(contract:, feature: seats, values: {seats_reset => "false"})
+        end
+
+        it "returns the contract value as applying" do
+          expect(summary).to eq("seats" => [catalog_plan.id, contract.id, {"max" => ["50", "50", nil], "reset" => ["false", nil, "false"]}])
+          expect(subject.sole.removed_privileges).to eq([])
+        end
+      end
+
+      context "when the plan value of the removed privilege is deleted" do
+        before do
+          entitlement = create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create(:entitlement_value, entitlement:, privilege: seats_reset, value: "true", deleted_at: Time.current)
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset)
+        end
+
+        it "carries no removed value" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          expect(subject.sole.removed_privileges).to eq([])
+        end
+      end
+
+      context "when the feature of the removed privilege is removed too" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create_owned_entitlement(catalog_plan:, feature: storage, values: {storage_limit => "10"})
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset)
+          create(:subscription_feature_removal, :contract, contract:, feature: seats)
+        end
+
+        it "leaves the entitlement out" do
+          expect(subject.map(&:code)).to eq(%w[storage])
+          expect(subject.sole.removed_privileges).to eq([])
+        end
+      end
+
+      context "when the removed privilege is discarded" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset)
+          seats_reset.discard!
+        end
+
+        it "carries no removed value" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          expect(subject.sole.removed_privileges).to eq([])
+        end
+      end
+
+      context "when the contract removes several catalog plan privileges" do
+        let(:seats_min) { create(:privilege, feature: seats, code: "min", value_type: "integer") }
+        let(:seats_level) { create(:privilege, feature: seats, code: "level", value_type: "integer") }
+
+        before do
+          seats_max.update!(created_at: 1.day.ago)
+          travel_to(1.day.from_now) do
+            seats_min
+            seats_level
+          end
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true", seats_min => 1, seats_level => 2})
+          [seats_reset, seats_min, seats_level].each do |privilege|
+            create(:subscription_feature_removal, :contract, contract:, privilege:)
+          end
+        end
+
+        it "lists the newest removed privilege first, ties by id" do
+          # seats_min and seats_level share a creation date, seats_reset is older.
+          newest = [seats_min, seats_level].sort_by(&:id).map(&:code)
+
+          expect(subject.sole.removed_privileges.map(&:code)).to eq(newest + %w[reset])
+          expect(subject.sole.privileges.map(&:code)).to eq(%w[max])
+          # max is the oldest privilege, so the applied value comes after the removed ones.
+          expect(subject.sole.values_with_removed.map(&:code)).to eq(newest + %w[reset max])
+        end
+      end
+
+      context "when the contract removals are deleted" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+          create_owned_entitlement(catalog_plan:, feature: storage)
+          create(:subscription_feature_removal, :contract, contract:, feature: storage, deleted_at: Time.current)
+          create(:subscription_feature_removal, :contract, contract:, privilege: seats_reset, deleted_at: Time.current)
+        end
+
+        it "returns the feature and the privilege" do
+          expect(summary).to eq(
+            "seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil], "reset" => ["true", "true", nil]}],
+            "storage" => [catalog_plan.id, nil, {}]
+          )
+        end
+      end
+
+      context "when the contract has no catalog plan" do
+        let(:catalog_plan) { nil }
+
+        before do
+          # A catalog plan row must not match the NULL catalog_plan_id of the contract
+          create_owned_entitlement(catalog_plan: create(:catalog_plan, organization:), feature: storage)
+        end
+
+        it "returns an empty list" do
+          expect(subject).to eq([])
+        end
+
+        context "with rows of its own" do
+          before { create_owned_entitlement(contract:, feature: seats, values: {seats_max => 60}) }
+
+          it "returns only its own rows" do
+            expect(summary).to eq("seats" => [nil, contract.id, {"max" => ["60", nil, "60"]}])
+          end
+        end
+      end
+
+      context "with entitlement_feature_ids" do
+        subject do
+          described_class.call(
+            organization:,
+            filters: {contract_id: contract.id, catalog_plan_id: catalog_plan.id, entitlement_feature_ids: feature_ids}
+          )
+        end
+
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50})
+          create_owned_entitlement(contract:, feature: storage)
+        end
+
+        context "with a feature id" do
+          let(:feature_ids) { [seats.id] }
+
+          it "returns only the entitlements of these features" do
+            expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil]}])
+          end
+        end
+
+        context "with an empty list" do
+          let(:feature_ids) { [] }
+
+          it "returns an empty list" do
+            expect(subject).to eq([])
+          end
+        end
+      end
+
+      context "when other owners have rows for the same feature" do
+        before do
+          create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50, seats_reset => "true"})
+
+          other_contract = create(:contract, organization:, customer: contract.customer, catalog_plan:)
+          create_owned_entitlement(contract: other_contract, feature: seats, values: {seats_max => 70})
+          create(:subscription_feature_removal, :contract, contract: other_contract, privilege: seats_reset)
+
+          other_subscription = create(:subscription, organization:, customer: contract.customer)
+          create_owned_entitlement(subscription: other_subscription, feature: seats, values: {seats_max => 80})
+          create_owned_entitlement(subscription: other_subscription, feature: storage)
+          create(:subscription_feature_removal, subscription: other_subscription, feature: seats)
+        end
+
+        it "returns only the rows of the contract and its catalog plan" do
+          expect(summary).to eq("seats" => [catalog_plan.id, nil, {"max" => ["50", "50", nil], "reset" => ["true", "true", nil]}])
+        end
+      end
+
+      context "with several entitlements and privileges" do
+        before do
+          travel_to(2.days.ago) { create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_reset => "true", seats_max => 50}) }
+          create_owned_entitlement(contract:, feature: storage, values: {storage_limit => "10"})
+        end
+
+        it "lists the newest entitlement and the newest privilege first" do
+          expect(subject.map(&:code)).to eq(%w[storage seats])
+          # seats_reset was created before seats_max.
+          expect(subject.last.privileges.map(&:code)).to eq(%w[max reset])
+        end
+      end
+
+      context "when the contract overrides an older catalog plan feature" do
+        before do
+          travel_to(2.days.ago) { create_owned_entitlement(catalog_plan:, feature: seats, values: {seats_max => 50}) }
+          travel_to(1.day.ago) { create_owned_entitlement(catalog_plan:, feature: storage, values: {storage_limit => "10"}) }
+          create_owned_entitlement(contract:, feature: seats, values: {seats_max => 60})
+        end
+
+        it "keeps the position of the catalog plan row" do
+          expect(subject.map(&:code)).to eq(%w[storage seats])
+        end
+      end
+    end
+
+    context "when both a subscription and a contract are given" do
+      subject do
+        described_class.call(organization:, filters: {subscription_id: SecureRandom.uuid, contract_id: SecureRandom.uuid})
+      end
+
+      it "raises an ArgumentError" do
+        expect { subject }.to raise_error(ArgumentError, "subscription_id and contract_id are mutually exclusive")
       end
     end
 

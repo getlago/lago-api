@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class OnTerminationCreditNoteEnum < Types::BaseEnum
+      graphql_name "OnTerminationCreditNoteEnum"
+
       Subscription::ON_TERMINATION_CREDIT_NOTES.each_key do |reason|
         value reason
       end

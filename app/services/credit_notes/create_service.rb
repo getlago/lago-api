@@ -155,6 +155,7 @@ module CreditNotes
 
     def valid_type_or_status?
       return true if automatic
+      return false if invoice.credit_purchase?
       return false if invoice.status.in?(%w[pending failed])
 
       if invoice.credit?

@@ -34,6 +34,18 @@ RSpec.describe Api::V1::WalletTransactionsController do
       }
     end
 
+    context "with the id of a shared payment token row" do
+      let(:token_row) { create(:payment_method, customer:, provider_method_type: "shared_payment_token", provider_method_id: "spt_used") }
+      let(:params) { {wallet_id:, paid_credits: "10", payment_method: {payment_method_type: "provider", payment_method_id: token_row.id}} }
+
+      it "returns an unprocessable entity error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(json[:error_details]).to eq({payment_method: ["invalid_payment_method"]})
+      end
+    end
+
     include_examples "requires API permission", "wallet_transaction", "write"
 
     it "creates a wallet transactions" do
@@ -62,6 +74,53 @@ RSpec.describe Api::V1::WalletTransactionsController do
         lago_wallet_id: wallet.id,
         purchase_order_number: "PO-789"
       ))
+    end
+
+    context "with connections" do
+      let(:params) do
+        {
+          wallet_id:,
+          paid_credits: "10",
+          connections: {payment: {code: "stripe_us"}, tax: {behavior: "skip"}}
+        }
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        context "when the code does not resolve" do
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+          end
+        end
+
+        context "when the code resolves" do
+          before { create(:stripe_customer, customer:, organization:, code: "stripe_us") }
+
+          it "routes the top-up to the connections" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:wallet_transactions].sole[:connections]).to eq(
+              payment: {behavior: "specific", code: "stripe_us"},
+              tax: {behavior: "skip", code: nil},
+              accounting: {behavior: "inherit", code: nil},
+              crm: {behavior: "inherit", code: nil}
+            )
+          end
+        end
+      end
     end
 
     context "when paid credits is below the wallet minimum" do
@@ -478,6 +537,28 @@ RSpec.describe Api::V1::WalletTransactionsController do
         expect(response).to have_http_status(:not_found)
       end
     end
+
+    context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+
+        create(:billing_object_connection, owner: wallet_transaction_first, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: stripe_connection)
+        create(:billing_object_connection, owner: wallet_transaction_second, organization:, category: :tax,
+          behavior: :specific, integration_customer: anrok_connection)
+        create(:billing_object_connection, owner: wallet_transaction_first, organization:, category: :crm, behavior: :skip)
+      end
+
+      it "renders wallet transactions without N+1 queries" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:wallet_transactions].count).to eq(2)
+      end
+    end
   end
 
   describe "GET /api/v1/wallet_transactions/:id" do
@@ -538,7 +619,8 @@ RSpec.describe Api::V1::WalletTransactionsController do
 
     context "when wallet transaction exits" do
       let(:wallet_transaction_id) { wallet_transaction.id }
-      let(:wallet_transaction) { create(:wallet_transaction, :with_invoice, wallet:, status: :pending, customer:) }
+      let(:wallet_transaction) { create(:wallet_transaction, wallet:, status: :pending, invoice:) }
+      let(:invoice) { create(:invoice, customer:, organization:, status: :finalized) }
       let(:wallet) { create(:wallet, customer:) }
       let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
       let(:generated_payment_url) { "https://example.com" }
@@ -549,13 +631,38 @@ RSpec.describe Api::V1::WalletTransactionsController do
 
       include_examples "requires API permission", "wallet_transaction", "write"
 
-      it "returns the generated payment url" do
-        subject
+      context "when the invoice is finalized" do
+        it "returns the generated payment url" do
+          subject
 
-        expect(response).to have_http_status(:success)
-        expect(json).to match({
-          wallet_transaction_payment_details: hash_including(payment_url: generated_payment_url)
-        })
+          expect(response).to have_http_status(:success)
+          expect(json[:wallet_transaction_payment_details][:payment_url]).to eq(generated_payment_url)
+        end
+      end
+
+      context "when the invoice is open" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :open) }
+
+        it "returns the generated payment url" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:wallet_transaction_payment_details][:payment_url]).to eq(generated_payment_url)
+        end
+      end
+
+      context "when the invoice is still generating" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :generating) }
+
+        it "returns a validation error without creating a payment intent" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:code]).to eq("validation_errors")
+          expect(json[:error_details]).to eq({base: ["invalid_invoice_status_or_payment_status"]})
+          expect(PaymentIntent.where(invoice:)).to be_empty
+          expect(::Stripe::Checkout::Session).not_to have_received(:create)
+        end
       end
     end
 
@@ -681,6 +788,46 @@ RSpec.describe Api::V1::WalletTransactionsController do
         expect(response).to be_not_found_error("wallet_transaction")
       end
     end
+
+    context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+
+      let(:consumption1) do
+        create(:wallet_transaction_consumption,
+          organization:,
+          inbound_wallet_transaction: wallet_transaction,
+          outbound_wallet_transaction: create(:wallet_transaction, wallet:, transaction_type: "outbound"),
+          consumed_amount_cents: 500)
+      end
+      let(:consumption2) do
+        create(:wallet_transaction_consumption,
+          organization:,
+          inbound_wallet_transaction: wallet_transaction,
+          outbound_wallet_transaction: create(:wallet_transaction, wallet:, transaction_type: "outbound"),
+          consumed_amount_cents: 300)
+      end
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+
+        consumption1
+        consumption2
+
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: stripe_connection)
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :tax,
+          behavior: :specific, integration_customer: anrok_connection)
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :crm, behavior: :skip)
+      end
+
+      it "renders wallet transaction consumptions without N+1 queries" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:wallet_transaction_consumptions].count).to eq(2)
+      end
+    end
   end
 
   describe "GET /api/v1/wallet_transactions/:id/fundings" do
@@ -796,6 +943,48 @@ RSpec.describe Api::V1::WalletTransactionsController do
         subject
 
         expect(response).to be_not_found_error("wallet_transaction")
+      end
+    end
+
+    context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:inbound_transaction1) { create(:wallet_transaction, wallet:, transaction_type: "inbound", remaining_amount_cents: 10000) }
+      let(:inbound_transaction2) { create(:wallet_transaction, wallet:, transaction_type: "inbound", remaining_amount_cents: 10000) }
+      let(:funding1) do
+        create(:wallet_transaction_consumption,
+          organization:,
+          inbound_wallet_transaction: inbound_transaction1,
+          outbound_wallet_transaction: wallet_transaction,
+          consumed_amount_cents: 500)
+      end
+      let(:funding2) do
+        create(:wallet_transaction_consumption,
+          organization:,
+          inbound_wallet_transaction: inbound_transaction2,
+          outbound_wallet_transaction: wallet_transaction,
+          consumed_amount_cents: 300)
+      end
+
+      let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+
+        funding1
+        funding2
+
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: stripe_connection)
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :tax,
+          behavior: :specific, integration_customer: anrok_connection)
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :crm, behavior: :skip)
+      end
+
+      it "renders wallet transaction fundings without N+1 queries" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:wallet_transaction_fundings].count).to eq(2)
       end
     end
   end

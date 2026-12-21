@@ -11,8 +11,10 @@ RSpec.describe Resolvers::EventTypesResolver do
       rate_card.created rate_card.updated rate_card.deleted
       rate_card_rate.created rate_card_rate.updated rate_card_rate.deleted
       plan_rate_card.created plan_rate_card.updated plan_rate_card.deleted
+      plan_entitlement.created plan_entitlement.updated plan_entitlement.deleted
       contract_rate_card.created contract_rate_card.updated contract_rate_card.deleted
-      contract.created contract.updated contract.started contract.terminated contract.canceled
+      contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
+      contract.created contract.updated contract.published contract.started contract.terminated contract.canceled
     ]
   end
 
@@ -77,14 +79,45 @@ RSpec.describe Resolvers::EventTypesResolver do
 
       categories_by_name = result["data"]["eventTypes"].to_h { |event_type| event_type.values_at("name", "category") }
 
-      plan_rate_card_events = %w[plan_rate_card.created plan_rate_card.updated plan_rate_card.deleted]
+      plan_events = %w[
+        plan_rate_card.created plan_rate_card.updated plan_rate_card.deleted
+        plan_entitlement.created plan_entitlement.updated plan_entitlement.deleted
+      ]
       contract_events = %w[
-        contract.created contract.updated contract.started contract.terminated contract.canceled
+        contract.created contract.updated contract.published contract.started contract.terminated contract.canceled
         contract_rate_card.created contract_rate_card.updated contract_rate_card.deleted
+        contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
       ]
 
-      expect(categories_by_name.slice(*plan_rate_card_events)).to eq(plan_rate_card_events.index_with("PLANS"))
+      expect(categories_by_name.slice(*plan_events)).to eq(plan_events.index_with("PLANS"))
       expect(categories_by_name.slice(*contract_events)).to eq(contract_events.index_with("CONTRACTS"))
+    end
+  end
+
+  context "when an event type is behind a rollout flag" do
+    before do
+      stub_const(
+        "WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG",
+        WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG.merge(
+          customer_created: WebhookEndpoint::WEBHOOK_EVENT_TYPE_CONFIG[:customer_created].merge(feature_flag: "order_forms")
+        )
+      )
+    end
+
+    it "hides the event type from an organization without the flag" do
+      result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
+
+      expect(result["data"]["eventTypes"].map { |event_type| event_type["name"] }).not_to include("customer.created")
+    end
+
+    context "when the organization has the flag" do
+      let(:organization) { create(:organization, feature_flags: ["order_forms"]) }
+
+      it "lists the event type" do
+        result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
+
+        expect(result["data"]["eventTypes"].map { |event_type| event_type["name"] }).to include("customer.created")
+      end
     end
   end
 

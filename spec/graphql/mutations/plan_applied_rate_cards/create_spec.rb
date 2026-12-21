@@ -14,19 +14,13 @@ RSpec.describe Mutations::PlanAppliedRateCards::Create do
   end
 
   let(:input) { {planId: catalog_plan.id, rateCardCode: rate_card.code, units: 10.0} }
-
-  let(:required_permission) { "plans:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:rate_card) { create(:rate_card, organization:) }
-
   let(:mutation) do
     <<~GQL
       mutation($input: CreatePlanAppliedRateCardInput!) {
         createPlanAppliedRateCard(input: $input) {
           id
           units
+          billingScope
           ratePhasesCount
           product { id }
           rateCard { id }
@@ -34,6 +28,13 @@ RSpec.describe Mutations::PlanAppliedRateCards::Create do
       }
     GQL
   end
+
+  let(:required_permission) { "plans:update" }
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:rate_card) { create(:rate_card, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -45,7 +46,40 @@ RSpec.describe Mutations::PlanAppliedRateCards::Create do
     expect(response["product"]["id"]).to eq(rate_card.product.id)
     expect(response["rateCard"]["id"]).to eq(rate_card.id)
     expect(response["units"]).to eq(10.0)
+    expect(response["billingScope"]).to eq("cycle")
     expect(response["ratePhasesCount"]).to eq(1)
+  end
+
+  context "with segment billing scope" do
+    let(:input) { super().merge(billingScope: "segment") }
+
+    it "creates the entry with segment billing scope" do
+      expect(execution["data"]["createPlanAppliedRateCard"]["billingScope"]).to eq("segment")
+      expect(catalog_plan.applied_rate_cards.sole.billing_scope).to eq("segment")
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:input) { super().merge(billingScope: nil) }
+
+    it "uses cycle billing and keeps the supplied units" do
+      expect(execution["data"]["createPlanAppliedRateCard"]).to include("billingScope" => "cycle", "units" => 10.0)
+      expect(catalog_plan.applied_rate_cards.sole).to have_attributes(billing_scope: "cycle", units: 10)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:input) { super().merge(billingScope: "unknown") }
+
+    it "fails input validation without creating a card or phases or enqueuing a webhook" do
+      expect { execution }
+        .to not_change(PlanRateCard, :count)
+        .and not_change(RatePhase, :count)
+        .and not_have_enqueued_job(SendWebhookJob)
+
+      expect(execution["data"]).to be_nil
+      expect(execution.dig("errors", 0, "extensions", "problems")).to contain_exactly(a_hash_including("path" => ["billingScope"]))
+    end
   end
 
   context "with nested rate phases" do

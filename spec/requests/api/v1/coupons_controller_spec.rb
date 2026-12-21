@@ -43,6 +43,121 @@ RSpec.describe Api::V1::CouponsController do
       expect(json[:coupon][:limited_billable_metrics]).to eq(true)
       expect(json[:coupon][:billable_metric_codes].first).to eq(billable_metric.code)
     end
+
+    context "with fee type limitations" do
+      let(:plan) { create(:plan, organization:) }
+      let(:applies_to) { {fee_types: ["subscription"]} }
+      let(:create_params) do
+        {
+          name: "coupon1",
+          code: "coupon1_code",
+          coupon_type: "fixed_amount",
+          frequency: "once",
+          amount_cents: 123,
+          amount_currency: "EUR",
+          expiration: "time_limit",
+          expiration_at:,
+          reusable: false,
+          applies_to:
+        }
+      end
+
+      it "creates a coupon limited to the fee types" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:coupon][:limited_plans]).to eq(false)
+        expect(json[:coupon][:limited_billable_metrics]).to eq(false)
+        expect(json[:coupon][:limited_fee_types]).to eq(true)
+        expect(json[:coupon][:fee_types]).to eq(["subscription"])
+      end
+
+      context "when combined with plans" do
+        let(:applies_to) { {plan_codes: [plan.code], fee_types: ["subscription"]} }
+
+        it "refuses the coupon" do
+          subject
+
+          expect(response).to have_http_status(:method_not_allowed)
+          expect(json[:code]).to eq("only_one_limitation_type_per_coupon_allowed")
+          expect(organization.coupons.find_by(code: "coupon1_code")).to be_nil
+        end
+      end
+
+      context "with an invalid fee type" do
+        let(:create_params) do
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 123,
+            amount_currency: "EUR",
+            expiration: "no_expiration",
+            applies_to: {
+              fee_types: ["add_on"]
+            }
+          }
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+        end
+      end
+
+      context "when fee_types is null" do
+        let(:create_params) do
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 123,
+            amount_currency: "EUR",
+            expiration: "no_expiration",
+            applies_to: {
+              fee_types: nil
+            }
+          }
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(organization.coupons.find_by(code: "coupon1_code")).to be_nil
+        end
+      end
+
+      context "when fee_types is not a list" do
+        let(:create_params) do
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 123,
+            amount_currency: "EUR",
+            expiration: "no_expiration",
+            applies_to: {
+              fee_types: "subscription"
+            }
+          }
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(organization.coupons.find_by(code: "coupon1_code")).to be_nil
+        end
+      end
+    end
   end
 
   describe "PUT /api/v1/coupons/:code" do
@@ -94,6 +209,46 @@ RSpec.describe Api::V1::CouponsController do
       it "returns unprocessable_entity error" do
         subject
         expect(response).to have_http_status(:unprocessable_content)
+      end
+    end
+
+    context "when fee_types is null" do
+      let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+      let(:update_params) { {applies_to: {fee_types: nil}} }
+
+      it "returns a validation error and keeps the limitation" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+        expect(coupon.reload.allowed_fee_types).to eq(["subscription"])
+      end
+    end
+
+    context "when fee_types is not a list" do
+      let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+      let(:update_params) { {applies_to: {fee_types: "charge"}} }
+
+      it "returns a validation error and keeps the limitation" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:allowed_fee_types]).to eq(["invalid_fee_types"])
+        expect(coupon.reload.allowed_fee_types).to eq(["subscription"])
+      end
+    end
+
+    context "when fee_types are sent with plans" do
+      let(:plan) { create(:plan, organization:) }
+      let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+      let(:update_params) { {applies_to: {plan_codes: [plan.code], fee_types: ["charge"]}} }
+
+      it "refuses the update and keeps the limitation" do
+        subject
+
+        expect(response).to have_http_status(:method_not_allowed)
+        expect(json[:code]).to eq("only_one_limitation_type_per_coupon_allowed")
+        expect(coupon.reload).to have_attributes(limited_plans: false, allowed_fee_types: ["subscription"])
       end
     end
   end

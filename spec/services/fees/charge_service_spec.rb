@@ -4782,8 +4782,8 @@ RSpec.describe Fees::ChargeService, :premium do
       )
     end
 
-    context "without the recurring_aggregation_snapshots feature flag" do
-      let(:organization) { create_default(:organization) }
+    context "with the skip_recurring_aggregation_snapshots feature flag" do
+      let(:organization) { create_default(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
       it "bills the units without persisting snapshots" do
         result = charge_subscription_service.call
@@ -5243,7 +5243,8 @@ RSpec.describe Fees::ChargeService, :premium do
         it "reads the latest period of the charge once for all its buckets" do
           statements = capture_sql { charge_subscription_service.call }
 
-          expect(statements.grep(/FROM "recurring_aggregation_snapshots".*ORDER BY/m).size).to eq(1)
+          # The write that follows prunes old periods with an OFFSET, which is not a read
+          expect(statements.grep(/FROM "recurring_aggregation_snapshots".*ORDER BY/m).grep_v(/OFFSET/).size).to eq(1)
           expect(RecurringAggregationSnapshot).to have_received(:filters_changed_since?).once
           expect(BillableMetrics::AggregationFactory).to have_received(:new_instance)
             .with(hash_including(initial_snapshots: fetching(period: be_present))).exactly(3).times
@@ -5283,8 +5284,8 @@ RSpec.describe Fees::ChargeService, :premium do
         end
       end
 
-      context "without the persisted_recurring_values feature flag" do
-        let(:organization) { create(:organization) }
+      context "with the skip_recurring_aggregation_snapshots feature flag" do
+        let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
 
         it "falls back to a full scan" do
           charge_subscription_service.call
@@ -5726,7 +5727,7 @@ RSpec.describe Fees::ChargeService, :premium do
     let(:usage_filters) { UsageFilters::NONE }
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
     end
     let(:billable_metric) { create(:sum_billable_metric, organization:) }
 
@@ -5796,6 +5797,7 @@ RSpec.describe Fees::ChargeService, :premium do
       let(:organization) do
         create(
           :organization,
+          :serving_realtime_usage,
           clickhouse_events_store: true,
           feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
         )

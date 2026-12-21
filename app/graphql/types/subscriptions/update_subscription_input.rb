@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class UpdateSubscriptionInput < BaseInputObject
+      graphql_name "UpdateSubscriptionInput"
+
       description "Update Subscription input arguments"
 
       argument :id, ID, required: true

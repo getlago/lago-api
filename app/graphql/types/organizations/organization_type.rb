@@ -12,6 +12,9 @@ module Types
     # Ex: current organization > memberships > another member > organizations can lead to an organization
     #     the current user is not supposed to have access to
     class OrganizationType < BaseOrganizationType
+      graphql_name "Organization"
+
+      include ActivationFields
       include EnvironmentFields
 
       description "Safe Organization Type"

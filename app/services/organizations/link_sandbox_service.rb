@@ -2,19 +2,19 @@
 
 module Organizations
   # Turns an existing organization into the sandbox of a production organization, then mirrors production's settings
-  # and members onto it. Refuses every link that would leave the target with something production does not mirror:
-  # its own SSO, settings the copy would remove, a looser login, pending invites, members production lacks or gives other
-  # roles, or custom roles that production does not define the same way.
+  # onto it and turns off e-invoicing on its billing entities, which a sandbox cannot use. Members, roles, invites and
+  # login methods stay as they are: the link grants no access to either organization. Refuses every link that would leave the
+  # target with a live payment provider, or with something production does not mirror: its own SSO, or settings the
+  # copy would remove.
   class LinkSandboxService < BaseService
     Result = BaseResult[:organization, :sandbox_organization, :settings_changes]
 
     LOCK_KEY = "organization_sandbox_link"
     LOCK_TIMEOUT_SECONDS = 5
 
-    def initialize(production_organization:, sandbox_organization:, actor: nil)
+    def initialize(production_organization:, sandbox_organization:)
       @production_organization = production_organization
       @sandbox_organization = sandbox_organization
-      @actor = actor
       super
     end
 
@@ -63,19 +63,16 @@ module Organizations
 
     private
 
-    attr_reader :production_organization, :sandbox_organization, :actor
+    attr_reader :production_organization, :sandbox_organization
 
     def link
       sandbox_organization.update!(environment: "sandbox", production_organization:)
       production_organization.reload_sandbox_organization
+      # A sandbox gets no e-invoice XML, and its billing entities cannot turn e-invoicing back on.
+      sandbox_organization.billing_entities.where(einvoicing: true)
+        .update_all(einvoicing: false, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
 
-      # Settings first: copying custom roles needs the sandbox's custom_roles integration.
-      result.settings_changes = SyncSandboxSettingsService.call!(organization: production_organization, actor:).changes
-      # Every custom role, as the members below only copy the roles they hold.
-      production_organization.roles.find_each { Roles::SyncSandboxService.call!(role: it, actor:) }
-      production_organization.active_memberships.includes(:user).find_each do |membership|
-        Memberships::SyncSandboxService.call!(organization: production_organization, user: membership.user, actor:)
-      end
+      result.settings_changes = SyncSandboxSettingsService.call!(organization: production_organization).changes
 
       after_commit { ApiKeys::CacheService.expire_all_cache(sandbox_organization) }
       result.organization = production_organization
@@ -87,7 +84,10 @@ module Organizations
       production = production_organization
       target = sandbox_organization
 
-      if production.sandbox?
+      # A deletion request terminated the billing of the pair it saw: a sandbox linked later would keep its own.
+      if production.pending_deletion? || target.pending_deletion?
+        "organization_pending_deletion"
+      elsif production.sandbox?
         "production_is_a_sandbox"
       elsif Organization.where.not(id: target.id).exists?(production_organization_id: production.id)
         "production_already_has_sandbox"
@@ -97,42 +97,17 @@ module Organizations
         "sandbox_has_sandbox"
       elsif target.self_serve?
         "sandbox_is_self_serve"
+      elsif target.payment_providers.any? { !it.test_mode_credentials? }
+        # A sandbox only connects test-mode payment providers, so it never charges a real card.
+        "sandbox_has_live_payment_provider"
       elsif target.integrations.where(type: AuthenticationMethods::SSO_INTEGRATION_TYPES.values).exists?
         "sandbox_has_sso_integration"
       elsif (target.premium_integrations - production.premium_integrations).any?
         "sandbox_has_extra_premium_integrations"
       elsif (target.feature_flags.select { FeatureFlag.valid?(it) } - production.feature_flags).any?
         "sandbox_has_extra_feature_flags"
-      elsif ((production.authentication_methods & AuthenticationMethods::FREE_AUTHENTICATION_METHODS) - target.authentication_methods).any?
-        "sandbox_has_stricter_authentication"
-      elsif target.invites.pending.exists?
-        "sandbox_has_pending_invites"
-      elsif target.active_memberships.where.not(user_id: production.active_memberships.select(:user_id)).exists?
-        "sandbox_has_other_members"
-      elsif other_roles?(production, target)
-        "sandbox_has_other_roles"
-      elsif other_member_roles?(production, target)
-        "sandbox_has_other_member_roles"
-      end
-    end
-
-    # The member mirror gives each sandbox member their production roles: a member whose roles differ would lose some.
-    # Compared by code, as the check above makes the target's custom roles the same as production's.
-    def other_member_roles?(production, target)
-      production_roles = production.active_memberships.includes(:roles).to_h { [it.user_id, it.roles.map(&:code).sort] }
-
-      target.active_memberships.includes(:roles).any? { production_roles[it.user_id] != it.roles.map(&:code).sort }
-    end
-
-    # The role mirror matches on the code: it would rewrite a target role production defines differently, and never
-    # touch one production lacks, which the sandbox could then not edit.
-    def other_roles?(production, target)
-      production_roles = production.roles.index_by(&:code)
-
-      target.roles.any? do |role|
-        source = production_roles[role.code]
-        source.nil? || source.name != role.name || source.description != role.description ||
-          source.permissions.sort != role.permissions.sort
+      elsif target.x402_connections.any?(&:mainnet?)
+        "sandbox_has_mainnet_x402_connection"
       end
     end
   end

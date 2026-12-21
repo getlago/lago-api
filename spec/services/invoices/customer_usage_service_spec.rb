@@ -185,6 +185,11 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     context "when there is tax provider integration" do
+      subject(:usage_service) do
+        described_class.new(customer:, subscription:, apply_taxes:, rescue_tax_provider_errors:)
+      end
+
+      let(:rescue_tax_provider_errors) { false }
       let(:integration) { create(:anrok_integration, organization:) }
       let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
       let(:endpoint) { "https://api.nango.dev/action/trigger" }
@@ -341,8 +346,9 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             # both zero-amount fees (empty + free usage) stay in the usage response
             expect(result.usage.fees.map(&:amount_cents)).to match_array([0, 0, 2532])
             # only the taxable (positive-amount) fee is sent to the provider
-            expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call) do |invoice:, fees:|
+            expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call) do |invoice:, fees:, reuse_tax_rates:|
               expect(fees.map(&:amount_cents)).to match_array([2532])
+              expect(reuse_tax_rates).to be(false)
             end
           end
         end
@@ -419,6 +425,170 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages[:tax_error]).to eq(["taxDateTooFarInFuture: Service failure"])
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns tax error" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages[:tax_error]).to eq(["taxDateTooFarInFuture: Service failure"])
+          end
+        end
+      end
+
+      context "when the provider fails with a transient error" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::BadGatewayError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider answers 503" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::ServerError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::ServerError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider does not answer in time" do
+        before { stub_nango_action_failing_with(Integrations::Aggregator::TimeoutError) }
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a failure of the provider" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "anrok", error_code: nil, error_message: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+      end
+
+      context "when the provider request limit is exceeded" do
+        before do
+          stub_nango_action_failing_with(Integrations::Aggregator::RequestLimitError)
+        end
+
+        it "raises the error so that the jobs retry it" do
+          expect { usage_service.call }.to raise_error(Integrations::Aggregator::RequestLimitError)
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a too many provider requests failure" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+            expect(result.error).to have_attributes(provider_name: "anrok", error: an_instance_of(BaseService::ThrottlingError))
+          end
+        end
+      end
+
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "returns a too many provider requests failure" do
+          result = usage_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+          expect(result.error).to have_attributes(provider_name: :anrok)
+          expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
+        end
+
+        context "when the caller asks for tax provider errors as failures" do
+          let(:rescue_tax_provider_errors) { true }
+
+          it "returns a too many provider requests failure" do
+            result = usage_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+            expect(result.error).to have_attributes(provider_name: :anrok)
+          end
+        end
+      end
+
+      context "when the provider fails on a projected usage request" do
+        subject(:usage_service) do
+          described_class.new(customer:, subscription:, apply_taxes:, rescue_tax_provider_errors: true, with_projection: true)
+        end
+
+        before do
+          stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError)
+          allow(Fees::ProjectionService).to receive(:call!).and_call_original
+        end
+
+        it "returns the failure without projecting the usage" do
+          result = usage_service.call
+
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.usage).to be_nil
+          expect(Fees::ProjectionService).not_to have_received(:call!)
+        end
+      end
+
+      context "when the caller looks the customer up by external ids and asks for tax provider errors as failures" do
+        subject(:usage_service) do
+          described_class.with_external_ids(
+            customer_external_id: customer.external_id,
+            external_subscription_id: subscription.external_id,
+            organization_id: organization.id,
+            apply_taxes:,
+            rescue_tax_provider_errors:
+          )
+        end
+
+        let(:rescue_tax_provider_errors) { true }
+
+        before { stub_nango_action_failing_with(Integrations::Aggregator::BadGatewayError) }
+
+        it "returns a failure of the provider" do
+          result = usage_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error).to have_attributes(third_party: "anrok", error_code: nil)
         end
       end
     end
@@ -1180,8 +1350,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       # The fees cache would answer the second call on its own.
       Rails.cache.delete_matched("charge-usage/*")
 
-      described_class.new(customer: customer.reload, subscription: subscription.reload, apply_taxes: false)
-        .call.usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
+      described_class.call(customer: customer.reload, subscription: subscription.reload, apply_taxes: false)
+        .usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)
     end
 
     before do
@@ -1242,7 +1412,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       end
 
       it "reads every event without keeping totals" do
-        usage = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+        usage = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
 
         expect(Events::Stores::ChargeFiltersScan::IncrementalCache).not_to have_received(:new)
         expect(usage.fees.map { [it.charge_filter_id, it.units, it.events_count, it.amount_cents] }.sort_by(&:to_s)).to eq(usage_with_flag(false))
@@ -1308,6 +1478,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       create(:tax, :applied_to_billing_entity, organization:, rate: 0)
       charge
       events
@@ -1326,6 +1497,14 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       usage = usage_service.call.usage
 
       expect(usage.fees.first).to have_attributes(units: 5, events_count: 5)
+    end
+
+    context "when the window opened before the buckets cover it" do
+      before { organization.update!(realtime_usage_serving_starts_at: Time.current) }
+
+      it "counts the events" do
+        expect(usage_service.call.usage.fees.first).to have_attributes(units: 2, events_count: 2)
+      end
     end
 
     context "when the bucket read fails" do
@@ -1670,6 +1849,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       event_values.each do |at, value|
@@ -1699,8 +1879,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "returns the same units, event count and amount either way" do
-      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
-      delegated = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
+      delegated = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
 
       expect(served.fees.first).to have_attributes(
         units: delegated.fees.first.units,
@@ -1710,7 +1890,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     it "sums every bucket of the window, rather than the one the events happen to open" do
-      served = described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      served = described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
 
       expect(served.fees.first).to have_attributes(units: 21, events_count: 4, amount_cents: 4200)
     end
@@ -1734,10 +1914,10 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
     end
     let(:delegated) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
     end
 
     def bucket_units(values)
@@ -1748,6 +1928,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       event_values.each do |at, value|
@@ -1829,15 +2010,16 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
     end
     let(:delegated) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
     end
 
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       events.each do |at, (value, precise_total_amount_cents)|
@@ -1909,15 +2091,16 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     let(:bucket_events) { events }
 
     let(:served) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false, use_usage_buckets: true).usage
     end
     let(:delegated) do
-      described_class.new(customer:, subscription:, apply_taxes: false, with_cache: false).call.usage
+      described_class.call(customer:, subscription:, apply_taxes: false, with_cache: false).usage
     end
 
     before do
       organization.update!(clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"])
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       events.each do |event|
@@ -2031,21 +2214,22 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     end
 
     let(:served) do
-      described_class.new(
+      described_class.call(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true), use_usage_buckets: true
-      ).call.usage
+      ).usage
     end
     let(:delegated) do
-      described_class.new(
+      described_class.call(
         customer:, subscription:, apply_taxes: false, with_cache: false,
         usage_filters: UsageFilters.new(skip_grouping: true)
-      ).call.usage
+      ).usage
     end
 
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       group_events.each do |group_event|

@@ -2,6 +2,21 @@
 
 module UsageMonitoring
   class ContractTriggeredAlert < ApplicationRecord
+    include TriggeredAlertRecord
+
+    belongs_to :organization
+    belongs_to :contract
+    belongs_to :alert,
+      -> { with_discarded },
+      foreign_key: :contract_alert_id,
+      class_name: "UsageMonitoring::ContractAlert"
+
+    def alertable=(alertable)
+      case alertable
+      when Contract then self.contract = alertable
+      else raise ArgumentError, "unsupported alertable: #{alertable.class}"
+      end
+    end
   end
 end
 
@@ -27,8 +42,9 @@ end
 #
 # Indexes
 #
-#  idx_on_contract_alert_id_57bb7b1808  (contract_alert_id)
-#  idx_on_organization_id_018fe27a33    (organization_id)
+#  idx_on_contract_alert_id_57bb7b1808                              (contract_alert_id)
+#  idx_on_organization_id_018fe27a33                                (organization_id)
+#  index_usage_monitoring_contract_triggered_alerts_on_contract_id  (contract_id)
 #
 # Foreign Keys
 #

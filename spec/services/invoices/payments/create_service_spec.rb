@@ -150,6 +150,32 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice is a credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, status: :open) }
+      let(:expected_reference) { "#{invoice.billing_entity.name} - Invoice #{invoice.id}" }
+
+      before do
+        allow(provider_class)
+          .to receive(:new)
+          .with(
+            payment: an_instance_of(Payment),
+            reference: expected_reference,
+            metadata: {
+              lago_invoice_id: invoice.id,
+              lago_customer_id: customer.id,
+              invoice_issuing_date: invoice.issuing_date.iso8601,
+              invoice_type: invoice.invoice_type
+            }
+          ).and_return(provider_service)
+      end
+
+      it "uses invoice ID instead of number in the reference" do
+        create_service.call
+
+        expect(provider_class).to have_received(:new).with(hash_including(reference: expected_reference))
+      end
+    end
+
     context "with gocardless payment provider" do
       let(:provider) { "gocardless" }
       let(:provider_class) { PaymentProviders::Gocardless::Payments::CreateService }
@@ -650,6 +676,21 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the customer only uses a shared payment token and kept its old default card" do
+      let(:provider_customer) do
+        create(:stripe_customer, payment_provider:, customer:, provider_payment_methods: %w[shared_payment_token])
+      end
+
+      it "does not create a payment" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(invoice.reload.payment_status).to eq("pending")
+        expect(provider_class).not_to have_received(:new)
+      end
+    end
+
     context "when the stripe customer only uses customer_balance" do
       let(:default_payment_method) { nil }
       let(:provider_customer) do
@@ -663,6 +704,21 @@ RSpec.describe Invoices::Payments::CreateService do
         expect(result.payment).to be_present
         expect(result.payment.payment_method_id).to be_nil
         expect(provider_class).to have_received(:new)
+      end
+
+      context "when the customer only uses a shared payment token and the invoice has no token row" do
+        let(:provider_customer) do
+          create(:stripe_customer, payment_provider:, customer:, provider_payment_methods: %w[shared_payment_token])
+        end
+
+        it "does not create a payment" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(invoice.reload.payment_attempts).to eq(0)
+          expect(provider_class).not_to have_received(:new)
+        end
       end
 
       context "when the customer only uses crypto" do
@@ -1001,6 +1057,122 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the invoice is paid by hand while the provider is answering", :premium do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100) }
+      let(:charge_status) { "failed" }
+      let(:refusal_reason) { nil }
+      let(:manual_amount_cents) { 100 }
+
+      before do
+        charge = nil
+
+        allow(provider_class).to receive(:new) do |payment:, **|
+          charge = payment
+          provider_service
+        end
+
+        allow(provider_service).to receive(:call!) do
+          Payments::ManualCreateService.call!(
+            organization:, params: {invoice_id: invoice.id, amount_cents: manual_amount_cents, reference: "wire-1"}
+          )
+          ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+          charge.update!(provider_payment_id: "pi_1", status: charge_status, payable_payment_status: charge_status)
+
+          provider_result = provider_class::Result.new
+          provider_result.payment = charge
+          provider_result.error_message = refusal_reason
+          provider_result.error_code = "card_declined" if refusal_reason
+          raise BaseService::ServiceFailure.new(provider_result, code: "card_declined", error_message: refusal_reason) if refusal_reason
+
+          provider_result
+        end
+      end
+
+      shared_examples "a charge that leaves the invoice paid" do
+        it "keeps the invoice paid and reports no failed payment" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+          expect(Invoices::PrepaidCreditJob).not_to have_been_enqueued
+          expect(Subscriptions::ActivationRules::Payment::ResolveJob).not_to have_been_enqueued
+          expect(PaymentProviders::CancelPaymentJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the provider returns the refusal" do
+        it_behaves_like "a charge that leaves the invoice paid"
+      end
+
+      context "when the provider raises the refusal" do
+        let(:refusal_reason) { "card declined" }
+
+        it_behaves_like "a charge that leaves the invoice paid"
+
+        context "when the invoice is a credit invoice" do
+          let(:invoice) { create(:invoice, :credit, :open, customer:, organization:, total_amount_cents: 100) }
+          let(:wallet) { create(:wallet, customer:, organization:) }
+          let(:wallet_transaction) { create(:wallet_transaction, wallet:, invoice:, source: :manual, status: :pending) }
+
+          before { create(:fee, fee_type: :credit, invoice:, invoiceable: wallet_transaction) }
+
+          it_behaves_like "a charge that leaves the invoice paid"
+        end
+
+        context "when the invoice is payment-gated" do
+          let(:subscription) do
+            create(:subscription, :incomplete, :with_activation_rules,
+              activation_rules_config: [{type: "payment", timeout_hours: 48, status: "pending"}],
+              customer:, organization:)
+          end
+          let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 100, status: :open) }
+
+          before { create(:invoice_subscription, invoice:, subscription:) }
+
+          it_behaves_like "a charge that leaves the invoice paid"
+        end
+
+        context "when the invoice is only partly paid by hand" do
+          let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 100, invoice_type: :one_off) }
+          let(:manual_amount_cents) { 30 }
+
+          it "marks the invoice payment as failed" do
+            create_service.call
+
+            expect(invoice.reload).to have_attributes(
+              payment_status: "failed", total_paid_amount_cents: 30, ready_for_payment_processing: true
+            )
+            expect(Invoices::UpdateFeesPaymentStatusJob).to have_been_enqueued.with(invoice)
+          end
+        end
+      end
+
+      context "when a new charge of a failed invoice is left processing" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, payment_status: :failed)
+        end
+        let(:charge_status) { "processing" }
+
+        it "keeps the invoice paid and cancels the charge" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          expect(PaymentProviders::CancelPaymentJob)
+            .to have_been_enqueued.with(invoice.payments.find_by(provider_payment_id: "pi_1")).once
+        end
+      end
+
+      context "when the charge succeeds too" do
+        let(:charge_status) { "succeeded" }
+
+        it "counts both payments" do
+          create_service.call
+
+          expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
+        end
+      end
+    end
+
     context "when a payment exists" do
       let(:payment) do
         create(
@@ -1242,6 +1414,21 @@ RSpec.describe Invoices::Payments::CreateService do
       end
     end
 
+    context "when the customer has no payment provider code and the organization has several stripe connections" do
+      let(:payment_provider_code) { nil }
+
+      before do
+        create(:stripe_provider, organization:, code: "stripe_a")
+        create(:stripe_provider, organization:, code: "stripe_b")
+      end
+
+      it "enqueues the payment" do
+        expect { ApplicationRecord.transaction { create_service.call_async } }
+          .to have_enqueued_job(Invoices::Payments::CreateJob)
+          .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+      end
+    end
+
     context "when the organization has used a checkout URL" do
       before { create(:payment_intent, invoice: create(:invoice, customer:, organization:)) }
 
@@ -1345,6 +1532,34 @@ RSpec.describe Invoices::Payments::CreateService do
               .to have_enqueued_job(Invoices::Payments::CreateJob)
               .with(invoice:, payment_provider: :stripe, payment_method_params: {})
               .at(:no_wait)
+          end
+        end
+      end
+
+      context "when the invoice is a credit purchase" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100) }
+
+        context "when the organization skips the credit invoice auto-payment delay" do
+          let(:organization) { create(:organization, feature_flags: ["skip_credit_invoice_auto_payment_delay"]) }
+
+          it "enqueues the payment immediately" do
+            freeze_time do
+              expect { ApplicationRecord.transaction { create_service.call_async } }
+                .to have_enqueued_job(Invoices::Payments::CreateJob)
+                .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+                .at(:no_wait)
+            end
+          end
+        end
+
+        context "when the organization keeps the credit invoice auto-payment delay" do
+          it "enqueues the payment immediately" do
+            freeze_time do
+              expect { ApplicationRecord.transaction { create_service.call_async } }
+                .to have_enqueued_job(Invoices::Payments::CreateJob)
+                .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+                .at(:no_wait)
+            end
           end
         end
       end

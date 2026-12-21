@@ -56,8 +56,14 @@ RSpec.describe Api::Serializable do
       # A lookup of the controller's own, like those of the v2 controllers.
       before_action(only: %i[show update]) { not_found_error(resource: "product") unless product }
 
+      # `reversed` maps the loaded page in the block of the render method.
       def index
-        render_products(::CursorPagination::Keyset.apply(Product.where(organization: current_organization), cursor))
+        products = ::CursorPagination::Keyset.apply(Product.where(organization: current_organization), cursor)
+        if params[:reversed]
+          render_products(products) { |records| records.reverse }
+        else
+          render_products(products)
+        end
       end
 
       def show
@@ -87,7 +93,12 @@ RSpec.describe Api::Serializable do
       serializable_with(Class.new(ModelSerializer) { def serialize = {code: model.code} }, root: :product)
 
       def index
-        render_products(current_organization.products.order(:code))
+        products = current_organization.products.order(:code)
+        if params[:reversed]
+          render_products(products) { |records| records.reverse }
+        else
+          render_products(products)
+        end
       end
 
       def show
@@ -466,6 +477,39 @@ RSpec.describe Api::Serializable do
       expect(response).to have_http_status(:success)
       expect(json[:products]).to eq([{code: product.code}])
       expect(json[:meta]).to eq(next_cursor: CursorPagination::Token.encode(table: "products", record: product), prev_cursor: nil)
+    end
+  end
+
+  context "with a block on a cursor-paginated index" do
+    subject(:index) { get_with_token(organization, "/api/v2/serializable_tests", {limit: 2, reversed: true}) }
+
+    let(:older_product) { create(:product, organization:, created_at: 1.day.ago) }
+    let(:oldest_product) { create(:product, organization:, created_at: 2.days.ago) }
+
+    before { [product, older_product, oldest_product] }
+
+    it "renders what the block returns for the records of the page, with the cursors of the page" do
+      index
+
+      expect(response).to have_http_status(:success)
+      expect(json[:products]).to eq([{code: older_product.code}, {code: product.code}])
+      expect(json[:meta]).to eq(next_cursor: CursorPagination::Token.encode(table: "products", record: older_product), prev_cursor: nil)
+    end
+  end
+
+  context "with a block on a list returned whole" do
+    subject(:index) { get_with_token(organization, "/api/v2/whole_list_tests", {reversed: true}) }
+
+    let(:product) { create(:product, organization:, code: "b_product") }
+    let(:other_product) { create(:product, organization:, code: "a_product") }
+
+    before { [product, other_product] }
+
+    it "renders what the block returns for every record" do
+      index
+
+      expect(response).to have_http_status(:success)
+      expect(json).to eq(products: [{code: product.code}, {code: other_product.code}])
     end
   end
 

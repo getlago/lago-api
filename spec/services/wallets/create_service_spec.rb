@@ -363,6 +363,47 @@ RSpec.describe Wallets::CreateService do
       end
     end
 
+    context "when invoice_usage_on_expiration is set", :premium do
+      let(:params) do
+        {
+          name: "New Wallet",
+          customer:,
+          organization_id: organization.id,
+          currency: "EUR",
+          rate_amount: "1.00",
+          paid_credits:,
+          invoice_usage_on_expiration: true
+        }
+      end
+
+      let(:feature_flag_enabled) { true }
+
+      before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) if feature_flag_enabled }
+
+      it "follows the value" do
+        expect(service_result).to be_success
+        expect(service_result.wallet.invoice_usage_on_expiration).to eq(true)
+      end
+
+      context "when the feature flag is disabled" do
+        let(:feature_flag_enabled) { false }
+
+        it "returns a forbidden failure" do
+          expect { service_result }.not_to change(Wallet, :count)
+
+          expect(service_result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+
+      context "without a premium license", premium: false do
+        it "returns a forbidden failure" do
+          expect { service_result }.not_to change(Wallet, :count)
+
+          expect(service_result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+      end
+    end
+
     context "when customer does not have a currency" do
       let(:customer_currency) { nil }
 
@@ -798,7 +839,21 @@ RSpec.describe Wallets::CreateService do
 
         it "returns an error" do
           expect(service_result).not_to be_success
-          expect(service_result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"])
+        end
+      end
+
+      context "when fee limitations contain add_on" do
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns an error and does not create a wallet" do
+          expect { service_result }.not_to change(Wallet, :count)
+          expect(service_result).not_to be_success
+          expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 
@@ -831,7 +886,7 @@ RSpec.describe Wallets::CreateService do
 
           it "returns an error" do
             expect(service_result).not_to be_success
-            expect(service_result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+            expect(service_result.error.messages).to eq(applies_to: ["invalid_limitations"])
           end
         end
       end
@@ -1093,6 +1148,31 @@ RSpec.describe Wallets::CreateService do
 
             wallet = service_result.wallet
             expect(wallet.code).to eq("existing_code")
+          end
+        end
+
+        context "when a concurrent request wrote it after the uniqueness check" do
+          before do
+            # The uniqueness validation ran before the concurrent request committed.
+            allow_any_instance_of(Wallet).to receive(:validate_unique_code_per_customer) # rubocop:disable RSpec/AnyInstance
+          end
+
+          it "fails on the code and writes nothing" do
+            expect { service_result }.not_to change(Wallet, :count)
+
+            expect(service_result).not_to be_success
+            expect(service_result.error.messages).to eq({code: ["value_already_exist"]})
+          end
+        end
+
+        context "when the write violates another unique index" do
+          before do
+            allow_any_instance_of(Wallet).to receive(:save!).and_raise(ActiveRecord::RecordNotUnique) # rubocop:disable RSpec/AnyInstance
+            allow_any_instance_of(described_class).to receive(:violated_unique_index).and_return("some_other_index") # rubocop:disable RSpec/AnyInstance
+          end
+
+          it "raises the error" do
+            expect { service_result }.to raise_error(ActiveRecord::RecordNotUnique)
           end
         end
       end

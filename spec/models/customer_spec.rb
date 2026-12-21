@@ -10,6 +10,8 @@ RSpec.describe Customer do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class).to be_soft_deletable }
+
   it { is_expected.to belong_to(:applied_dunning_campaign).optional }
   it { is_expected.to belong_to(:billing_entity).optional }
   it { is_expected.to have_many(:daily_usages) }
@@ -21,11 +23,13 @@ RSpec.describe Customer do
   it { is_expected.to have_many(:error_details).dependent(:destroy) }
   it { is_expected.to have_many(:order_forms) }
   it { is_expected.to have_many(:orders) }
+  it { is_expected.to have_many(:catalog_wallets) }
   it { is_expected.to have_many(:usage_attribution_values) }
 
   it { is_expected.to have_one(:netsuite_customer) }
   it { is_expected.to have_one(:anrok_customer) }
   it { is_expected.to have_one(:xero_customer) }
+  it { is_expected.to have_one(:quickbooks_customer) }
   it { is_expected.to have_one(:hubspot_customer) }
   it { is_expected.to have_one(:salesforce_customer) }
 
@@ -39,6 +43,8 @@ RSpec.describe Customer do
 
   describe "enums" do
     it { is_expected.to define_enum_for(:account_type).with_values(described_class::ACCOUNT_TYPES).backed_by_column_of_type(:enum).with_suffix(:account).validating }
+    it { is_expected.to define_enum_for(:finalize_zero_amount_invoice).with_values(inherit: 0, skip: 1, finalize: 2).with_prefix }
+    it { is_expected.to define_enum_for(:customer_type).with_values(company: "company", individual: "individual").backed_by_column_of_type(:enum).with_prefix.validating(allowing_nil: true) }
   end
 
   describe "Clickhouse associations", clickhouse: true do
@@ -117,6 +123,12 @@ RSpec.describe Customer do
 
       expect(normalized_customer.firstname).to eq("")
       expect(normalized_customer.lastname).to eq("")
+    end
+
+    it "sanitizes the email" do
+      normalized_customer = build(:customer, email: " john\u200B\u2013doe@example.com ")
+
+      expect(normalized_customer.email).to eq("john-doe@example.com")
     end
   end
 
@@ -407,6 +419,7 @@ RSpec.describe Customer do
     end
 
     it { is_expected.to validate_inclusion_of(:customer_type).in_array(described_class::CUSTOMER_TYPES.keys) }
+    it { is_expected.to validate_inclusion_of(:payment_provider).in_array(%w[stripe gocardless cashfree adyen flutterwave moneyhash]).allow_nil }
 
     describe "x402_agent_address validation" do
       subject(:customer) { build(:customer, x402_agent_address:) }
@@ -1207,6 +1220,18 @@ RSpec.describe Customer do
         expect(customer.slug).to eq("ORG-55-006")
       end
     end
+
+    context "with a discarded customer" do
+      before { create(:customer, organization:, sequential_id: 5, deleted_at: Time.current) }
+
+      it "counts the discarded customer in the sequence" do
+        customer.save
+        organization_id_substring = organization.id.last(4).upcase
+
+        expect(customer.sequential_id).to eq(6)
+        expect(customer.slug).to eq("LAG-#{organization_id_substring}-006")
+      end
+    end
   end
 
   describe "#same_billing_and_shipping_address?" do
@@ -1644,8 +1669,8 @@ RSpec.describe Customer do
   end
 
   describe "#integration_connection" do
-    let(:customer) { create(:customer) }
-    let!(:default_connection) { create(:netsuite_customer, customer:, is_default: true) }
+    let_it_be(:customer) { create(:customer) }
+    let_it_be(:default_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
 
     it "returns the default connection of the category" do
       expect(customer.integration_connection("accounting")).to eq(default_connection)
@@ -1653,6 +1678,189 @@ RSpec.describe Customer do
 
     it "returns nil when no connection is default in the category" do
       expect(customer.integration_connection("crm")).to be_nil
+    end
+
+    context "with a code" do
+      let_it_be(:other_connection) { create(:xero_customer, customer:, code: "xero_main") }
+
+      it "returns the connection matching the code rather than the default" do
+        expect(customer.integration_connection("accounting", "xero_main")).to eq(other_connection)
+      end
+
+      it "returns nil for an unknown code" do
+        expect(customer.integration_connection("accounting", "unknown")).to be_nil
+      end
+
+      it "returns nil when the code belongs to another category" do
+        expect(customer.integration_connection("crm", "netsuite_main")).to be_nil
+      end
+
+      context "when the code belongs to another customer" do
+        let(:other_customer) { create(:customer, organization: customer.organization) }
+
+        before { create(:xero_customer, customer: other_customer, integration: other_connection.integration, code: "xero_other") }
+
+        it "returns nil" do
+          expect(customer.integration_connection("accounting", "xero_other")).to be_nil
+        end
+      end
+    end
+
+    context "with a blank code" do
+      it "returns the default connection of the category" do
+        expect(customer.integration_connection("accounting", "")).to eq(default_connection)
+      end
+    end
+  end
+
+  describe "#connections_for" do
+    let_it_be(:customer, refind: true) { create(:customer) }
+    let_it_be(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
+    let(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+
+    let_it_be(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
+    let_it_be(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main") }
+
+    before do
+      gocardless_connection
+      create(:stripe_customer, customer: create(:customer, organization: customer.organization), code: "stripe_other")
+    end
+
+    it "returns the payment provider customers for the payment category" do
+      expect(customer.connections_for("payment")).to match_array([stripe_connection, gocardless_connection])
+    end
+
+    it "returns the integration customers of the category only" do
+      expect(customer.connections_for("accounting")).to eq([netsuite_connection])
+      expect(customer.connections_for("crm")).to eq([hubspot_connection])
+    end
+
+    it "returns an empty list for a category without connections" do
+      expect(customer.connections_for("tax")).to eq([])
+    end
+
+    context "when a payment provider customer is discarded" do
+      before { gocardless_connection.discard! }
+
+      it "leaves it out" do
+        expect(customer.connections_for("payment")).to eq([stripe_connection])
+      end
+    end
+  end
+
+  describe "#default_connection" do
+    let(:customer) { create(:customer) }
+
+    context "without any connection in the category" do
+      it "returns nil" do
+        expect(customer.default_connection("payment")).to be_nil
+        expect(customer.default_connection("accounting")).to be_nil
+      end
+    end
+
+    context "with a single payment connection that is not flagged as default" do
+      before { create(:stripe_customer, customer:, code: "stripe_us", is_default: false) }
+
+      it "returns nil" do
+        expect(customer.default_connection("payment")).to be_nil
+      end
+    end
+
+    context "with several payment connections and one default" do
+      let(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu", is_default: true) }
+
+      before do
+        gocardless_connection
+        create(:stripe_customer, customer:, code: "stripe_us", is_default: false)
+      end
+
+      it "returns the default connection" do
+        expect(customer.default_connection("payment")).to eq(gocardless_connection)
+      end
+    end
+
+    context "with several payment connections and no default" do
+      before do
+        create(:stripe_customer, customer:, code: "stripe_us", is_default: false)
+        create(:gocardless_customer, customer:, code: "gocardless_eu", is_default: false)
+      end
+
+      it "returns nil" do
+        expect(customer.default_connection("payment")).to be_nil
+      end
+    end
+
+    context "with integration connections in several categories" do
+      let(:xero_connection) { create(:xero_customer, customer:, code: "xero_main", is_default: true) }
+      let(:hubspot_connection) { create(:hubspot_customer, customer:, code: "hubspot_main", is_default: true) }
+
+      before do
+        xero_connection
+        hubspot_connection
+        create(:netsuite_customer, customer:, code: "netsuite_main", is_default: false)
+      end
+
+      it "returns the default among the connections of the category" do
+        expect(customer.default_connection("accounting")).to eq(xero_connection)
+      end
+
+      it "returns the default of another category" do
+        expect(customer.default_connection("crm")).to eq(hubspot_connection)
+      end
+
+      it "returns nil for a category without connections" do
+        expect(customer.default_connection("tax")).to be_nil
+      end
+    end
+
+    context "with a tax connection" do
+      let(:avalara_connection) { create(:avalara_customer, customer:, code: "avalara_main", is_default: true) }
+
+      before { avalara_connection }
+
+      it "returns it for the tax category" do
+        expect(customer.default_connection("tax")).to eq(avalara_connection)
+      end
+    end
+  end
+
+  describe "#connection_snapshot" do
+    let(:customer) { create(:customer) }
+    let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+    let(:anrok_connection) { create(:anrok_customer, customer:, code: "anrok_main", is_default: true) }
+    let(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
+
+    before do
+      stripe_connection
+      anrok_connection
+      netsuite_connection
+    end
+
+    it "returns the default connection of every category that has one" do
+      expect(customer.connection_snapshot).to eq(
+        "payment" => stripe_connection,
+        "tax" => anrok_connection,
+        "accounting" => netsuite_connection
+      )
+    end
+
+    context "when a category has a single connection that is not flagged as default" do
+      let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us", is_default: false) }
+
+      it "leaves that category out" do
+        expect(customer.connection_snapshot).to eq(
+          "tax" => anrok_connection,
+          "accounting" => netsuite_connection
+        )
+      end
+    end
+
+    context "when the customer has no connection" do
+      let(:other_customer) { create(:customer, organization: customer.organization) }
+
+      it "returns an empty snapshot" do
+        expect(other_customer.connection_snapshot).to eq({})
+      end
     end
   end
 

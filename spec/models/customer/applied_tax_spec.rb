@@ -11,4 +11,6 @@ RSpec.describe Customer::AppliedTax do
   it_behaves_like "paper_trail traceable"
 
   it { is_expected.to belong_to(:organization) }
+
+  it { expect(described_class.table_name).to eq("customers_taxes") }
 end

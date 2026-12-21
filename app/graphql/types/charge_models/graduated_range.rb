@@ -3,6 +3,8 @@
 module Types
   module ChargeModels
     class GraduatedRange < Types::BaseObject
+      graphql_name "GraduatedRange"
+
       field :from_value, Float, null: false
       field :to_value, Float, null: true
 

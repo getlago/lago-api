@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage do
     subject(:enabled) { described_class.enabled?(organization) }
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
     end
 
     include_context "with realtime usage availability"
@@ -20,8 +20,14 @@ RSpec.describe RealtimeUsage do
       it { expect(enabled).to be(false) }
     end
 
+    context "when the organization only ingests" do
+      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+
+      it { expect(enabled).to be(false) }
+    end
+
     context "when the organization still reads the postgres events store" do
-      let(:organization) { create(:organization, feature_flags: ["realtime_usage"]) }
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: ["realtime_usage"]) }
 
       it "refuses, because the buckets and the postgres events would disagree" do
         expect(enabled).to be(false)
@@ -94,6 +100,238 @@ RSpec.describe RealtimeUsage do
     end
   end
 
+  describe ".covers?" do
+    subject(:covered) { described_class.covers?(organization, window_start) }
+
+    let(:organization) do
+      build_stubbed(
+        :organization,
+        realtime_usage_ingestion_started_at: ingestion_started_at,
+        realtime_usage_serving_starts_at: serving_starts_at
+      )
+    end
+    let(:ingestion_started_at) { Time.utc(2026, 12, 1, 10) }
+    let(:serving_starts_at) { Time.utc(2026, 12, 3) }
+    let(:window_start) { serving_starts_at }
+
+    it { expect(covered).to be(true) }
+
+    context "when the window opens just before serving starts" do
+      let(:window_start) { serving_starts_at - 1.second }
+
+      it { expect(covered).to be(false) }
+    end
+
+    context "without a window start" do
+      let(:window_start) { nil }
+
+      it { expect(covered).to be(false) }
+    end
+
+    context "when serving was set before the ingestion is an hour old" do
+      let(:serving_starts_at) { ingestion_started_at }
+      let(:window_start) { ingestion_started_at + 30.minutes }
+
+      it { expect(covered).to be(false) }
+
+      it "covers the windows opened from one hour after the ingestion started" do
+        expect(described_class.covers?(organization, ingestion_started_at + 1.hour)).to be(true)
+      end
+    end
+
+    context "when serving is set without an ingestion date" do
+      let(:ingestion_started_at) { nil }
+
+      it { expect(covered).to be(false) }
+    end
+
+    context "when serving is not opened" do
+      let(:serving_starts_at) { nil }
+      let(:window_start) { ingestion_started_at + 1.month }
+
+      it { expect(covered).to be(false) }
+
+      it "covers the window under the forced gate, so parity can run before serving" do
+        described_class.with_forced_gate { expect(covered).to be(true) }
+      end
+    end
+
+    context "with a forced gate" do
+      around { |example| described_class.with_forced_gate { example.run } }
+
+      context "when the window opens one hour after the ingestion started" do
+        let(:window_start) { Time.utc(2026, 12, 1, 11) }
+
+        it { expect(covered).to be(true) }
+      end
+
+      context "when the window opens within the hour after the ingestion started" do
+        let(:window_start) { Time.utc(2026, 12, 1, 10, 59, 59) }
+
+        it { expect(covered).to be(false) }
+      end
+
+      context "when the organization does not ingest" do
+        let(:ingestion_started_at) { nil }
+
+        it { expect(covered).to be(false) }
+      end
+    end
+  end
+
+  describe ".covers_current_window?" do
+    subject(:covered) { described_class.covers_current_window?(subscription) }
+
+    let(:organization) do
+      create(:organization, realtime_usage_ingestion_started_at: Time.utc(2024, 1, 1), realtime_usage_serving_starts_at: serving_starts_at)
+    end
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:plan) { create(:plan, organization:, interval: "monthly") }
+    let(:subscription) do
+      create(:subscription, organization:, customer:, plan:, billing_time: :calendar, started_at: Time.utc(2024, 6, 1))
+    end
+    let(:serving_starts_at) { Time.utc(2026, 12, 1, 5) } # 1 December, 00:00 in New York
+
+    before { travel_to(Time.utc(2026, 12, 17)) }
+
+    it "is true when the charge window of the customer's month opens as serving starts" do
+      expect(covered).to be(true)
+    end
+
+    context "when serving starts just after the window opened" do
+      let(:serving_starts_at) { Time.utc(2026, 12, 1, 5, 0, 1) }
+
+      it { expect(covered).to be(false) }
+
+      it "is true from the next period" do
+        travel_to(Time.utc(2027, 1, 2)) { expect(covered).to be(true) }
+      end
+    end
+
+    context "with a yearly plan" do
+      let(:plan) { create(:plan, organization:, interval: "yearly", bill_charges_monthly:) }
+      let(:bill_charges_monthly) { false }
+
+      it "waits for the yearly window" do
+        expect(covered).to be(false)
+      end
+
+      context "when its charges are billed monthly" do
+        let(:bill_charges_monthly) { true }
+
+        it { expect(covered).to be(true) }
+      end
+
+      context "when serving opened longer ago than a year and the margin" do
+        let(:serving_starts_at) { Time.utc(2026, 12, 17) - 368.days }
+
+        it "does not compute the window" do
+          allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+          expect(covered).to be(true)
+          expect(Subscriptions::DatesService).not_to have_received(:new_instance)
+        end
+      end
+    end
+
+    context "when serving opened longer ago than a month and the margin" do
+      let(:serving_starts_at) { Time.utc(2026, 12, 17) - 33.days }
+
+      it "does not compute the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).not_to have_received(:new_instance)
+      end
+    end
+
+    context "when serving opened within the longest window of the plan" do
+      let(:serving_starts_at) { Time.utc(2026, 12, 17) - 33.days + 1.second }
+
+      it "computes the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).to have_received(:new_instance)
+      end
+    end
+
+    context "when the subscription started after serving opened" do
+      let(:subscription) do
+        create(:subscription, organization:, customer:, plan:, billing_time: :calendar, started_at: Time.utc(2026, 12, 10))
+      end
+
+      it "does not compute the window" do
+        allow(Subscriptions::DatesService).to receive(:new_instance).and_call_original
+
+        expect(covered).to be(true)
+        expect(Subscriptions::DatesService).not_to have_received(:new_instance)
+      end
+    end
+
+    context "when serving is not open" do
+      let(:serving_starts_at) { nil }
+
+      it { expect(covered).to be(false) }
+    end
+  end
+
+  describe ".consistent_reads", clickhouse: true do
+    def sequential_consistency
+      Clickhouse::BaseRecord.connection.select_value("SELECT getSetting('select_sequential_consistency')").to_i
+    end
+
+    it "reads with sequential consistency inside the block only" do
+      inside = described_class.consistent_reads { sequential_consistency }
+
+      expect(inside).to eq(1)
+      expect(sequential_consistency).to eq(0)
+    end
+  end
+
+  describe ".alerts_enabled?" do
+    subject(:enabled) { described_class.alerts_enabled?(organization) }
+
+    let(:organization) do
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage realtime_usage_alerts])
+    end
+    let(:alerts_enabled) { "true" }
+
+    include_context "with realtime usage availability"
+
+    before { ENV["LAGO_REALTIME_USAGE_ALERTS_ENABLED"] = alerts_enabled }
+
+    after { ENV["LAGO_REALTIME_USAGE_ALERTS_ENABLED"] = nil }
+
+    it { expect(enabled).to be(true) }
+
+    context "when the alerts kill switch is off" do
+      let(:alerts_enabled) { nil }
+
+      it { expect(enabled).to be(false) }
+    end
+
+    context "when the alerts kill switch is set to false" do
+      let(:alerts_enabled) { "false" }
+
+      it { expect(enabled).to be(false) }
+    end
+
+    context "when the organization flag is off" do
+      let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+
+      it { expect(enabled).to be(false) }
+    end
+
+    context "when realtime usage is off for the organization" do
+      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage_alerts"]) }
+
+      it "refuses, because the alerts would wait for buckets nothing reads" do
+        expect(enabled).to be(false)
+      end
+    end
+  end
+
   describe ".recurring_sum_enabled?" do
     subject(:enabled) { described_class.recurring_sum_enabled?(organization) }
 
@@ -147,6 +385,60 @@ RSpec.describe RealtimeUsage do
     it "refuses to nest, so a forgotten gate cannot outlive its block" do
       described_class.with_forced_gate do
         expect { described_class.with_forced_gate { nil } }.to raise_error("RealtimeUsage gate already forced")
+      end
+    end
+  end
+
+  describe ".billing_segment_unsupported_reason" do
+    subject(:reason) { described_class.billing_segment_unsupported_reason(metered_item) }
+
+    let(:organization) { create(:organization) }
+    let(:billable_metric) { create(:sum_billable_metric, organization:) }
+    let(:product) { create(:product, :metered, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:) }
+    let(:rate_model) { "standard" }
+    let(:rate_card_rate) { build(:rate_card_rate, organization:, rate_card:, rate_model:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, rate_card:) }
+    let(:billing_segment) { build(:billing_segment, organization:, contract_rate_card:, rate_card_rate:) }
+    let(:metered_item) { Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:) }
+
+    it "serves an arrears card on a supported model and metric" do
+      expect(reason).to be_nil
+      expect(described_class.supported_billing_segment?(metered_item)).to be(true)
+    end
+
+    context "with a percentage rate" do
+      let(:rate_model) { "percentage" }
+
+      it { expect(reason).to eq("unsupported_charge_model") }
+    end
+
+    context "with an aggregation the buckets cannot recompose" do
+      let(:billable_metric) { create(:unique_count_billable_metric, organization:) }
+
+      it { expect(reason).to eq("unsupported_aggregation_type") }
+    end
+
+    context "with a card billed in advance" do
+      let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
+
+      it { expect(reason).to eq("pay_in_advance") }
+    end
+
+    context "with a prorated card" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+      let(:rate_card) { create(:rate_card, organization:, product:, proration: true) }
+
+      it { expect(reason).to eq("prorated") }
+    end
+
+    context "with a recurring metric" do
+      let(:billable_metric) { create(:sum_billable_metric, organization:, recurring: true) }
+
+      it "reads events even with recurring sums on, as the product buckets hold no snapshot" do
+        organization.enable_feature_flag!(:realtime_usage_recurring_sum)
+
+        expect(reason).to eq("recurring_metric")
       end
     end
   end

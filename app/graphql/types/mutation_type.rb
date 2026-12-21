@@ -2,6 +2,8 @@
 
 module Types
   class MutationType < Types::BaseObject
+    graphql_name "Mutation"
+
     field :login_user, mutation: Mutations::LoginUser
     field :register_user, mutation: Mutations::RegisterUser
 
@@ -37,16 +39,46 @@ module Types
     field :update_plan_applied_rate_card, mutation: Mutations::PlanAppliedRateCards::Update
     field :update_rate_phase, mutation: Mutations::RatePhases::Update
 
+    field :create_plan_wallet, mutation: Mutations::PlanWallets::Create
+    field :destroy_plan_wallet, mutation: Mutations::PlanWallets::Destroy
+    field :update_plan_wallet, mutation: Mutations::PlanWallets::Update
+
+    field :create_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Create
+    field :destroy_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Destroy
+    field :update_plan_wallet_credit_allocation, mutation: Mutations::PlanWallets::CreditAllocations::Update
+
+    field :create_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Create
+    field :destroy_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Destroy
+    field :update_plan_wallet_alert, mutation: Mutations::PlanWallets::Alerts::Update
+
+    field :create_contract_wallet, mutation: Mutations::ContractWallets::Create
+    field :update_contract_wallet, mutation: Mutations::ContractWallets::Update
+
+    field :create_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Create
+    field :destroy_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Destroy
+    field :update_contract_wallet_credit_allocation, mutation: Mutations::ContractWallets::CreditAllocations::Update
+
+    field :create_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Create
+    field :destroy_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Destroy
+    field :update_contract_wallet_alert, mutation: Mutations::ContractWallets::Alerts::Update
+
+    field :top_up_contract_wallet, mutation: Mutations::ContractWalletTransactions::TopUp
+    field :void_contract_wallet_transaction, mutation: Mutations::ContractWalletTransactions::Void
+
     field :create_charge, mutation: Mutations::Charges::Create
     field :create_contract, mutation: Mutations::Contracts::Create
+    field :create_contract_alert, mutation: Mutations::Contracts::Alerts::Create
     field :create_contract_applied_rate_card, mutation: Mutations::ContractAppliedRateCards::Create
     field :create_contract_rate_phase, mutation: Mutations::ContractRatePhases::Create
     field :destroy_charge, mutation: Mutations::Charges::Destroy
+    field :destroy_contract_alert, mutation: Mutations::Contracts::Alerts::Destroy
     field :destroy_contract_applied_rate_card, mutation: Mutations::ContractAppliedRateCards::Destroy
     field :destroy_contract_rate_phase, mutation: Mutations::ContractRatePhases::Destroy
+    field :publish_contract, mutation: Mutations::Contracts::Publish
     field :terminate_contract, mutation: Mutations::Contracts::Terminate
     field :update_charge, mutation: Mutations::Charges::Update
     field :update_contract, mutation: Mutations::Contracts::Update
+    field :update_contract_alert, mutation: Mutations::Contracts::Alerts::Update
     field :update_contract_applied_rate_card, mutation: Mutations::ContractAppliedRateCards::Update
     field :update_contract_rate_phase, mutation: Mutations::ContractRatePhases::Update
 
@@ -87,6 +119,8 @@ module Types
     field :update_coupon, mutation: Mutations::Coupons::Update
 
     field :mark_order_form_as_signed, mutation: Mutations::OrderForms::MarkAsSigned
+
+    field :copy_to_production, mutation: Mutations::CopyToProduction::Copy
 
     field :create_add_on, mutation: Mutations::AddOns::Create
     field :create_applied_coupon, mutation: Mutations::AppliedCoupons::Create
@@ -138,7 +172,9 @@ module Types
     field :destroy_integration_mapping, mutation: Mutations::IntegrationMappings::Destroy
 
     field :fetch_integration_accounts, mutation: Mutations::IntegrationItems::FetchAccounts
+    field :fetch_integration_customers, mutation: Mutations::IntegrationItems::FetchCustomers
     field :fetch_integration_items, mutation: Mutations::IntegrationItems::FetchItems
+    field :fetch_integration_tax_codes, mutation: Mutations::IntegrationItems::FetchTaxCodes
 
     field :sync_hubspot_integration_invoice, mutation: Mutations::Integrations::Hubspot::SyncInvoice
     field :sync_integration_credit_note, mutation: Mutations::Integrations::SyncCreditNote
@@ -243,6 +279,12 @@ module Types
     field :create_entra_id_integration, mutation: Mutations::Integrations::EntraId::Create
     field :update_entra_id_integration, mutation: Mutations::Integrations::EntraId::Update
 
+    field :create_agent_storefront_integration, mutation: Mutations::Integrations::AgentStorefront::Create
+    field :update_agent_storefront_integration, mutation: Mutations::Integrations::AgentStorefront::Update
+
+    field :start_agent_claim, mutation: Mutations::AgentClaims::Start
+    field :verify_agent_claim, mutation: Mutations::AgentClaims::Verify
+
     field :create_anrok_integration, mutation: Mutations::Integrations::Anrok::Create
     field :update_anrok_integration, mutation: Mutations::Integrations::Anrok::Update
 
@@ -253,6 +295,13 @@ module Types
 
     field :create_xero_integration, mutation: Mutations::Integrations::Xero::Create
     field :update_xero_integration, mutation: Mutations::Integrations::Xero::Update
+
+    field :create_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Create
+    field :update_quickbooks_integration, mutation: Mutations::Integrations::Quickbooks::Update
+    field :verify_quickbooks_integration_connection, mutation: Mutations::Integrations::Quickbooks::VerifyConnection
+
+    field :create_nango_connect_session, mutation: Mutations::Integrations::Nango::CreateConnectSession
+    field :create_nango_reconnect_session, mutation: Mutations::Integrations::Nango::CreateReconnectSession
 
     field :create_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Create
     field :update_hubspot_integration, mutation: Mutations::Integrations::Hubspot::Update
@@ -276,6 +325,9 @@ module Types
     field :destroy_api_key, mutation: Mutations::ApiKeys::Destroy
     field :rotate_api_key, mutation: Mutations::ApiKeys::Rotate
     field :update_api_key, mutation: Mutations::ApiKeys::Update
+
+    field :create_scim_token, mutation: Mutations::ScimTokens::Create
+    field :revoke_scim_token, mutation: Mutations::ScimTokens::Revoke
 
     field :create_pricing_unit, mutation: Mutations::PricingUnits::Create
     field :update_pricing_unit, mutation: Mutations::PricingUnits::Update
@@ -316,8 +368,12 @@ module Types
     field :destroy_feature, mutation: Mutations::Entitlement::DestroyFeature
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
+    field :create_or_update_catalog_plan_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
+    field :remove_catalog_plan_entitlement, mutation: Mutations::Entitlement::RemoveCatalogPlanEntitlement
+    field :remove_contract_entitlement, mutation: Mutations::Entitlement::RemoveContractEntitlement
     field :remove_subscription_entitlement, mutation: Mutations::Entitlement::RemoveSubscriptionEntitlement
+    field :update_contract_entitlement, mutation: Mutations::Entitlement::UpdateContractEntitlement
 
     field :ask_finance_assistant, mutation: Mutations::FinanceAssistant::Ask
     field :create_ai_conversation, mutation: Mutations::AiConversations::Create
@@ -330,8 +386,14 @@ module Types
     field :destroy_usage_attribution_type, mutation: Mutations::UsageAttributionTypes::Destroy
     field :update_usage_attribution_type, mutation: Mutations::UsageAttributionTypes::Update
 
+    field :create_x402_connection, mutation: Mutations::X402::Connections::Create
+    field :destroy_x402_connection, mutation: Mutations::X402::Connections::Destroy
+    field :update_x402_connection, mutation: Mutations::X402::Connections::Update
+
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization
+    field :admin_request_organization_deletion, mutation: Mutations::Admin::RequestOrganizationDeletion
+    field :admin_retry_organization_deletion, mutation: Mutations::Admin::RetryOrganizationDeletion
     field :admin_rollback_change, mutation: Mutations::Admin::RollbackChange
     field :admin_toggle_feature, mutation: Mutations::Admin::ToggleFeature
   end

@@ -2,6 +2,8 @@
 
 module Types
   class BaseInputObject < GraphQL::Schema::InputObject
+    graphql_name "BaseInputObject"
+
     argument_class Types::BaseArgument
 
     # NOTE: This is how you can remove fields from the input object based on permissions

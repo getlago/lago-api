@@ -15,6 +15,27 @@ RSpec.describe Clickhouse::SecurityLog, clickhouse: true do
     end
   end
 
+  it "reads the security_logs table, which has no primary key" do
+    expect(described_class.table_name).to eq("security_logs")
+    expect(described_class.primary_key).to be_nil
+  end
+
+  describe "default scope" do
+    let(:recent_log) { create(:clickhouse_security_log, logged_at: (Organization::SECURITY_LOGS_RETENTION_DAYS - 1).days.ago) }
+    let(:expired_log) { create(:clickhouse_security_log, logged_at: (Organization::SECURITY_LOGS_RETENTION_DAYS + 1).days.ago) }
+
+    before do
+      recent_log
+      expired_log
+    end
+
+    it "hides the logs older than the retention period" do
+      expect(described_class.find_by(log_id: recent_log.log_id)).to be_present
+      expect(described_class.find_by(log_id: expired_log.log_id)).to be_nil
+      expect(described_class.unscoped.find_by(log_id: expired_log.log_id)).to be_present
+    end
+  end
+
   describe "#ensure_log_id" do
     it "sets the log_id if it is not set" do
       expect(security_log.log_id).to be_present

@@ -14,6 +14,8 @@ module Invoices
       return result unless finalizable?
 
       ActiveRecord::Base.transaction do
+        invoice.issuing_date = invoice.issuing_date_on_finalization
+        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
         invoice.payment_status = invoice.total_amount_cents.positive? ? :pending : :succeeded
         Invoices::TransitionToFinalStatusService.call!(invoice:)
         invoice.save!

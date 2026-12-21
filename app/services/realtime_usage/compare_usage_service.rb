@@ -310,6 +310,7 @@ module RealtimeUsage
       return "clickhouse_disabled" unless Events::Stores::StoreFactory.supports_clickhouse?
       return "postgres_events_store" unless organization.clickhouse_events_store?
       return "product_events_pipeline" if organization.product_events_pipeline?
+      return "not_covered" unless window_covered?
 
       # A charge only declined fell back on nothing: its buckets were missing or refused.
       if eligible_charges.all? { RealtimeUsage.recurring_charge?(it) } && result.recurring_fallback_reasons.except("declined").any?
@@ -317,6 +318,10 @@ module RealtimeUsage
       else
         "no_buckets"
       end
+    end
+
+    def window_covered?
+      RealtimeUsage.with_forced_gate { RealtimeUsage.covers?(organization, boundaries.charges_from_datetime) }
     end
 
     def fetch_duplicate_events_by_code(served_charges)

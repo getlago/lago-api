@@ -45,6 +45,51 @@ RSpec.describe CreditNote do
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:status).with_values(draft: 0, finalized: 1, deleted: 2)
+      expect(subject).to define_enum_for(:credit_status).with_values(available: 0, consumed: 1, voided: 2)
+      expect(subject).to define_enum_for(:refund_status)
+        .with_values(pending: 0, succeeded: 1, failed: 2)
+        .validating(allowing_nil: true)
+      expect(subject).to define_enum_for(:reason)
+        .with_values(
+          duplicated_charge: 0,
+          product_unsatisfactory: 1,
+          order_change: 2,
+          order_cancellation: 3,
+          fraudulent_charge: 4,
+          other: 5
+        )
+        .validating
+    end
+  end
+
+  describe "monetization" do
+    let(:credit_note) do
+      build(
+        :credit_note,
+        credit_amount_cents: 100,
+        credit_amount_currency: "GBP",
+        balance_amount_cents: 90,
+        balance_amount_currency: "JPY",
+        refund_amount_cents: 80,
+        refund_amount_currency: "CHF",
+        total_amount_cents: 120,
+        total_amount_currency: "USD",
+        taxes_amount_cents: 20,
+        coupons_adjustment_amount_cents: 10
+      )
+    end
+
+    it "reads each amount as Money in its currency column" do
+      expect(credit_note.credit_amount).to eq(Money.new(100, "GBP"))
+      expect(credit_note.balance_amount).to eq(Money.new(90, "JPY"))
+      expect(credit_note.refund_amount).to eq(Money.new(80, "CHF"))
+      expect(credit_note.total_amount).to eq(Money.new(120, "USD"))
+    end
+
+    it "reads the taxes, coupons and sub total amounts in the total amount currency" do
+      expect(credit_note.taxes_amount).to eq(Money.new(20, "USD"))
+      expect(credit_note.coupons_adjustment_amount).to eq(Money.new(10, "USD"))
+      expect(credit_note.sub_total_excluding_taxes_amount.currency.iso_code).to eq("USD")
     end
   end
 
@@ -445,6 +490,42 @@ RSpec.describe CreditNote do
           end
         end
       end
+
+      context "with a QuickBooks integration customer only" do
+        let(:integration) { create(:quickbooks_integration, organization:, sync_credit_notes:) }
+        let(:customer) { create(:customer, organization:) }
+
+        before { create(:quickbooks_customer, integration:, customer:) }
+
+        context "when sync credit notes is true" do
+          let(:sync_credit_notes) { true }
+
+          it "returns true" do
+            expect(method_call).to eq(true)
+          end
+        end
+
+        context "when sync credit notes is false" do
+          let(:sync_credit_notes) { false }
+
+          it "returns false" do
+            expect(method_call).to eq(false)
+          end
+        end
+      end
+
+      context "with a non-accounting integration customer only" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          create(:quickbooks_integration, organization:, sync_credit_notes: true)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
     end
 
     context "when the credit note is on a product catalog invoice" do
@@ -492,6 +573,22 @@ RSpec.describe CreditNote do
       it "returns the difference between credit note total and credit note precise total" do
         expect(credit_note.taxes_rounding_adjustment).to eq(0.4)
       end
+    end
+  end
+
+  describe "#purchase_order_number" do
+    subject(:credit_note) { build(:credit_note, invoice:) }
+
+    let(:invoice) { build(:invoice, purchase_order_number: "PO-123") }
+
+    it "is the purchase order number of the invoice" do
+      expect(credit_note.purchase_order_number).to eq("PO-123")
+    end
+
+    context "without an invoice" do
+      let(:invoice) { nil }
+
+      it { expect(credit_note.purchase_order_number).to be_nil }
     end
   end
 end

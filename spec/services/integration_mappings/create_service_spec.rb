@@ -105,6 +105,51 @@ RSpec.describe IntegrationMappings::CreateService do
           end
         end
       end
+
+      context "with a Tax" do
+        let(:integration) { create(:xero_integration, organization:) }
+        let(:tax) { create(:tax, organization:) }
+        let(:create_args) do
+          {
+            mappable_type: "Tax",
+            mappable_id: tax.id,
+            integration_id: integration.id,
+            external_id: "OUTPUT2"
+          }
+        end
+
+        it "creates the integration mapping" do
+          expect { service_call }.to change(IntegrationMappings::XeroMapping, :count).by(1)
+
+          expect(service_call.integration_mapping).to have_attributes(
+            organization:,
+            integration:,
+            mappable: tax,
+            external_id: "OUTPUT2"
+          )
+        end
+
+        context "when the Tax belongs to another organization" do
+          let(:other_organization) { create(:organization) }
+          let(:tax) { create(:tax, organization: other_organization) }
+
+          it "returns a not found error" do
+            expect(service_call).not_to be_success
+            expect(service_call.error).to be_a(BaseService::NotFoundFailure)
+            expect(service_call.error.message).to eq("tax_not_found")
+          end
+        end
+
+        context "when the integration is not Xero" do
+          let(:integration) { create(:netsuite_integration, organization:) }
+
+          it "returns a validation error" do
+            expect(service_call).not_to be_success
+            expect(service_call.error).to be_a(BaseService::ValidationFailure)
+            expect(service_call.error.messages[:mappable_type]).to eq(["value_is_invalid"])
+          end
+        end
+      end
     end
 
     context "when the integration belongs to another organization" do

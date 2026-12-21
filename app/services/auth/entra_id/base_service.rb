@@ -20,12 +20,10 @@ module Auth
       def check_state
         raise ValidationError, "state_not_found" if state.blank?
 
-        email = Rails.cache.read(state)
-        raise ValidationError, "state_not_found" if email.blank?
-
+        value = Rails.cache.read(state)
         Rails.cache.delete(state)
 
-        result.email = email
+        result.email = sso_state_email(value) || raise(ValidationError, "state_not_found")
       end
 
       def check_entra_id_integration(email)

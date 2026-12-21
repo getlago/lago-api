@@ -6,23 +6,7 @@ module Invoices
 
     def initialize(invoice:, context: :refresh)
       @invoice = invoice
-      @subscription_ids = invoice.subscriptions.pluck(:id)
       @context = context
-      @invoice_subscriptions = invoice.invoice_subscriptions
-
-      # NOTE: Recurring status (meaning billed automatically from the recurring billing process)
-      #       should be kept to prevent double billing on billing day
-      @recurring = invoice_subscriptions.first&.recurring || false
-
-      # NOTE: upgrading is used as a not persisted reasong as it means
-      #       one subscription starting and a second one terminating
-      @invoicing_reason = if @recurring
-        :subscription_periodic
-      elsif invoice_subscriptions.count == 1
-        invoice_subscriptions.first&.invoicing_reason&.to_sym || :upgrading
-      else
-        :upgrading
-      end
 
       super
     end
@@ -54,13 +38,15 @@ module Invoices
           flag_lifetime_usage_for_refresh unless product_catalog_invoice
           invoice.customer.flag_wallets_for_refresh
         end
+        # Whatever the total: the same total can be split differently between the contract's wallets.
+        Invoices::FlagContractWalletsForRefreshService.call(invoice:) if product_catalog_invoice
 
         preserve_subscription_fee_creation_date unless product_catalog_invoice
 
         return result if tax_error?(calculate_result.error) # rubocop:disable Rails/TransactionExitStatement
 
         if invoice.should_update_hubspot_invoice?
-          Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_later(invoice: invoice.reload)
+          Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_after_commit(invoice: invoice.reload)
         end
       end
 
@@ -92,11 +78,12 @@ module Invoices
     end
 
     def refresh_product_catalog_fees!
+      segments_by_operation = resolve_segments_by_operation
       reset_product_catalog_invoice_values!
 
-      BillingSegments::ComputeInvoiceService.call!(
+      BillingOperations::ComputeInvoiceService.call!(
         invoice:,
-        billing_segments:,
+        segments_by_operation:,
         context: billing_segment_context
       )
     end
@@ -120,6 +107,18 @@ module Invoices
     end
 
     def build_subscription_refresh_data
+      @subscription_ids = invoice.subscriptions.pluck(:id)
+      @invoice_subscriptions = invoice.invoice_subscriptions
+      # Preserve periodic billing on refresh to prevent double billing on the billing day.
+      @recurring = invoice.recurring?
+      @invoicing_reason = if recurring
+        :subscription_periodic
+      elsif invoice_subscriptions.count == 1
+        invoice_subscriptions.first&.invoicing_reason&.to_sym || :upgrading
+      else
+        :upgrading
+      end
+
       {
         old_fee_values: invoice_credit_note_items.map do |item|
           {credit_note_item_id: item.id, fee_amount_cents: item.fee&.amount_cents}
@@ -144,14 +143,29 @@ module Invoices
       end
     end
 
-    def billing_segments
-      @billing_segments ||= invoice.billing_segments.includes(
-        :pricing_unit,
-        :rate_override,
-        :contract,
-        contract_rate_card: [:terms, {rate_card: :product}],
-        rate_card_rate: :rate_card
-      )
+    def resolve_segments_by_operation
+      operations = invoice.billing_operations
+        .order(:target_cycle_started_at, :billing_at, :id)
+        .includes(segments: [:rate_card_rate, :rate_override], contract_rate_card: [
+          :organization,
+          :terms,
+          {product: [:billable_metric, {filters: {values: :billable_metric_filter}}]},
+          {contract: :customer},
+          {rate_card: {product: :billable_metric}}
+        ]).load
+
+      result.not_allowed_failure!(code: "missing_billing_operations").raise_if_error! if operations.empty?
+
+      invoice.association(:billing_operations).target = operations.to_a if context == :finalize
+      pricing_units = pricing_units_by_code(operations.map(&:contract_rate_card))
+      operations.index_with do |operation|
+        BillingOperations::ResolveSegmentsService.call!(operation:, pricing_units_by_code: pricing_units).billing_segments
+      end
+    end
+
+    def pricing_units_by_code(contract_rate_cards)
+      codes = contract_rate_cards.filter_map { it.rate_card.applied_pricing_unit_code }.uniq
+      codes.any? ? invoice.organization.pricing_units.where(code: codes).index_by(&:code) : {}
     end
 
     def fetch_timestamp
@@ -178,7 +192,7 @@ module Invoices
 
     def preserve_subscription_fee_creation_date
       # NOTE: In case of a refresh the same day of the termination.
-      invoice.fees.update_all(created_at: invoice.created_at) # rubocop:disable Rails/SkipsModelValidations
+      invoice.fees.update_all(created_at: invoice.created_at, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     end
 
     def tax_error?(error)
@@ -186,7 +200,7 @@ module Invoices
     end
 
     def reset_subscription_invoice_values!
-      invoice.credit_notes.each { |cn| cn.items.update_all(fee_id: nil) } # rubocop:disable Rails/SkipsModelValidations
+      invoice.credit_notes.each { |cn| cn.items.update_all(fee_id: nil, updated_at: Time.current) } # rubocop:disable Rails/SkipsModelValidations
       invoice.fees.destroy_all
       invoice_subscriptions.destroy_all
       reset_shared_invoice_values!

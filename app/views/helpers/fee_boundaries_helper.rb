@@ -46,8 +46,9 @@ class FeeBoundariesHelper
 
     attr_reader :billing_period, :subscription_fee, :fixed_charge_fees, :charge_fees, :commitment_fee
 
-    def has_any_fees?
-      subscription_fee.present? ||
+    # The subscription fee can be hidden for the whole invoice subscription (FeeDisplayHelper), so the caller decides
+    def has_displayable_fees?(display_subscription_fee:)
+      (subscription_fee.present? && display_subscription_fee) ||
         fixed_charge_fees.any? ||
         charge_fees.any? ||
         commitment_fee.present?
@@ -111,8 +112,7 @@ class FeeBoundariesHelper
     end.sort_by(&:billing_period)
   end
 
-  def self.format_billing_period(billing_period, customer:)
-    timezone = customer.applicable_timezone
+  def self.format_billing_period(billing_period, customer: nil, timezone: customer.applicable_timezone)
     from_date = billing_period.from_datetime&.in_time_zone(timezone)&.to_date
     to_date = billing_period.to_datetime&.in_time_zone(timezone)&.to_date
 

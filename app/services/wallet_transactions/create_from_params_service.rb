@@ -20,6 +20,8 @@ module WalletTransactions
 
       # Normalize metadata
       params[:metadata] = [] if params[:metadata] == {}
+
+      return result.forbidden_failure! if connections_requested? && !organization.feature_flag_enabled?(:multi_connection)
       return result unless valid? # NOTE: validator sets result.current_wallet
 
       wallet_transactions = []
@@ -61,6 +63,12 @@ module WalletTransactions
             InvoiceCustomSections::AttachToResourceService.call(resource: wt, params:)
           end
         end
+
+        if params[:connections]
+          wallet_transactions.compact.each do |wt|
+            BillingObjectConnections::AttachToResourceService.call!(resource: wt, params:)
+          end
+        end
       end
 
       transactions = wallet_transactions.compact
@@ -88,6 +96,10 @@ module WalletTransactions
     private
 
     attr_reader :organization, :params, :source, :metadata, :priority
+
+    def connections_requested?
+      params[:connections].present?
+    end
 
     def name
       params[:name].presence
@@ -134,7 +146,7 @@ module WalletTransactions
         priority:,
         name:,
         purchase_order_number: params[:purchase_order_number],
-        payment_method: params[:payment_method]
+        payment_method: payment_method_params
       ).wallet_transaction
 
       BillPaidCreditJob.perform_after_commit(wallet_transaction, Time.current.to_i)
@@ -162,21 +174,44 @@ module WalletTransactions
           voided_invoice_id:
         ).wallet_transaction
 
-        Wallets::Balance::IncreaseService.new(
+        Wallets::Balance::IncreaseService.call(
           wallet:,
           wallet_transaction:,
           reset_consumed_credits:
-        ).call
+        )
 
         wallet_transaction
       end
     end
 
     def valid?
+      return false unless shared_payment_token_resolved?
+
       result.payment_method = payment_method
 
-      validate_params = params.merge(organization: organization)
+      validate_params = params.merge(organization: organization, allow_shared_payment_token: @payment_method_params.present?)
       WalletTransactions::ValidateService.new(result, **validate_params).valid?
+    end
+
+    def shared_payment_token_resolved?
+      return true if params.dig(:payment_method, :shared_payment_token).blank?
+
+      customer = Wallet.find_by(id: params[:wallet_id], organization_id: organization.id)&.customer
+      return true unless customer
+
+      token_result = PaymentMethods::CreateFromSharedPaymentTokenService.call(customer:, params: params[:payment_method])
+      unless token_result.success?
+        result.fail_with_error!(token_result.error)
+        return false
+      end
+
+      @payment_method = token_result.payment_method
+      @payment_method_params = token_result.params
+      true
+    end
+
+    def payment_method_params
+      @payment_method_params || params[:payment_method]
     end
 
     def payment_method

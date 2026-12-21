@@ -31,8 +31,9 @@ module Signups
         user.memberships.reset
         next result.forbidden_failure!(code: "user_not_eligible") unless user.needs_organization?
 
-        pair = Organizations::CreateSelfServeService.call!(name:)
+        pair = Organizations::CreateSelfServeService.call!(name:, activation_status:)
         membership = create_admin_membership(pair.organization)
+        create_admin_membership(pair.sandbox_organization)
 
         result.organization = pair.organization
         result.sandbox_organization = pair.sandbox_organization
@@ -55,12 +56,19 @@ module Signups
     # Not `source`: BaseService already names the caller (GraphQL, API) that way.
     attr_reader :user, :name, :role, :referral_source
 
-    # Admin of production, then the sandbox mirrors it, as for every member. No lock first: no other transaction can
-    # see the organization yet, and the sync locks the pair before it reads.
+    # With the switch on, the production waits for billing-accounts to confirm a card; the sandbox is open either way.
+    def activation_status
+      if Lago::SelfServe.require_payment_method?
+        Organization::ACTIVATION_STATUSES[:pending_payment_method]
+      else
+        Organization::ACTIVATION_STATUSES[:active]
+      end
+    end
+
+    # No lock first: no other transaction can see the organization yet.
     def create_admin_membership(organization)
       membership = Membership.create!(user:, organization:)
       MembershipRole.create!(organization:, membership:, role: Role.admins.find_by!(organization_id: nil))
-      Memberships::SyncSandboxService.call!(organization:, user:, actor: user)
       membership
     end
 
@@ -85,6 +93,7 @@ module Signups
           email: user.email,
           self_serve: true,
           sandbox_organization_id: sandbox.id,
+          activation_status: membership.organization.activation_status,
           role:,
           source: referral_source,
           region: Lago::SelfServe.region

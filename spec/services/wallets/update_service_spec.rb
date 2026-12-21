@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Wallets::UpdateService do
   subject(:result) { described_class.call(wallet:, params:) }
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:membership) { create_default(:membership) }
   let(:customer) { create_default(:customer, organization:) }
   let(:subscription) { create_default(:subscription, customer:) }
@@ -291,6 +291,43 @@ RSpec.describe Wallets::UpdateService do
       end
     end
 
+    context "with invoice_usage_on_expiration", :premium do
+      let(:params) { {id: wallet.id, invoice_usage_on_expiration: true} }
+      let(:feature_flag_enabled) { true }
+
+      before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) if feature_flag_enabled }
+
+      it "follows the value" do
+        expect(result).to be_success
+        expect(result.wallet.invoice_usage_on_expiration).to eq(true)
+      end
+
+      context "when the value is blank" do
+        let(:params) { {id: wallet.id, invoice_usage_on_expiration: ""} }
+
+        it "returns a validation failure" do
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:invoice_usage_on_expiration]).to eq(["value_is_reserved"])
+        end
+      end
+
+      context "when the feature flag is disabled" do
+        let(:feature_flag_enabled) { false }
+
+        it "returns a forbidden failure" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(wallet.reload.invoice_usage_on_expiration).to eq(false)
+        end
+      end
+
+      context "without a premium license", premium: false do
+        it "returns a forbidden failure" do
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(wallet.reload.invoice_usage_on_expiration).to eq(false)
+        end
+      end
+    end
+
     context "with x402_enabled" do
       let(:wallet) { create(:wallet, customer:, currency: "EUR", allowed_fee_types: []) }
       let(:params) { {id: wallet.id, x402_enabled: true} }
@@ -451,6 +488,39 @@ RSpec.describe Wallets::UpdateService do
           expect(result.error.messages[:expiration_at]).to eq(["invalid_date"])
 
           expect(SendWebhookJob).not_to have_been_enqueued.with("wallet.updated", Wallet)
+        end
+      end
+    end
+
+    context "when the expiration of the expired wallet is invoiced" do
+      let(:wallet) { create(:wallet, customer:, allowed_fee_types: [], expiration_at: 1.hour.ago) }
+
+      before do
+        invoice = create(:invoice, organization:, customer:, status: :failed)
+        create(:applied_wallet_expiration, wallet:, invoice:)
+      end
+
+      it "refuses to push the expiration back" do
+        expect(result).not_to be_success
+        expect(result.error.messages[:expiration_at]).to eq(["expiration_already_invoiced"])
+        expect(wallet.reload.name).not_to eq("new name")
+      end
+
+      context "when expiration_at is removed" do
+        let(:expiration_at) { nil }
+
+        it "refuses to remove the expiration" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:expiration_at]).to eq(["expiration_already_invoiced"])
+        end
+      end
+
+      context "when expiration_at is not sent" do
+        let(:params) { {id: wallet.id, name: "new name"} }
+
+        it "updates the wallet" do
+          expect(result).to be_success
+          expect(wallet.reload.name).to eq("new name")
         end
       end
     end
@@ -891,6 +961,80 @@ RSpec.describe Wallets::UpdateService do
         end
       end
 
+      context "when fee type is add_on" do
+        let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[subscription]) }
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns an error and keeps the wallet fee types" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+          expect(wallet.reload.allowed_fee_types).to eq(%w[subscription])
+          expect(SendWebhookJob).not_to have_been_enqueued.with("wallet.updated", Wallet)
+        end
+      end
+
+      context "when the wallet already stores add_on" do
+        let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[add_on charge]) }
+
+        context "when the stored fee types are sent again" do
+          let(:limitations) do
+            {
+              fee_types: %w[add_on charge]
+            }
+          end
+
+          it "updates the wallet and keeps its fee types" do
+            expect(result).to be_success
+            expect(result.wallet.reload.name).to eq("new name")
+            expect(result.wallet.allowed_fee_types).to eq(%w[add_on charge])
+          end
+        end
+
+        context "when add_on is removed" do
+          let(:limitations) do
+            {
+              fee_types: %w[charge]
+            }
+          end
+
+          it "updates the fee limitations" do
+            expect(result).to be_success
+            expect(result.wallet.reload.allowed_fee_types).to eq(%w[charge])
+          end
+        end
+
+        context "when an unknown fee type is sent with the stored add_on" do
+          let(:limitations) do
+            {
+              fee_types: %w[add_on bogus]
+            }
+          end
+
+          it "returns an error and keeps the stored fee types" do
+            expect(result).to be_failure
+            expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+            expect(wallet.reload.allowed_fee_types).to eq(%w[add_on charge])
+          end
+        end
+      end
+
+      context "when fee types are charge and subscription" do
+        let(:limitations) do
+          {
+            fee_types: %w[charge subscription]
+          }
+        end
+
+        it "updates the fee limitations" do
+          expect(result).to be_success
+          expect(result.wallet.reload.allowed_fee_types).to eq(%w[charge subscription])
+        end
+      end
+
       context "with new billable metric limitations" do
         let(:billable_metric) { create(:billable_metric, organization:) }
         let(:billable_metric_second) { create(:billable_metric, organization:) }
@@ -1009,6 +1153,15 @@ RSpec.describe Wallets::UpdateService do
       end
 
       before { payment_method }
+
+      context "when the payment method is a shared payment token row" do
+        let(:payment_method) { create(:payment_method, organization:, customer:, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+        it "refuses" do
+          expect(result).not_to be_success
+          expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+        end
+      end
 
       it "attaches payment_method" do
         expect(result).to be_success
@@ -1143,6 +1296,32 @@ RSpec.describe Wallets::UpdateService do
       it "returns an error" do
         expect(result).not_to be_success
         expect(result.error.messages[:code]).to eq(["value_already_exist"])
+      end
+
+      context "when a concurrent request wrote it after the uniqueness check" do
+        let(:wallet) { create(:wallet, customer:, code: "original_code", allowed_fee_types: []) }
+
+        before do
+          # The uniqueness validation ran before the concurrent request committed.
+          allow_any_instance_of(Wallet).to receive(:validate_unique_code_per_customer) # rubocop:disable RSpec/AnyInstance
+        end
+
+        it "fails on the code and keeps the stored code" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({code: ["value_already_exist"]})
+          expect(wallet.reload.code).to eq("original_code")
+        end
+      end
+
+      context "when the write violates another unique index" do
+        before do
+          allow_any_instance_of(Wallet).to receive(:save!).and_raise(ActiveRecord::RecordNotUnique) # rubocop:disable RSpec/AnyInstance
+          allow_any_instance_of(described_class).to receive(:violated_unique_index).and_return("some_other_index") # rubocop:disable RSpec/AnyInstance
+        end
+
+        it "raises the error" do
+          expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
+        end
       end
     end
 

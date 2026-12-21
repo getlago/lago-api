@@ -240,6 +240,63 @@ RSpec.describe Api::V2::CustomersController do
       end
     end
 
+    context "with a QuickBooks link by external customer id" do
+      let(:quickbooks_integration) { create(:quickbooks_integration, organization:) }
+      let(:attributes) do
+        super().merge(
+          integration_customers: [
+            {integration_type: "quickbooks", integration_code: quickbooks_integration.code, external_customer_id: "58", sync_with_provider: false}
+          ]
+        )
+      end
+
+      it "links the customer and returns the link as type quickbooks" do
+        request
+
+        expect(response).to have_http_status(:ok)
+
+        perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+        customer = organization.customers.find_by!(external_id: attributes[:external_id])
+        link = customer.integration_customers.sole
+        expect(link).to be_a(IntegrationCustomers::QuickbooksCustomer)
+        expect(link).to have_attributes(integration: quickbooks_integration, external_customer_id: "58", category: "accounting", is_default: true)
+        expect(a_request(:any, %r{\Ahttps://api\.nango\.dev/})).not_to have_been_made
+
+        get_with_token(organization, "/api/v2/customers/#{customer.external_id}", {expands: ["integration_customers"]})
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:customer][:integration_customers].sole).to include(
+          lago_id: link.id,
+          external_customer_id: "58",
+          type: "quickbooks",
+          integration_code: quickbooks_integration.code,
+          category: "accounting",
+          is_default: true
+        )
+      end
+    end
+
+    context "when no QuickBooks integration of the organization matches the integration code" do
+      let(:attributes) do
+        super().merge(
+          integration_customers: [
+            {integration_type: "quickbooks", integration_code: "quickbooks", external_customer_id: "58", sync_with_provider: false}
+          ]
+        )
+      end
+
+      before { create(:quickbooks_integration, organization: create(:organization), code: "quickbooks") }
+
+      it "stores no link and returns the customer" do
+        expect { request }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+
+        expect(response).to have_http_status(:ok)
+        expect(IntegrationCustomers::QuickbooksCustomer.count).to eq(0)
+        expect(a_request(:any, %r{\Ahttps://api\.nango\.dev/})).not_to have_been_made
+      end
+    end
+
     context "without the customer wrapper" do
       subject(:request) { post_with_token(organization, "/api/v2/customers", attributes) }
 
@@ -491,6 +548,40 @@ RSpec.describe Api::V2::CustomersController do
         expect(SendWebhookJob).to have_been_enqueued.with("customer.updated", customer)
       end
 
+      context "with a QuickBooks link" do
+        let(:quickbooks_integration) { create(:quickbooks_integration, organization:) }
+        let!(:link) { create(:quickbooks_customer, customer:, integration: quickbooks_integration, external_customer_id: "58") }
+        let(:quickbooks_params) do
+          {id: link.id, integration_type: "quickbooks", integration_code: quickbooks_integration.code, external_customer_id: "59"}
+        end
+        let(:attributes) { {integration_customers: [quickbooks_params]} }
+
+        before do
+          stub_request(:get, "https://api.nango.dev/proxy/v3/company/1234567890/customer/59")
+            .to_return(status: 200, body: {Customer: {Id: "59", SyncToken: "3"}}.to_json)
+          stub_request(:post, "https://api.nango.dev/action/trigger")
+            .to_return(status: 200, body: {id: "59", syncToken: "4"}.to_json)
+        end
+
+        it "stores the new QuickBooks customer id and updates that customer in QuickBooks" do
+          expect { request }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+            integration_customer_params: quickbooks_params,
+            integration: quickbooks_integration,
+            integration_customer: link
+          )
+          expect(response).to have_http_status(:ok)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::UpdateJob)
+
+          expect(link.reload.external_customer_id).to eq("59")
+          expect(customer.integration_customers.reload).to eq([link])
+          expect(WebMock).to have_requested(:get, "https://api.nango.dev/proxy/v3/company/1234567890/customer/59").once
+          expect(WebMock).to have_requested(:post, "https://api.nango.dev/action/trigger")
+            .with(body: {action_name: "update-customer", input: hash_including("Id" => "59", "SyncToken" => "3", "sparse" => true)})
+            .once
+        end
+      end
+
       context "with a foreign tax and other changes", :premium do
         let(:tax) { create(:tax, organization: create(:organization)) }
         let(:invoice) { create(:invoice, :draft, customer:, expected_finalization_date: 1.week.from_now) }
@@ -578,6 +669,48 @@ RSpec.describe Api::V2::CustomersController do
             expect(response).to have_http_status(:ok)
             expect(payment_method.reload).not_to be_discarded
             expect(payment_method).to be_is_default
+          end
+        end
+      end
+
+      context "when a Stripe customer replaces customer_balance" do
+        let(:customer) { create(:customer, :with_stripe_payment_provider, organization:) }
+        let(:provider_customer) { customer.stripe_customer }
+        let(:funding_section) do
+          create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+        end
+        let(:manual_section) { create(:invoice_custom_section, organization:) }
+        let(:provider_payment_methods) { %w[sepa_debit card] }
+        let(:attributes) do
+          {payment_provider: "stripe", payment_provider_code: customer.payment_provider_code, provider_payment_methods:}
+        end
+
+        before do
+          provider_customer.update!(provider_payment_methods: %w[customer_balance])
+          create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+          create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+        end
+
+        it "detaches the funding instructions section and keeps the manual one" do
+          request
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:customer][:provider_payment_methods]).to eq(%w[sepa_debit card])
+          expect(provider_customer.reload.provider_payment_methods).to eq(%w[sepa_debit card])
+          expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+          expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+          expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+        end
+
+        context "when the payment methods keep customer_balance" do
+          let(:provider_payment_methods) { %w[customer_balance] }
+
+          it "keeps the funding instructions section attached" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+            expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
           end
         end
       end
@@ -1116,6 +1249,30 @@ RSpec.describe Api::V2::CustomersController do
     let(:parameters) { {} }
 
     include_examples "requires API permission", "customer", "read"
+
+    context "with an organization waiting for a payment method" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+      it "refuses the request" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "organization_inactive", details: [])
+      end
+    end
+
+    context "with an organization pending deletion" do
+      let(:organization) { create(:organization, deletion_requested_at: Time.current) }
+
+      it "refuses the request" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "organization_pending_deletion", details: [])
+      end
+    end
 
     it_behaves_like "a cursor paginated v2 endpoint", collection: :customers, model: Customer do
       let(:paginated_path) { "/api/v2/customers" }

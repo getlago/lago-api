@@ -7,6 +7,8 @@ module AuthenticableCustomerPortalUser
 
   def ready?(**args)
     raise unauthorized_error unless context[:customer_portal_user]
+    # A portal link handed out before the deletion request stays valid for hours: the organization is closed meanwhile.
+    raise forbidden_error(code: "organization_pending_deletion") if context[:customer_portal_user].organization.pending_deletion?
 
     super
   end

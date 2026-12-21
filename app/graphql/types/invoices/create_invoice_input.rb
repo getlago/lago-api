@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class CreateInvoiceInput < BaseInputObject
+      graphql_name "CreateInvoiceInput"
+
       description "Create Invoice input arguments"
 
       argument :billing_entity_id, ID, required: false

@@ -262,7 +262,7 @@ RSpec.describe BillingEntities::UpdateService do
 
       it "removes the logo" do
         update_service.call
-        result = described_class.new(billing_entity:, params: {logo: nil}).call
+        result = described_class.call(billing_entity:, params: {logo: nil})
         expect(result.billing_entity.logo.blob).to be_nil
       end
     end
@@ -303,6 +303,22 @@ RSpec.describe BillingEntities::UpdateService do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::ValidationFailure)
           expect(result.error.messages[:einvoicing]).to eq(["country_must_be_present"])
+        end
+      end
+
+      context "when the organization is a sandbox" do
+        let(:billing_entity) { create(:billing_entity, organization: create(:organization, :sandbox)) }
+        let(:country) { "DE" }
+
+        before { billing_entity.update_columns(einvoicing: false) } # rubocop:disable Rails/SkipsModelValidations
+
+        it "returns an error" do
+          result = update_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:einvoicing]).to eq(["unavailable_in_sandbox"])
+          expect(billing_entity.reload.einvoicing).to be(false)
         end
       end
 

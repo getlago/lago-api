@@ -13,13 +13,24 @@ module Entitlement
     attribute :plan_value, :string
     attribute :subscription_value, :string
     attribute :name, :string
-    attribute :value_type, :string
     attribute :config
     attribute :ordering_date, :datetime
     attribute :plan_entitlement_id, :string
     attribute :sub_entitlement_id, :string
     attribute :plan_entitlement_value_id, :string
     attribute :sub_entitlement_value_id, :string
+
+    def value
+      EntitlementValue.read_value(super, value_type)
+    end
+
+    def plan_value
+      EntitlementValue.read_value(super, value_type)
+    end
+
+    def subscription_value
+      EntitlementValue.read_value(super, value_type)
+    end
 
     def config
       super.then { it.is_a?(String) ? JSON.parse(it) : it }

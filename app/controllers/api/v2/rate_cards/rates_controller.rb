@@ -4,12 +4,16 @@ module Api
   module V2
     module RateCards
       class RatesController < Api::V2::BaseController
+        include Api::RatePricingGroupKeys
+
         serializable_with ::V2::RateCardRateSerializer
 
         # Before the lookups, like the cursor of the paginated lists.
         before_action :reject_pagination!, only: :index
         before_action :find_rate_card
         before_action :find_rate, only: %i[show update destroy]
+
+        rejects_rate_pricing_group_keys :rate, only: %i[create update]
 
         # Bounded by their rate card and read as a timeline: returned whole, without
         # pagination.

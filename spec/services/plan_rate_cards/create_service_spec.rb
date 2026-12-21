@@ -42,6 +42,33 @@ RSpec.describe PlanRateCards::CreateService do
     expect(rate_phase.contract_rate_card_id).to be_nil
   end
 
+  context "with a billing scope" do
+    let(:params) { super().merge(billing_scope: "segment") }
+
+    it "stores the scope and supplied units" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 10)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:params) { super().merge(billing_scope: "unknown") }
+
+    it "rejects the scope without creating a card or phases" do
+      expect { result }.to not_change(PlanRateCard, :count).and not_change(RatePhase, :count)
+      expect(result.error.messages[:billing_scope]).to eq(["value_is_invalid"])
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "uses cycle billing" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload.billing_scope).to eq("cycle")
+    end
+  end
+
   it "publishes one plan_rate_card.created pair after creating its phase" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
       expect(args).to eq(["plan_rate_card.created", result.plan_rate_card])
@@ -149,8 +176,7 @@ RSpec.describe PlanRateCards::CreateService do
       expect(PlanRateCard.count).to eq(existing_count)
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phases]).to eq(["positions_must_be_contiguous"])
-      activity_call = activity_log_calls.find { |call| call[:args].last == "plan_rate_card.created" }
-      expect(activity_call.fetch(:block).call).not_to be_success
+      expect(activity_log_calls).to be_empty
     end
   end
 
@@ -188,6 +214,15 @@ RSpec.describe PlanRateCards::CreateService do
     it "forbids adding a rate card" do
       expect(result).not_to be_success
       expect(result.error.messages[:plan]).to eq(["plan_locked"])
+    end
+  end
+
+  context "when the plan's only contract was canceled" do
+    before { create(:contract, :canceled, catalog_plan:, organization:, customer: create(:customer, organization:)) }
+
+    it "adds the rate card" do
+      expect(result).to be_success
+      expect(catalog_plan.applied_rate_cards).to eq([result.plan_rate_card])
     end
   end
 end

@@ -53,6 +53,9 @@ module Types
 
       field :error_details, [Types::ErrorDetails::Object], null: true
       field :external_integration_id, String, null: true
+      field :external_integration_resource_type, Types::CreditNotes::ExternalIntegrationResourceTypeEnum, null: true do
+        description "Accounting document that external_integration_id points to: a credit memo, or a QuickBooks refund receipt"
+      end
       field :integration_syncable, GraphQL::Types::Boolean, null: false
       field :metadata, [Types::Metadata::Object], null: true
       field :tax_provider_id, String, null: true
@@ -69,12 +72,20 @@ module Types
         object.applied_taxes.order(tax_rate: :desc)
       end
 
+      # Syncable while a document the credit note should become is not linked yet. A QuickBooks credit note can
+      # become a credit memo and a refund receipt, each linked on its own; other providers sync one document.
       def integration_syncable
-        object.should_sync_credit_note? &&
-          object.integration_resources
-            .joins(:integration)
-            .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
-            .where(resource_type: "credit_note", syncable_type: "CreditNote").none?
+        return false unless object.should_sync_credit_note?
+
+        linked_types = object.integration_resources
+          .joins(:integration)
+          .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
+          .where(syncable_type: "CreditNote")
+          .pluck(:resource_type)
+        accounting_integration = object.customer.integration_customers.accounting_kind.first&.integration
+        expected_types = accounting_integration.is_a?(::Integrations::QuickbooksIntegration) ? object.quickbooks_resource_types : %w[credit_note]
+
+        (expected_types - linked_types).any?
       end
 
       def tax_provider_syncable
@@ -85,16 +96,11 @@ module Types
       end
 
       def external_integration_id
-        integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+        external_integration_resource&.external_id
+      end
 
-        return nil unless integration_customer
-
-        IntegrationResource.find_by(
-          integration: integration_customer.integration,
-          syncable_id: object.id,
-          syncable_type: "CreditNote",
-          resource_type: :credit_note
-        )&.external_id
+      def external_integration_resource_type
+        external_integration_resource&.resource_type
       end
 
       def tax_provider_id
@@ -102,6 +108,20 @@ module Types
         return nil unless integration_customer
 
         object.integration_resources.where(integration_id: integration_customer.integration_id).last&.external_id
+      end
+
+      private
+
+      # The credit memo, or the QuickBooks refund receipt of a credit note that only refunds.
+      def external_integration_resource
+        @external_integration_resource ||= begin
+          integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+
+          if integration_customer
+            resources = IntegrationResource.where(integration: integration_customer.integration, syncable: object)
+            resources.find_by(resource_type: :credit_note) || resources.find_by(resource_type: :refund_receipt)
+          end
+        end
       end
     end
   end

@@ -309,6 +309,33 @@ RSpec.describe CreditNotes::EstimateService, :premium do
     end
   end
 
+  context "when invoice is a credit purchase" do
+    let(:invoice) do
+      create(
+        :invoice,
+        :credit_purchase,
+        organization:,
+        customer:,
+        currency: "EUR",
+        fees_amount_cents: 200,
+        total_amount_cents: 200,
+        total_paid_amount_cents: 200,
+        payment_status: :succeeded,
+        version_number: 3
+      )
+    end
+    let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 200, precise_amount_cents: 200) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 100}] }
+
+    it "returns a failure" do
+      result = estimate_service.call
+
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+      expect(result.error.code).to eq("invalid_type_or_status")
+    end
+  end
+
   context "when invoice is a prepaid credit invoice" do
     let_it_be(:invoice) do
       create(

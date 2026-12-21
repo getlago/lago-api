@@ -78,20 +78,76 @@ Rails.application.routes.draw do
         resources :rates, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "rate_cards/rates"
       end
       resources :plans, param: :code, code: /.*/, only: %i[index show create update] do
+        # Drawn first, with plan and wallet codes of one path segment: the plan code of the routes below is greedy, so
+        # `{plan}/wallets` would be read as the plan of a wallet coded `applied_rate_cards` or `entitlements`.
+        resources :wallets, param: :code, code: /[^\/]+/, constraints: {plan_code: /[^\/]+/},
+          only: %i[index create show update destroy], controller: "plan_wallets" do
+          scope module: :plan_wallets do
+            resources :credit_allocations, param: :code, code: /.*/, only: %i[index create show update destroy]
+            resources :alerts, param: :code, code: /.*/, only: %i[index create show update destroy]
+          end
+        end
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "plan_rate_cards" do
           scope module: :plan_rate_cards do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
           end
         end
+        # The grant and the value routes are drawn before the greedy :code destroy, so a privilege code `entitlements` stays
+        # theirs and a feature code containing `/values/` reaches the value destroy.
+        resources :entitlements, param: :feature_code, feature_code: /.*/, only: %i[create], controller: "plans/entitlements" do
+          match "values/:privilege_code", action: :update_value, on: :member, via: %i[put patch], privilege_code: /.*/
+          delete "values/:privilege_code", action: :destroy_value, on: :member, privilege_code: /.*/
+        end
+        # The greedy :code takes the rest of the path, so `.../seats/privileges/max` is the removal of a feature.
+        resources :entitlements, only: %i[index show destroy], param: :code, code: /.*/, controller: "plans/entitlements"
         draw(:plan_nested_api)
+        # Drawn after the nested charge and entitlement routes (their codes are greedy), and before the entitlements catch-all below.
+        scope module: :plans do
+          resource :metadata, only: %i[create update destroy] do
+            delete ":key", action: :destroy_key, on: :member, constraints: {key: /[^\/]+/}
+          end
+        end
+        # Without it, the fallback's greedy DELETE /plans/:code would destroy a plan coded "{code}/entitlements" through v1.
+        # Drawn last so the greedy :plan_code does not take charge or metadata paths ending in "entitlements".
+        delete :entitlements, to: "/application#not_found"
       end
       # The constraint mirrors v1: without it, an external id containing a
       # dot is truncated at the format separator.
       resources :contracts, only: %i[index show create update], param: :external_id, constraints: {external_id: /[^\/]+/} do
         get :current_usage, on: :member, to: "contracts/usage#current"
+        post :publish, on: :member
+        resources :alerts, param: :code, code: /.*/, only: %i[index show create update destroy], controller: "contracts/alerts"
+        get :entitlements, on: :member, to: "contracts/entitlements#index"
+        post :entitlements, on: :member, to: "contracts/entitlements#create"
+        # The constraint keeps a dotted feature code whole instead of reading its suffix as a format.
+        get "entitlements/:code", on: :member, to: "contracts/entitlements#show", constraints: {code: /.*/}
+        # Sets one privilege value; both codes are greedy.
+        match "entitlements/:code/values/:privilege_code", via: %i[put patch], on: :member, to: "contracts/entitlements#update_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
+        # Resets one privilege value to the plan; drawn before the feature removal, whose greedy code would take it.
+        # That greedy code reads `seats/privileges/max` as one feature code.
+        delete "entitlements/:code/values/:privilege_code", on: :member, to: "contracts/entitlements#destroy_value",
+          constraints: {code: /.*/, privilege_code: /.*/}
+        delete "entitlements/:code", on: :member, to: "contracts/entitlements#destroy", constraints: {code: /.*/}
         resources :applied_rate_cards, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_rate_cards" do
           scope module: :contract_rate_cards do
             resources :rate_phases, param: :code, code: /.*/, only: %i[index create update destroy]
+          end
+        end
+        # Every route with a credit allocation or alert code is drawn before every list route: the wallet code
+        # is greedy, so a credit allocation coded `alerts` would otherwise be read as the alerts of wallet
+        # "{code}/credit_allocations".
+        resources :wallets, param: :code, code: /.*/, only: %i[index create show update destroy], controller: "contract_wallets" do
+          scope module: :contract_wallets do
+            resources :credit_allocations, param: :code, code: /.*/, only: %i[show update destroy]
+            resources :alerts, param: :code, code: /.*/, only: %i[show update destroy]
+            resources :credit_allocations, only: %i[index create]
+            resources :alerts, only: %i[index create]
+            # Drawn before the wallet routes, so a path that ends with `transactions` is not read as a wallet code.
+            resources :transactions, only: %i[index show create] do
+              post :void, on: :member
+            end
+            resources :consumptions, only: %i[index]
           end
         end
       end
@@ -138,6 +194,8 @@ Rails.application.routes.draw do
       # Credit-note paths are native v2 only when explicitly routed above. Do not
       # let unsupported actions fall through to their v1 beta equivalents.
       match "credit_notes(/*path)", to: "/application#not_found", via: :all
+      match "agent_storefronts(/*path)", to: "/application#not_found", via: :all
+      match "agents(/*path)", to: "/application#not_found", via: :all
     end
 
     namespace :v2, module: :v1 do
@@ -154,9 +212,35 @@ Rails.application.routes.draw do
     post "moneyhash/:organization_id", to: "webhooks#moneyhash", on: :collection, as: :moneyhash
   end
 
-  namespace :x402 do
-    get "invoice_payments/:token", to: "invoice_payments#show", as: :invoice_payment
-    post "invoice_payments/:token", to: "invoice_payments#create"
+  # The only admin route outside local environments, drawn when self-serve is on and its key is set; anything else
+  # falls through to the 404 below, so self-hosted installs never expose it.
+  post "admin/organizations/:id/activate",
+    to: "admin/organization_activations#create",
+    as: :admin_organization_activation,
+    constraints: ->(_request) { Lago::SelfServe.enabled? && Lago::SelfServe.billing_accounts_key.present? }
+
+  scope "agents/v1/:storefront_id", module: :agents, as: :agents do
+    get "AUTH.md", to: "documents#auth", format: false
+    post "auth/challenges", to: "auth#challenge"
+    post "signup", to: "auth#signup"
+    post "auth/token", to: "auth#token"
+    post "auth/revoke", to: "auth#revoke"
+    get "me", to: "auth#me"
+    get "BILLING.md", to: "documents#billing", format: false
+    post "billing/enroll", to: "billing#enroll"
+    get "billing", to: "billing#show"
+    post "billing/payments", to: "billing#pay"
+    get "billing/payments/:id", to: "billing#payment"
+    post "billing/free_credits", to: "billing#free_credits"
+    post "claims/codes", to: "claims#create_code"
+    get "claims", to: "claims#show"
+    post "claims/start", to: "claims#start"
+    post "claims/verify", to: "claims#verify"
+  end
+
+  scope "scim/v2", module: :scim, as: :scim do
+    # SCIM resource routes go above this catch-all.
+    match "(*path)", to: "base#not_found", via: :all, format: false
   end
 
   if Rails.env.local?

@@ -36,6 +36,100 @@ RSpec.describe Api::V2::PlansController do
       end
     end
 
+    context "with metadata and its expansion" do
+      subject { post_with_token(organization, "/api/v2/plans?expands[]=metadata", {plan: create_params}) }
+
+      let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata: {crm_id: "123"}} }
+
+      it "creates nothing, as only show expands" do
+        expect { subject }.not_to change(CatalogPlan, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[metadata]}}])
+      end
+    end
+
+    context "with metadata" do
+      let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata: {"crm_id" => "123", "tier" => nil, "" => "blank key"}} }
+
+      it "stores it with string keys and returns the plan without it" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:plan].keys).to eq(plan_keys)
+        expect(CatalogPlan.find(json[:plan][:lago_id]).metadata.value).to eq("crm_id" => "123", "tier" => nil, "" => "blank key")
+      end
+    end
+
+    context "with metadata at its limits" do
+      # 50 keys: one of 100 characters holding 255 characters, and 49 short ones.
+      let(:metadata) { {"k" * 100 => "v" * 255, **Array.new(49) { ["key_#{it}", "value"] }.to_h} }
+      let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata:} }
+
+      it "stores it as sent" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(CatalogPlan.find(json[:plan][:lago_id]).metadata.value).to eq(metadata)
+      end
+    end
+
+    context "when the plan wrapper is not an object" do
+      subject { post_with_token(organization, "/api/v2/plans", {plan: "abc"}) }
+
+      it "returns the missing parameter error and creates nothing" do
+        expect { subject }.not_to change(CatalogPlan, :count)
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "plan", meta: {}}])
+      end
+    end
+
+    context "with empty metadata" do
+      let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata: {}} }
+
+      it "stores an empty object" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(CatalogPlan.find(json[:plan][:lago_id]).metadata.value).to eq({})
+      end
+    end
+
+    context "with null metadata" do
+      let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata: nil} }
+
+      it "creates the plan without metadata" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(CatalogPlan.find(json[:plan][:lago_id]).metadata).to be_nil
+      end
+    end
+
+    {
+      "a string" => "abc",
+      "an empty string" => "",
+      "an array" => %w[crm_id 123],
+      "false" => false,
+      "51 keys" => Array.new(51) { ["key_#{it}", "value"] }.to_h,
+      "a 256-character value" => {crm_id: "a" * 256},
+      "a 101-character key" => {"k" * 101 => "value"},
+      "a number value" => {crm_id: 123},
+      "a nested object value" => {crm_id: {id: "123"}}
+    }.each do |description, metadata|
+      context "with #{description} as metadata" do
+        let(:create_params) { {name: "Growth", code: "growth", currency: "USD", metadata:} }
+
+        it "refuses the metadata and creates no plan" do
+          expect { subject }.not_to change(CatalogPlan, :count)
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "metadata", meta: {}}])
+        end
+      end
+    end
+
     context "with taxes" do
       let(:tax1) { create(:tax, organization:) }
       let(:tax2) { create(:tax, organization:) }
@@ -122,6 +216,141 @@ RSpec.describe Api::V2::PlansController do
         expect(response).to be_v2_not_found_error("plan")
       end
     end
+
+    context "when the plan wrapper is not an object" do
+      subject { put_with_token(organization, "/api/v2/plans/#{catalog_plan.code}", {plan: "abc"}) }
+
+      let(:catalog_plan) { create(:catalog_plan, organization:, name: "Before") }
+
+      it "returns the missing parameter error and leaves the plan unchanged" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json).to eq(code: "missing_parameter", details: [{code: "missing", field: "plan", meta: {}}])
+        expect(catalog_plan.reload.name).to eq("Before")
+      end
+    end
+
+    context "with metadata" do
+      subject { put_with_token(organization, "/api/v2/plans/#{catalog_plan.code}", {plan: update_params}) }
+
+      let(:update_params) { {metadata: {tier: "silver"}} }
+
+      before { create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123"}) }
+
+      it "replaces it and returns the plan without it" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:plan].keys).to eq(plan_keys)
+
+        get_with_token(organization, "/api/v2/plans/#{catalog_plan.code}", {expands: %w[metadata]})
+        expect(json[:plan][:metadata]).to eq(tier: "silver")
+      end
+
+      it "sends one plan.updated carrying the new metadata" do
+        perform_enqueued_jobs(only: SendWebhookJob) { subject }
+
+        expect(Webhook.where(webhook_type: "plan.updated").sole.payload.dig("plan", "metadata")).to eq("tier" => "silver")
+      end
+
+      context "when it is sent with PATCH" do
+        subject { patch_with_token(organization, "/api/v2/plans/#{catalog_plan.code}", {plan: update_params}) }
+
+        it "replaces it rather than merging it" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.reload.metadata.value).to eq("tier" => "silver")
+        end
+      end
+
+      context "when it is omitted" do
+        let(:update_params) { {name: "Renamed"} }
+
+        it "keeps it" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.reload.metadata.value).to eq("crm_id" => "123")
+        end
+      end
+
+      context "when it is empty" do
+        let(:update_params) { {metadata: {}} }
+
+        it "stores an empty object" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.reload.metadata.value).to eq({})
+        end
+      end
+
+      context "when it is null" do
+        let(:update_params) { {metadata: nil} }
+
+        it "removes it" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.reload.metadata).to be_nil
+        end
+      end
+
+      {
+        "a string" => "abc",
+        "an array" => %w[crm_id 123],
+        "a number value" => {a: 1}
+      }.each do |description, metadata|
+        context "with #{description} as metadata next to a name" do
+          let(:update_params) { {name: "Renamed", metadata:} }
+
+          it "refuses the metadata and changes nothing" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_entity)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "metadata", meta: {}}])
+            expect(catalog_plan.reload.name).not_to eq("Renamed")
+            expect(catalog_plan.metadata.value).to eq("crm_id" => "123")
+            expect(SendWebhookJob).not_to have_been_enqueued
+          end
+        end
+      end
+
+      context "when the plan is attached to a contract" do
+        before { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:) }
+
+        it "replaces it" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(catalog_plan.reload.metadata.value).to eq("tier" => "silver")
+        end
+
+        context "with a currency change" do
+          let(:update_params) { {currency: "USD", metadata: {tier: "silver"}} }
+
+          it "refuses it as plan_locked and keeps the metadata" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_entity)
+            expect(json[:details]).to eq([{code: "plan_locked", field: "plan", meta: {}}])
+            expect(catalog_plan.reload.metadata.value).to eq("crm_id" => "123")
+          end
+        end
+      end
+
+      context "when the plan was deleted before the request" do
+        before { catalog_plan.discard! }
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("plan")
+        end
+      end
+    end
   end
 
   describe "GET /api/v2/plans/:code" do
@@ -201,6 +430,68 @@ RSpec.describe Api::V2::PlansController do
       end
     end
 
+    context "with expands[]=metadata" do
+      let(:params) { {expands: %w[metadata]} }
+
+      context "when the plan has metadata" do
+        before { create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123", "tier" => nil}) }
+
+        it "embeds it" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:plan]).to eq(flat_payload.merge(metadata: {crm_id: "123", tier: nil}))
+        end
+      end
+
+      context "when the plan has empty metadata" do
+        before { create(:item_metadata, owner: catalog_plan, organization:, value: {}) }
+
+        it "embeds an empty object" do
+          subject
+
+          expect(json[:plan]).to eq(flat_payload.merge(metadata: {}))
+        end
+      end
+
+      context "when the plan has no metadata" do
+        before { create(:item_metadata, owner: create(:catalog_plan, organization:), organization:, value: {"crm_id" => "other"}) }
+
+        it "embeds null" do
+          subject
+
+          expect(json[:plan]).to eq(flat_payload.merge(metadata: nil))
+        end
+      end
+
+      context "when the plan was deleted" do
+        before do
+          create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123"})
+          CatalogPlans::DestroyService.call!(catalog_plan:)
+        end
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("plan")
+        end
+      end
+
+      context "with expands[]=taxes too" do
+        let(:params) { {expands: %w[metadata taxes]} }
+
+        before { create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123"}) }
+
+        it "embeds both, taxes first" do
+          subject
+
+          expect(json[:plan].keys.last(2)).to eq(%i[taxes metadata])
+          expect(json[:plan][:taxes].pluck(:lago_id)).to eq([tax.id])
+          expect(json[:plan][:metadata]).to eq(crm_id: "123")
+        end
+      end
+    end
+
     context "with an unknown expansion" do
       let(:params) { {expands: %w[taxes applied_rate_cards]} }
 
@@ -209,7 +500,7 @@ RSpec.describe Api::V2::PlansController do
 
         expect(response).to have_http_status(:bad_request)
         expect(json[:code]).to eq("invalid_expand")
-        expect(json[:details]).to eq([{code: "invalid_expand", field: "expands", meta: {invalid_values: %w[applied_rate_cards], allowed_values: %w[taxes]}}])
+        expect(json[:details]).to eq([{code: "invalid_expand", field: "expands", meta: {invalid_values: %w[applied_rate_cards], allowed_values: %w[taxes metadata]}}])
       end
     end
 
@@ -290,6 +581,19 @@ RSpec.describe Api::V2::PlansController do
         expect(response).to have_http_status(:bad_request)
         expect(json[:code]).to eq("expand_not_supported")
         expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[taxes]}}])
+      end
+    end
+
+    context "with expands[]=metadata" do
+      let(:params) { {expands: %w[metadata]} }
+
+      before { create(:item_metadata, owner: catalog_plan, organization:, value: {"crm_id" => "123"}) }
+
+      it "returns an expand error, as only show expands" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[metadata]}}])
       end
     end
 

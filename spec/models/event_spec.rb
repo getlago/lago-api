@@ -14,6 +14,23 @@ RSpec.describe Event do
   it { is_expected.to validate_presence_of(:transaction_id) }
   it { is_expected.to validate_presence_of(:code) }
 
+  describe "default scope" do
+    let(:kept_event) { create(:event) }
+    let(:discarded_event) { create(:event) }
+
+    before do
+      kept_event
+      discarded_event.discard!
+    end
+
+    it "soft deletes on the deleted_at column and hides discarded events" do
+      expect(described_class.discard_column).to eq(:deleted_at)
+      expect(discarded_event.reload.deleted_at).to be_present
+      expect(described_class.all).to eq([kept_event])
+      expect(described_class.with_discarded).to match_array([kept_event, discarded_event])
+    end
+  end
+
   describe "#customer" do
     let_it_be(:organization) { create_default(:organization) }
     let_it_be(:customer) { create_default(:customer, organization:) }

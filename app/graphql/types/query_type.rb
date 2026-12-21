@@ -3,6 +3,8 @@
 module Types
   # QueryType
   class QueryType < Types::BaseObject
+    graphql_name "Query"
+
     # Add `node(id: ID!) and `nodes(ids: [ID!]!)`
     include GraphQL::Types::Relay::HasNodeField
     include GraphQL::Types::Relay::HasNodesField
@@ -17,6 +19,7 @@ module Types
     field :admin_cs_admins, resolver: Resolvers::Admin::CsAdminsResolver
     field :admin_organization, resolver: Resolvers::Admin::OrganizationResolver
     field :admin_organizations, resolver: Resolvers::Admin::OrganizationsResolver
+    field :agent_claim_page, resolver: Resolvers::AgentClaimPageResolver
     field :ai_conversation, resolver: Resolvers::AiConversationResolver
     field :ai_conversations, resolver: Resolvers::AiConversationsResolver
     field :alert, resolver: Resolvers::Subscriptions::AlertResolver
@@ -33,12 +36,26 @@ module Types
     field :billing_entity, resolver: Resolvers::BillingEntityResolver
     field :billing_entity_taxes, resolver: Resolvers::BillingEntityTaxesResolver
     field :catalog_plan, resolver: Resolvers::CatalogPlanResolver
+    field :catalog_plan_entitlements, resolver: Resolvers::Entitlement::CatalogPlanEntitlementsResolver
     field :catalog_plans, resolver: Resolvers::CatalogPlansResolver
     field :contract, resolver: Resolvers::ContractResolver
+    field :contract_alert, resolver: Resolvers::Contracts::AlertResolver
+    field :contract_alerts, resolver: Resolvers::Contracts::AlertsResolver
     field :contract_applied_rate_card, resolver: Resolvers::ContractAppliedRateCardResolver
     field :contract_applied_rate_cards, resolver: Resolvers::ContractAppliedRateCardsResolver
     field :contract_current_usage_total, resolver: Resolvers::ContractCurrentUsageTotalResolver
+    field :contract_entitlement, resolver: Resolvers::Entitlement::ContractEntitlementResolver
+    field :contract_entitlements, resolver: Resolvers::Entitlement::ContractEntitlementsResolver
     field :contract_usages, resolver: Resolvers::ContractUsagesResolver
+    field :contract_wallet, resolver: Resolvers::ContractWalletResolver
+    field :contract_wallet_alert, resolver: Resolvers::ContractWallets::AlertResolver
+    field :contract_wallet_alerts, resolver: Resolvers::ContractWallets::AlertsResolver
+    field :contract_wallet_consumptions, resolver: Resolvers::ContractWalletConsumptionsResolver
+    field :contract_wallet_credit_allocation, resolver: Resolvers::ContractWallets::CreditAllocationResolver
+    field :contract_wallet_credit_allocations, resolver: Resolvers::ContractWallets::CreditAllocationsResolver
+    field :contract_wallet_transaction, resolver: Resolvers::ContractWalletTransactionResolver
+    field :contract_wallet_transactions, resolver: Resolvers::ContractWalletTransactionsResolver
+    field :contract_wallets, resolver: Resolvers::ContractWalletsResolver
     field :contracts, resolver: Resolvers::ContractsResolver
     field :coupon, resolver: Resolvers::CouponResolver
     field :coupons, resolver: Resolvers::CouponsResolver
@@ -69,6 +86,7 @@ module Types
     field :events, resolver: Resolvers::EventsResolver
     field :feature, resolver: Resolvers::Entitlement::FeatureResolver
     field :features, resolver: Resolvers::Entitlement::FeaturesResolver
+    field :fee, resolver: Resolvers::FeeResolver
     field :google_auth_url, resolver: Resolvers::Auth::Google::AuthUrlResolver
     field :gross_revenues, resolver: Resolvers::Analytics::GrossRevenuesResolver
     field :integration, resolver: Resolvers::IntegrationResolver
@@ -84,6 +102,7 @@ module Types
     field :invoice_credit_notes, resolver: Resolvers::InvoiceCreditNotesResolver
     field :invoice_custom_section, resolver: Resolvers::InvoiceCustomSectionResolver
     field :invoice_custom_sections, resolver: Resolvers::InvoiceCustomSectionsResolver
+    field :invoice_product_fees, resolver: Resolvers::InvoiceProductFeesResolver
     field :invoiced_usages, resolver: Resolvers::Analytics::InvoicedUsagesResolver
     field :invoices, resolver: Resolvers::InvoicesResolver
     field :memberships, resolver: Resolvers::MembershipsResolver
@@ -104,6 +123,12 @@ module Types
     field :plan, resolver: Resolvers::PlanResolver
     field :plan_applied_rate_card, resolver: Resolvers::PlanAppliedRateCardResolver
     field :plan_applied_rate_cards, resolver: Resolvers::PlanAppliedRateCardsResolver
+    field :plan_wallet, resolver: Resolvers::PlanWalletResolver
+    field :plan_wallet_alert, resolver: Resolvers::PlanWallets::AlertResolver
+    field :plan_wallet_alerts, resolver: Resolvers::PlanWallets::AlertsResolver
+    field :plan_wallet_credit_allocation, resolver: Resolvers::PlanWallets::CreditAllocationResolver
+    field :plan_wallet_credit_allocations, resolver: Resolvers::PlanWallets::CreditAllocationsResolver
+    field :plan_wallets, resolver: Resolvers::PlanWalletsResolver
     field :plans, resolver: Resolvers::PlansResolver
     field :pricing_unit, resolver: Resolvers::PricingUnitResolver
     field :pricing_units, resolver: Resolvers::PricingUnitsResolver
@@ -127,6 +152,7 @@ module Types
     field :realtime_usage_events, resolver: Resolvers::RealtimeUsage::EventsResolver
     field :role, resolver: Resolvers::RoleResolver
     field :roles, resolver: Resolvers::RolesResolver
+    field :scim_tokens, resolver: Resolvers::ScimTokensResolver
     field :security_log, resolver: Resolvers::SecurityLogResolver
     field :security_logs, resolver: Resolvers::SecurityLogsResolver
     field :selectable_billable_metrics, resolver: Resolvers::SelectableBillableMetricsResolver
@@ -156,6 +182,8 @@ module Types
     field :webhook_endpoint, resolver: Resolvers::WebhookEndpointResolver
     field :webhook_endpoints, resolver: Resolvers::WebhookEndpointsResolver
     field :webhooks, resolver: Resolvers::WebhooksResolver
+    field :x402_connection, resolver: Resolvers::X402ConnectionResolver
+    field :x402_connections, resolver: Resolvers::X402ConnectionsResolver
 
     field :data_api_mrrs, resolver: Resolvers::DataApi::MrrsResolver
     field :data_api_mrrs_plans, resolver: Resolvers::DataApi::Mrrs::PlansResolver

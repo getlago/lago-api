@@ -32,7 +32,7 @@ module Credits
       )
 
       weighting_base_amount_cents = base_amount_cents # Ensure that base remains the same during weighting process
-      fees.reload.each do |fee|
+      fees.each do |fee|
         unless weighting_base_amount_cents.zero?
           fee.precise_coupons_amount_cents += fee.compute_precise_credit_amount_cents(credit_amount, weighting_base_amount_cents)
         end
@@ -91,7 +91,7 @@ module Credits
 
     # TODO: ensure targeted amount is right with BM/plan limitation
     def base_amount_cents
-      if applied_coupon.coupon.limited_billable_metrics? || applied_coupon.coupon.limited_plans?
+      if coupon.limited_billable_metrics? || coupon.limited_plans? || coupon.limited_fee_types?
         amount = 0
         fees.each do |fee|
           amount += fee.amount_cents - fee.precise_coupons_amount_cents
@@ -104,27 +104,35 @@ module Credits
     end
 
     def fees
-      @fees ||= if applied_coupon.coupon.limited_billable_metrics?
+      @fees ||= if coupon.limited_billable_metrics?
         billable_metric_related_fees
-      elsif applied_coupon.coupon.limited_plans?
+      elsif coupon.limited_plans?
         plan_related_fees
+      elsif coupon.limited_fee_types?
+        fee_type_related_fees
       else
         invoice.fees
       end
     end
 
+    # Filtered in memory so the fees stay the invoice.fees instances that the tax step reads
     def plan_related_fees
-      invoice
-        .fees
-        .joins(subscription: :plan)
-        .where(plan: {id: applied_coupon.coupon.parent_and_overriden_plans.map(&:id)})
+      plan_ids = coupon.parent_and_overriden_plans.map(&:id).to_set
+      preloaded_invoice_fees(:subscription).select { plan_ids.include?(it.subscription&.plan_id) }
     end
 
     def billable_metric_related_fees
-      invoice
-        .fees
-        .joins(charge: :billable_metric)
-        .where(billable_metric: {id: applied_coupon.coupon.coupon_targets.select(:billable_metric_id)})
+      billable_metric_ids = coupon.coupon_targets.pluck(:billable_metric_id).to_set
+      preloaded_invoice_fees(:charge).select { billable_metric_ids.include?(it.charge&.billable_metric_id) }
+    end
+
+    def fee_type_related_fees
+      invoice.fees.select { coupon.allowed_fee_types.include?(it.fee_type.to_s) }
+    end
+
+    def preloaded_invoice_fees(association)
+      ActiveRecord::Associations::Preloader.new(records: invoice.fees.to_a, associations: association).call
+      invoice.fees
     end
   end
 end

@@ -4,7 +4,7 @@ require "rails_helper"
 
 require_relative "shared_examples/an_event_store"
 
-RSpec.describe Events::Stores::ClickhouseStore, clickhouse: {clean_before: true} do
+RSpec.describe Events::Stores::ClickhouseStore, clickhouse: true do
   def create_event(timestamp:, value:, properties: {}, transaction_id: SecureRandom.uuid, code: billable_metric.code, charge_filter: nil, enriched_at: nil, event_charge: nil, created_at: nil)
     attributes = {
       transaction_id: transaction_id,
@@ -23,6 +23,26 @@ RSpec.describe Events::Stores::ClickhouseStore, clickhouse: {clean_before: true}
     else
       Clickhouse::EventsEnriched.create!(**attributes, external_subscription_id: subscription.external_id)
     end
+  end
+
+  # One insert for many events, so a large total is built without one request per event.
+  def insert_events(count, timestamp:, value:, properties: {})
+    rows = Array.new(count) do
+      {
+        transaction_id: SecureRandom.uuid,
+        organization_id: organization.id,
+        external_subscription_id: subscription.external_id,
+        code: billable_metric.code,
+        timestamp:,
+        properties: properties.merge(billable_metric.field_name => value.to_s),
+        value: value.to_s,
+        decimal_value: value.to_d,
+        precise_total_amount_cents: value.to_d,
+        enriched_at: Time.current
+      }
+    end
+
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   def format_timestamp(timestamp, precision: 3)
@@ -105,6 +125,84 @@ RSpec.describe Events::Stores::ClickhouseStore, clickhouse: {clean_before: true}
       it "reads the events_enriched table" do
         expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 1, events_count: 1))
         expect(event_store.sum(with_count: false).value).to eq(5)
+      end
+    end
+  end
+
+  # Same setup and expectations as the PostgreSQL store spec, so both stores agree.
+  describe "with a contract context carrying a timezone" do
+    subject(:event_store) do
+      described_class.new(
+        code: billable_metric.code,
+        billing_context:,
+        # The October 2026 period of Tokyo: 2026-10-01 00:00 to 2026-10-31 23:59:59 local time.
+        boundaries: {
+          from_datetime: Time.zone.parse("2026-09-30T15:00:00Z"),
+          to_datetime: Time.zone.parse("2026-10-31T14:59:59Z"),
+          charges_duration: 31
+        }
+      ).tap { it.aggregation_property = "value" }
+    end
+
+    let(:organization) { create(:organization) }
+    let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "value") }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, customer:, organization:, started_at: Time.zone.parse("2026-09-30T15:00:00Z")) }
+    let(:billing_context) { Billing::Context.from(contract:, timezone: "Asia/Tokyo") }
+
+    before do
+      # 2026-10-30 16:00Z is 2026-10-31 01:00 in Tokyo, still 2026-10-30 in UTC.
+      Clickhouse::EventsEnriched.create!(
+        transaction_id: SecureRandom.uuid,
+        organization_id: organization.id,
+        external_subscription_id: contract.external_id,
+        code: billable_metric.code,
+        timestamp: Time.zone.parse("2026-10-30T16:00:00Z"),
+        properties: {"value" => "31", "region" => "eu"},
+        value: "31",
+        decimal_value: 31,
+        enriched_at: Time.current
+      )
+    end
+
+    it "prorates a sum on the days of the context timezone" do
+      event_store.numeric_property = true
+
+      # Tokyo: 2026-10-31 to 2026-10-31 inclusive is 1 day: 31 * 1 / 31.
+      expect(event_store.prorated_sum(period_duration: 31).prorated_value.round(5)).to eq(1)
+    end
+
+    it "prorates a unique count on the days of the context timezone" do
+      # Tokyo: from 2026-10-31 to the day after the period end, 2026-11-01: 1 day of 31.
+      expect(event_store.prorated_unique_count.value.round(5)).to eq(1.fdiv(31).round(5))
+      expect(event_store.prorated_unique_count_breakdown.map { it["prorated_value"].round(5) })
+        .to eq([1.fdiv(31).round(5)])
+    end
+
+    it "prorates a grouped unique count on the days of the context timezone" do
+      event_store.grouped_by = ["region"]
+
+      expect(event_store.grouped_prorated_unique_count.map { [it.groups, it.value.round(5)] })
+        .to eq([[{"region" => "eu"}, 1.fdiv(31).round(5)]])
+    end
+
+    it "breaks the sum down on the days of the context timezone" do
+      event_store.numeric_property = true
+
+      expect(event_store.sum_date_breakdown).to eq([{date: Date.new(2026, 10, 31), value: 31}])
+    end
+
+    context "without a timezone in the context" do
+      let(:billing_context) { Billing::Context.from(contract:) }
+
+      it "prorates on the days of the customer timezone" do
+        event_store.numeric_property = true
+
+        # UTC: 2026-10-30 to 2026-10-31 inclusive is 2 days: 31 * 2 / 31.
+        expect(event_store.prorated_sum(period_duration: 31).prorated_value.round(5)).to eq(2)
+        # UTC: from 2026-10-30 to the day after the period end, 2026-11-01: 2 days of 31.
+        expect(event_store.prorated_unique_count.value.round(5)).to eq(2.fdiv(31).round(5))
+        expect(event_store.sum_date_breakdown).to eq([{date: Date.new(2026, 10, 30), value: 31}])
       end
     end
   end
@@ -791,6 +889,183 @@ RSpec.describe Events::Stores::ClickhouseStore, clickhouse: {clean_before: true}
 
     it "aggregates instead of failing to parse" do
       expect(event_store.count).to eq(Events::Stores::BaseStore::AggregationResult.new(value: 1, events_count: 1))
+    end
+  end
+
+  # decimal_value is a Decimal(38, 26), so a sum held in that type wraps above 2^127 / 10^26 (~1.70e12).
+  describe "#sum above the Decimal128 limit" do
+    subject(:event_store) do
+      described_class.new(
+        code: billable_metric.code,
+        billing_context: Billing::Context.from(subscription:),
+        boundaries:,
+        filters: {}
+      )
+    end
+
+    let(:billable_metric) { create(:sum_billable_metric, field_name: "value") }
+    let(:organization) { billable_metric.organization }
+    let(:customer) { create(:customer, organization:) }
+    let(:subscription) { create(:subscription, customer:, started_at: DateTime.parse("2023-03-15")) }
+    let(:boundaries) do
+      {
+        from_datetime: subscription.started_at.beginning_of_day,
+        to_datetime: subscription.started_at.end_of_month.end_of_day,
+        charges_duration: 31
+      }
+    end
+
+    before do
+      event_store.aggregation_property = billable_metric.field_name
+      event_store.numeric_property = true
+
+      250.times { create_event(timestamp: subscription.started_at + 1.day, value: 8_000_000_000) }
+    end
+
+    it "returns the exact total" do
+      result = event_store.sum
+
+      expect(result.value).to eq(BigDecimal("2000000000000")) # 250 events x 8e9
+      expect(result.events_count).to eq(250)
+    end
+  end
+
+  describe "other sums above the Decimal128 limit" do
+    subject(:event_store) do
+      described_class.new(
+        code: billable_metric.code,
+        billing_context: Billing::Context.from(subscription:),
+        boundaries:,
+        filters: {grouped_by:}
+      )
+    end
+
+    let(:billable_metric) { create(:sum_billable_metric, field_name: "value") }
+    let(:organization) { billable_metric.organization }
+    let(:customer) { create(:customer, organization:) }
+    let(:subscription) { create(:subscription, customer:, started_at: DateTime.parse("2023-03-15")) }
+    let(:boundaries) do
+      {
+        from_datetime: subscription.started_at.beginning_of_day,
+        to_datetime: subscription.started_at.end_of_month.end_of_day,
+        charges_duration: 31
+      }
+    end
+    let(:grouped_by) { nil }
+    let(:events_count) { 250 }
+    let(:event_value) { 8_000_000_000 }
+
+    before do
+      event_store.aggregation_property = billable_metric.field_name
+      event_store.numeric_property = true
+
+      insert_events(events_count, timestamp: subscription.started_at + 1.day, value: event_value, properties: {"region" => "europe"})
+    end
+
+    describe "#sum" do
+      let(:events_count) { 570 }
+
+      it "returns the exact total past twice the limit" do
+        result = event_store.sum
+
+        expect(result.value).to eq(BigDecimal("4560000000000")) # 570 events x 8e9
+        expect(result.events_count).to eq(570)
+      end
+    end
+
+    describe "#grouped_sum" do
+      let(:grouped_by) { %w[region] }
+
+      it "returns the exact total of the group" do
+        expect(event_store.grouped_sum).to eq([
+          Events::Stores::BaseStore::GroupedAggregationResult.new(
+            groups: {"region" => "europe"},
+            value: BigDecimal("2000000000000"), # 250 events x 8e9
+            events_count: 250
+          )
+        ])
+      end
+    end
+
+    describe "#recurring_sum" do
+      it "returns the exact total and snapshot total" do
+        expect(event_store.recurring_sum(watermark: Time.current + 1.hour)).to eq(
+          Events::Stores::BaseStore::RecurringAggregationResult.new(
+            value: BigDecimal("2000000000000"), # 250 events x 8e9
+            snapshot_value: BigDecimal("2000000000000"), # all 250 events enriched before the watermark
+            events_count: 250,
+            snapshot_events_count: 250
+          )
+        )
+      end
+    end
+
+    describe "#grouped_recurring_sum" do
+      let(:grouped_by) { %w[region] }
+
+      it "returns the exact total and snapshot total of the group" do
+        expect(event_store.grouped_recurring_sum(watermark: Time.current + 1.hour)).to eq([
+          Events::Stores::BaseStore::GroupedRecurringAggregationResult.new(
+            groups: {"region" => "europe"},
+            value: BigDecimal("2000000000000"), # 250 events x 8e9
+            snapshot_value: BigDecimal("2000000000000"), # all 250 events enriched before the watermark
+            events_count: 250,
+            snapshot_events_count: 250
+          )
+        ])
+      end
+    end
+
+    describe "#sum_date_breakdown" do
+      it "returns the exact total of the day" do
+        expect(event_store.sum_date_breakdown).to eq([
+          {date: Date.new(2023, 3, 16), value: BigDecimal("2000000000000")} # 250 events x 8e9
+        ])
+      end
+    end
+
+    describe "#prorated_sum" do
+      let(:events_count) { 500 }
+
+      it "returns the exact total and prorated total" do
+        result = event_store.prorated_sum(period_duration: 30, persisted_duration: 15)
+
+        expect(result.value).to eq(BigDecimal("4000000000000")) # 500 events x 8e9
+        expect(result.prorated_value).to be_within(0.01).of(2_000_000_000_000) # 4e12 x 15 / 30, Float64 ratio product
+        expect(result.events_count).to eq(500)
+      end
+
+      it "returns the exact total and prorates each event over its remaining days" do
+        result = event_store.prorated_sum(period_duration: 31)
+
+        expect(result.value).to eq(BigDecimal("4000000000000")) # 500 events x 8e9
+        expect(result.prorated_value).to be_within(0.01).of(4_000_000_000_000 * 16.fdiv(31)) # 16 to 31 March, 16 of 31 days
+      end
+
+      context "with a ratio whose decimal text rounds up" do
+        let(:events_count) { 1 }
+        let(:event_value) { 31 }
+
+        it "keeps the prorated value at or below the exact product" do
+          result = event_store.prorated_sum(period_duration: 31, persisted_duration: 15)
+
+          expect(result.prorated_value.ceil(5)).to eq(15) # 31 x 15 / 31
+        end
+      end
+    end
+
+    describe "#grouped_prorated_sum" do
+      let(:events_count) { 500 }
+      let(:grouped_by) { %w[region] }
+
+      it "returns the exact total and prorated total of the group" do
+        result = event_store.grouped_prorated_sum(period_duration: 30, persisted_duration: 15)
+
+        expect(result.map(&:groups)).to eq([{"region" => "europe"}])
+        expect(result.first.value).to eq(BigDecimal("4000000000000")) # 500 events x 8e9
+        expect(result.first.prorated_value).to be_within(0.01).of(2_000_000_000_000) # 4e12 x 15 / 30, Float64 ratio product
+        expect(result.first.events_count).to eq(500)
+      end
     end
   end
 

@@ -105,6 +105,16 @@ RSpec.describe Billing::RateCards::CycleWalker do
         expect(walker.start.ended_at).to eq(Time.utc(2026, 2, 28))
       end
     end
+
+    context "when two rates take effect at the start" do
+      let(:rates) do
+        [rate.class.new(starts_at, 1, :week), rate, rate.class.new(starts_at, 1, :year)]
+      end
+
+      it "selects the last input rate's cadence for the tie" do
+        expect(walker.start.ended_at).to eq(Time.utc(2027, 1, 31))
+      end
+    end
   end
 
   describe "#advance" do
@@ -215,6 +225,31 @@ RSpec.describe Billing::RateCards::CycleWalker do
   end
 
   describe "#resume" do
+    context "with a long history and a single remaining change" do
+      let(:reads) { Hash.new(0) }
+      let(:rates) do
+        tracked_rate = Struct.new(:starts_at, :billing_interval_count, :billing_interval_unit, :reads) do
+          def effective_from
+            reads[:effective_from] += 1
+            starts_at
+          end
+        end
+        Array.new(299) { |index| tracked_rate.new(starts_at - (299 - index).days, 1, :month, reads) } +
+          [tracked_rate.new(Time.utc(2026, 3, 10), 1, :week, reads)]
+      end
+
+      it "finds the next rate without scanning the elapsed history" do
+        walker
+        reads.clear
+
+        cycle = walker.resume(Time.utc(2026, 4, 1))
+
+        expect(cycle.started_at).to eq(Time.utc(2026, 3, 31))
+        expect(cycle.ended_at).to eq(Time.utc(2026, 4, 7))
+        expect(reads[:effective_from]).to be <= 50
+      end
+    end
+
     it "reuses calculated boundaries when resuming again on the same calendar" do
       allow(Billing::Calendar).to receive(:new).and_call_original
 

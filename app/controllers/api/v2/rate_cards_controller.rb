@@ -3,9 +3,13 @@
 module Api
   module V2
     class RateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
+
       cursor_paginated_index(RateCard)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::RateCardSerializer
+
+      rejects_rate_pricing_group_keys :rate_card, :rates, only: :create
 
       def create
         if create_params[:product_filter_code].present? && product && product_filter.nil?

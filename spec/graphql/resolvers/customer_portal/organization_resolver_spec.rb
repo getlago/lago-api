@@ -22,6 +22,7 @@ RSpec.describe Resolvers::CustomerPortal::OrganizationResolver do
             documentLocale
           }
           premiumIntegrations
+          environment
         }
       }
     GQL
@@ -40,6 +41,32 @@ RSpec.describe Resolvers::CustomerPortal::OrganizationResolver do
     expect(data["billingConfiguration"]["id"]).to eq("#{organization.id}-c0nf")
     expect(data["billingConfiguration"]["documentLocale"]).to eq("en")
     expect(data["premiumIntegrations"]).to eq([])
+  end
+
+  describe "environment" do
+    subject(:environment) { data["environment"] }
+
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :self_serve) }
+
+    context "when the organization is a sandbox" do
+      let(:organization) { create(:organization, :self_serve, :sandbox, production_organization: production) }
+
+      it { is_expected.to eq("sandbox") }
+
+      context "with self-serve disabled" do
+        let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+        it { is_expected.to eq("production") }
+      end
+    end
+
+    context "when the organization is a production one" do
+      let(:organization) { production }
+
+      it { is_expected.to eq("production") }
+    end
   end
 
   describe "logoUrl" do

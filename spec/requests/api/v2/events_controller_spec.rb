@@ -170,6 +170,73 @@ RSpec.describe Api::V2::EventsController, :capture_kafka_messages do
         expect(response).to have_http_status(:ok)
         expect(json[:events]).to eq([expected_payload(event)])
       end
+
+      %i[draft pending canceled].each do |status|
+        context "when a #{status} contract on the same external id starts later" do
+          before do
+            create(:contract, status, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+          end
+
+          it "uses the start of the active contract" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(json[:events]).to eq([expected_payload(event)])
+          end
+        end
+      end
+
+      context "when a terminated contract started earlier" do
+        before do
+          create(:contract, :terminated, organization:, external_id: contract.external_id, started_at: contract.started_at - 1.day)
+        end
+
+        it "uses the start of the active contract" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
+
+      context "when the active contract was terminated and a later one canceled" do
+        let(:contract) { create(:contract, :terminated, organization:, external_id: "contract.eu") }
+
+        before do
+          create(:contract, :canceled, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+        end
+
+        it "uses the start of the terminated contract" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
+
+      %i[draft pending].each do |status|
+        context "when the contract was terminated and a #{status} one starts later" do
+          let(:contract) { create(:contract, :terminated, organization:, external_id: "contract.eu") }
+
+          before do
+            create(:contract, status, organization:, external_id: contract.external_id, started_at: contract.started_at + 2.hours)
+          end
+
+          it "uses the start of the terminated contract" do
+            request
+
+            expect(json[:events]).to eq([expected_payload(event)])
+          end
+        end
+      end
+
+      context "when the only contract is a draft" do
+        let(:contract) { create(:contract, :draft, organization:, external_id: "contract.eu") }
+
+        it "uses the draft's own start" do
+          request
+
+          expect(json[:events]).to eq([expected_payload(event)])
+        end
+      end
     end
 
     context "with another organization's event" do
@@ -344,6 +411,54 @@ RSpec.describe Api::V2::EventsController, :capture_kafka_messages do
     include_examples "requires API permission", "event", "write"
     include_examples "validates event input"
     include_examples "handles event expressions", error_field: "base"
+
+    context "with an organization waiting for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) do
+        create_default(:organization, :self_serve, activation_status: "pending_payment_method",
+          feature_flags: ["product_catalog"])
+      end
+
+      it "refuses the event" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "organization_inactive", details: [])
+      end
+
+      context "when the organization is activated after its api key was cached" do
+        before do
+          ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+          Organizations::ActivateService.call!(organization:)
+        end
+
+        it "accepts the event, as activation clears the cache" do
+          request
+
+          expect(response).to have_http_status(:ok)
+        end
+      end
+    end
+
+    context "with an active organization whose api key is cached, then made to wait for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create_default(:organization, :self_serve, feature_flags: ["product_catalog"]) }
+
+      before do
+        ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+        organization.update!(activation_status: "pending_payment_method")
+        ApiKeys::CacheService.expire_all_cache(organization)
+      end
+
+      it "refuses the event" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "organization_inactive", details: [])
+      end
+    end
 
     it "creates an event through the existing ingestion service" do
       expect { request }.to change(Event, :count).by(1)

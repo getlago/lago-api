@@ -79,6 +79,36 @@ RSpec.describe Invoices::GenerateXmlService do
       end
     end
 
+    context "when the organization is a sandbox" do
+      let(:organization) { create(:organization, :sandbox, name: "LAGO") }
+      # Saved before sandboxes refused e-invoicing, so the XML must still be skipped
+      let(:billing_entity) do
+        build(:billing_entity, organization:, country: "FR", einvoicing:).tap { it.save!(validate: false) }
+      end
+
+      it "does not generate the xml" do
+        result = described_class.call(invoice:, context:)
+
+        expect(result).to be_success
+        expect(result.invoice.xml_file).not_to be_attached
+      end
+
+      it_behaves_like "dont generate"
+
+      context "with admin context" do
+        let(:context) { "admin" }
+
+        it "does not generate the xml" do
+          result = described_class.call(invoice:, context:)
+
+          expect(result).to be_success
+          expect(result.invoice.xml_file).not_to be_attached
+        end
+
+        it_behaves_like "dont generate"
+      end
+    end
+
     context "when cant generate" do
       context "with invoice not found" do
         let(:invoice) { nil }

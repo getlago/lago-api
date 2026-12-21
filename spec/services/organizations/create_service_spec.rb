@@ -85,6 +85,14 @@ RSpec.describe Organizations::CreateService do
         it "leaves clickhouse_events_store disabled" do
           expect(service_result.organization.reload.clickhouse_events_store).to be false
         end
+
+        context "when the caller asks for the ClickHouse event store" do
+          let(:params) { {name: Faker::Company.name, clickhouse_events_store: true} }
+
+          it "enables clickhouse_events_store" do
+            expect(service_result.organization.reload.clickhouse_events_store).to be true
+          end
+        end
       end
 
       context "when document_numbering is per_customer" do

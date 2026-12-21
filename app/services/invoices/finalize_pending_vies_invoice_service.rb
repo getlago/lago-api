@@ -12,17 +12,23 @@ module Invoices
 
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
-      return result if !invoice.pending? && !invoice.subscription_gated?
+      return result if !invoice.pending? && !invoice.gated?
       return result unless invoice.tax_pending?
-      return result if customer.tax_customer
+      if customer.tax_customer
+        Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:) if invoice.credit_purchase_awaiting_taxes?
+        return result
+      end
       return result if customer.vies_check_in_progress?
 
+      finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
+
       ActiveRecord::Base.transaction do
-        invoice.issuing_date = issuing_date
-        invoice.payment_due_date = payment_due_date
+        invoice.issuing_date = invoice.issuing_date_on_finalization
+        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
 
         Invoices::ComputeAmountsFromFees.call(invoice:)
-        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:)
+        # The purchase builder applied the contract's sections; this service only adds more.
+        Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
         create_credit_note_credit if should_create_credit_note_credit?
         create_applied_prepaid_credit if should_create_applied_prepaid_credit?
@@ -35,13 +41,15 @@ module Invoices
         Invoices::TransitionToFinalStatusService.call(invoice:)
 
         invoice.save!
+        Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if finalizes_before_payment
         invoice.reload
 
         result.invoice = invoice
       end
 
-      if invoice.subscription_gated?
-        after_commit { create_payment }
+      if invoice.gated?
+        # A purchase finalized before its payment requests it once finalized.
+        after_commit { create_payment } unless finalizes_before_payment
       elsif invoice.finalized?
         after_commit do
           SendWebhookJob.perform_later(webhook_type, invoice)
@@ -77,40 +85,26 @@ module Invoices
       @customer ||= invoice.customer
     end
 
-    def issuing_date
-      @issuing_date ||= if issuing_date_keep_anchor?
-        invoice.issuing_date
+    def should_create_credit_note_credit?
+      invoice.applies_customer_credits?
+    end
+
+    # A regenerated advance_charges invoice does not use the wallets of the customer.
+    def should_create_applied_prepaid_credit?
+      if !invoice.applies_customer_credits? || invoice.regenerated_advance_charges?
+        false
       else
-        Time.current.in_time_zone(customer.applicable_timezone).to_date
+        invoice.total_amount_cents&.positive?
       end
     end
 
-    def issuing_date_keep_anchor?
-      invoice.invoice_subscriptions.first&.recurring? &&
-        customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-    end
-
-    def payment_due_date
-      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
-    end
-
-    def should_create_credit_note_credit?
-      !invoice.one_off?
-    end
-
-    def should_create_applied_prepaid_credit?
-      return false if invoice.one_off?
-
-      invoice.total_amount_cents&.positive?
-    end
-
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice:).call!
+      credit_result = Credits::CreditNoteService.call!(invoice:)
       invoice.total_amount_cents -= credit_result.credits.sum(&:amount_cents) if credit_result.credits
     end
 
     def create_applied_prepaid_credit
-      prepaid_credit_result = Credits::AppliedPrepaidCreditsService.call!(invoice:)
+      prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
       invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
     end
 

@@ -50,7 +50,7 @@ module Fees
         end
 
         def build_fee(amount_cents:, precise_amount_cents:)
-          precise_unit_amount = amount_cents / currency.subunit_to_unit.to_f
+          precise_unit_amount = amount_cents.to_d / currency.subunit_to_unit
 
           Fee.new(
             invoice:,

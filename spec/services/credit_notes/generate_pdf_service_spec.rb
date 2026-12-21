@@ -171,6 +171,23 @@ RSpec.describe CreditNotes::GeneratePdfService do
       context "with FR country" do
         let(:country) { "FR" }
 
+        context "when the organization is a sandbox" do
+          let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+          let(:sandbox_customer) { create(:customer, organization: sandbox_organization) }
+          let(:sandbox_invoice) { create(:invoice, customer: sandbox_customer, organization: sandbox_organization) }
+          let(:credit_note) do
+            create(:credit_note, invoice: sandbox_invoice, customer: sandbox_customer, organization: sandbox_organization)
+          end
+
+          it "does not attach the CII XML" do
+            result = described_class.call(credit_note:, context:)
+
+            expect(EInvoices::CreditNotes::Cii::CreateService).not_to have_received(:call)
+            expect(Utils::PdfAttachmentService).not_to have_received(:call!)
+            expect(result.credit_note.file).to be_present
+          end
+        end
+
         it "generates the invoice with attached cii xml synchronously" do
           result = described_class.call(credit_note:, context:)
 

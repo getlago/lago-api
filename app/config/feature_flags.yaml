@@ -27,11 +27,15 @@ product_catalog:
   owners: ["@rsempe"]
 
 realtime_usage:
-  description: "Serve count and sum current usage from the pre-aggregated ClickHouse usage buckets instead of aggregating raw events"
+  description: "Ingest the organization's events into the pre-aggregated ClickHouse usage buckets. Current usage is served from them once realtime_usage_serving_starts_at is set on the organization"
   owners: ["@vincent-pochet"]
 
 realtime_usage_recurring_sum:
   description: "Serve the current usage of recurring sum charges from the latest snapshot plus the current-period usage buckets, on top of realtime_usage"
+  owners: ["@vincent-pochet"]
+
+realtime_usage_alerts:
+  description: "Evaluate current usage alerts from the realtime usage triggers topic as soon as the usage buckets land, on top of realtime_usage"
   owners: ["@vincent-pochet"]
 
 charge_filters_single_scan:
@@ -39,7 +43,11 @@ charge_filters_single_scan:
   owners: ["@jdenquin"]
 
 persisted_recurring_values:
-  description: "Start recurring sum and weighted sum aggregations from the snapshot of the latest closed billing period instead of scanning the full event history"
+  description: "No longer read: snapshots are read unless skip_recurring_aggregation_snapshots is on. Removed in the next release"
+  owners: ["@vincent-pochet"]
+
+skip_recurring_aggregation_snapshots:
+  description: "Opt an organization out of recurring aggregation snapshots: invoices neither write nor read them and recurring aggregations scan the full event history (a manual backfill still writes)"
   owners: ["@vincent-pochet"]
 
 skip_credit_invoice_auto_payment_delay:
@@ -79,7 +87,7 @@ sso_cross_organization_sessions:
   owners: ["@jdenquin", "@vincent-pochet"]
 
 recurring_aggregation_snapshots:
-  description: "Persist the units of recurring sum and weighted sum charges at the end of each billed period, so later periods can start from them instead of the full event history"
+  description: "No longer read: snapshots are written unless skip_recurring_aggregation_snapshots is on. Removed in the next release"
   owners: ["@vincent-pochet"]
 
 catalog_wallets:
@@ -89,3 +97,23 @@ catalog_wallets:
 standard_webhooks_signature:
   description: "Allow webhook endpoints to sign deliveries with Standard Webhooks on v1 REST, GraphQL and the app"
   owners: ["@groyoh"]
+
+invoice_usage_on_wallet_expiration:
+  description: "When a wallet with invoice_usage_on_expiration expires, invoice the usage until its expiration so its remaining credits pay for it"
+  owners: ["@annvelents"]
+
+contract_alerts:
+  description: "Show usage alerts on contracts (alerts v2) in the app. The API no longer reads it: every product_catalog organization has them"
+  owners: ["@lovrocolic"]
+
+omit_large_invoice_webhook_fees:
+  description: "Leave the fees out of every v1 invoice webhook that embeds fees when the invoice has 1,500 fees or more, for receivers that cannot accept large bodies"
+  owners: ["@mikeh-lago"]
+
+contract_lifetime_alerts:
+  description: "Accept the lifetime window on contract alerts (alerts v2), until lifetime alerts are released"
+  owners: ["@lovrocolic"]
+
+top_prio_wallet_stamping:
+  description: "The events processor sets the target wallet of events sent without one to the customer's first wallet (by priority, in the currency of the plan, not expired, ongoing balance above zero) that can pay for the metric, for non-recurring count and sum metrics only"
+  owners: ["@annvelents"]

@@ -33,6 +33,8 @@ class OrdersQuery < BaseQuery
 
     result.orders = orders
     result
+  rescue BaseService::FailedResult
+    result
   end
 
   private
@@ -89,8 +91,8 @@ class OrdersQuery < BaseQuery
   end
 
   def with_executed_at_range(scope)
-    scope = scope.where(executed_at: executed_at_from..) if filters.executed_at_from
-    scope = scope.where(executed_at: ..executed_at_to) if filters.executed_at_to
+    scope = scope.where(executed_at: executed_at_from..) if filters.executed_at_from.present?
+    scope = scope.where(executed_at: ..executed_at_to) if filters.executed_at_to.present?
     scope
   end
 

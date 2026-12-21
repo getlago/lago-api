@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Invoices::CreateGeneratingService do
   subject(:create_service) do
-    described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, invoicing_reason:)
+    described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, recurring:)
   end
 
   let(:customer) { create(:customer) }
@@ -12,7 +12,6 @@ RSpec.describe Invoices::CreateGeneratingService do
   let(:currency) { "EUR" }
   let(:datetime) { Time.current }
   let(:charge_in_advance) { false }
-  let(:invoicing_reason) { "subscription_starting" }
   let(:recurring) { false }
 
   describe "call" do
@@ -225,6 +224,91 @@ RSpec.describe Invoices::CreateGeneratingService do
 
         expect(result.invoice.invoice_subscriptions.count).to eq(1)
       end
+
+      context "with connections" do
+        subject(:result) do
+          create_service.call do |invoice|
+            connections_in_block << invoice.invoice_connections.count
+
+            invoice.invoice_subscriptions.create!(
+              organization: customer.organization,
+              subscription:,
+              recurring:,
+              from_datetime: datetime.beginning_of_month,
+              to_datetime: datetime.end_of_month,
+              charges_from_datetime: datetime.end_of_month,
+              charges_to_datetime: datetime.end_of_month
+            )
+          end
+        end
+
+        let(:create_service) do
+          described_class.new(customer:, invoice_type:, currency:, datetime:, connections:)
+        end
+        let(:connections) do
+          {
+            "payment" => payment_connection,
+            "tax" => tax_connection,
+            "accounting" => nil
+          }
+        end
+        let(:payment_connection) { create(:stripe_customer, customer:, is_default: true) }
+        let(:tax_connection) { create(:anrok_customer, customer:, is_default: true) }
+        let(:connections_in_block) { [] }
+
+        before do
+          payment_connection
+          tax_connection
+        end
+
+        context "when the multi_connection flag is enabled" do
+          before { customer.organization.enable_feature_flag!(:multi_connection) }
+
+          it "snapshots them on the invoice after the block" do
+            expect(result).to be_success
+            expect(connections_in_block).to eq([0])
+            expect(result.invoice.invoice_subscriptions.count).to eq(1)
+            expect(result.invoice.invoice_connections.reload).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: payment_connection.id),
+              have_attributes(category: "tax", integration_customer_id: tax_connection.id)
+            ])
+          end
+
+          context "when the snapshot fails" do
+            let(:connections) { {"payment" => tax_connection} }
+
+            it "rolls back the invoice and what the block created" do
+              expect { result }.to raise_error(BaseService::FailedResult)
+
+              expect(Invoice.count).to eq(0)
+              expect(InvoiceSubscription.count).to eq(0)
+              expect(InvoiceConnection.count).to eq(0)
+            end
+          end
+        end
+
+        context "when the multi_connection flag is disabled" do
+          it "creates no connection" do
+            expect(result).to be_success
+            expect(result.invoice.invoice_subscriptions.count).to eq(1)
+            expect(result.invoice.invoice_connections.count).to eq(0)
+          end
+        end
+      end
+    end
+
+    context "when no connections are passed" do
+      before do
+        customer.organization.enable_feature_flag!(:multi_connection)
+        create(:stripe_customer, customer:, is_default: true)
+      end
+
+      it "snapshots no connection" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_connections).to be_empty
+      end
     end
 
     context "when invoice type is subscription" do
@@ -263,7 +347,7 @@ RSpec.describe Invoices::CreateGeneratingService do
 
       context "when subscription_gated is true" do
         subject(:create_service) do
-          described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, invoicing_reason:, subscription_gated: true)
+          described_class.new(customer:, invoice_type:, currency:, datetime:, charge_in_advance:, recurring:, subscription_gated: true)
         end
 
         it "skips grace period and uses current date as issuing date" do
@@ -334,7 +418,7 @@ RSpec.describe Invoices::CreateGeneratingService do
       end
 
       let(:invoice_type) { :subscription }
-      let(:invoicing_reason) { "subscription_periodic" }
+      let(:recurring) { true }
       let(:invoice_grace_period) { 3 }
 
       context "with current_period_end + keep_anchor" do
@@ -450,7 +534,7 @@ RSpec.describe Invoices::CreateGeneratingService do
       end
 
       context "when invoice is not recurring" do
-        let(:invoicing_reason) { "subscription_starting" }
+        let(:recurring) { false }
 
         let(:subscription_invoice_issuing_date_anchor) { "current_period_end" }
         let(:subscription_invoice_issuing_date_adjustment) { "keep_anchor" }

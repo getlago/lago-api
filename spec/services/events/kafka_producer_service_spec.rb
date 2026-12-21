@@ -31,7 +31,7 @@ RSpec.describe Events::KafkaProducerService, :capture_kafka_messages do
                   external_customer_id: event.external_customer_id,
                   external_subscription_id: event.external_subscription_id,
                   transaction_id: event.transaction_id,
-                  timestamp: event.timestamp.to_f.to_s,
+                  timestamp: event.timestamp.strftime("%s.%L"),
                   code: event.code,
                   precise_total_amount_cents: event.precise_total_amount_cents.present? ? event.precise_total_amount_cents.to_s : "0.0",
                   properties: event.properties,
@@ -43,6 +43,26 @@ RSpec.describe Events::KafkaProducerService, :capture_kafka_messages do
                 }.to_json
               )
             end
+          end
+        end
+      end
+
+      context "with timestamps a float cannot hold exactly" do
+        let(:events) do
+          [
+            Time.zone.at(Rational(1_796_246_128_874, 1000)), # 1796246128.874.to_f is 1796246128.8739998
+            Time.zone.at(1_796_246_128),
+            Time.zone.at(Rational(1_796_246_128_874_999, 1_000_000))
+          ].map { create(:event, organization:, timestamp: it) }
+        end
+
+        it "sends the millisecond of each event" do
+          producer_service.call
+
+          expect(karafka_producer).to have_received(:produce_many_async) do |messages|
+            expect(messages.map { JSON.parse(it[:payload])["timestamp"] }).to eq(
+              %w[1796246128.874 1796246128.000 1796246128.874]
+            )
           end
         end
       end

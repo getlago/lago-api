@@ -3,10 +3,48 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::Customers::PaymentMethodsController do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
-  let(:payment_method) { create(:payment_method, organization:, customer:, is_default: false) }
+  let(:payment_provider) { create(:stripe_provider, organization:) }
+  let(:payment_provider_customer) { create(:stripe_customer, customer:, payment_provider:) }
+  let(:payment_method) do
+    create(
+      :payment_method,
+      payment_provider_customer:,
+      is_default: false,
+      details: {type: "card", brand: "visa", last4: "4242", expiration_month: 2, expiration_year: 2030}
+    )
+  end
+  let(:other_customer) { create(:customer, organization:) }
+  let(:other_payment_provider_customer) { create(:stripe_customer, customer: other_customer, payment_provider:) }
+  let(:other_payment_method) { create(:payment_method, payment_provider_customer: other_payment_provider_customer) }
   let(:customer_path) { "/api/v2/customers/#{customer.external_id}" }
+  let(:expected_payload) do
+    {
+      lago_id: payment_method.id,
+      lago_customer_id: customer.id,
+      external_customer_id: customer.external_id,
+      is_default: false,
+      payment_provider_code: payment_method.payment_provider.code,
+      payment_provider_name: payment_method.payment_provider.name,
+      payment_provider_type: "stripe",
+      provider_method_id: "ext_123",
+      details: {
+        type: "card",
+        brand: "visa",
+        last4: "4242",
+        expiration_month: "02", # stored 2
+        expiration_year: "2030" # stored 2030
+      },
+      created_at: payment_method.created_at.iso8601(6),
+      updated_at: payment_method.updated_at.iso8601(6),
+      deleted_at: nil
+    }
+  end
+
+  def create_dated_payment_method(created_at)
+    create(:payment_method, payment_provider_customer:, is_default: false, provider_method_id: SecureRandom.uuid, created_at:)
+  end
 
   describe "GET /api/v2/customers/:external_id/payment_methods" do
     subject { get_with_token(organization, "#{customer_path}/payment_methods", params) }
@@ -15,7 +53,7 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
 
     before do
       payment_method
-      create(:payment_method, organization:, customer: create(:customer, organization:))
+      other_payment_method
     end
 
     include_examples "requires API permission", "payment_method", "read"
@@ -24,24 +62,18 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_methods].sole).to include(
-        lago_id: payment_method.id,
-        lago_customer_id: customer.id,
-        external_customer_id: customer.external_id,
-        is_default: false,
-        deleted_at: nil
-      )
+      expect(json[:payment_methods].sole).to eq(expected_payload)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
     it_behaves_like "a cursor paginated v2 endpoint", collection: :payment_methods, model: PaymentMethod do
       let(:paginated_path) { "#{customer_path}/payment_methods" }
-      let(:create_paginated_record) { ->(created_at) { create(:payment_method, organization:, customer:, is_default: false, created_at:) } }
+      let(:create_paginated_record) { method(:create_dated_payment_method) }
     end
 
     it_behaves_like "a v2 list filtered on created_at", collection: :payment_methods do
       let(:filtered_path) { "#{customer_path}/payment_methods" }
-      let(:create_filtered_record) { ->(created_at) { create(:payment_method, organization:, customer:, is_default: false, created_at:) } }
+      let(:create_filtered_record) { method(:create_dated_payment_method) }
     end
 
     context "with offset pagination parameters" do
@@ -99,11 +131,12 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_method]).to include(lago_id: payment_method.id, is_default: true)
+      payment_method.reload
+      expect(json[:payment_method]).to eq(expected_payload.merge(is_default: true))
     end
 
     context "with a payment method of another customer" do
-      let(:payment_method_id) { create(:payment_method, organization:, customer: create(:customer, organization:)).id }
+      let(:payment_method_id) { other_payment_method.id }
 
       it "returns a not found error" do
         subject
@@ -124,13 +157,11 @@ RSpec.describe Api::V2::Customers::PaymentMethodsController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:payment_method][:lago_id]).to eq(payment_method.id)
-      expect(json[:payment_method][:deleted_at]).to be_present
       expect(payment_method.reload).to be_discarded
+      expect(json[:payment_method]).to eq(expected_payload.merge(deleted_at: payment_method.deleted_at.iso8601(6)))
     end
 
     context "with a payment method of another customer" do
-      let(:other_payment_method) { create(:payment_method, organization:, customer: create(:customer, organization:)) }
       let(:payment_method_id) { other_payment_method.id }
 
       it "returns a not found error and keeps it" do

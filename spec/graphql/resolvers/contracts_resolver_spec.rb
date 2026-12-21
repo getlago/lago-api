@@ -54,6 +54,15 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
+  context "with a draft contract" do
+    let!(:draft_contract) { create(:contract, :draft, organization:) }
+    let(:variables) { {status: ["draft"]} }
+
+    it "returns it with its status" do
+      expect(execution["data"]["contracts"]["collection"]).to eq([{"id" => draft_contract.id, "externalId" => draft_contract.external_id, "status" => "draft"}])
+    end
+  end
+
   context "with a customer filter" do
     let(:variables) { {externalCustomerId: customer.external_id} }
 
@@ -155,10 +164,37 @@ RSpec.describe Resolvers::ContractsResolver do
     it "loads the cards in one query, not one per contract" do
       cards_queries = count_queries("contract_rate_cards") { execution }
 
-      # one batched query for the whole page, not one per contract
-      expect(cards_queries.size).to eq(1)
+      # The clock's history-existence query also mentions contract_rate_cards.
+      expect(cards_queries.count { it.include?('"contract_rate_cards"."contract_id"') }).to eq(1)
       counts = execution["data"]["contracts"]["collection"].map { it["appliedRateCardsCount"] }
       expect(counts.sum).to eq(2)
+    end
+  end
+
+  context "when the plan metadata is requested for several contracts" do
+    let(:query) do
+      <<~GQL
+        query {
+          contracts(limit: 10) {
+            collection { id plan { code metadata { key value } } }
+          }
+        }
+      GQL
+    end
+
+    before do
+      2.times do
+        catalog_plan = create(:catalog_plan, organization:)
+        create(:item_metadata, owner: catalog_plan, organization:, value: {"tier" => catalog_plan.code})
+        create(:contract, organization:, customer:, catalog_plan:)
+      end
+    end
+
+    it "loads the metadata in one query, not one per plan" do
+      expect(capture_sql { execution }.grep(/FROM "item_metadata"/).size).to eq(1)
+      plans = execution["data"]["contracts"]["collection"].filter_map { it["plan"] }
+      expect(plans.size).to eq(2)
+      expect(plans.map { it["metadata"] }).to eq(plans.map { [{"key" => "tier", "value" => it["code"]}] })
     end
   end
 end

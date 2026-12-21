@@ -19,6 +19,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
   let(:rate_card_rate) do
     build(:rate_card_rate, organization:, rate_card:, rate_model: "standard", rate_properties:)
   end
+  let(:pricing_unit) { nil }
   let(:billing_segment) do
     build(
       :billing_segment,
@@ -27,13 +28,14 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
       customer: contract_rate_card.contract.customer,
       contract_rate_card:,
       rate_card_rate:,
+      pricing_unit:,
       currency: "USD",
       rate_properties: segment_rate_properties,
       proration_ratio: 0.5,
       billing_at: Time.zone.parse("2026-10-01"),
       cycle_started_at: Time.zone.parse("2026-09-01"),
       started_at: Time.zone.parse("2026-09-01"),
-      ended_at: Time.zone.parse("2026-09-30").end_of_day
+      ended_at: BillingSegment.inclusive_end(Time.zone.parse("2026-10-01"))
     )
   end
 
@@ -299,6 +301,29 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
     end
   end
 
+  describe "#applied_pricing_unit" do
+    it "returns nil when the segment has no pricing unit" do
+      expect(source.applied_pricing_unit).to be_nil
+    end
+
+    context "with a pricing unit" do
+      let(:pricing_unit) { build(:pricing_unit, organization:) }
+      let(:rate_card) do
+        build(:rate_card, organization:, product:, currency: "USD", applied_pricing_unit_code: pricing_unit.code)
+      end
+      let(:rate_card_rate) do
+        build(:rate_card_rate, organization:, rate_card:, rate_properties:, applied_pricing_unit_conversion_rate: BigDecimal("0.5"))
+      end
+
+      it "returns the in-memory amount adapter with the unit and conversion rate" do
+        expect(source.applied_pricing_unit).to have_attributes(
+          pricing_unit:,
+          conversion_rate: BigDecimal("0.5")
+        )
+      end
+    end
+  end
+
   describe "invoice policy" do
     let(:rate_card) do
       build(
@@ -402,6 +427,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
           billable_metric_filter: kind_filter, value: "paid")
         if precise_filter_priced
           precise_rate_card = create(:rate_card, organization:, product:, product_filter: precise_filter)
+          create(:rate_card_rate, organization:, rate_card: precise_rate_card, effective_from: Time.utc(2026, 1, 1))
           create(:contract_rate_card, organization:, contract: contract_rate_card.contract, rate_card: precise_rate_card,
             effective_date: Date.new(2026, 9, 1))
         end
@@ -573,10 +599,15 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
   end
 
   describe "#pricing_group_keys" do
-    let(:segment_rate_properties) { {"pricing_group_keys" => ["region"]} }
+    let(:segment_rate_properties) { {"pricing_group_keys" => %w[region country region]} }
 
-    it "returns the pricing group keys from the stored properties" do
-      expect(source.pricing_group_keys).to eq(["region"])
+    it "returns unique keys in their configured order without exposing the stored array" do
+      keys = source.pricing_group_keys
+
+      expect(keys).to eq(%w[region country])
+      keys.delete("region")
+      expect(source.pricing_group_keys).to eq(%w[region country])
+      expect(segment_rate_properties.fetch("pricing_group_keys")).to eq(%w[region country region])
     end
   end
 end

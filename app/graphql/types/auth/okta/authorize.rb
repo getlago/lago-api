@@ -4,6 +4,8 @@ module Types
   module Auth
     module Okta
       class Authorize < Types::BaseObject
+        graphql_name "Authorize"
+
         field :url, String, null: false
       end
     end

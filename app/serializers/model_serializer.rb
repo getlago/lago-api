@@ -42,7 +42,7 @@ class ModelSerializer
   def self.expandable_names = expansions.keys
 
   # The expansions a webhook embeds, the ones declared with `webhooks: true`, in their declared
-  # order: `webhook: true` adds them. The activity log of a catalog invoice reads them too.
+  # order: `webhook: true` adds them, through `#webhook_includes`.
   def self.webhook_includes = expansions.filter_map { |name, expansion| name if expansion.webhooks }
 
   # The possible values for the options are:
@@ -53,7 +53,7 @@ class ModelSerializer
   #   when used with `included_relations`.
   #   Example:
   #     included_relations(:plan, default: [:charges])`
-  # - webhook: true renders the record as its webhooks send it, with `webhook_includes`, and false
+  # - webhook: true renders the record as its webhooks send it, with `#webhook_includes`, and false
   #   keeps a webhook body flat. Either way a webhook cannot ask for expansions: its own includes
   #   are internal ones, such as `:counts`.
   def initialize(model, options = {})
@@ -74,6 +74,10 @@ class ModelSerializer
   def root_name
     options.fetch(:root_name, :data)
   end
+
+  # The expansions this record's webhook embeds. A serializer may extend the class list for some
+  # records, from the model alone: it runs in `initialize`, before `options` is set.
+  delegate :webhook_includes, to: :class
 
   # Check if a relation should be included in the payload
   def include?(value)
@@ -129,15 +133,15 @@ class ModelSerializer
     value&.iso8601
   end
 
-  # An expansion reaches a webhook only through `webhooks: true`, so that the declarations stay
-  # the one list of what webhooks embed.
+  # An expansion reaches a webhook only through `#webhook_includes`, never through `includes:`, so
+  # that the serializer keeps the one list of what webhooks embed.
   def webhook_options(options)
     includes = Array(options[:includes])
 
     if self.class.expandable_names.intersect?(includes.flat_map { it.is_a?(Hash) ? it.keys : it })
-      raise ArgumentError, "#{self.class.name} embeds an expansion in a webhook only through `webhooks: true`"
+      raise ArgumentError, "#{self.class.name} embeds an expansion in a webhook only through `#webhook_includes`"
     elsif options[:webhook]
-      options.merge(includes: [*self.class.webhook_includes, *includes])
+      options.merge(includes: [*webhook_includes, *includes])
     else
       options
     end

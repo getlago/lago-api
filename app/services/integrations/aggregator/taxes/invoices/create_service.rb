@@ -65,14 +65,18 @@ module Integrations
           end
 
           def create_integration_resource
-            IntegrationResource.create!(
+            attributes = {
               organization_id: integration.organization_id,
               syncable_id: invoice.id,
               syncable_type: "Invoice",
-              external_id: result.succeeded_id,
               integration_id: integration.id,
               resource_type: :invoice
-            )
+            }
+            if invoice.contract? && invoice.pending?
+              IntegrationResource.find_or_initialize_by(attributes).update!(external_id: result.succeeded_id)
+            else
+              IntegrationResource.create!(**attributes, external_id: result.succeeded_id)
+            end
           end
         end
       end

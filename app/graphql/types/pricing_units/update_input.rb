@@ -3,6 +3,8 @@
 module Types
   module PricingUnits
     class UpdateInput < Types::BaseInputObject
+      graphql_name "UpdateInput"
+
       argument :id, ID, required: true
 
       argument :description, String, required: false

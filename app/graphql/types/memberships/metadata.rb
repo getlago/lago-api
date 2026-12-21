@@ -3,6 +3,8 @@
 module Types
   module Memberships
     class Metadata < GraphqlPagination::CollectionMetadataType
+      graphql_name "Metadata"
+
       field :admin_count, Integer, null: false
 
       def admin_count

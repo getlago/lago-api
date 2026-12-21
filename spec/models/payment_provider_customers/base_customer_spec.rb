@@ -7,12 +7,48 @@ RSpec.describe PaymentProviderCustomers::BaseCustomer do
 
   it { is_expected.to belong_to(:organization) }
 
+  it { expect(described_class).to be_soft_deletable }
+
+  it "uses the payment_provider_customers table" do
+    expect(described_class.table_name).to eq("payment_provider_customers")
+  end
+
   describe "validations" do
     subject { create(:stripe_customer, code: "stripe_eu") }
 
     it { is_expected.to validate_uniqueness_of(:code).scoped_to(:customer_id).allow_nil }
 
-    describe "code_is_not_reserved" do
+    describe "customer_id uniqueness" do
+      let(:existing) { create(:stripe_customer) }
+      let(:connection) { build(connection_factory, customer: existing.customer, organization: existing.organization) }
+      let(:connection_factory) { :stripe_customer }
+
+      before { connection.valid? }
+
+      it "rejects a second connection of the same type for the customer" do
+        expect(connection.errors.where(:customer_id, :taken)).to be_present
+      end
+
+      context "with a connection of another type" do
+        let(:connection_factory) { :gocardless_customer }
+
+        it "does not add an error" do
+          expect(connection.errors.where(:customer_id, :taken)).not_to be_present
+        end
+      end
+
+      context "when the existing connection is discarded" do
+        let(:existing) { create(:stripe_customer, code: "stripe_eu", deleted_at: Time.current) }
+        let(:connection) { build(:stripe_customer, customer: existing.customer, organization: existing.organization, code: "stripe_eu") }
+
+        it "ignores it for the customer and the code" do
+          expect(connection.errors.where(:customer_id, :taken)).not_to be_present
+          expect(connection.errors.where(:code, :taken)).not_to be_present
+        end
+      end
+    end
+
+    describe "validate_code_is_not_reserved" do
       it "rejects a provider-backed connection using the reserved manual code" do
         customer = create(:customer)
         provider = create(:stripe_provider, organization: customer.organization)
@@ -33,6 +69,34 @@ RSpec.describe PaymentProviderCustomers::BaseCustomer do
         )
 
         expect(manual).to be_valid
+      end
+    end
+  end
+
+  describe "code default" do
+    let(:payment_provider) { create(:stripe_provider) }
+    let(:connection) do
+      build(
+        :stripe_customer,
+        customer: create(:customer, organization: payment_provider.organization),
+        organization: payment_provider.organization,
+        payment_provider:,
+        code:
+      )
+    end
+    let(:code) { nil }
+
+    before { connection.valid? }
+
+    it "takes the payment provider code before validation" do
+      expect(connection.code).to eq(payment_provider.code)
+    end
+
+    context "when a code is given" do
+      let(:code) { "custom_code" }
+
+      it "keeps the given code" do
+        expect(connection.code).to eq("custom_code")
       end
     end
   end
@@ -60,6 +124,24 @@ RSpec.describe PaymentProviderCustomers::BaseCustomer do
 
     it "is false for a null-provider row with a different code" do
       expect(described_class.new(payment_provider_id: nil, code: "other").manual?).to be(false)
+    end
+  end
+
+  describe "#provider_mandate_id" do
+    it "assigns and retrieves a setting" do
+      integration_customer.provider_mandate_id = "mandate_123"
+
+      expect(integration_customer.provider_mandate_id).to eq("mandate_123")
+      expect(integration_customer.settings).to eq("provider_mandate_id" => "mandate_123")
+    end
+  end
+
+  describe "#sync_with_provider" do
+    it "assigns and retrieves a setting" do
+      integration_customer.sync_with_provider = true
+
+      expect(integration_customer.sync_with_provider).to be(true)
+      expect(integration_customer.settings).to eq("sync_with_provider" => true)
     end
   end
 

@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
     described_class.call(organization:, billable_metrics:, dimension_keys:, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "value") }
   let(:billable_metrics) { [billable_metric] }
   let(:dimension_keys) { nil }
@@ -317,6 +317,180 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
       expect(report.units).to eq(0)
       expect(report.dimensions).to eq([])
       expect(report.points.map { |point| [point.units.to_f, point.breakdown] }).to eq([[0.0, []], [0.0, []], [0.0, []]])
+    end
+  end
+
+  context "with the external id of a contract" do
+    subject(:result) do
+      described_class.call(organization:, billable_metrics:, from_datetime:, to_datetime:, external_contract_id: "contract")
+    end
+
+    it "fails with a validation error, as the organization is not on the product pipeline" do
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq({external_contract_id: ["not_on_pipeline"]})
+    end
+  end
+
+  context "with an organization on the product pipeline" do
+    subject(:result) do
+      described_class.call(organization:, billable_metrics:, dimension_keys:, from_datetime:, to_datetime:, external_subscription_id:)
+    end
+
+    let(:organization) do
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+    end
+    let(:external_subscription_id) { nil }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:contract) { create(:contract, customer:, organization:) }
+    let(:other_contract) { create(:contract, customer:, organization:) }
+    let(:tier) { create(:billable_metric_filter, billable_metric:, key: "tier", values: %w[gold silver]) }
+    let(:region_eu) { product_filter(product, region => "eu") }
+    let(:region_eu_gold) { product_filter(product, region => "eu", tier => "gold") }
+
+    before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    def product_filter(product, values)
+      create(:product_filter, organization:, product:).tap do |filter|
+        values.each do |metric_filter, value|
+          create(:product_filter_value, organization:, product_filter: filter, billable_metric_filter: metric_filter, value:)
+        end
+      end
+    end
+
+    def insert_product_bucket(bucket:, units:, product: self.product, contract: self.contract, product_filters: [])
+      create(
+        :clickhouse_product_usage_bucket,
+        contract:,
+        organization:,
+        product:,
+        product_filters:,
+        bucket: Time.zone.parse("2026-08-24 #{bucket}"),
+        aggregation_type: "sum",
+        units:,
+        last_event_at: Time.zone.parse("2026-08-24 #{bucket}")
+      )
+    end
+
+    context "with events matching several filters" do
+      before do
+        insert_product_bucket(bucket: "09:30", units: 10, product_filters: [region_eu, region_eu_gold])
+        insert_product_bucket(bucket: "10:15", units: 5, contract: other_contract, product_filters: [region_eu])
+        insert_product_bucket(bucket: "10:30", units: 2)
+      end
+
+      it "counts each event once, under the winning filter" do
+        report = result.billable_metrics.sole
+
+        expect(report.units).to eq(17) # 10 + 5 + 2, each row once
+        expect(report.dimensions.map { |dimension| [dimension.name, dimension.values, dimension.units.to_f] }).to eq(
+          [["eu, gold", {"region" => ["eu"], "tier" => ["gold"]}, 10.0], ["eu", {"region" => ["eu"]}, 5.0], [nil, {}, 2.0]]
+        )
+        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 7.0, 0.0]) # 09:00: 10; 10:00: 5 + 2; 11:00: none
+      end
+
+      context "with dimension keys" do
+        let(:dimension_keys) { [RealtimeUsage::Reports::DimensionKey::SEPARATOR] }
+
+        it "filters the rows matching no filter" do
+          expect(result.billable_metrics.sole.units).to eq(2)
+        end
+      end
+    end
+
+    context "with a metric on two products of a contract" do
+      let(:second_product) { create(:product, organization:, billable_metric:) }
+
+      before do
+        insert_product_bucket(bucket: "09:30", units: 6, product_filters: [region_eu])
+        insert_product_bucket(bucket: "09:30", units: 4)
+        insert_product_bucket(bucket: "09:30", units: 10, product: second_product)
+        insert_product_bucket(bucket: "10:30", units: 3, product: second_product)
+      end
+
+      it "reads one product per bucket, the one splitting the usage the finest" do
+        report = result.billable_metrics.sole
+
+        expect(report.units).to eq(13) # 6 + 4 from the filtered product at 09:30, 3 from the other at 10:30
+        # 7: 4 unfiltered at 09:30 + 3 from second_product at 10:30
+        expect(report.dimensions.map { |dimension| [dimension.name, dimension.units.to_f] }).to eq([[nil, 7.0], ["eu", 6.0]])
+        expect(report.points.map { |point| point.units.to_f }).to eq([10.0, 3.0, 0.0]) # 09:00: 6 + 4; 10:00: 3; 11:00: none
+      end
+    end
+
+    context "with a max metric on two products tied in a bucket" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+      let(:us) { product_filter(product, region => "us") }
+      let(:product) { create(:product, id: "ffffffff-ffff-4fff-bfff-ffffffffffff", organization:, billable_metric:) }
+      let(:unfiltered_product) { create(:product, id: "00000000-0000-4000-8000-000000000001", organization:, billable_metric:) }
+
+      before do
+        insert_product_bucket(bucket: "09:30", units: 10, product_filters: [region_eu])
+        insert_product_bucket(bucket: "09:30", units: 10, product: unfiltered_product)
+        insert_product_bucket(bucket: "10:00", units: 3, product_filters: [region_eu])
+        insert_product_bucket(bucket: "10:00", units: 5, product_filters: [us])
+        insert_product_bucket(bucket: "10:00", units: 5, product: unfiltered_product)
+      end
+
+      it "reads the product ranked on the whole window in every bucket" do
+        report = result.billable_metrics.sole
+
+        expect(report.units).to eq(15) # eu max 10 + us max 5, all read on the filtered product
+        expect(report.dimensions.map { |dimension| [dimension.name, dimension.units.to_f] }).to eq([["eu", 10.0], ["us", 5.0]])
+      end
+    end
+
+    context "with a max metric on a filtered and an unfiltered product of a contract" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+      let(:products) { create_list(:product, 2, organization:, billable_metric:).sort_by(&:id) }
+      let(:unfiltered) { products.first }
+      let(:filtered) { products.last }
+
+      before do
+        filtered_eu = product_filter(filtered, region => "eu")
+        filtered_us = product_filter(filtered, region => "us")
+        # 09:30: each product counts one dimension, so a per-bucket rank picks the smaller id
+        insert_product_bucket(bucket: "09:30", units: 10, product: filtered, product_filters: [filtered_eu])
+        insert_product_bucket(bucket: "09:30", units: 10, product: unfiltered)
+        insert_product_bucket(bucket: "10:30", units: 4, product: filtered, product_filters: [filtered_eu])
+        insert_product_bucket(bucket: "10:30", units: 6, product: filtered, product_filters: [filtered_us])
+        insert_product_bucket(bucket: "10:30", units: 6, product: unfiltered)
+      end
+
+      it "shows the max of one product over the window" do
+        expect(result.billable_metrics.sole.units).to eq(16) # filtered product: max(eu) 10 + max(us) 6
+      end
+    end
+
+    context "with a max metric on two contracts" do
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "max_agg", field_name: "value") }
+
+      before do
+        insert_product_bucket(bucket: "09:30", units: 5)
+        insert_product_bucket(bucket: "10:30", units: 3, contract: other_contract)
+      end
+
+      it "adds the max of each contract" do
+        expect(result.billable_metrics.sole.units).to eq(8) # max of contract 5 + max of other_contract 3
+      end
+    end
+
+    context "with the external id of a subscription" do
+      let(:external_subscription_id) { subscription.external_id }
+
+      it "fails with a validation error" do
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq({external_subscription_id: ["not_on_pipeline"]})
+      end
+    end
+
+    context "with a blank external subscription id" do
+      let(:external_subscription_id) { "" }
+
+      it "ignores it" do
+        expect(result).to be_success
+      end
     end
   end
 

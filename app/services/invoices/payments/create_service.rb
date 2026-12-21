@@ -61,7 +61,7 @@ module Invoices
         return result unless payment_result
 
         payment_status = payment_result.payment.payable_payment_status
-        update_invoice_payment_status(payment_status:)
+        record_charge_status(payment_status:)
 
         Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if result.payment.should_sync_payment?
 
@@ -95,12 +95,14 @@ module Invoices
       end
 
       # Delay the first auto-payment for orgs using hosted checkout so it can't race a manual checkout
-      # and double-charge; skip flows that pay synchronously (gated subs, auto wallet top-ups).
+      # and double-charge; skip flows that pay synchronously (gated subs, auto wallet top-ups, credit purchases).
       def defer_for_checkout_organization?
         return false unless invoice.payment_attempts.zero?
+        return false if invoice.credit_purchase?
         return false if (invoice.credit? || invoice.one_off?) && skip_credit_invoice_delay?
         return false if invoice.subscription? && invoice.subscription_payment_gated?
         return false if non_manual_wallet_topup?
+        return false if determine_payment_method&.shared_payment_token?
 
         PaymentIntent.where(organization_id: invoice.organization_id).exists?
       end
@@ -117,6 +119,7 @@ module Invoices
         return false if invoice.self_billed?
         return false if invoice.payment_succeeded? || invoice.voided? || invoice.closed?
         return false if current_payment_provider.blank?
+        return false if stripe_shared_payment_token_only? && !determine_payment_method&.shared_payment_token?
 
         current_payment_provider_customer&.provider_customer_id &&
           (determine_payment_method.present? ||
@@ -134,6 +137,11 @@ module Invoices
       def stripe_customer_balance_only?
         current_payment_provider_customer.is_a?(PaymentProviderCustomers::StripeCustomer) &&
           current_payment_provider_customer.provider_payment_methods == ["customer_balance"]
+      end
+
+      def stripe_shared_payment_token_only?
+        current_payment_provider_customer.is_a?(PaymentProviderCustomers::StripeCustomer) &&
+          current_payment_provider_customer.shared_payment_token_only?
       end
 
       # NOTE: While the OSS payment methods backfill is still running
@@ -188,7 +196,7 @@ module Invoices
 
         deliver_error_webhook(failure) unless skip_error_webhook?(failure)
 
-        update_invoice_payment_status(payment_status: invoice_payment_status_after(failure))
+        record_charge_status(payment_status: invoice_payment_status_after(failure))
 
         raise RetriableError if failure.result.should_retry
 
@@ -220,6 +228,28 @@ module Invoices
         else
           failure.result.payment.payable_payment_status
         end
+      end
+
+      # The invoice can be paid another way while the provider is answering: only a success may follow that.
+      def record_charge_status(payment_status:)
+        if payment_status.to_s == "succeeded"
+          update_invoice_payment_status(payment_status:)
+        else
+          invoice.with_lock("FOR NO KEY UPDATE") do
+            if invoice.payment_succeeded?
+              cancel_open_charge
+            else
+              update_invoice_payment_status(payment_status:)
+            end
+          end
+        end
+      end
+
+      # Settling the invoice asks for this cancellation too, but often before the charge has its provider id.
+      def cancel_open_charge
+        return unless %w[pending processing].include?(result.payment.payable_payment_status.to_s)
+
+        ::PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
       end
 
       def update_invoice_payment_status(payment_status:)
@@ -264,7 +294,7 @@ module Invoices
       end
 
       def payment_reference
-        if invoice.subscription_gated?
+        if invoice.gated?
           "#{invoice.billing_entity.name} - Invoice #{invoice.id}"
         else
           "#{invoice.billing_entity.name} - Invoice #{invoice.number}"

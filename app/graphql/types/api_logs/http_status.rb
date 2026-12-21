@@ -3,6 +3,8 @@
 module Types
   module ApiLogs
     class HttpStatus < Types::BaseScalar
+      graphql_name "HttpStatus"
+
       description "Api Logs HTTP status"
 
       def self.coerce_input(input_value, _context)

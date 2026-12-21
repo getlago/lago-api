@@ -53,6 +53,7 @@ module CreditNotes
 
     def valid_type_or_status?
       return false if invoice.status.in?(%w[pending failed])
+      return false if invoice.credit_purchase?
       return false if invoice.credit? && (invoice.payment_status != "succeeded" || invoice.associated_active_wallet.nil?)
 
       invoice.version_number >= Invoice::CREDIT_NOTES_MIN_VERSION

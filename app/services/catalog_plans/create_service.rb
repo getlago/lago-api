@@ -2,6 +2,8 @@
 
 module CatalogPlans
   class CreateService < BaseService
+    include Metadata::ReplaceItemParams
+
     Result = BaseResult[:catalog_plan]
 
     def initialize(args, send_webhook: true)
@@ -16,6 +18,10 @@ module CatalogPlans
     )
 
     def call
+      if malformed_metadata?(args[:metadata])
+        return result.single_validation_failure!(field: :metadata, error_code: "value_is_invalid")
+      end
+
       ActiveRecord::Base.transaction do
         catalog_plan = CatalogPlan.create!(
           organization_id: args[:organization_id],
@@ -27,6 +33,7 @@ module CatalogPlans
         )
 
         apply_taxes(catalog_plan)
+        replace_metadata!(catalog_plan, args[:metadata]) unless args[:metadata].nil?
 
         result.catalog_plan = catalog_plan
       end

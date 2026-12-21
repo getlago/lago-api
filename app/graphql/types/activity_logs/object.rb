@@ -20,6 +20,17 @@ module Types
       field :resource, Types::ActivityLogs::ResourceObject
       field :user_email, String
 
+      # Wallets v2 records answer only where their own queries do, behind the same flags.
+      CATALOG_WALLET_RESOURCE_TYPES = %w[PlanWallet CatalogWallet PlanWalletCreditAllocation CatalogWalletCreditAllocation].freeze
+
+      def resource
+        if CATALOG_WALLET_RESOURCE_TYPES.include?(object.resource_type) && !catalog_wallets_enabled?(object.organization)
+          nil
+        else
+          object.resource
+        end
+      end
+
       def user_email
         object.user&.email
       end
@@ -39,6 +50,12 @@ module Types
       # https://github.com/PNixx/clickhouse-activerecord/pull/192
       def activity_object_changes
         object.activity_object_changes.transform_values { |v| JSON.parse(v) }
+      end
+
+      private
+
+      def catalog_wallets_enabled?(organization)
+        organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
       end
     end
   end

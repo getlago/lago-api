@@ -3,6 +3,8 @@
 module Types
   module ChargeModels
     class VolumeRangeInput < Types::BaseInputObject
+      graphql_name "VolumeRangeInput"
+
       argument :from_value, GraphQL::Types::BigInt, required: true
       argument :to_value, GraphQL::Types::BigInt, required: false
 

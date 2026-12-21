@@ -3,6 +3,8 @@
 # Mutations::LoginUser Mutation
 module Mutations
   class LoginUser < BaseMutation
+    graphql_name "LoginUser"
+
     include ThrottlesAuthAttempts
 
     description "Opens a session for an existing user"

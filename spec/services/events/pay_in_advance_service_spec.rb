@@ -70,6 +70,14 @@ RSpec.describe Events::PayInAdvanceService do
       end
     end
 
+    context "when the sum_agg value is not a number" do
+      let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+      it "does not enqueue a job to perform the pay_in_advance aggregation" do
+        expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+      end
+    end
+
     context "when charge is invoiceable" do
       before { charge.update!(invoiceable: true) }
 
@@ -132,6 +140,15 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
 
+      context "when value for sum_agg is not a number" do
+        let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+        it "does not enqueue a job" do
+          expect { in_advance_service.call }
+            .not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+        end
+      end
+
       context "when event field name does not batch the BM one" do
         let(:event_properties) { {"wrong_field_name" => "-5"} }
 
@@ -161,8 +178,7 @@ RSpec.describe Events::PayInAdvanceService do
           contract_rate_card:,
           rate_card_rate:,
           started_at: timestamp.beginning_of_day,
-          ended_at: timestamp.end_of_day,
-          status: :processing
+          ended_at: timestamp.end_of_day
         )
       end
 
@@ -325,8 +341,7 @@ RSpec.describe Events::PayInAdvanceService do
             contract_rate_card: other_contract_rate_card,
             rate_card_rate: other_rate_card_rate,
             started_at: timestamp.beginning_of_day,
-            ended_at: timestamp.end_of_day,
-            status: :processing
+            ended_at: timestamp.end_of_day
           )
         end
 

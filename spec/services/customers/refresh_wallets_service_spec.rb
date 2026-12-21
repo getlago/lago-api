@@ -293,7 +293,8 @@ RSpec.describe Customers::RefreshWalletsService do
             customer:,
             subscription:,
             usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER,
-            use_usage_buckets: true
+            use_usage_buckets: true,
+            reuse_tax_rates: true
           )
         end
       end
@@ -367,6 +368,40 @@ RSpec.describe Customers::RefreshWalletsService do
       end
     end
 
+    context "with a 300 cents draft" do
+      let(:feature_flags) { %w[product_catalog catalog_wallets] }
+      let(:invoice_type) { :contract }
+      let(:draft_organization) { create(:organization, feature_flags:) }
+      let(:customer) { create(:customer, organization: draft_organization, awaiting_wallet_refresh: true) }
+
+      before do
+        contract = create(:contract, organization: draft_organization, customer:)
+        draft = create(:invoice, :draft, organization: draft_organization, customer:, invoice_type:, total_amount_cents: 300)
+        create(:product_fee, invoice: draft, subscription: nil, contract:,
+          contract_rate_card: create(:contract_rate_card, organization: draft_organization, contract:), amount_cents: 300)
+      end
+
+      it "leaves a contract draft out of the v1 wallets' ongoing balance, as contract wallets pay it at finalization" do
+        expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900, ongoing_balance_cents: 1_000 - 900) # usage only
+      end
+
+      context "when the draft is not a contract's" do
+        let(:invoice_type) { :subscription }
+
+        it "counts it" do
+          expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900 + 300, ongoing_balance_cents: 1_000 - (900 + 300))
+        end
+      end
+
+      context "without the catalog_wallets flag" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        it "counts the contract draft, as before" do
+          expect(result.wallets.sole).to have_attributes(ongoing_usage_balance_cents: 900 + 300, ongoing_balance_cents: 1_000 - (900 + 300))
+        end
+      end
+    end
+
     context "when failed to calculate current usage" do
       before do
         create(:anrok_customer, customer:)
@@ -436,6 +471,25 @@ RSpec.describe Customers::RefreshWalletsService do
       it "returns all active wallets in the result" do
         expect(result).to be_success
         expect(result.wallets).to match_array(customer.wallets.active)
+      end
+
+      context "when a wallet is reserved for its expiration invoices" do
+        before do
+          first_wallet.update!(expiration_at: 1.hour.ago)
+          create(:applied_wallet_expiration, wallet: first_wallet)
+        end
+
+        it "allocates no ongoing usage to it" do
+          allow(Wallets::Balance::AllocateOngoingUsageByWalletsService).to receive(:call!).and_call_original
+          allow(Wallets::Balance::RefreshOngoingUsageService).to receive(:call!).and_call_original
+
+          subject
+
+          expect(Wallets::Balance::AllocateOngoingUsageByWalletsService)
+            .to have_received(:call!).with(hash_including(wallets: satisfy { |wallets| wallets.exclude?(first_wallet) }))
+          expect(Wallets::Balance::RefreshOngoingUsageService)
+            .to have_received(:call!).with(hash_including(wallet: first_wallet, ongoing_usage_amount_cents: 0))
+        end
       end
     end
 
@@ -754,6 +808,16 @@ RSpec.describe Customers::RefreshWalletsService do
           result
 
           expect(Rails.cache.read(key, raw: true)).to eq("7")
+        end
+      end
+
+      context "with the wallet of an agent storefront" do
+        let(:wallet) { create(:wallet, customer:, code: Agents::Registration::WALLET_CODE, x402_enabled: false) }
+
+        it "releases the captured amount" do
+          result
+
+          expect(Rails.cache.read(key, raw: true)).to eq("0")
         end
       end
 

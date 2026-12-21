@@ -57,6 +57,18 @@ RSpec.describe Charges::CreateChildrenService do
         expect { create_service.call }.to change(Charge, :count).by(1)
       end
 
+      # The API creates the parent charge with notify_plan_update: true, then the job cascades it to the children.
+      it "notifies the parent plan once and never the child plan" do
+        parent_charge = Charges::CreateService.call!(plan:, params: payload.merge(code: "api_charge"), notify_plan_update: true).charge
+        described_class.call!(child_ids: child_plan.id, charge: parent_charge, payload:)
+
+        expect(child_plan.charges.sole.parent_id).to eq(parent_charge.id)
+        expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan).exactly(:once)
+        expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", child_plan)
+        expect(Utils::ActivityLog).to have_received(:produce).with(plan, "plan.updated", any_args).once
+        expect(Utils::ActivityLog).not_to have_received(:produce).with(child_plan, "plan.updated", any_args)
+      end
+
       it "does not touch plan" do
         freeze_time do
           expect { create_service.call }.not_to change { child_plan.reload.updated_at }

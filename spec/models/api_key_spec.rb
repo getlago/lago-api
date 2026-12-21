@@ -105,6 +105,26 @@ RSpec.describe ApiKey do
       end
     end
 
+    context "with a self-serve organization" do
+      let(:api_key) { build(:api_key, organization: create(:organization, self_serve: true)) }
+
+      it "prefixes the value with its environment" do
+        subject
+
+        expect(api_key.value).to match(/\Alago_production_\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
+      end
+    end
+
+    context "with a self-serve sandbox organization" do
+      let(:api_key) { build(:api_key, organization: create(:organization, :sandbox, self_serve: true)) }
+
+      it "prefixes the value with its environment" do
+        subject
+
+        expect(api_key.value).to match(/\Alago_sandbox_\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
+      end
+    end
+
     context "with a persisted record" do
       let(:api_key) { create(:api_key) }
 

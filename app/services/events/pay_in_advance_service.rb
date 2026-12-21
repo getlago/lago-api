@@ -70,7 +70,8 @@ module Events
       # NOTE: `custom_agg` and `count_agg` are the only 2 aggregations
       #       that don't require a field set in property.
       #       For other aggregation, if the field isn't set we shouldn't create a fee/invoice.
-      billable_metric.count_agg? || billable_metric.custom_agg? || properties[billable_metric.field_name].present?
+      billable_metric.count_agg? || billable_metric.custom_agg? ||
+        (properties[billable_metric.field_name].present? && billable_metric.pay_in_advance_value_valid?(properties))
     end
 
     def enqueue_pay_in_advance_job(selection)

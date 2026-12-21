@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::DimensionsService, clickhouse: {clean_bef
     described_class.call(organization:, billable_metric:, page:, limit: 2, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
   let(:plan) { create(:plan, organization:) }
   let(:charge) { create(:standard_charge, plan:, billable_metric:) }
@@ -58,6 +58,31 @@ RSpec.describe RealtimeUsage::Reports::DimensionsService, clickhouse: {clean_bef
     it "returns the tail" do
       expect(result.dimensions.map(&:name)).to eq(["haiku"])
       expect(result.dimensions.sole.points.map { |point| point.units.to_f }).to eq([0.0, 0.0, 0.0, 2.0])
+    end
+  end
+
+  context "with an organization on the product pipeline" do
+    let(:organization) do
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+    end
+    let(:contract) { create(:contract, customer:, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+
+      {"2026-08-22 09:30" => ["opus", 4], "2026-08-23 09:30" => ["sonnet", 9], "2026-08-24 09:30" => ["opus", 1]}.each do |bucket, (model, units)|
+        create(:clickhouse_product_usage_bucket, contract:, organization:, product:, bucket: Time.zone.parse(bucket),
+          grouped_by: %({"model":"#{model}"}), units:)
+      end
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "pages through the dimensions of the product buckets" do
+      expect(result.total_count).to eq(2)
+      expect(result.dimensions.map { |row| [row.name, row.units.to_f] }).to eq([["sonnet", 9.0], ["opus", 5.0]])
+      expect(result.dimensions.map { |row| row.points.map { |point| point.units.to_f } }).to eq([[0.0, 0.0, 9.0, 0.0], [0.0, 4.0, 0.0, 1.0]])
     end
   end
 

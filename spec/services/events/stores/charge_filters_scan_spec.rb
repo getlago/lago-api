@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: true} do
+RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: true do
   subject(:scan) { described_class.new(charge: loaded_charge) }
 
   let(:organization) { create(:organization) }
@@ -62,8 +62,8 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: tru
       end
     end
 
-    events.each_with_index do |(properties, value), index|
-      Clickhouse::EventsEnriched.create!(
+    rows = events.map.with_index do |(properties, value), index|
+      {
         transaction_id: "tr_#{index}",
         organization_id: organization.id,
         external_subscription_id: subscription.external_id,
@@ -73,8 +73,9 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: tru
         value: value.to_s,
         decimal_value: value.to_d,
         enriched_at: Time.current
-      )
+      }
     end
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   # The store Fees::ChargeService gives the aggregator of each filter.
@@ -412,6 +413,25 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: {clean_before: tru
       it "leaves the recurring sum to the filter stores" do
         expect(pricing_buckets.map { scan.covers?(filter_store(it), :recurring_sum) }).to all(be(false))
       end
+    end
+  end
+
+  describe "a sum above the limit of Decimal(38, 26)" do
+    let(:charge_properties) { {"amount" => "1", "pricing_group_keys" => ["user"]} }
+    let(:events) { Array.new(250) { [{"region" => "us", "user" => "u1"}, 8_000_000_000] } }
+    let(:item) { pricing_buckets.find { it.charge_filter.persisted? && it.charge_filter.to_h == {"region" => ["us"]} } }
+    let(:total) { BigDecimal("2000000000000") } # 250 x 8e9, above the 1.70e12 a Decimal(38, 26) sum holds
+
+    it "sums the events of the filter exactly" do
+      expect(scanned_store(item).sum.to_h).to eq(value: total, events_count: 250)
+      expect(scanned_store(item).grouped_sum.map(&:to_h)).to eq([{groups: {"user" => "u1"}, value: total, events_count: 250}])
+    end
+
+    it "keeps the exact sum in the value and the snapshot value of a recurring sum" do
+      store = scanned_store(item).tap { it.use_from_boundary = false }
+      watermark = (Time.current + 1.minute).floor(3)
+
+      expect(store.recurring_sum(watermark:).to_h).to eq(value: total, snapshot_value: total, events_count: 250, snapshot_events_count: 250)
     end
   end
 

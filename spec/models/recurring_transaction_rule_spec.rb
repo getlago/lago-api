@@ -8,13 +8,14 @@ RSpec.describe RecurringTransactionRule do
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:customer) { create_default(:customer) }
 
-  it_behaves_like "a connection-resolvable billing object" do
+  it_behaves_like "a connection-resolvable billing object", fallback: true do
     let(:resolvable) { create(:recurring_transaction_rule) }
   end
 
   describe "associations" do
     it { is_expected.to belong_to(:wallet) }
     it { is_expected.to belong_to(:organization) }
+    it { is_expected.to belong_to(:payment_method).optional }
     it { is_expected.to have_many(:billing_object_connections).dependent(:destroy) }
     it { is_expected.to have_many(:applied_invoice_custom_sections).class_name("RecurringTransactionRule::AppliedInvoiceCustomSection").dependent(:destroy) }
     it { is_expected.to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section) }
@@ -492,6 +493,14 @@ RSpec.describe RecurringTransactionRule do
           expect(subject).to eq 0.0
         end
       end
+    end
+  end
+
+  describe "#customer" do
+    subject(:recurring_transaction_rule) { build(:recurring_transaction_rule) }
+
+    it "is the customer of the wallet" do
+      expect(recurring_transaction_rule.customer).to eq(recurring_transaction_rule.wallet.customer)
     end
   end
 end

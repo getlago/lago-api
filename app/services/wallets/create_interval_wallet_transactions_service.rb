@@ -5,7 +5,12 @@ module Wallets
     Result = BaseResult
 
     def call
+      pending_deletion_ids = Organization.pending_deletion.ids.to_set
+
       recurring_transaction_rules.each do |rule|
+        next if pending_deletion_ids.include?(rule.organization_id)
+        next if rule.wallet.reserved_for_expiration_invoice?
+
         ongoing_balance = rule.wallet.credits_ongoing_balance
         paid_credits = rule.compute_paid_credits(ongoing_balance:)
         granted_credits = rule.compute_granted_credits

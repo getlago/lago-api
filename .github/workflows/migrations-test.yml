@@ -59,7 +59,7 @@ jobs:
         name: Install Ruby and gems
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0.9"
+          ruby-version: "4.0.10"
           bundler-cache: true
       - &install-pg
         name: Install pg 15
@@ -91,7 +91,7 @@ jobs:
           grep -v '\\restrict' db/structure-before-dump.sql | grep -v '\\unrestrict' | grep -v 'Dumped from database version' | grep -v 'Dumped by pg_dump version' | sed '/^[[:space:]]*$/d' > db/structure-before-dump.sql.filtered
           diff db/structure.sql.filtered db/structure-before-dump.sql.filtered
       - name: Ensure annotations are up to date
-        run: bundle exec annotaterb --frozen
+        run: bundle exec annotaterb models --frozen
       - name: Perform Clickhouse database migrations
         run: bin/rails db:migrate:clickhouse
 

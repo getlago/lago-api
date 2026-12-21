@@ -29,6 +29,51 @@ RSpec.describe Api::V1::EventsController do
 
     include_examples "requires API permission", "event", "write"
 
+    context "with an organization waiting for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+      it "refuses the event" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_inactive")
+      end
+
+      context "when the organization is activated after its api key was cached" do
+        before do
+          ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+          Organizations::ActivateService.call!(organization:)
+        end
+
+        it "accepts the event, as activation clears the cache" do
+          subject
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
+    context "with an active organization whose api key is cached, then made to wait for a payment method", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve) }
+
+      before do
+        ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+        organization.update!(activation_status: "pending_payment_method")
+        ApiKeys::CacheService.expire_all_cache(organization)
+      end
+
+      it "refuses the event" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_inactive")
+      end
+    end
+
     it "returns a success" do
       expect { subject }.to change(Event, :count).by(1)
 
@@ -361,6 +406,107 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "with a total count already computed", cache: :memory do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before { create(:event, organization:) }
+
+      it "reuses the cached count for the same filters" do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
+        subject
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
+
+        create(:event, organization:)
+
+        travel(1.minute)
+        get_with_token(organization, "/api/v1/events", params)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
+
+        get_with_token(organization, "/api/v1/events", params.merge(code: event.code))
+        expect(json[:meta][:total_count]).to eq(1)
+      end
+    end
+
+    context "when the cached count gets older than five minutes", cache: :memory do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
+        create(:event, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        create(:event, organization:)
+      end
+
+      it "counts the events again" do
+        travel(5.minutes - 1.second)
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+
+        travel(2.seconds)
+        get_with_token(organization, "/api/v1/events", params)
+        expect(json[:meta]).to include(total_count: 3, total_count_cached_at: Time.current.utc.iso8601)
+      end
+    end
+
+    context "with a cached count above the events left", cache: :memory do
+      let(:params) { {page: 1, per_page: 2} }
+
+      before do
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
+        create_list(:event, 2, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        Event.where(organization_id: organization.id).where.not(id: event.id).update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+        travel(1.minute)
+      end
+
+      it "counts again on a short page" do
+        subject
+        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil, total_count_cached_at: "2026-12-15T10:01:00Z")
+      end
+    end
+
+    context "with an external_subscription_id filter", cache: :memory do
+      let(:params) { {page: 1, per_page: 1, external_subscription_id: event.external_subscription_id} }
+
+      before do
+        create(:event, organization:, external_subscription_id: event.external_subscription_id)
+        get_with_token(organization, "/api/v1/events", params)
+        create(:event, organization:, external_subscription_id: event.external_subscription_id)
+      end
+
+      it "counts the subscription's events on every request" do
+        subject
+        expect(json[:meta][:total_count]).to eq(3)
+        expect(json[:meta]).not_to have_key(:total_count_cached_at)
+      end
+    end
+
+    context "when the organization moves its events to ClickHouse", cache: :memory, clickhouse: true do
+      let(:params) { {page: 1, per_page: 1} }
+
+      before do
+        create_list(:event, 2, organization:)
+        get_with_token(organization, "/api/v1/events", params)
+        organization.update!(clickhouse_events_store: true)
+
+        2.times do
+          Clickhouse::EventsRaw.create!(
+            transaction_id: SecureRandom.uuid,
+            organization_id: organization.id,
+            external_subscription_id: subscription.external_id,
+            code: metric.code,
+            timestamp: 5.days.ago.to_date,
+            properties: {}
+          )
+        end
+      end
+
+      it "counts the ClickHouse events apart from the PostgreSQL ones" do
+        subject
+        expect(json[:meta][:total_count]).to eq(2)
+      end
+    end
+
     context "with per_page equal to the maximum page size" do
       let(:params) { {per_page: 5} }
 
@@ -486,6 +632,54 @@ RSpec.describe Api::V1::EventsController do
 
       before { organization.update!(clickhouse_events_store: true) }
 
+      def create_raw_event
+        Clickhouse::EventsRaw.create!(
+          transaction_id: SecureRandom.uuid,
+          organization_id: organization.id,
+          external_subscription_id: subscription.external_id,
+          code: metric.code,
+          timestamp: 5.days.ago.to_date,
+          properties: {}
+        )
+      end
+
+      context "with a cached count", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        before do
+          2.times { create_raw_event }
+          get_with_token(organization, "/api/v1/events", params)
+          create_raw_event
+        end
+
+        it "serves the cached count" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
+        end
+      end
+
+      context "with a cached count above the events left", cache: :memory do
+        let(:params) { {page: 1, per_page: 2} }
+
+        before do
+          removed = Array.new(2) { create_raw_event }
+          create_raw_event
+          get_with_token(organization, "/api/v1/events", params)
+
+          ::Clickhouse::BaseRecord.connection.execute(
+            ::Clickhouse::BaseRecord.sanitize_sql_array([
+              "ALTER TABLE events_raw DELETE WHERE transaction_id IN (?) SETTINGS mutations_sync = 2",
+              removed.map(&:transaction_id)
+            ])
+          )
+        end
+
+        it "counts again on a short page" do
+          subject
+          expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+        end
+      end
+
       context "when event is raw" do
         let(:event) do
           Clickhouse::EventsRaw.create!(
@@ -596,6 +790,69 @@ RSpec.describe Api::V1::EventsController do
           expect(json_event[:transaction_id]).to eq event.transaction_id
           expect(json_event).not_to have_key(:lago_subscription_id)
           expect(json_event).not_to have_key(:lago_customer_id)
+        end
+      end
+
+      context "when the raw count of the same filters is cached", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        before do
+          3.times do
+            Clickhouse::EventsRaw.create!(
+              transaction_id: SecureRandom.uuid,
+              organization_id: organization.id,
+              external_subscription_id: subscription.external_id,
+              code: metric.code,
+              timestamp: 5.days.ago.to_date,
+              properties: {}
+            )
+          end
+
+          2.times do
+            Clickhouse::EventsEnriched.create!(
+              transaction_id: SecureRandom.uuid,
+              organization_id: organization.id,
+              external_subscription_id: subscription.external_id,
+              code: metric.code,
+              timestamp: 5.days.ago.to_date,
+              properties: {},
+              enriched_at: DateTime.new(2025, 1, 1)
+            )
+          end
+
+          get_with_token(organization, "/api/v1/events", params)
+        end
+
+        it "counts the enriched events apart" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
+        end
+      end
+
+      context "with a cached enriched count", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        def create_enriched_event
+          Clickhouse::EventsEnriched.create!(
+            transaction_id: SecureRandom.uuid,
+            organization_id: organization.id,
+            external_subscription_id: subscription.external_id,
+            code: metric.code,
+            timestamp: 5.days.ago.to_date,
+            properties: {},
+            enriched_at: DateTime.new(2025, 1, 1)
+          )
+        end
+
+        before do
+          2.times { create_enriched_event }
+          get_with_token(organization, "/api/v1/events_enriched", params)
+          create_enriched_event
+        end
+
+        it "serves the cached count" do
+          subject
+          expect(json[:meta][:total_count]).to eq(2)
         end
       end
     end
@@ -828,6 +1085,7 @@ RSpec.describe Api::V1::EventsController do
       expect(fee[:amount_currency]).to eq("EUR")
       expect(fee[:units]).to eq("400.0")
       expect(fee[:events_count]).to eq(1)
+      expect(fee[:progressive_billing_credit_amount_cents]).to eq(0)
     end
 
     context "with multiple events" do
@@ -919,6 +1177,7 @@ RSpec.describe Api::V1::EventsController do
       expect(fee[:amount_currency]).to eq("EUR")
       expect(fee[:units]).to eq("400.0")
       expect(fee[:events_count]).to eq(1)
+      expect(fee[:progressive_billing_credit_amount_cents]).to eq(0)
     end
 
     context "with missing subscription id" do

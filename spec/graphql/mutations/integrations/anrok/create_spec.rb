@@ -5,6 +5,8 @@ require "rails_helper"
 RSpec.describe Mutations::Integrations::Anrok::Create, :premium do
   include_context "with mocked security logger"
 
+  before { stub_nango_connections(tags: {"organization_id" => organization.id}) }
+
   let(:required_permission) { "organization:integrations:create" }
   let(:code) { "anrok1" }
   let(:name) { "Anrok 1" }

@@ -14,8 +14,7 @@ module Memberships
     # NOTE: Callers rescue ActiveRecord::RecordInvalid and BaseService::FailedResult. They run this service in their
     #       own transaction, which the locks below hold until it ends.
     def call
-      # Refuses a sandbox, including one linked while this acceptance waited for the lock.
-      Organizations::SandboxLockService.call!(organization: invite.organization)
+      Organizations::SandboxLockService.call!(organization: invite.organization, allow_sandbox: true)
       # A revoke or another acceptance committed while it waited leaves the invite no longer pending.
       invite.lock!
       return result.not_found_failure!(resource: "invite") unless invite.pending?
@@ -32,7 +31,6 @@ module Memberships
         )
       end
 
-      Memberships::SyncSandboxService.call!(organization: invite.organization, user:, actor: user)
       result
     end
 

@@ -2,6 +2,8 @@
 
 module Mutations
   class RegisterUser < BaseMutation
+    graphql_name "RegisterUser"
+
     include RequiresLegacySignup
     include ThrottlesAuthAttempts
 

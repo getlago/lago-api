@@ -3,6 +3,8 @@
 module Types
   module Subscriptions
     class PlanOverridesInput < Types::BaseInputObject
+      graphql_name "PlanOverridesInput"
+
       argument :amount_cents, GraphQL::Types::BigInt, required: false
       argument :amount_currency, Types::CurrencyEnum, required: false
       argument :charges, [Types::Subscriptions::ChargeOverridesInput], required: false

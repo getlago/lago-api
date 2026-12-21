@@ -28,6 +28,9 @@ module Integrations
           license_key: params[:license_key]
         )
 
+        failure = claim_connection_failure(integration)
+        return failure if failure
+
         integration.save!
 
         Integrations::Avalara::FetchCompanyIdJob.perform_later(integration:)

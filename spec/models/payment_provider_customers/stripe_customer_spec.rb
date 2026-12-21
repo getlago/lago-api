@@ -84,6 +84,24 @@ RSpec.describe PaymentProviderCustomers::StripeCustomer do
           end
         end
 
+        context "when provider_payment_methods contains 'shared_payment_token'" do
+          context "with other payment methods" do
+            let(:provider_payment_methods) { %w[shared_payment_token card] }
+
+            it "adds an error" do
+              expect(errors[:provider_payment_methods]).to include("shared_payment_token cannot be combined with other payment methods")
+            end
+          end
+
+          context "without other methods" do
+            let(:provider_payment_methods) { %w[shared_payment_token] }
+
+            it "does not add an error" do
+              expect(errors[:provider_payment_methods]).to be_empty
+            end
+          end
+        end
+
         context "when provider_payment_methods contains 'customer_balance'" do
           context "with other payment methods" do
             let(:provider_payment_methods) { %w[customer_balance card] }
@@ -133,6 +151,25 @@ RSpec.describe PaymentProviderCustomers::StripeCustomer do
       expect(build(:stripe_customer, provider_payment_methods: %w[card]).provider_payment_methods_with_setup).to eq %w[card]
       expect(build(:stripe_customer, provider_payment_methods: %w[card crypto]).provider_payment_methods_with_setup).to eq %w[card]
       expect(build(:stripe_customer, provider_payment_methods: %w[crypto]).provider_payment_methods_with_setup).to eq []
+    end
+  end
+
+  describe "#customer_balance?" do
+    it "returns true only when the payment methods include customer_balance" do
+      expect(build(:stripe_customer, provider_payment_methods: %w[customer_balance])).to be_customer_balance
+      expect(build(:stripe_customer, provider_payment_methods: %w[sepa_debit card])).not_to be_customer_balance
+      expect(build(:stripe_customer, provider_payment_methods: nil)).not_to be_customer_balance
+    end
+  end
+
+  describe "#funding_instructions_syncable?" do
+    it "returns true only for a Stripe customer id paying by customer_balance" do
+      expect(build(:stripe_customer, provider_customer_id: "cus_1", provider_payment_methods: %w[customer_balance]))
+        .to be_funding_instructions_syncable
+      expect(build(:stripe_customer, provider_customer_id: nil, provider_payment_methods: %w[customer_balance]))
+        .not_to be_funding_instructions_syncable
+      expect(build(:stripe_customer, provider_customer_id: "cus_1", provider_payment_methods: %w[card]))
+        .not_to be_funding_instructions_syncable
     end
   end
 

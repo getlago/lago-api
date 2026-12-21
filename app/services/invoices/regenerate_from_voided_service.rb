@@ -20,23 +20,30 @@ module Invoices
     def call
       return result.not_found_failure!(resource: "invoice") unless voided_invoice
       return result.not_allowed_failure!(code: "product_catalog_invoice_not_regenerable") if voided_invoice.product_catalog?
+      # Checked before the transaction: AdjustedFees::CreateService refuses it with call!, which would raise a server error.
+      return result.single_validation_failure!(field: :unit_amount_cents, error_code: "value_is_out_of_range") if unit_amount_out_of_range?
 
       ActiveRecord::Base.transaction do
+        # Locked before the subscription locks, so a concurrent request for the same invoice is
+        # refused below once the first replacement commits, instead of timing out on those locks.
+        voided_invoice.lock!
+        return result.forbidden_failure!(code: "status_not_voided") unless voided_invoice.voided? # rubocop:disable Rails/TransactionExitStatement
+        return result.forbidden_failure!(code: "invoice_already_regenerated") if already_regenerated? # rubocop:disable Rails/TransactionExitStatement
+
+        lock_progressive_billing_subscriptions
         create_regenerated_invoice
         create_invoice_subscriptions
         process_fees
         adjust_fees
         assign_applied_usage_thresholds
+        assign_applied_wallet_expiration
         Invoices::ApplyInvoiceCustomSectionsService.call!(invoice: regenerated_invoice)
         regenerated_invoice.fees_amount_cents = regenerated_invoice.fees.sum(:amount_cents)
         regenerated_invoice.sub_total_excluding_taxes_amount_cents = regenerated_invoice.fees.sum(:amount_cents)
 
         # apply taxes credits and coupons
         Credits::ProgressiveBillingService.call!(invoice: regenerated_invoice)
-        if should_create_coupon_credit?
-          Credits::AppliedCouponsService.call!(invoice: regenerated_invoice)
-          regenerated_invoice.fees.reload
-        end
+        Credits::AppliedCouponsService.call!(invoice: regenerated_invoice) if should_create_coupon_credit?
         totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice: regenerated_invoice, finalizing: true)
 
         # We intentionally return early from the transaction block if tax computation fails this is an async call,
@@ -61,6 +68,13 @@ module Invoices
       call_invoice_finalization_jobs(regenerated_invoice)
 
       result
+    rescue BaseLockService::FailedToAcquireLock
+      result.lock_acquisition_failure!(message: "subscription lock not acquired")
+    rescue BaseService::FailedResult => e
+      # The amount of a units-only adjustment comes from the charge model, so it is only known inside the transaction.
+      raise unless units_out_of_range?(e.result.error)
+
+      result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
     end
 
     private
@@ -69,6 +83,12 @@ module Invoices
     attr_reader :voided_invoice, :fees_params, :purchase_order_number
 
     delegate :customer, to: :voided_invoice
+
+    # Any replacement counts, whatever its status: a failed one is retried and a tax-pending one
+    # is finalized later, so a second one would bill the customer twice.
+    def already_regenerated?
+      voided_invoice.organization.invoices.where(voided_invoice_id: voided_invoice.id).exists?
+    end
 
     def issuing_date
       @issuing_date ||= Time.current.in_time_zone(customer.applicable_timezone).to_date
@@ -84,13 +104,17 @@ module Invoices
       true
     end
 
+    # A regenerated advance_charges invoice applies no coupon and no wallet.
     def should_create_coupon_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
       return false unless regenerated_invoice.fees_amount_cents&.positive?
 
       true
     end
 
     def should_create_applied_prepaid_credit?
+      return false if regenerated_invoice.regenerated_advance_charges?
+
       regenerated_invoice.total_amount_cents&.positive? && wallets.any?
     end
 
@@ -104,7 +128,7 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice: regenerated_invoice).call!
+      credit_result = Credits::CreditNoteService.call!(invoice: regenerated_invoice)
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits
     end
@@ -166,7 +190,7 @@ module Invoices
             )
           )
         else
-          fee.invoice_display_name = adjusted_fee.invoice_display_name if adjusted_fee.invoice_display_name.present?
+          fee.invoice_display_name = adjusted_fee.invoice_display_name
           fee.charge_id = adjusted_fee.charge_id if adjusted_fee.charge_id.present?
           fee.subscription_id = adjusted_fee.subscription_id if adjusted_fee.subscription_id.present?
           fee.units = adjusted_fee.units if adjusted_fee.units.present?
@@ -176,7 +200,7 @@ module Invoices
           if adjusted_fee.adjusted_units?
             unit_cents = fee.unit_amount_cents
             amount_cents = (units * unit_cents).round
-            precise_unit_amount = unit_cents.to_f / subunit
+            precise_unit_amount = unit_cents.to_d / subunit
           else
             unit_cents = adjusted_fee.unit_precise_amount_cents
             amount_cents = (units * unit_cents).round
@@ -193,6 +217,16 @@ module Invoices
       end
     end
 
+    # Held until this transaction ends, so the regenerated invoice and a new progressive billing
+    # invoice of the subscription cannot both credit the same previous progressive billing invoice.
+    def lock_progressive_billing_subscriptions
+      return unless voided_invoice.progressive_billing?
+
+      voided_invoice.subscriptions.order(:id).each do |subscription|
+        Subscriptions::LockService.call(subscription:) { nil }
+      end
+    end
+
     def assign_applied_usage_thresholds
       return unless voided_invoice.progressive_billing?
 
@@ -204,8 +238,23 @@ module Invoices
       end
     end
 
+    def assign_applied_wallet_expiration
+      voided_invoice.applied_wallet_expiration&.dup&.update!(invoice: regenerated_invoice)
+    end
+
     def voided_invoice_fees
       @voided_invoice_fees ||= voided_invoice.fees.where(id: fees_params.map { |fee| fee[:id] }.compact).index_by(&:id)
+    end
+
+    def unit_amount_out_of_range?
+      fees_params.any? do |fee_params|
+        fee_params[:unit_amount_cents].present? &&
+          AdjustedFee.unit_precise_amount_out_of_range?(fee_params[:unit_amount_cents], currency: voided_invoice.currency, units: fee_params[:units])
+      end
+    end
+
+    def units_out_of_range?(error)
+      error.is_a?(BaseService::ValidationFailure) && error.messages[:units]&.include?("value_is_out_of_range")
     end
 
     def process_fees
@@ -216,7 +265,7 @@ module Invoices
         end
 
         adjusted_fee_params = {
-          invoice_display_name: fee_params[:invoice_display_name],
+          invoice_display_name: fee_params.key?(:invoice_display_name) ? fee_params[:invoice_display_name] : dup_fee&.invoice_display_name,
           units: fee_params[:units],
           charge_id: fee_params[:charge_id],
           charge_filter_id: fee_params[:charge_filter_id],
@@ -240,6 +289,7 @@ module Invoices
       dup_fee.taxes_amount_cents = 0
       dup_fee.taxes_precise_amount_cents = 0
       dup_fee.precise_coupons_amount_cents = 0
+      dup_fee.progressive_billing_credit_amount_cents = 0
       dup_fee.taxes_base_rate = 0
       dup_fee.taxes_rate = 0
       dup_fee.original_fee = voided_fee.original_fee || voided_fee
@@ -284,7 +334,8 @@ module Invoices
         datetime: voided_invoice.created_at,
         billing_entity: voided_invoice.billing_entity,
         payment_term: voided_invoice.snapshotted_payment_term,
-        payment_term_source: voided_invoice.payment_term_source
+        payment_term_source: voided_invoice.payment_term_source,
+        progressive_billing_trigger: voided_invoice.progressive_billing_trigger
       ).invoice.tap do |invoice|
         invoice.update!(
           voided_invoice_id: voided_invoice.id,

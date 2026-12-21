@@ -158,6 +158,21 @@ RSpec.describe Api::V2::CreditNotesController do
         expect(response).to be_v2_not_found_error("invoice")
       end
     end
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
+          total_amount_cents: 100, total_paid_amount_cents: 100)
+      end
+      let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+
+      it "returns an invalid type or status error without creating a credit note" do
+        expect { request }.not_to change(CreditNote, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "invalid_type_or_status", details: [])
+      end
+    end
   end
 
   describe "POST /api/v2/credit_notes", :premium do
@@ -195,6 +210,21 @@ RSpec.describe Api::V2::CreditNotesController do
         request
 
         expect(response).to be_v2_not_found_error("invoice")
+      end
+    end
+
+    context "when the invoice is a credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, payment_status: "succeeded", currency: "EUR", fees_amount_cents: 100,
+          total_amount_cents: 100, total_paid_amount_cents: 100)
+      end
+      let(:fee) { create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+
+      it "returns an invalid type or status error without creating a credit note" do
+        expect { request }.not_to change(CreditNote, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "invalid_type_or_status", details: [])
       end
     end
   end

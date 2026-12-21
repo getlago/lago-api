@@ -22,26 +22,26 @@ module Events
 
       attr_reader :target_filter
 
-      def other_filters
-        @other_filters ||= target_filter.filters.reject { it.id == target_filter.selected_filter.id }
-      end
-
       # An event matching several filters is billed on the one EventMatchingService picks, so the
       # selected filter ignores every overlapping filter taking precedence over it.
       def preceding_filters
-        selected_precedence = target_filter.filter_precedence(target_filter.selected_filter)
+        selected_filter = target_filter.selected_filter
+        selected_precedence = target_filter.filter_precedence(selected_filter)
 
-        other_filters.filter_map do |filter|
-          next unless (target_filter.filter_precedence(filter) <=> selected_precedence).negative?
+        # Overlap first: a segment's precedence is a new array per call, and few filters overlap.
+        target_filter.filter_index.overlapping_filters(result.matching_filters).filter_map do |filter|
+          next if filter.id == selected_filter.id
 
           child = target_filter.filter_values(filter)
-          child if overlapping?(child)
-        end
-      end
+          windows = target_filter.precedence_windows(filter)
+          next (child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?) unless windows
 
-      def overlapping?(child)
-        child.all? do |key, values|
-          !result.matching_filters.key?(key) || values.intersect?(result.matching_filters[key])
+          # A filter whose rank changes inside the window only takes precedence over the events of the
+          # parts where it ranks first.
+          preceding = windows.filter_map { |from, to, precedence| [from, to] if (precedence <=> selected_precedence).negative? }
+          next child if preceding.size == windows.size
+
+          IgnoredFilter.within(child, preceding) if preceding.any?
         end
       end
     end

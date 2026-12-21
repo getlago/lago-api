@@ -16,6 +16,30 @@ RSpec.describe Organization do
     it do
       expect(subject).to define_enum_for(:environment).backed_by_column_of_type(:enum).validating
         .with_values(production: "production", sandbox: "sandbox")
+      expect(subject).to define_enum_for(:activation_status).backed_by_column_of_type(:enum).validating.with_prefix
+        .with_values(pending_payment_method: "pending_payment_method", active: "active")
+      expect(subject).to define_enum_for(:document_numbering).validating
+        .with_values(per_customer: 0, per_organization: 1)
+    end
+  end
+
+  it "ignores the dropped columns" do
+    expect(described_class.ignored_columns).to include("clickhouse_aggregation", "pre_filter_events", "clickhouse_deduplication_enabled")
+  end
+
+  it "lists the integrations" do
+    expect(described_class::NON_PREMIUM_INTEGRATIONS).to eq(%w[anrok])
+    expect(described_class::INTEGRATIONS).to eq(%w[anrok] + described_class::PREMIUM_INTEGRATIONS)
+  end
+
+  it "keeps the security logs for 90 days" do
+    expect(described_class::SECURITY_LOGS_RETENTION_DAYS).to eq(90)
+  end
+
+  describe "normalizations" do
+    it "sanitizes email on assignment" do
+      organization.email = " hello@some\u200Bthing\u2013other.com "
+      expect(organization.email).to eq("hello@something-other.com")
     end
   end
 
@@ -25,6 +49,7 @@ RSpec.describe Organization do
         .inverse_of(:sandbox_organization)
       expect(subject).to have_one(:sandbox_organization).class_name("Organization")
         .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
+      expect(subject).to have_one(:deletion_request).class_name("OrganizationDeletionRequest").inverse_of(:organization)
       expect(subject).to have_many(:stripe_payment_providers)
       expect(subject).to have_many(:gocardless_payment_providers)
       expect(subject).to have_many(:adyen_payment_providers)
@@ -59,7 +84,9 @@ RSpec.describe Organization do
       expect(subject).to have_many(:hubspot_integrations)
       expect(subject).to have_many(:netsuite_integrations)
       expect(subject).to have_many(:xero_integrations)
+      expect(subject).to have_many(:quickbooks_integrations)
       expect(subject).to have_one(:salesforce_integration)
+      expect(subject).to have_many(:agent_storefront_integrations)
       expect(subject).to have_many(:data_exports)
       expect(subject).to have_many(:dunning_campaigns)
       expect(subject).to have_many(:daily_usages)
@@ -80,6 +107,11 @@ RSpec.describe Organization do
       expect(subject).to have_many(:x402_connections).class_name("X402::Connection")
       expect(subject).to have_many(:x402_settlements).class_name("X402::Settlement")
       expect(subject).to have_many(:x402_sign_in_nonces).class_name("X402::SignInNonce")
+      expect(subject).to have_many(:scim_tokens)
+      expect(subject).to have_many(:scim_identities)
+      expect(subject).to have_many(:scim_groups)
+      expect(subject).to have_many(:scim_group_members)
+      expect(subject).to have_many(:scim_group_roles)
 
       expect(subject).to have_one(:applied_dunning_campaign).conditions(applied_to_organization: true)
       expect(subject).to have_many(:pending_vies_checks)
@@ -87,6 +119,8 @@ RSpec.describe Organization do
       expect(subject).to have_many(:orders)
       expect(subject).to have_many(:triggered_alerts).class_name("UsageMonitoring::TriggeredAlert")
         .conditions(kind: "triggered")
+      expect(subject).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
+      expect(subject).to have_many(:contract_activities).class_name("UsageMonitoring::ContractActivity")
     end
   end
 
@@ -296,9 +330,61 @@ RSpec.describe Organization do
     describe "of the defaults" do
       subject(:organization) { create(:organization) }
 
-      it "is a production organization, not self-serve and unlinked" do
+      it "is an active production organization, not self-serve and unlinked" do
         expect(organization.reload).to have_attributes(self_serve: false, environment: "production",
-          production_organization_id: nil)
+          production_organization_id: nil, activation_status: "active")
+      end
+    end
+
+    describe "of activation_status" do
+      let(:self_serve_production) { create(:organization, :self_serve) }
+      let(:regular) { create(:organization) }
+      let(:sandbox) { create(:organization, :self_serve, :sandbox, production_organization: self_serve_production) }
+
+      context "with a self-serve production organization waiting for a payment method" do
+        subject(:organization) { build(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with a regular organization waiting for a payment method" do
+        subject(:organization) { build(:organization, activation_status: "pending_payment_method") }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with a self-serve sandbox waiting for a payment method" do
+        subject(:organization) do
+          build(:organization, :self_serve, :sandbox, production_organization: self_serve_production,
+            activation_status: "pending_payment_method")
+        end
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with an unknown value" do
+        before { organization.activation_status = "suspended" }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      it "refuses a waiting regular organization in the database, for writes that skip validations" do
+        expect { regular.update_columns(activation_status: "pending_payment_method") } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+      end
+
+      it "refuses a waiting sandbox in the database, for writes that skip validations" do
+        expect { sandbox.update_columns(activation_status: "pending_payment_method") } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
       end
     end
 
@@ -431,6 +517,12 @@ RSpec.describe Organization do
 
         it { is_expected.to be_valid }
       end
+
+      context "when it includes quickbooks" do
+        subject(:organization) { build(:organization, premium_integrations: ["quickbooks"]) }
+
+        it { is_expected.to be_valid }
+      end
     end
   end
 
@@ -499,6 +591,76 @@ RSpec.describe Organization do
 
       it "does not change the hmac key" do
         expect { subject }.not_to change(organization, :hmac_key)
+      end
+    end
+  end
+
+  describe ".pending_deletion" do
+    let(:pending) { create(:organization, deletion_requested_at: Time.current) }
+
+    before do
+      pending
+      create(:organization)
+    end
+
+    it "returns the organizations whose deletion was requested only" do
+      expect(described_class.pending_deletion).to eq([pending])
+    end
+  end
+
+  describe "realtime usage ingestion dates" do
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
+    let(:dates) { organization.reload.slice(:realtime_usage_ingestion_started_at, :realtime_usage_serving_starts_at).values }
+
+    before { freeze_time }
+
+    it "stays empty while the flag is off" do
+      organization.enable_feature_flag!(:realtime_usage_alerts)
+
+      expect(dates).to eq([nil, nil])
+    end
+
+    it "records when the flag is added, without opening serving" do
+      organization.enable_feature_flag!(:realtime_usage)
+
+      expect(dates).to eq([Time.current, nil])
+    end
+
+    it "keeps a serving date saved along with the flag" do
+      organization.update!(feature_flags: %w[realtime_usage], realtime_usage_serving_starts_at: 2.hours.from_now)
+
+      expect(dates).to eq([Time.current, 2.hours.from_now])
+    end
+
+    context "when the organization is created with the flag" do
+      let(:feature_flags) { %w[realtime_usage] }
+
+      it "records the creation" do
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+
+    context "when the organization is served from the buckets" do
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: %w[realtime_usage]) }
+
+      it "keeps both dates when another flag changes" do
+        organization.enable_feature_flag!(:realtime_usage_alerts)
+
+        expect(dates).to eq([Time.utc(2000), Time.utc(2000)])
+      end
+
+      it "clears both dates when the flag is removed" do
+        organization.disable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([nil, nil])
+      end
+
+      it "starts over when the flag is removed then added back" do
+        organization.disable_feature_flag!(:realtime_usage)
+        organization.enable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([Time.current, nil])
       end
     end
   end
@@ -888,6 +1050,98 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#effective_environment" do
+    subject(:organization) { build(:organization, :self_serve, :sandbox) }
+
+    include_context "with self-serve enabled"
+
+    it "is the stored environment" do
+      expect(organization.effective_environment).to eq("sandbox")
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is production whatever the stored environment" do
+        expect(organization.effective_environment).to eq("production")
+      end
+    end
+  end
+
+  describe "#effective_activation_status" do
+    subject(:organization) { build(:organization, :self_serve, activation_status:) }
+
+    include_context "with self-serve enabled"
+
+    let(:activation_status) { "pending_payment_method" }
+
+    it "is the stored status" do
+      expect(organization.effective_activation_status).to eq("pending_payment_method")
+    end
+
+    context "with an active organization" do
+      let(:activation_status) { "active" }
+
+      it "is active" do
+        expect(organization.effective_activation_status).to eq("active")
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is active whatever the stored status" do
+        expect(organization.effective_activation_status).to eq("active")
+      end
+    end
+  end
+
+  describe "#awaiting_payment_method?" do
+    subject(:organization) { build(:organization, :self_serve, activation_status:) }
+
+    include_context "with self-serve enabled"
+
+    let(:activation_status) { "pending_payment_method" }
+
+    it "is true for a pending organization" do
+      expect(organization.awaiting_payment_method?).to be(true)
+    end
+
+    context "with an active organization" do
+      let(:activation_status) { "active" }
+
+      it "is false" do
+        expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false for a pending organization" do
+        expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+  end
+
+  describe "#pending_deletion?" do
+    subject(:organization) { build(:organization, deletion_requested_at:) }
+
+    let(:deletion_requested_at) { Time.current }
+
+    it "is true once a deletion was requested" do
+      expect(organization.pending_deletion?).to be(true)
+    end
+
+    context "without a deletion request" do
+      let(:deletion_requested_at) { nil }
+
+      it "is false" do
+        expect(organization.pending_deletion?).to be(false)
+      end
+    end
+  end
+
   describe "#x402_payments_enabled?" do
     subject(:organization) { build(:organization, feature_flags:) }
 
@@ -905,6 +1159,33 @@ RSpec.describe Organization do
 
     context "without a premium license" do
       it { expect(organization.x402_payments_enabled?).to be(false) }
+    end
+  end
+
+  describe "#agent_storefront_enabled?" do
+    subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
+
+    let(:premium_integrations) { ["agent_storefront"] }
+    let(:feature_flags) { [] }
+
+    context "with a premium license", :premium do
+      it { expect(organization.agent_storefront_enabled?).to be(true) }
+
+      context "with a stale agent_storefront feature flag" do
+        let(:feature_flags) { ["agent_storefront"] }
+
+        it { expect(organization.agent_storefront_enabled?).to be(true) }
+      end
+
+      context "without the agent_storefront premium integration" do
+        let(:premium_integrations) { [] }
+
+        it { expect(organization.agent_storefront_enabled?).to be(false) }
+      end
+    end
+
+    context "without a premium license" do
+      it { expect(organization.agent_storefront_enabled?).to be(false) }
     end
   end
 end

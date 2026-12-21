@@ -39,21 +39,80 @@ RSpec.describe Charges::DestroyService do
     it "soft deletes all related filters" do
       freeze_time do
         expect { destroy_service.call }.to change { charge_filter.reload.deleted_at }.from(nil).to(Time.current)
+          .and change(charge_filter, :updated_at).to(Time.current)
       end
     end
 
     it "soft deletes all related filter values" do
       freeze_time do
         expect { destroy_service.call }.to change { filter_value.reload.deleted_at }.from(nil).to(Time.current)
+          .and change(filter_value, :updated_at).to(Time.current)
       end
     end
 
     context "when charge is not found" do
       it "returns an error" do
-        result = described_class.new(charge: nil).call
+        result = described_class.call(charge: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("charge_not_found")
+      end
+    end
+
+    context "with notify_plan_update" do
+      subject(:result) { described_class.call(charge:, notify_plan_update: true) }
+
+      let(:plan) { subscription.plan }
+
+      before do
+        allow(Utils::ActivityLog).to receive(:available?).and_return(true)
+        allow(Utils::KafkaProducer).to receive(:produce_async)
+      end
+
+      it "sends the plan.updated webhook, produces the activity log and flags the plan's draft invoices" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(result.charge).to be_discarded
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Utils::KafkaProducer).to have_received(:produce_async).once
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+
+      context "when notify_plan_update is not given" do
+        subject(:result) { described_class.call(charge:) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.charge).to be_discarded
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the plan is a child plan" do
+        let(:plan) { create(:plan, parent: subscription.plan) }
+        let(:charge) { create(:standard_charge, plan:, billable_metric:) }
+
+        it "notifies nothing" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.charge).to be_discarded
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the charge is not found" do
+        subject(:result) { described_class.call(charge: nil, notify_plan_update: true) }
+
+        it "notifies nothing and does not raise" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+          expect(result.error.error_code).to eq("charge_not_found")
+          expect(Utils::KafkaProducer).not_to have_received(:produce_async)
+          expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        end
       end
     end
 

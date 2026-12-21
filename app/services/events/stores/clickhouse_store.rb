@@ -190,6 +190,18 @@ module Events
         end
       end
 
+      def weighted_events_values
+        Events::Stores::Utils::ClickhouseConnection.with_retry do
+          # Match the whole-second duration used by weighted_sum.
+          seconds = sql_condition("date_diff('seconds', events_enriched.timestamp, toDateTime64(?, 5, 'UTC'))", to_datetime.ceil)
+          scope = events(force_from: true, ordered: true)
+            .where("events_enriched.decimal_value IS NOT NULL")
+            .order(Arel.sql("events_enriched.transaction_id"))
+
+          scope.pluck(Arel.sql("#{wide_decimal_value} * #{seconds} / #{charges_duration.days.to_i}")).map { |value| BigDecimal(value) }
+        end
+      end
+
       def count
         value = Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           connection.select_value(count_query).to_i
@@ -315,7 +327,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )
@@ -335,7 +347,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )
@@ -376,7 +388,7 @@ module Events
                 from_datetime:,
                 to_datetime:,
                 decimal_date_scale: DECIMAL_DATE_SCALE,
-                timezone: customer.applicable_timezone
+                timezone:
               }
             ]
           )
@@ -514,7 +526,7 @@ module Events
         Events::Stores::Utils::ClickhouseConnection.connection_with_retry do |connection|
           sql = with_ctes(events_cte_queries(deduplicated_columns: %w[decimal_value]), <<-SQL)
             SELECT
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               #{with_count ? "count()" : "null"} as events_count
             FROM events
           SQL
@@ -535,7 +547,7 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               #{column_names},
-              sum(events.property),
+              sum(#{wide_decimal_sql("events.property")}),
               #{with_count ? "count()" : "null"}
             FROM events
             GROUP BY #{column_names}
@@ -636,11 +648,7 @@ module Events
           ctes_sql = events_cte_queries(
             select: [
               arel_table[:decimal_value],
-              Arel::Nodes::InfixOperation.new(
-                "*",
-                arel_table[:decimal_value],
-                Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
-              ).as("prorated_value")
+              prorated_decimal_value(ratio).as("prorated_value")
             ],
             deduplicated_columns: %w[decimal_value]
           )
@@ -648,7 +656,7 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               sum(events.prorated_value) as prorated_value,
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               count() as events_count
             FROM events
           SQL
@@ -670,11 +678,7 @@ module Events
           ctes_sql = events_cte_queries(
             select: groups + [
               arel_table[:decimal_value],
-              Arel::Nodes::InfixOperation.new(
-                "*",
-                arel_table[:decimal_value],
-                Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
-              ).as("prorated_value")
+              prorated_decimal_value(ratio).as("prorated_value")
             ],
             deduplicated_columns: %w[decimal_value]
           )
@@ -683,7 +687,7 @@ module Events
             SELECT
               #{group_names},
               sum(events.prorated_value) as prorated_value,
-              sum(events.decimal_value) as value,
+              sum(#{wide_decimal_sql("events.decimal_value")}) as value,
               count() as events_count
             FROM events
             GROUP BY #{group_names}
@@ -711,7 +715,7 @@ module Events
           sql = with_ctes(ctes_sql, <<-SQL)
             SELECT
               events.day,
-              sum(events.property) AS day_sum
+              sum(#{wide_decimal_sql("events.property")}) AS day_sum
             FROM events
             GROUP BY events.day
             ORDER BY events.day asc
@@ -733,7 +737,6 @@ module Events
               {
                 from_datetime:,
                 to_datetime: to_datetime.ceil,
-                decimal_scale: DECIMAL_SCALE,
                 initial_value: decimal_literal(initial_value || 0)
               }
             ]
@@ -748,6 +751,14 @@ module Events
           rows_count: result["rows_count"].to_i,
           initial_value:
         )
+      end
+
+      def weighted_opening_units(initial_value:)
+        return BigDecimal(0) if initial_value.to_d.zero?
+
+        # ClickHouse date_diff counts whole-second boundaries, even when the start is fractional.
+        seconds = to_datetime.ceil.to_i - from_datetime.to_i
+        initial_value.to_d * seconds / charges_duration.days.to_i
       end
 
       def grouped_weighted_sum(columns = grouped_by, initial_value: 0, initial_values: [])
@@ -773,8 +784,7 @@ module Events
               sanitize_colon(query.grouped_query(initial_values: formatted_initial_values)),
               {
                 from_datetime:,
-                to_datetime: to_datetime.ceil,
-                decimal_scale: DECIMAL_SCALE
+                to_datetime: to_datetime.ceil
               }
             ]
           )
@@ -795,7 +805,6 @@ module Events
                 {
                   from_datetime:,
                   to_datetime: to_datetime.ceil,
-                  decimal_scale: DECIMAL_SCALE,
                   initial_value: decimal_literal(initial_value || 0)
                 }
               ]
@@ -865,8 +874,8 @@ module Events
 
       def recurring_sum_sql(watermark)
         <<~SQL.squish
-          sum(events.property) AS value,
-          #{sql_condition("sumIf(events.property, events.enriched_at <= ?)", watermark)} AS snapshot_value,
+          sum(#{wide_decimal_sql("events.property")}) AS value,
+          #{sql_condition("sumIf(#{wide_decimal_sql("events.property")}, events.enriched_at <= ?)", watermark)} AS snapshot_value,
           count() AS events_count,
           #{sql_condition("countIf(events.enriched_at <= ?)", watermark)} AS snapshot_events_count
         SQL
@@ -916,16 +925,27 @@ module Events
       # An event is left out when it matches every key of one of the ignored filters.
       def ignored_filters_sql(ignored_filters = self.ignored_filters)
         conditions = ignored_filters.filter_map do |filters|
-          next if filters.empty?
+          properties, windows = BillingPeriodFilters::IgnoredFilter.split(filters)
 
-          clause = filters.filter_map do |key, values|
+          clause = properties.filter_map do |key, values|
             next if values.empty?
 
             sanitize_clickhouse_sql(
               ["(coalesce(events_enriched.properties[?], '') IN (?))", key.to_s, values.map(&:to_s)]
             )
-          end.join(" AND ")
-          clause.presence
+          end
+          next if clause.empty?
+
+          if windows
+            clause << windows.map do |from, to|
+              if to
+                sanitize_clickhouse_sql(["(events_enriched.timestamp >= ? AND events_enriched.timestamp < ?)", from, to])
+              else
+                sanitize_clickhouse_sql(["(events_enriched.timestamp >= ?)", from])
+              end
+            end.join(" OR ").then { "(#{it})" }
+          end
+          clause.join(" AND ")
         end
 
         conditions.map { "(#{it})" }.join(" OR ").presence
@@ -1061,6 +1081,19 @@ module Events
 
       def arel_table
         @arel_table ||= ::Clickhouse::EventsEnriched.arel_table
+      end
+
+      def wide_decimal_value
+        Arel::Nodes::SqlLiteral.new(wide_decimal_sql("#{arel_table.name}.decimal_value"))
+      end
+
+      # ClickHouse rewrites sum(x * ratio) into sum(x) * ratio, so the value is widened before the product.
+      def prorated_decimal_value(ratio)
+        Arel::Nodes::InfixOperation.new(
+          "*",
+          wide_decimal_value,
+          Arel::Nodes::Grouping.new(Arel::Nodes::SqlLiteral.new(ratio.to_s))
+        )
       end
 
       def grouped_arel_columns(columns = grouped_by)
