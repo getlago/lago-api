@@ -70,6 +70,24 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
       expect(WebMock).to have_requested(:post, calculations_url)
         .with { |req| JSON.parse(req.body)["transaction"]["id"] == invoice.id }
     end
+
+    context "when Fonoa answers without a calculation id" do
+      let(:calculation_response) { {data: {result: {total_net:, items:}}}.to_json }
+
+      it "fails with calculation_id_missing" do
+        expect(result).not_to be_success
+        expect(result.error.code).to eq("calculation_id_missing")
+      end
+    end
+  end
+
+  context "when not finalized and Fonoa answers without a calculation id" do
+    let(:calculation_response) { {data: {result: {total_net:, items:}}}.to_json }
+
+    it "returns the taxes" do
+      expect(result).to be_success
+      expect(result.calculation_id).to be_nil
+    end
   end
 
   context "when there is no fee" do

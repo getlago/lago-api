@@ -36,6 +36,11 @@ module Integrations
           calculation = client_result.calculation
           result.fees = ResponseMapper.new(payload:, calculation:).call
           result.calculation_id = calculation.dig("data", "id")
+          # Without the id, a finalized invoice would never be committed to Fonoa.
+          if finalized && result.calculation_id.blank?
+            return result.service_failure!(code: "calculation_id_missing", message: "Fonoa returned no calculation id")
+          end
+
           result
         rescue Integrations::Fonoa::Taxes::Error => e
           result.service_failure!(code: e.code, message: e.message)

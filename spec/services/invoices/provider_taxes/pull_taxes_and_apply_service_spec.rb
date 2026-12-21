@@ -1927,6 +1927,23 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
+        context "when Fonoa answers without a calculation id" do
+          let(:calculation_response) do
+            items = line_ids.map do |id|
+              {id:, indirect_tax_amount: tax_by_line.fetch(id), tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax_by_line.fetch(id), type: "vat"}]}
+            end
+            {data: {result: {total_net: "30.00", items:}}}.to_json
+          end
+
+          it "fails the invoice and stores no calculation" do
+            expect { pull_taxes_service.call }.not_to have_enqueued_job(Integrations::Fonoa::Taxes::CommitJob)
+
+            expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed")
+            expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "calculation_id_missing")
+            expect(IntegrationResource.where(syncable: invoice)).to be_empty
+          end
+        end
+
         it "takes the invoice lock around the call, with no open transaction" do
           allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:new).and_call_original
           open_transactions = ActiveRecord::Base.connection.open_transactions
