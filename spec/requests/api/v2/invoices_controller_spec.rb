@@ -888,6 +888,17 @@ RSpec.describe Api::V2::InvoicesController do
       end
     end
 
+    context "when the invoice is a credit purchase hidden until its payment" do
+      let(:invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+
+      it "returns a not found error without settling it" do
+        expect { subject }.not_to change { invoice.reload.attributes }
+
+        expect(response).to be_v2_not_found_error("invoice")
+        expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+      end
+    end
+
     context "when the invoice is voided" do
       let(:invoice) { create(:invoice, :voided, organization:, customer:, invoice_type: :contract) }
 
