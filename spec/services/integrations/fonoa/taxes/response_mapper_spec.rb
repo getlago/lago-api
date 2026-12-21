@@ -35,7 +35,8 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
           "items" => response_items,
           "total_gross" => BigDecimal("216"),
           "total_net" => BigDecimal("180"),
-          "total_indirect_tax_amount" => BigDecimal("36")
+          "total_indirect_tax_amount" => BigDecimal("36"),
+          "total_taxes" => [{"type" => "indirect", "tax_type" => "VAT", "amount" => response_items.sum { it["indirect_tax_amount"] }}]
         }.merge(result_overrides)
       }
     }
@@ -217,6 +218,14 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
+    context "when total_taxes is missing" do
+      let(:result_overrides) { {"total_taxes" => nil} }
+
+      it "raises amount_mismatch" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error) { |e| expect(e.code).to eq("amount_mismatch") }
+      end
+    end
+
     context "when total_net is missing" do
       let(:result_overrides) { {"total_net" => nil} }
 
@@ -338,11 +347,23 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         # 10.03 * 0.2 = 2.006, rounded per breakdown to 2.01
         %w[1 2 3].map { |id| response_item(id, net: "10.03", tax: "2.01") }
       end
-      let(:result_overrides) { {"total_net" => BigDecimal("30.09"), "total_indirect_tax_amount" => BigDecimal("6.02")} }
+      let(:result_overrides) { {"total_net" => BigDecimal("30.09")} }
 
-      it "gives 201 cents per line and ignores the total" do
-        # 3 * 201 = 603, not the 602 of the response total
+      it "gives 201 cents per line" do
         expect(results.map(&:tax_amount_cents)).to eq([201, 201, 201])
+      end
+
+      context "when the tax total is 6.02" do
+        let(:result_overrides) do
+          {"total_net" => BigDecimal("30.09"), "total_taxes" => [{"type" => "indirect", "tax_type" => "VAT", "amount" => BigDecimal("6.02")}]}
+        end
+
+        it "raises amount_mismatch and reports I5" do
+          # 3 * 201 = 603 cents on the lines, 602 in the total
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax total does not match the line taxes")
+          expect(Sentry).to have_received(:capture_message)
+            .with(kind_of(String), level: :warning, extra: {check: "I5", invoice_id: invoice.id, integration_id: integration.id})
+        end
       end
     end
 
