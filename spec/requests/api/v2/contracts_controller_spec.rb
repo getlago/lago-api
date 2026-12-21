@@ -114,12 +114,23 @@ RSpec.describe Api::V2::ContractsController do
     context "without a plan" do
       let(:create_params) { super().except(:plan_code) }
 
-      it "creates a plan-less contract, without rate cards" do
-        subject
+      it "refuses a contract that would start active without any rate card" do
+        expect { subject }.not_to change(Contract, :count)
 
-        expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(plan_code: nil)
-        expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(json[:details]).to eq([{code: "value_is_mandatory", field: "status", meta: {}}])
+      end
+
+      context "when created as a draft" do
+        let(:create_params) { super().merge(status: "draft", started_at: "2026-10-01T00:00:00Z") }
+
+        it "creates a plan-less draft, without rate cards" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: nil, status: "draft")
+          expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+        end
       end
     end
 

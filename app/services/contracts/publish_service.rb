@@ -48,6 +48,11 @@ module Contracts
             result.single_validation_failure!(field: :customer, error_code: "customer_deleted").raise_if_error!
           end
 
+          # An active contract takes no card, so a plan-less one activated empty could never be priced.
+          if contract.started_at <= Time.current && contract.catalog_plan.nil? && contract.applied_rate_cards.none?
+            result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory").raise_if_error!
+          end
+
           # Create refuses a live sibling, but two concurrent creates can still commit
           # one, as the unique index is per status.
           if (sibling_status = live_sibling_status)
@@ -63,7 +68,7 @@ module Contracts
           Utils::ActivityLog.produce_after_commit(contract, "contract.published")
 
           # Inside the transaction, so an activation that fails rolls back the move to pending.
-          # As on create, a contract without cards or with unpriced cards goes active:
+          # As on create, a plan-based contract without cards or with unpriced cards goes active:
           # ActivateService skips a card it cannot schedule.
           Contracts::ActivateService.call!(contract:) if contract.started_at <= Time.current
 
