@@ -49,7 +49,9 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:taxes_precise_amount_cents).of_type("Float!")
     expect(subject).to have_field(:taxes_rate).of_type("Float")
     expect(subject).to have_field(:total_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:total_after_credits_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:units).of_type("Float!")
+    expect(subject).to have_field(:wallet_credit_after_tax_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:wallet_credit_before_tax_amount_cents).of_type("BigInt!")
 
     expect(subject).to have_field(:applied_taxes).of_type("[FeeAppliedTax!]")
@@ -222,22 +224,27 @@ RSpec.describe Types::Fees::Object do
     end
   end
 
-  describe "#wallet_credit_before_tax_amount_cents" do
-    subject { run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee) }
-
-    context "when a wallet paid part of the fee before tax" do
-      let(:fee) { build(:fee, fee_type: "product", precise_wallet_coverage_before_tax_amount_cents: 2_000) }
-
-      it "returns the credit in cents" do
-        expect(subject).to eq(2_000)
-      end
+  describe "wallet credits" do
+    let(:fee) do
+      build(:fee, fee_type: :product, amount_cents: 10_000, taxes_amount_cents: 1_600,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
     end
 
-    context "when no wallet paid the fee before tax" do
-      let(:fee) { build(:charge_fee) }
+    it "returns both deductions, the gross fee total and the total after credits" do
+      expect(run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee)).to eq(2_000)
+      expect(run_graphql_field("Fee.walletCreditAfterTaxAmountCents", fee)).to eq(1_000)
+      expect(run_graphql_field("Fee.totalAmountCents", fee)).to eq(10_000 + 1_600)
+      expect(run_graphql_field("Fee.totalAfterCreditsAmountCents", fee)).to eq(10_000 - 2_000 + 1_600 - 1_000)
+    end
 
-      it "returns zero" do
-        expect(subject).to eq(0)
+    context "when a legacy wallet paid the subscription invoice" do
+      let(:invoice) { build(:invoice, invoice_type: :subscription, prepaid_credit_amount_cents: 10_000, total_amount_cents: 0) }
+      let(:fee) { build(:charge_fee, invoice:, amount_cents: 10_000, taxes_amount_cents: 0) }
+
+      it "does not attribute the invoice payment to the fee" do
+        expect(run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee)).to eq(0)
+        expect(run_graphql_field("Fee.walletCreditAfterTaxAmountCents", fee)).to eq(0)
+        expect(run_graphql_field("Fee.totalAfterCreditsAmountCents", fee)).to be_nil
       end
     end
   end

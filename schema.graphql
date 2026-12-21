@@ -8610,10 +8610,12 @@ type Fee implements InvoiceItem {
   taxesAmountCents: BigInt!
   taxesPreciseAmountCents: Float!
   taxesRate: Float
+  totalAfterCreditsAmountCents: BigInt
   totalAmountCents: BigInt!
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!
+  walletCreditAfterTaxAmountCents: BigInt!
   walletCreditBeforeTaxAmountCents: BigInt!
   walletTransaction: WalletTransaction
 }
@@ -9445,6 +9447,8 @@ type Invoice {
   voidable: Boolean!
   voidedAt: ISO8601DateTime
   voidedInvoiceId: String
+  walletCreditAfterTaxAmountCents: BigInt!
+  walletCreditBeforeTaxAmountCents: BigInt!
   xmlUrl: String
   xmlUrlExpiresAt: ISO8601DateTime
 }

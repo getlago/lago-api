@@ -188,7 +188,8 @@ RSpec.describe Api::V2::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract")
+      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract",
+        wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 0)
       expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts)
     end
 
@@ -272,6 +273,46 @@ RSpec.describe Api::V2::InvoicesController do
       expect(json[:invoice][:customer]).to include(lago_id: customer.id, external_id: customer.external_id)
       expect(json[:invoice][:contracts].map { it[:lago_id] }).to eq([contract_rate_card.contract_id])
       expect(json[:invoice]).to include(applied_invoice_custom_sections: [], error_details: [])
+    end
+
+    it "shows the same wallet deductions on the invoice and its fully paid fee" do
+      contract_invoice.update!(fees_amount_cents: 3_000, prepaid_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 1_000, sub_total_including_taxes_amount_cents: 1_000,
+        prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0)
+      fee.update!(amount_cents: 3_000, precise_amount_cents: 3_000, taxes_amount_cents: 0,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
+
+      subject
+
+      deductions = {
+        wallet_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 3_000 - 2_000,
+        wallet_credit_after_tax_amount_cents: 1_000
+      }
+      expect(json[:invoice]).to include(deductions.merge(total_amount_cents: 3_000 - 2_000 - 1_000))
+      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_after_credits_amount_cents: 0))
+    end
+
+    context "when a card payment settles the invoice after wallet credit" do
+      let(:contract_invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :contract, payment_status: :succeeded,
+          fees_amount_cents: 10_000, prepaid_credit_before_tax_amount_cents: 5_000,
+          sub_total_excluding_taxes_amount_cents: 5_000, taxes_amount_cents: 1_000,
+          sub_total_including_taxes_amount_cents: 6_000, total_amount_cents: 6_000, total_paid_amount_cents: 6_000)
+      end
+      let(:fee) do
+        create(:fee, **fee_attributes, amount_cents: 10_000, precise_amount_cents: 10_000,
+          precise_wallet_coverage_before_tax_amount_cents: 5_000, taxes_amount_cents: 1_000)
+      end
+
+      it "keeps the fee total after credits separate from the outstanding invoice balance" do
+        subject
+
+        expect(json[:invoice][:total_due_amount_cents]).to eq(0)
+        line = json[:invoice][:fees].sole
+        expect(line).to include(total_amount_cents: 10_000 + 1_000, total_after_credits_amount_cents: 10_000 - 5_000 + 1_000)
+        expect(line).not_to have_key(:total_due_amount_cents)
+      end
     end
 
     context "with more fees than an expansion holds" do
