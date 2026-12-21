@@ -22,11 +22,9 @@ module UsageMonitoring
       # Bucket-served segments may trail it by the pipeline lag; the contract's next activity catches up.
       measured_at = Time.current
 
-      # A period that just closed leaves the usage before billing writes its fees, so a lifetime value would dip:
-      # lifetime alerts wait for the billing run, and the activity goes back to the clock until then.
-      @held = alerts.any?(&:window_lifetime?) && contract.awaiting_billing?(measured_at)
-      alerts = alerts.reject(&:window_lifetime?) if held
-      return finish_activity if alerts.empty?
+      # The billing run tracks the contract again once it wrote the fees the held lifetime alerts wait for
+      alerts = alerts.reject(&:window_lifetime?) if contract.lifetime_alerts_held?(alerts, measured_at)
+      return delete_activity if alerts.empty?
 
       begin
         usage = Contracts::CurrentUsageService.call!(
@@ -37,9 +35,8 @@ module UsageMonitoring
           latency_caller: "alerts"
         )
       rescue
-        # As for subscriptions, a usage that failed to build is not retried: the next activity, or the next tick for a
-        # held one, evaluates the contract again
-        finish_activity
+        # As for subscriptions, a usage that failed to build is not retried: the next activity evaluates the contract again
+        delete_activity
         raise
       end
 
@@ -51,7 +48,7 @@ module UsageMonitoring
         exception_to_raise ||= e
       end
 
-      finish_activity
+      delete_activity
       raise exception_to_raise if exception_to_raise
 
       result
@@ -59,7 +56,7 @@ module UsageMonitoring
 
     private
 
-    attr_reader :contract_activity, :held
+    attr_reader :contract_activity
 
     delegate :contract, to: :contract_activity
 
@@ -72,16 +69,6 @@ module UsageMonitoring
     def delete_activity
       contract_activity.delete
       result
-    end
-
-    # The clock enqueues a held activity again on its next tick
-    def finish_activity
-      if held
-        contract_activity.update!(enqueued: false, enqueued_at: nil)
-        result
-      else
-        delete_activity
-      end
     end
   end
 end

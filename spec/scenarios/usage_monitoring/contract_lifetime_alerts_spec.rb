@@ -88,9 +88,11 @@ describe "Lifetime contract alerts across periods, a replaced contract and a voi
     expect(amount_alert.reload.previous_value).to eq(2_500)
     expect(tokens_alert.reload.previous_value).to eq(2_000)
     expect(monthly_alert.reload.previous_value).to eq(100)
-    expect(UsageMonitoring::ContractActivity.where(organization:).sole).to have_attributes(enqueued: false)
+    expect(UsageMonitoring::ContractActivity.where(organization:)).to be_empty
 
+    # Billing January tracks the contract again, so the lifetime alerts are evaluated without a new event
     billing_run(february + 17.minutes)
+    expect(UsageMonitoring::ContractActivity.where(organization:)).to exist
     sweep(february + 18.minutes)
 
     expect(amount_alert.reload.previous_value).to eq(2_600) # January's fees 2000 + 500, February's 100 tokens × 1¢

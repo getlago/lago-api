@@ -353,6 +353,12 @@ module BillingOperations
         operation.update!(processed_at: timestamp)
         reset_billing_clock(operation) if !operation.late_payment? && BillingOperation::PERIODIC_ACTIONS.key?(operation.action_type)
       end
+
+      # Lifetime alerts wait for these fees while the clock is due: billing them ends the wait
+      UsageMonitoring::TrackLifetimeAlertActivitiesService.call!(
+        organization: customer.organization,
+        contracts: customer.contracts.where(id: operations.map { it.contract_rate_card.contract_id })
+      )
     end
 
     def reset_billing_clock(operation)
