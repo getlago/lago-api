@@ -38,9 +38,7 @@ module Invoices
     attr_reader :invoice, :connections
 
     def invoice_connections
-      InvoiceConnection::CATEGORIES.values.map do |category|
-        connection = connections[category]
-
+      connections.map do |category, connection|
         {
           invoice_id: invoice.id,
           organization_id: invoice.organization_id,

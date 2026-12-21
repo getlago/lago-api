@@ -62,6 +62,7 @@ module Subscriptions
 
         InvoiceCustomSections::AttachToResourceService.call(resource: new_sub, params:)
 
+        BillingObjectConnections::CarryOverService.call!(from: current_subscription, to: new_sub, params:)
         BillingObjectConnections::AttachToResourceService.call!(resource: new_sub, params:)
 
         after_commit do
