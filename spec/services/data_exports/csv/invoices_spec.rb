@@ -79,7 +79,9 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
     instance_double("V1::InvoiceSerializer", serialize: serialized_invoice)
   end
 
-  let_it_be(:organization) { create_default(:organization, premium_integrations: ["progressive_billing"]) }
+  let_it_be(:organization, refind: true) do
+    create_default(:organization, premium_integrations: ["progressive_billing"], feature_flags: %w[catalog_wallets])
+  end
 
   before_all do
     create_default(:customer)
@@ -97,25 +99,47 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
   end
 
   describe "#call" do
-    subject(:result) do
-      described_class.new(data_export_part:, serializer_klass:).call
+    subject(:result) { service.call }
+
+    let(:service) { described_class.new(data_export_part:, serializer_klass:) }
+    let(:legacy_row) do
+      <<~CSV.chomp
+        "invoice-lago-id-123","SEQ123","false","2023-01-01","customer-lago-id-456","CUST123","customer name","customer@eamil.com","US","123456789","INV123","PO-12345","credit","pending","finalized","http://api.lago.com/invoice.pdf","USD","70000","1655","10500","334","1000","77511","2023-02-01","2023-12-22","false","27511","50000","334","999"
+      CSV
     end
 
-    it "generates the correct CSV output" do
-      expected_csv = <<~CSV
-        "invoice-lago-id-123","SEQ123","false","2023-01-01","customer-lago-id-456","CUST123","customer name","customer@eamil.com","US","123456789","INV123","PO-12345","credit","pending","finalized","http://api.lago.com/invoice.pdf","USD","70000","1655","10500","334","1000","77511","2023-02-01","2023-12-22","false","27511","50000","334","999","0","0"
-      CSV
-
-      expect(result).to be_success
+    let(:csv_output) do
       file = result.csv_file
-      generated_csv = file.read
+      file.read
+    ensure
+      file&.close
+      File.unlink(file.path) if file
+    end
 
-      file.close
-      File.unlink(file.path)
-      expect(generated_csv).to eq(expected_csv)
+    it "appends both wallet columns after the progressive billing credit" do
+      expect(result).to be_success
+      expect(service.headers.last(2)).to eq(%w[wallet_credit_before_tax_amount_cents wallet_credit_after_tax_amount_cents])
+      expect(csv_output).to eq(%(#{legacy_row},"0","0"\n))
+    end
+
+    context "without catalog wallets" do
+      before { organization.disable_feature_flag!(:catalog_wallets) }
+
+      it "keeps the original invoice CSV header and row" do
+        expect(service.headers).to eq(%w[
+          lago_id sequential_id partner_billing issuing_date customer_lago_id customer_external_id
+          customer_name customer_email customer_country customer_tax_identification_number invoice_number
+          purchase_order_number invoice_type payment_status status file_url currency fees_amount_cents
+          coupons_amount_cents taxes_amount_cents credit_notes_amount_cents prepaid_credit_amount_cents
+          total_amount_cents payment_due_date payment_dispute_lost_at payment_overdue total_due_amount_cents
+          total_paid_amount_cents total_offsetted_credit_note_amount_cents progressive_billing_credit_amount_cents
+        ])
+        expect(csv_output).to eq("#{legacy_row}\n")
+      end
     end
 
     context "with contract and subscription invoices in the same export" do
+      let(:service) { described_class.new(data_export_part:) }
       let(:invoice) { create(:invoice, organization:, invoice_type: :subscription, prepaid_credit_amount_cents: 300) }
       let(:contract_invoice) do
         create(:invoice, organization:, invoice_type: :contract, fees_amount_cents: 2_800,
@@ -127,9 +151,7 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
       end
 
       it "keeps both wallet credits separate from legacy prepaid credit" do
-        service = described_class.new(data_export_part:)
-        file = service.call.csv_file
-        rows = CSV.parse(file.read, headers: service.headers).index_by { it["lago_id"] }
+        rows = CSV.parse(csv_output, headers: service.headers).index_by { it["lago_id"] }
 
         expect(rows.fetch(contract_invoice.id).to_h).to include(
           "prepaid_credit_amount_cents" => "0",
@@ -142,9 +164,6 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
           "wallet_credit_before_tax_amount_cents" => "0",
           "wallet_credit_after_tax_amount_cents" => "0"
         )
-      ensure
-        file&.close
-        File.unlink(file.path) if file
       end
     end
 
@@ -210,18 +229,10 @@ RSpec.describe DataExports::Csv::Invoices, :premium do
 
       before { billing_entity }
 
-      it "adds billing_entity_code to the csv" do
-        expected_csv = <<~CSV
-          "invoice-lago-id-123","SEQ123","false","2023-01-01","customer-lago-id-456","CUST123","customer name","customer@eamil.com","US","123456789","INV123","PO-12345","credit","pending","finalized","http://api.lago.com/invoice.pdf","USD","70000","1655","10500","334","1000","77511","2023-02-01","2023-12-22","false","27511","50000","334","999","the-test-bil-ent","0","0"
-        CSV
-
+      it "keeps the billing entity code before the wallet columns" do
         expect(result).to be_success
-        file = result.csv_file
-        generated_csv = file.read
-
-        file.close
-        File.unlink(file.path)
-        expect(generated_csv).to eq(expected_csv)
+        expect(service.headers.last(3)).to eq(%w[billing_entity_code wallet_credit_before_tax_amount_cents wallet_credit_after_tax_amount_cents])
+        expect(csv_output).to eq(%(#{legacy_row},"the-test-bil-ent","0","0"\n))
       end
     end
   end
