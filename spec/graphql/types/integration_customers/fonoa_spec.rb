@@ -8,6 +8,7 @@ RSpec.describe Types::IntegrationCustomers::Fonoa do
   it do
     expect(subject).to have_field(:id).of_type("ID!")
     expect(subject).to have_field(:category).of_type("IntegrationConnectionCategoryEnum")
+    expect(subject).to have_field(:code).of_type("String")
     expect(subject).to have_field(:external_customer_id).of_type("String")
     expect(subject).to have_field(:integration_code).of_type("String")
     expect(subject).to have_field(:integration_id).of_type("ID")

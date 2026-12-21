@@ -6,6 +6,7 @@ module Types
       graphql_name "FonoaCustomer"
 
       field :category, Types::IntegrationCustomers::ConnectionCategoryEnum, null: true
+      field :code, String, null: true
       field :external_customer_id, String, null: true
       field :id, ID, null: false
       field :integration_code, String, null: true

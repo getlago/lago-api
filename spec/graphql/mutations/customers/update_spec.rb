@@ -279,6 +279,7 @@ RSpec.describe Mutations::Customers::Update do
                 id
                 integrationType
                 integrationCode
+                code
                 category
                 isDefault
               }
@@ -326,6 +327,7 @@ RSpec.describe Mutations::Customers::Update do
               "id" => fonoa_customer.id,
               "integrationType" => "fonoa",
               "integrationCode" => "fonoa_prod",
+              "code" => "fonoa_prod",
               "category" => "tax",
               "isDefault" => true
             }
