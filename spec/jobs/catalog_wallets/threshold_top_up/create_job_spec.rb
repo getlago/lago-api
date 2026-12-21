@@ -117,14 +117,13 @@ describe CatalogWallets::ThresholdTopUp::CreateJob do
       before do
         failed_top_up
         create_failed_top_up(failed_at: 61.minutes.ago)
+        allow(CatalogWallets::ThresholdTopUp::CreateService).to receive(:call!).and_call_original
       end
 
       def create_failed_top_up(failed_at:)
         create(:catalog_wallet_transaction, :ongoing_balance, :failed, organization:, catalog_wallet: wallet, credit_allocation:,
           purchase_amount_cents: 5_500, created_at: failed_at - 1.minute, failed_at:)
       end
-
-      before { allow(CatalogWallets::ThresholdTopUp::CreateService).to receive(:call!).and_call_original }
 
       it "does nothing, even with the wallet under its threshold and the pause over" do
         expect { perform }.not_to change(CatalogWalletTransaction, :count)
