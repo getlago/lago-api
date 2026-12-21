@@ -46,8 +46,8 @@ RSpec.describe Integrations::Aggregator::Invoices::Hubspot::BaseService do
       let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:customer) { create(:customer, organization:) }
 
-      it "returns the customer's default Hubspot connection" do
-        expect(service.send(:integration_customer)).to eq(integration_customer)
+      it "ignores the customer's Hubspot connection without a CRM snapshot" do
+        expect(service.send(:integration_customer)).to be_nil
       end
 
       context "when the invoice skipped the CRM connection" do

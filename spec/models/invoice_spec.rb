@@ -1194,13 +1194,13 @@ RSpec.describe Invoice do
       end
     end
 
-    context "with default integration salesforce customer" do
+    context "without a CRM snapshot" do
       before do
         create(:salesforce_customer, customer:)
       end
 
-      it "returns true" do
-        expect(method_call).to eq(true)
+      it "ignores the customer's salesforce connection" do
+        expect(method_call).to eq(false)
       end
     end
 
@@ -1286,10 +1286,8 @@ RSpec.describe Invoice do
       end
 
       context "when the snapshot skipped the CRM connection" do
-        let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
-        let(:integration) { create(:hubspot_integration, organization:, sync_invoices:) }
-
         before do
+          create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
           create(:invoice_connection, invoice:, category: "crm", integration_customer: nil)
         end
 
@@ -1343,7 +1341,6 @@ RSpec.describe Invoice do
 
         context "when the snapshot is the salesforce connection" do
           let(:integration_customer) { create(:salesforce_customer, customer:) }
-          let(:invoice) { create(:invoice, customer:, organization:, status:, self_billed: true) }
           let(:sync_invoices) { true }
 
           it "returns false" do
@@ -1353,10 +1350,8 @@ RSpec.describe Invoice do
       end
 
       context "when the snapshot skipped the CRM connection" do
-        let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
-        let(:integration) { create(:hubspot_integration, organization:, sync_invoices:) }
-
         before do
+          create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
           create(:invoice_connection, invoice:, category: "crm", integration_customer: nil)
         end
 
@@ -1369,11 +1364,26 @@ RSpec.describe Invoice do
     context "when a contract invoice is finalized for a customer with a Hubspot integration" do
       let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract, status: :finalized) }
       let(:integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
+      let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
 
-      before { create(:hubspot_customer, integration:, customer:) }
+      before do
+        create(:invoice_connection, invoice:, category: "crm", integration_customer:)
+      end
 
       it "returns true" do
         expect(method_call).to eq(true)
+      end
+    end
+
+    context "when a finalized invoice has no CRM snapshot" do
+      let(:status) { :finalized }
+
+      before do
+        create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
+      end
+
+      it "ignores the customer's hubspot connection" do
+        expect(method_call).to eq(false)
       end
     end
 
@@ -1463,10 +1473,8 @@ RSpec.describe Invoice do
       end
 
       context "when the snapshot skipped the CRM connection" do
-        let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
-        let(:integration) { create(:hubspot_integration, organization:, sync_invoices:) }
-
         before do
+          create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
           create(:invoice_connection, invoice:, category: "crm", integration_customer: nil)
         end
 
@@ -1528,16 +1536,26 @@ RSpec.describe Invoice do
       end
 
       context "when the snapshot skipped the CRM connection" do
-        let(:integration_customer) { create(:hubspot_customer, integration:, customer:) }
-        let(:integration) { create(:hubspot_integration, organization:, sync_invoices:) }
-
         before do
+          create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
           create(:invoice_connection, invoice:, category: "crm", integration_customer: nil)
         end
 
         it "returns false" do
           expect(method_call).to eq(false)
         end
+      end
+    end
+
+    context "when a finalized invoice has no CRM snapshot" do
+      let(:status) { :finalized }
+
+      before do
+        create(:hubspot_customer, customer:, integration: create(:hubspot_integration, organization:, sync_invoices: true))
+      end
+
+      it "ignores the customer's hubspot connection" do
+        expect(method_call).to eq(false)
       end
     end
 
@@ -1580,8 +1598,8 @@ RSpec.describe Invoice do
     before { hubspot_customer }
 
     context "without a CRM snapshot" do
-      it "returns the customer's hubspot connection" do
-        expect(method_call).to eq(hubspot_customer)
+      it "returns nil" do
+        expect(method_call).to be_nil
       end
     end
 
@@ -1668,8 +1686,8 @@ RSpec.describe Invoice do
     before { salesforce_customer }
 
     context "without a CRM snapshot" do
-      it "returns the customer's salesforce connection" do
-        expect(method_call).to eq(salesforce_customer)
+      it "returns nil" do
+        expect(method_call).to be_nil
       end
     end
 
