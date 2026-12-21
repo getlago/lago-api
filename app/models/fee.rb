@@ -318,14 +318,10 @@ class Fee < ApplicationRecord
     precise_wallet_coverage_after_tax_amount_cents.round
   end
 
-  # Only the public total of a wallet-paid product fee is net of credits. Billing still uses the gross total.
-  def total_after_wallet_credits_amount_cents
-    if product? && (precise_wallet_coverage_before_tax_amount_cents.positive? || precise_wallet_coverage_after_tax_amount_cents.positive?)
-      remaining = sub_total_including_taxes_amount_cents - precise_credit_notes_amount_cents - precise_wallet_coverage_after_tax_amount_cents
-      [remaining.round, 0].max
-    else
-      total_amount_cents
-    end
+  # The subtotal already includes coupons and before-tax wallet credit. Payments settle the invoice as a whole.
+  def total_due_amount_cents
+    remaining = sub_total_including_taxes_amount_cents - precise_credit_notes_amount_cents - precise_wallet_coverage_after_tax_amount_cents
+    [remaining.round, 0].max
   end
 
   def precise_total_amount_cents

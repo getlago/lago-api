@@ -40,7 +40,7 @@ module V1
         taxes_precise_amount: model.taxes_precise_amount_cents.fdiv(subunit_to_unit),
         taxes_rate: model.taxes_rate,
         total_aggregated_units: model.total_aggregated_units,
-        total_amount_cents: model.total_after_wallet_credits_amount_cents,
+        total_amount_cents: model.total_amount_cents,
         total_amount_currency: model.amount_currency,
         units: model.units,
         description: model.description,
@@ -64,6 +64,7 @@ module V1
       if model.product?
         payload[:wallet_credit_before_tax_amount_cents] = model.wallet_credit_before_tax_amount_cents
         payload[:wallet_credit_after_tax_amount_cents] = model.wallet_credit_after_tax_amount_cents
+        payload[:total_due_amount_cents] = model.total_due_amount_cents
       end
 
       payload.merge!(model.date_boundaries) if model.charge? || model.subscription? || model.add_on? || model.fixed_charge?

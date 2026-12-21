@@ -284,14 +284,13 @@ RSpec.describe Api::V2::InvoicesController do
 
       subject
 
-      amounts = {
+      deductions = {
         wallet_credit_before_tax_amount_cents: 2_000,
         sub_total_excluding_taxes_amount_cents: 3_000 - 2_000,
-        wallet_credit_after_tax_amount_cents: 1_000,
-        total_amount_cents: 3_000 - 2_000 - 1_000
+        wallet_credit_after_tax_amount_cents: 1_000
       }
-      expect(json[:invoice]).to include(amounts)
-      expect(json[:invoice][:fees].sole).to include(amounts)
+      expect(json[:invoice]).to include(deductions.merge(total_amount_cents: 3_000 - 2_000 - 1_000))
+      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_due_amount_cents: 0))
     end
 
     context "with more fees than an expansion holds" do

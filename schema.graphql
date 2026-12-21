@@ -8611,6 +8611,7 @@ type Fee implements InvoiceItem {
   taxesPreciseAmountCents: Float!
   taxesRate: Float
   totalAmountCents: BigInt!
+  totalDueAmountCents: BigInt!
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!

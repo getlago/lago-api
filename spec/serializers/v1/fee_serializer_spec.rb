@@ -115,7 +115,7 @@ RSpec.describe ::V1::FeeSerializer do
     end
 
     it "serializes the progressive billing credit apart from the coupons amount" do
-      expect(result["fee"]).not_to include("wallet_credit_before_tax_amount_cents", "wallet_credit_after_tax_amount_cents")
+      expect(result["fee"]).not_to include("wallet_credit_before_tax_amount_cents", "wallet_credit_after_tax_amount_cents", "total_due_amount_cents")
       expect(result["fee"]).to include(
         "total_amount_cents" => 5_000 + 600,
         "precise_coupons_amount_cents" => "2000.0",
@@ -351,7 +351,8 @@ RSpec.describe ::V1::FeeSerializer do
       expect(result["fee"]).to include(
         "wallet_credit_before_tax_amount_cents" => 100,
         "wallet_credit_after_tax_amount_cents" => 50,
-        "total_amount_cents" => 379 - 100 - 100 + 36 - 50,
+        "total_amount_cents" => 379 + 36,
+        "total_due_amount_cents" => 379 - 100 - 100 + 36 - 50,
         "sub_total_excluding_taxes_amount_cents" => 379 - 100 - 100,
         "lago_subscription_id" => nil,
         "external_subscription_id" => nil

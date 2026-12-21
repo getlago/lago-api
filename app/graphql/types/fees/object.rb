@@ -50,7 +50,8 @@ module Types
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :taxes_precise_amount_cents, GraphQL::Types::Float, null: false
       field :taxes_rate, GraphQL::Types::Float, null: true
-      field :total_amount_cents, GraphQL::Types::BigInt, null: false, method: :total_after_wallet_credits_amount_cents
+      field :total_amount_cents, GraphQL::Types::BigInt, null: false
+      field :total_due_amount_cents, GraphQL::Types::BigInt, null: false
       field :units, GraphQL::Types::Float, null: false
       field :wallet_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false
       field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false

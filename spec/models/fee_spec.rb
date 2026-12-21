@@ -951,28 +951,29 @@ RSpec.describe Fee do
     it { expect(fee.total_amount_currency).to eq("EUR") }
   end
 
-  describe "#total_after_wallet_credits_amount_cents" do
+  describe "#total_due_amount_cents" do
     it "deducts each credit once and leaves the gross total intact" do
       fee = build(:fee, fee_type: :product, amount_cents: 10_000, taxes_amount_cents: 1_600,
         precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_credit_notes_amount_cents: 300,
         precise_wallet_coverage_after_tax_amount_cents: 1_000)
 
-      expect(fee.total_after_wallet_credits_amount_cents).to eq(10_000 - 2_000 + 1_600 - 300 - 1_000)
+      expect(fee.total_due_amount_cents).to eq(10_000 - 2_000 + 1_600 - 300 - 1_000)
       expect(fee.total_amount_cents).to eq(10_000 + 1_600)
     end
 
-    it "keeps the original total when only coupons and credit notes apply" do
+    it "deducts coupons and credit notes from the amount due even without wallet credit" do
       fee = build(:fee, fee_type: :product, amount_cents: 100, precise_coupons_amount_cents: 20,
         taxes_amount_cents: 16, precise_credit_notes_amount_cents: 10)
 
-      expect(fee.total_after_wallet_credits_amount_cents).to eq(100 + 16)
+      expect(fee.total_amount_cents).to eq(100 + 16)
+      expect(fee.total_due_amount_cents).to eq(100 - 20 + 16 - 10)
     end
 
     it "never shows a negative cent when after-tax coverage rounds up" do
       fee = build(:fee, fee_type: :product, amount_cents: 100, taxes_amount_cents: 0,
         precise_coupons_amount_cents: "33.6", precise_wallet_coverage_after_tax_amount_cents: 67)
 
-      expect(fee.total_after_wallet_credits_amount_cents).to be_zero
+      expect(fee.total_due_amount_cents).to be_zero
     end
   end
 

@@ -165,13 +165,18 @@ RSpec.describe Api::V2::FeesController do
 
     include_examples "requires API permission", "fee", "read"
 
-    it "shows the remaining amount when only an after-tax wallet paid" do
-      fee.update!(amount_cents: 5_000, precise_amount_cents: 5_000, taxes_amount_cents: 0, precise_wallet_coverage_after_tax_amount_cents: 2_000)
+    context "when an after-tax wallet pays the entire fee including VAT" do
+      let(:fee_attributes) do
+        super().merge(amount_cents: 10_000, precise_amount_cents: 10_000, taxes_amount_cents: 2_000,
+          precise_wallet_coverage_after_tax_amount_cents: 10_000 + 2_000)
+      end
 
-      subject
+      it "keeps the gross total and shows zero due" do
+        subject
 
-      expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 2_000,
-        sub_total_excluding_taxes_amount_cents: 5_000, total_amount_cents: 5_000 - 2_000)
+        expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 12_000,
+          sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 10_000 + 2_000, total_due_amount_cents: 0)
+      end
     end
 
     it "returns the fee" do

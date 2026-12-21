@@ -243,6 +243,7 @@ RSpec.describe V2::InvoiceSerializer do
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
         "total_amount_cents" => 9_600,
+        "total_due_amount_cents" => 8_000 + 1_600,
         "amount_details" => {},
         "pricing_unit_details" => nil,
         "payment_status" => "pending",

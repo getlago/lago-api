@@ -135,6 +135,7 @@ RSpec.describe Webhooks::Invoices::PaymentStatusUpdatedService do
                 "sub_total_excluding_taxes_amount_cents" => 8_000,
                 "taxes_amount_cents" => 0,
                 "total_amount_cents" => 8_000,
+                "total_due_amount_cents" => 8_000,
                 "amount_details" => {},
                 "pricing_unit_details" => nil,
                 "payment_status" => "pending",
