@@ -4950,12 +4950,12 @@ CREATE TABLE public.organizations (
     production_organization_id uuid,
     activation_status public.organization_activation_status DEFAULT 'active'::public.organization_activation_status NOT NULL,
     deletion_requested_at timestamp(6) without time zone,
-    realtime_usage_ingestion_started_at timestamp(6) without time zone,
-    realtime_usage_serving_starts_at timestamp(6) without time zone,
     deactivation_reason public.organization_deactivation_reason,
     deactivation_note text,
     deactivated_at timestamp(6) without time zone,
     deactivated_by_user_id uuid,
+    realtime_usage_ingestion_started_at timestamp(6) without time zone,
+    realtime_usage_serving_starts_at timestamp(6) without time zone,
     CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR ((environment = 'production'::public.organization_environment) AND (self_serve OR (activation_status = 'deactivated'::public.organization_activation_status))))),
     CONSTRAINT check_organizations_on_deactivation CHECK (
 CASE
