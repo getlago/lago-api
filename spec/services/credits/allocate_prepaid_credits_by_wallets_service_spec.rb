@@ -575,6 +575,36 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
       end
     end
 
+    context "when the cent a limited wallet leaves would go to a wallet limited to a whole-cent fee" do
+      let(:fee) { nil }
+      let(:amount_cents) { 2501 } # 1001 - 0.4 coupon + 1500
+      let(:metric_a) { create(:billable_metric, organization: customer.organization) }
+      let(:metric_b) { create(:billable_metric, organization: customer.organization) }
+      let(:wallet_a) do
+        create(:wallet, :with_inbound_transaction, name: "a", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 1)
+      end
+      let(:wallet_b) do
+        create(:wallet, :with_inbound_transaction, name: "b", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
+      end
+      let(:wallets) { [wallet_a, wallet_b] }
+
+      before do
+        create(:wallet_target, wallet: wallet_a, billable_metric: metric_a)
+        create(:wallet_target, wallet: wallet_b, billable_metric: metric_b)
+        create(:charge_fee, invoice:, subscription:, charge: create(:standard_charge, organization: customer.organization, billable_metric: metric_a),
+          amount_cents: 1001, precise_amount_cents: 1001, taxes_precise_amount_cents: 0, precise_coupons_amount_cents: 0.4)
+        create(:charge_fee, invoice:, subscription:, charge: create(:standard_charge, organization: customer.organization, billable_metric: metric_b),
+          amount_cents: 1500, precise_amount_cents: 1500, taxes_precise_amount_cents: 0)
+      end
+
+      it "keeps the wallet limited to the whole-cent fee within it" do
+        expect(result.wallet_transactions).to eq({
+          wallet_a => 1001, # round(1000.6): flooring would put 0.6 above wallet_b's 1500.4 share instead of 0.4 above wallet_a's
+          wallet_b => 1500 # 2501 - 1001
+        })
+      end
+    end
+
     context "when a later wallet's share of a fee rounds to nothing" do
       let(:fee) { nil }
       let(:amount_cents) { 300 } # 101 - 0.7 coupon + 200, rounded down by the invoice
