@@ -54,6 +54,18 @@ module PaymentProviders
         post("payments/#{id}/void", {})
       end
 
+      def refund_payment(id, body, idempotency_key:)
+        post("payments/#{id}/refund", body, idempotency_key:)
+      end
+
+      def list_refunds(payment_id:)
+        get("refunds", params: {payment_id:, first: 100})["data"]
+      end
+
+      def retrieve_refund(id)
+        get("refunds/#{id}")
+      end
+
       private
 
       attr_reader :payment_provider

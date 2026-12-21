@@ -1,0 +1,19 @@
+{
+  "id": "rf_Lago1234567890",
+  "payment_id": "pay_Lago1234567890",
+  "account_id": "biz_Lago1234567890",
+  "status": "pending",
+  "amount": {"amount": "40.00", "currency": "usd", "decimals": 2, "display_decimals": 2},
+  "original_amount": {"amount": "40.00", "currency": "usd", "decimals": 2, "display_decimals": 2},
+  "provider": "stripe",
+  "reason": null,
+  "failure_reason": null,
+  "failure_message": null,
+  "metadata": {
+    "lago_credit_note_id": "LAGO_CREDIT_NOTE_ID",
+    "lago_invoice_id": "LAGO_INVOICE_ID",
+    "lago_payment_provider_id": "LAGO_PAYMENT_PROVIDER_ID"
+  },
+  "created_at": "2026-12-01T00:00:00.000Z",
+  "updated_at": "2026-12-01T00:00:00.000Z"
+}
