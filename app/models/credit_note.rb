@@ -38,7 +38,10 @@ class CreditNote < ApplicationRecord
   monetize :total_amount_cents
   monetize :taxes_amount_cents,
     :coupons_adjustment_amount_cents,
-    :sub_total_excluding_taxes_amount_cents,
+    with_model_currency: :total_amount_currency
+  # Validating this computed subtotal would load the source invoice and items on every balance update.
+  monetize :sub_total_excluding_taxes_amount_cents,
+    disable_validation: true,
     with_model_currency: :total_amount_currency
 
   sequenced scope: ->(credit_note) { CreditNote.where(invoice_id: credit_note.invoice_id) },
