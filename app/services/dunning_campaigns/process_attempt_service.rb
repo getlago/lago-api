@@ -73,9 +73,10 @@ module DunningCampaigns
     # A payment request refuses invoices that sync to different accounting connections, so with multi_connection
     # the overdue invoices get one request per connection.
     def invoice_id_groups
-      return [overdue_invoices.pluck(:id)] unless organization.feature_flag_enabled?(:multi_connection)
+      return [overdue_invoices.order(:issuing_date, :id).pluck(:id)] unless organization.feature_flag_enabled?(:multi_connection)
 
       overdue_invoices
+        .order(:issuing_date, :id)
         .includes(:organization, :customer, accounting_connection: :integration_customer)
         .group_by(&:accounting_integration_customer)
         .values
