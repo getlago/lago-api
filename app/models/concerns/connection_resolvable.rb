@@ -50,6 +50,17 @@ module ConnectionResolvable
     end
   end
 
+  # The connection in effect for every category that has one: a skipped category, or one that
+  # resolves to no connection, is left out.
+  def connection_snapshot
+    CATEGORIES.values.each_with_object({}) do |category, snapshot|
+      override = billing_object_connection(category, cache: true)
+      connection = routing_connection(override, category)
+
+      snapshot[category] = connection if connection
+    end
+  end
+
   def effective_connection(category, cache: false)
     override = billing_object_connection(category, cache:)
 
