@@ -76,8 +76,7 @@ module Credits
         share = wallet_fee_transactions.sum { |t| t[:amount_cents] }
         next if share <= 0
 
-        limited = !(wallet_targets_array.empty? && wallet_types_array.empty?)
-        allocations << {wallet:, entries: wallet_fee_transactions, share:, limited:}
+        allocations << {wallet:, entries: wallet_fee_transactions, share:, targets: wallet_targets_array, types: wallet_types_array}
       end
 
       allocations
@@ -85,48 +84,56 @@ module Credits
 
     # Wallets are rounded together on the running total of their shares, so they pay the invoice in
     # whole cents without a cent left over or paid twice. A wallet whose rounding would go above its
-    # share floors instead when the later wallets still pay the cent it leaves, so it stays within its
-    # fees. It does not floor when a later wallet limited to some fees would then go further above its
-    # share than this wallet would: the cent would only move above another wallet's fees. An unlimited
-    # wallet applies to every fee, so it can take the cent.
+    # share floors instead when the later wallets, rounded by the same rule, still pay the cent it
+    # leaves, so it stays within its fees. It does not floor when a later wallet that cannot pay this
+    # wallet's fees would then go further above its share than this wallet would: the cent would only
+    # move above another wallet's fees.
     def round_wallet_shares(allocations)
-      running_total = 0
-      already_paid = 0
-
-      allocations.each_with_index.map do |allocation, index|
-        running_total += allocation[:share]
-        amount_cents = capped_amount(allocation, running_total.round - already_paid, already_paid)
-        if amount_cents > allocation[:share]
-          floored_cents = capped_amount(allocation, running_total.floor - already_paid, already_paid)
-          later_allocations = allocations.drop(index + 1)
-          later_if_floored = later_amounts(later_allocations, running_total, already_paid + floored_cents)
-          later_if_rounded = later_amounts(later_allocations, running_total, already_paid + amount_cents)
-          if floored_cents + later_if_floored.sum >= amount_cents + later_if_rounded.sum &&
-              later_allocations.zip(later_if_floored).none? { |later, paid| later[:limited] && paid - later[:share] > amount_cents - allocation[:share] }
-            amount_cents = floored_cents
-          end
-        end
-        already_paid += amount_cents
-
+      @rounded_amounts = {}
+      allocations.zip(rounded_amounts(allocations, 0, 0, 0)).map do |allocation, amount_cents|
         allocation.merge(amount_cents:)
+      end
+    end
+
+    # What the wallets from index on pay in whole cents, each within its balance. Memoized on what is
+    # already paid, as each wallet looks ahead at both of its roundings.
+    def rounded_amounts(allocations, index, running_total, already_paid)
+      return [] if index == allocations.size
+
+      @rounded_amounts[[index, already_paid]] ||= begin
+        allocation = allocations[index]
+        running_total += allocation[:share]
+        rounded_cents = capped_amount(allocation, running_total.round - already_paid, already_paid)
+        amounts = [rounded_cents, *rounded_amounts(allocations, index + 1, running_total, already_paid + rounded_cents)]
+
+        if rounded_cents > allocation[:share]
+          floored_cents = capped_amount(allocation, running_total.floor - already_paid, already_paid)
+          floored_amounts = [floored_cents, *rounded_amounts(allocations, index + 1, running_total, already_paid + floored_cents)]
+          amounts = floored_amounts if floor_allowed?(allocations.drop(index), floored_amounts, amounts)
+        end
+
+        amounts
+      end
+    end
+
+    def floor_allowed?(allocations, floored_amounts, rounded_amounts)
+      allocation, *later_allocations = allocations
+      above_share = rounded_amounts.first - allocation[:share]
+
+      floored_amounts.sum >= rounded_amounts.sum &&
+        later_allocations.zip(floored_amounts.drop(1)).all? do |later, paid|
+          applies_to_fees_of?(later, allocation) || paid - later[:share] <= above_share
+        end
+    end
+
+    def applies_to_fees_of?(later, allocation)
+      allocation[:entries].all? do |entry|
+        applicable_fee?(fee_key: entry[:fee_key], targets: later[:targets], types: later[:types], wallet: later[:wallet])
       end
     end
 
     def capped_amount(allocation, amount_cents, already_paid)
       [amount_cents, allocation[:wallet].balance_cents, invoice.total_amount_cents - already_paid].min.to_i
-    end
-
-    # What each later wallet pays in whole cents once they round on the running total, each within
-    # its balance, so a wallet floors only when they can pay the cent it leaves.
-    def later_amounts(later_allocations, running_total, already_paid)
-      paid = already_paid
-
-      later_allocations.map do |allocation|
-        running_total += allocation[:share]
-        amount_cents = capped_amount(allocation, running_total.round - paid, paid)
-        paid += amount_cents
-        amount_cents
-      end
     end
 
     # The wallet's entries moved by the cents its rounding added or removed, so what it is recorded

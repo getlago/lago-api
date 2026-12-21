@@ -603,6 +603,58 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
           wallet_b => 1500 # 2501 - 1001
         })
       end
+
+      context "when an unlimited wallet comes after them" do
+        let(:amount_cents) { 4000 } # 1001 - 0.4 coupon + 1500 + 1500, with the invoice total set below 4000.6 so the fee shares are not reconciled up
+        let(:wallet_c) do
+          create(:wallet, :with_inbound_transaction, name: "c", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 3)
+        end
+        let(:wallets) { [wallet_a, wallet_b, wallet_c] }
+
+        before do
+          create(:fee, invoice:, subscription:, amount_cents: 1500, precise_amount_cents: 1500, taxes_precise_amount_cents: 0)
+        end
+
+        it "floors both limited wallets, as the unlimited wallet takes the cent" do
+          expect(result.wallet_transactions).to eq({
+            wallet_a => 1000, # floor(1000.6)
+            wallet_b => 1500, # floor(1000.6 + 1500) - 1000, as round would go above its 1500-cent fee
+            wallet_c => 1500 # 4000 - 2500, for its 1499.4 share
+          })
+        end
+      end
+    end
+
+    context "when the cent a wallet leaves would go to a wallet that does not apply to its targeted fee" do
+      around { |test| lago_premium! { test.run } }
+
+      let(:organization) { create(:organization, premium_integrations: ["events_targeting_wallets"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:fee) { nil }
+      let(:amount_cents) { 2501 } # 1001 - 0.4 coupon + 1500
+      let(:target_wallet) do
+        create(:wallet, :with_inbound_transaction, customer:, code: "target", balance_cents: 10_000, credits_balance: 100.0,
+          priority: 1, allowed_fee_types: %w[subscription])
+      end
+      let(:unlimited_wallet) do
+        create(:wallet, :with_inbound_transaction, customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
+      end
+      let(:wallets) { [target_wallet, unlimited_wallet] }
+
+      before do
+        create(:charge_fee, invoice:, subscription:, charge: create(:standard_charge, organization:, accepts_target_wallet: true),
+          amount_cents: 1001, precise_amount_cents: 1001, taxes_precise_amount_cents: 0, precise_coupons_amount_cents: 0.4,
+          grouped_by: {"target_wallet_code" => "target"})
+        create(:charge_fee, invoice:, subscription:, charge: create(:standard_charge, organization:),
+          amount_cents: 1500, precise_amount_cents: 1500, taxes_precise_amount_cents: 0)
+      end
+
+      it "keeps the unlimited wallet within the fees it applies to" do
+        expect(result.wallet_transactions).to eq({
+          target_wallet => 1001, # round(1000.6): only the targeted wallet can pay its fee, so flooring would put 0.6 above the 1500.4 share of the unlimited wallet
+          unlimited_wallet => 1500 # 2501 - 1001
+        })
+      end
     end
 
     context "when a later wallet's share of a fee rounds to nothing" do
