@@ -10,7 +10,7 @@ module UsageMonitoring
 
       ClosedPeriod = Data.define(:started_at, :units, :events_count)
 
-      COUNTED_INVOICE_STATUSES = Invoice::STATUS.values_at(:draft, :finalized, :generating, :pending).freeze
+      COUNTED_INVOICE_STATUSES = Invoice::STATUS.values_at(:draft, :finalized, :closed, :generating, :pending).freeze
       SLICE_COLUMNS = %w[rate_cards.product_id rate_cards.product_filter_id].freeze
       CHARGES_FROM = "(fees.properties->>'charges_from_datetime')::timestamptz"
       CHARGES_DURATION = "(fees.properties->>'charges_duration')::integer"
@@ -138,7 +138,7 @@ module UsageMonitoring
       def current_period_days(card_usage)
         obligation = card_usage.obligation
         days_billing_divided_by(card_usage.contract_rate_card, obligation.cycle_duration_in_days, obligation.cycle_coverage_window) ||
-          card_usage.segments.last.billing_segment.duration_in_days
+          obligation.cycle_duration_in_days
       end
 
       def closed_unit_days_by_slice
