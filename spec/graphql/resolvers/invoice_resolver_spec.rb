@@ -615,7 +615,7 @@ RSpec.describe Resolvers::InvoiceResolver do
       GQL
     end
     let(:hubspot_customer) { create(:hubspot_customer, customer:) }
-    let(:salesforce_customer) { create(:salesforce_customer, customer:) }
+    let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: false) }
 
     before do
       create(:integration_resource, integration: hubspot_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "hubspot-id")

@@ -273,7 +273,6 @@ class Subscription < ApplicationRecord
   end
 
   def hubspot_integration_customer
-    #effective_crm_connection if effective_crm_connection.is_a?(IntegrationCustomers::HubspotCustomer)
     connection = effective_crm_connection
     connection if connection.is_a?(IntegrationCustomers::HubspotCustomer)
   end
