@@ -189,9 +189,7 @@ RSpec.describe Mutations::Invoices::Create do
 
       expect(invoice.invoice_connections).to match_array([
         have_attributes(category: "payment", payment_provider_customer_id: gocardless_connection.id, integration_customer_id: nil),
-        have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
-        have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id),
-        have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+        have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id)
       ])
     end
 

@@ -222,9 +222,7 @@ RSpec.describe Api::V1::InvoicesController do
         invoice = Invoice.find(json[:invoice][:lago_id])
         expect(invoice.invoice_connections).to match_array([
           have_attributes(category: "payment", payment_provider_customer_id: gocardless_connection.id, integration_customer_id: nil),
-          have_attributes(category: "tax", payment_provider_customer_id: nil, integration_customer_id: nil),
-          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id),
-          have_attributes(category: "crm", payment_provider_customer_id: nil, integration_customer_id: nil)
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id)
         ])
       end
 
@@ -239,6 +237,17 @@ RSpec.describe Api::V1::InvoicesController do
         end
       end
 
+      context "when connections are malformed" do
+        let(:connections) { {payment: {behavior: "unknown"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:connections]).to eq(["invalid_connection_behavior"])
+        end
+      end
+
       context "when the multi_connection flag is disabled" do
         before { organization.disable_feature_flag!(:multi_connection) }
 
@@ -246,6 +255,7 @@ RSpec.describe Api::V1::InvoicesController do
           subject
 
           expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("feature_unavailable")
         end
       end
     end

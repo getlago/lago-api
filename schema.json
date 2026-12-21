@@ -12333,7 +12333,7 @@
         {
           "kind": "INPUT_OBJECT",
           "name": "ConnectionsInput",
-          "description": "Per-object connection routing, one choice per category. An omitted category keeps whatever is stored",
+          "description": "Per-object connection routing, one choice per category. An omitted category keeps the stored choice, or the customer default on create",
           "fields": null,
           "inputFields": [
             {
