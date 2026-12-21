@@ -1012,8 +1012,6 @@ RSpec.describe Subscription do
     let(:subscription) { create(:subscription, customer:) }
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:) }
-    let(:hubspot_customer) { create(:hubspot_customer, customer:) }
-    let(:salesforce_customer) { create(:salesforce_customer, customer:) }
 
     context "without integration customer" do
       it "returns nil" do
@@ -1022,7 +1020,7 @@ RSpec.describe Subscription do
     end
 
     context "when the hubspot connection is the customer's only CRM connection" do
-      before { hubspot_customer }
+      let!(:hubspot_customer) { create(:hubspot_customer, customer:) }
 
       it "returns the hubspot connection" do
         expect(method_call).to eq(hubspot_customer)
@@ -1030,9 +1028,10 @@ RSpec.describe Subscription do
     end
 
     context "when the customer's default CRM connection is salesforce" do
+      let(:hubspot_customer) { create(:hubspot_customer, customer:, is_default: false) }
+
       before do
-        hubspot_customer
-        salesforce_customer.update!(is_default: true)
+        create(:salesforce_customer, customer:)
       end
 
       it "returns nil" do
@@ -1052,7 +1051,9 @@ RSpec.describe Subscription do
 
     context "when the subscription skips the CRM connection" do
       before do
-        hubspot_customer
+        create(:hubspot_customer, customer:, is_default: false)
+        create(:salesforce_customer, customer:)
+
         create(:billing_object_connection, owner: subscription, category: :crm, behavior: :skip)
       end
 
