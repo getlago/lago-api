@@ -6,7 +6,7 @@ module Organizations
   class ReactivateService < BaseService
     Result = BaseResult[:organization, :audit_log]
 
-    def initialize(organization:, actor:, note: nil)
+    def initialize(organization:, actor:, note:)
       @organization = organization
       @actor = actor
       @note = note.presence&.strip
@@ -16,7 +16,8 @@ module Organizations
     def call
       return result.forbidden_failure!(code: "self_serve_disabled") unless Lago::SelfServe.enabled?
       return result.not_found_failure!(resource: "organization") unless organization
-      if note.present? && note.length > Organization::DEACTIVATION_NOTE_MAX_LENGTH
+      return result.validation_failure!(errors: {note: ["value_is_mandatory"]}) if note.blank?
+      if note.length > Organization::DEACTIVATION_NOTE_MAX_LENGTH
         return result.validation_failure!(errors: {note: ["value_is_too_long"]})
       end
 
@@ -61,7 +62,7 @@ module Organizations
         feature_key: reason,
         before_value: false,
         after_value: true,
-        reason: ["Reactivated", note].compact.join(": ")
+        reason: "Reactivated: #{note}"
       )
       result.organization = organization
 
@@ -69,6 +70,7 @@ module Organizations
         ApiKeys::CacheService.expire_all_cache(organization)
         expire_sandbox_cache(reason)
         Rails.logger.info("Organization #{organization.id} reactivated")
+        ::Admin::SlackNotificationJob.perform_later(result.audit_log.id)
       end
     end
 

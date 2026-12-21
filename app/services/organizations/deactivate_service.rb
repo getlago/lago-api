@@ -82,6 +82,7 @@ module Organizations
         ApiKeys::CacheService.expire_all_cache(organization)
         expire_sandbox_cache(reason)
         Rails.logger.info("Organization #{organization.id} deactivated for #{reason}")
+        ::Admin::SlackNotificationJob.perform_later(result.audit_log.id)
       end
     end
 
