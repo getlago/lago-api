@@ -135,6 +135,36 @@ RSpec.describe Integrations::Fonoa::UpdateService do
       end
     end
 
+    context "with a new environment and the stored key", :premium do
+      let(:update_args) { {environment: "production", api_key: "••••••••…key"} }
+
+      it "checks the stored key with Fonoa in the new environment, then saves" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(
+          a_request(:post, "https://api.fonoa.com/tax/v2/calculations")
+            .with(headers: {"Ocp-Apim-Subscription-Key" => "old-fonoa-key"})
+        ).to have_been_made.once
+        expect(integration.reload.environment).to eq("production")
+      end
+
+      context "when Fonoa refuses the key" do
+        let(:check_status) { 403 }
+
+        it_behaves_like "a failure that keeps the stored integration", BaseService::ValidationFailure
+      end
+    end
+
+    context "when the same environment is sent", :premium do
+      let(:update_args) { {environment: "test", name: "Fonoa 1"} }
+
+      it "makes no Fonoa request" do
+        expect(service_call).to be_success
+        expect(a_request(:post, calculations_url)).not_to have_been_made
+      end
+    end
+
     context "with a validation error", :premium do
       let(:update_args) { {environment: "unknown", api_key: "new-fonoa-key"} }
 

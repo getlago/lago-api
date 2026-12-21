@@ -16,6 +16,7 @@ module Integrations
 
         integration.name = params[:name] if params.key?(:name)
         integration.code = params[:code] if params.key?(:code)
+        environment_changed = params.key?(:environment) && params[:environment] != integration.environment
         integration.environment = params[:environment] if params.key?(:environment)
         integration.lookup_enabled = params[:lookup_enabled] if params.key?(:lookup_enabled)
         api_key_changed = api_key_changed?
@@ -25,7 +26,8 @@ module Integrations
         # Checked again under the lock below: this early answer only saves the call to Fonoa.
         return sandbox_failure if production_in_sandbox?
 
-        if api_key_changed
+        # A key is valid for one Fonoa environment only, so a new environment checks the stored key again.
+        if api_key_changed || environment_changed
           connection = Integrations::Fonoa::ConnectionCheckService.call(integration:)
           return result.fail_with_error!(connection.error) unless connection.success?
         end
