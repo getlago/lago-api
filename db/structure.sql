@@ -5795,7 +5795,9 @@ CREATE VIEW public.exports_invoices AS
           WHERE (m.invoice_id = i.id)) AS metadata,
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
-          WHERE (ed.owner_id = i.id)) AS error_details
+          WHERE (ed.owner_id = i.id)) AS error_details,
+    i.prepaid_credit_before_tax_amount_cents AS wallet_credit_before_tax_amount_cents,
+    i.prepaid_credit_after_tax_amount_cents AS wallet_credit_after_tax_amount_cents
    FROM public.invoices i
   WHERE (i.status = ANY (ARRAY[0, 1, 2, 4, 7, 8]));
 
@@ -20122,6 +20124,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261218101148'),
 ('20261217122606'),
 ('20261216164422'),
+('20261216164401'),
 ('20261216164018'),
 ('20261215134531'),
 ('20261215101551'),
