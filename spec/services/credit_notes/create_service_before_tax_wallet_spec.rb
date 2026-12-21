@@ -59,6 +59,55 @@ RSpec.describe CreditNotes::CreateService, :premium do
       sub_total_including_taxes_amount_cents: 25, precise_total: 25)
   end
 
+  context "when the invoice was voided without generating a credit note" do
+    let(:gross) { 2 * 10_000 }
+    let(:wallet) { 10_000 }
+    let(:tax) { 2_000 } # 20% of the uncovered fee.
+    let(:invoice) do
+      create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+        fees_amount_cents: gross, prepaid_credit_before_tax_amount_cents: wallet,
+        sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: tax,
+        sub_total_including_taxes_amount_cents: net + tax, total_amount_cents: net + tax)
+    end
+    let(:covered) do
+      create(:product_fee, invoice:, subscription: nil, amount_cents: wallet, precise_amount_cents: wallet,
+        precise_wallet_coverage_before_tax_amount_cents: wallet, taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+    end
+    let(:uncovered) do
+      create(:product_fee, invoice:, subscription: nil, amount_cents: net, precise_amount_cents: net,
+        taxes_amount_cents: tax, taxes_precise_amount_cents: tax, taxes_rate: 20)
+    end
+    let(:vat) { create(:tax, organization:, rate: 20) }
+    let(:items) { [{fee_id: uncovered.id, amount_cents: net}] }
+
+    before do
+      covered
+      create(:fee_applied_tax, fee: uncovered, tax: vat, amount_cents: tax, precise_amount_cents: tax)
+      create(:invoice_applied_tax, invoice:, tax: vat, amount_cents: tax, fees_amount_cents: net)
+      Invoices::VoidService.call!(invoice:)
+    end
+
+    it "estimates and issues the full amount of the uncovered fee with its tax" do
+      expect(estimate).to have_attributes(credit_amount_cents: net + tax, taxes_amount_cents: tax)
+      note = described_class.call!(invoice:, items:, credit_amount_cents: net + tax).credit_note
+
+      expect(note.reload).to have_attributes(total_amount_cents: net + tax, taxes_amount_cents: tax,
+        wallet_adjustment_amount_cents: 0)
+    end
+
+    context "when only the covered fee is selected" do
+      let(:items) { [{fee_id: covered.id, amount_cents: wallet}] }
+
+      it "leaves nothing to credit and rejects the invoice-wide share" do
+        expect(estimate).to have_attributes(credit_amount_cents: 0, taxes_amount_cents: 0)
+        result = described_class.call(invoice:, items:, credit_amount_cents: (net + tax) / 2)
+
+        expect(result).not_to be_success
+        expect(invoice.credit_notes).to be_empty
+      end
+    end
+  end
+
   context "when a partial refund rounds down on each fee" do
     let(:gross) { 2 * 100 }
     let(:wallet) { 2 * 60 }

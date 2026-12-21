@@ -4,9 +4,10 @@ module CreditNotes
   class EstimateService < BaseService
     Result = BaseResult[:credit_note]
 
-    def initialize(invoice:, items:)
+    def initialize(invoice:, items:, prorate_remaining: false)
       @invoice = invoice
       @items = items
+      @prorate_remaining = prorate_remaining
 
       super
     end
@@ -41,7 +42,7 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :items, :credit_note
+    attr_reader :invoice, :items, :credit_note, :prorate_remaining
 
     def product_fee_feature_unavailable?
       return false if invoice.organization.feature_flag_enabled?(:product_catalog)
@@ -98,7 +99,9 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(
+        credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?, prorate_remaining:
+      )
       return result.fail_with_error!(taxes_result.error) unless taxes_result.success?
 
       credit_note.credit_amount_cents = compute_creditable_amount(taxes_result)

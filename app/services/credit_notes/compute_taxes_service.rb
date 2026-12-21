@@ -4,9 +4,10 @@ module CreditNotes
   class ComputeTaxesService < BaseService
     Result = BaseResult[:credit_note, :coupons_adjustment_amount_cents]
 
-    def initialize(credit_note:, adjust_rounding: false)
+    def initialize(credit_note:, adjust_rounding: false, prorate_remaining: false)
       @credit_note = credit_note
       @adjust_rounding = adjust_rounding
+      @prorate_remaining = prorate_remaining
 
       super()
     end
@@ -18,7 +19,7 @@ module CreditNotes
       credit_note.precise_coupons_adjustment_amount_cents = taxes_result.coupons_adjustment_amount_cents
       credit_note.precise_taxes_amount_cents = taxes_result.precise_taxes_amount_cents
       if credit_note.before_tax_wallet?
-        wallet = WalletCreditAmounts.new(credit_note)
+        wallet = WalletCreditAmounts.new(credit_note, prorate_remaining:)
         credit_note.coupons_adjustment_amount_cents = wallet.coupon
         credit_note.taxes_amount_cents = wallet.tax
         credit_note.total_amount_cents = wallet.subtotal + wallet.tax
@@ -46,6 +47,6 @@ module CreditNotes
 
     private
 
-    attr_reader :credit_note, :adjust_rounding
+    attr_reader :credit_note, :adjust_rounding, :prorate_remaining
   end
 end

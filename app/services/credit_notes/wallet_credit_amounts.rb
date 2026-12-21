@@ -23,14 +23,14 @@ module CreditNotes
       fixed.to_h.transform_values(&:to_i).merge(fractional.map(&:first).zip(shares).to_h)
     end
 
-    def initialize(credit_note, items: credit_note.items)
+    def initialize(credit_note, items: credit_note.items, prorate_remaining: false)
       invoice = credit_note.invoice
       previous = invoice.credit_notes.finalized
       # Documents and provider retries can run after further credits on the same fees.
       previous = previous.where(sequential_id: ...credit_note.sequential_id) if credit_note.sequential_id
       credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: previous.select(:id))
         .group(:fee_id).sum(:amount_cents)
-      remaining_gross = invoice.fees.sum(&:amount_cents) - credited.values.sum if invoice.voided?
+      remaining_gross = invoice.fees.sum(&:amount_cents) - credited.values.sum if prorate_remaining
 
       @coupon = 0
       net = net_by_fee(invoice)
@@ -50,8 +50,8 @@ module CreditNotes
 
       precise, booked, total = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)", "SUM(total_amount_cents)")
       remaining_tax = [invoice.taxes_amount_cents - booked.to_i, 0].max
-      if invoice.voided?
-        # VoidService prorates the balance left after earlier notes, including the cents they rounded.
+      if prorate_remaining
+        # Only VoidService splits the remaining balance. A later manual credit still targets specific fees.
         remaining_subtotal = invoice.sub_total_excluding_taxes_amount_cents - (total.to_i - booked.to_i)
         share = remaining_gross.positive? ? items.sum(&:precise_amount_cents) / remaining_gross : 0
         @subtotal = (remaining_subtotal * share).round
