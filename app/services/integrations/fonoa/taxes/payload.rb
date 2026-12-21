@@ -34,7 +34,7 @@ module Integrations
         end
 
         def lines
-          @lines ||= fees.each_with_index.map { |fee, index| build_line(fee, index) }.freeze
+          @lines ||= fees.each_with_index.zip(allocated_amounts).map { |(fee, index), amount_cents| build_line(fee, index, amount_cents) }.freeze
         end
 
         private
@@ -118,11 +118,26 @@ module Integrations
           "lago_invoice:#{invoice.id}"
         end
 
-        def build_line(fee, index)
+        # Rounding each line on its own can miss the invoice subtotal by a cent per line when a coupon is split
+        # over several fees, so the cents lost by flooring go to the lines with the largest remainders.
+        def allocated_amounts
+          precise = fees.map { |fee| BigDecimal(fee.sub_total_excluding_taxes_amount_cents.to_s) }
+          floored = precise.map(&:floor)
+          missing = precise.sum.round - floored.sum
+
+          precise.each_with_index
+            .sort_by { |amount, index| [-(amount - amount.floor), index] }
+            .first(missing)
+            .each { |_amount, index| floored[index] += 1 }
+
+          floored
+        end
+
+        def build_line(fee, index, amount_cents)
           Line.new(
             line_id: fee.id || (index + 1).to_s,
             fee:,
-            amount_cents: fee.sub_total_excluding_taxes_amount_cents.round,
+            amount_cents:,
             tax_category_code: mapped_item(fee)&.external_id
           )
         end
