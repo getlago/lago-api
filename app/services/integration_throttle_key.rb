@@ -80,15 +80,30 @@ module IntegrationThrottleKey
     "#{(sandbox == "true") ? "quickbooks-sandbox" : "quickbooks"}:#{realm_id}"
   end
 
-  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer: the invoice's
-  # snapshot when it has one, even an empty one, otherwise the customer's only or default accounting link.
-  # When that link is NetSuite or Xero, or there is none, QuickBooks is not called.
+  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer. With multi_connection,
+  # the invoice's snapshot when it has one, even an empty one, otherwise the customer's default accounting link;
+  # without it, the customer's first accounting link. When that link is NetSuite or Xero, or there is none,
+  # QuickBooks is not called.
   def self.lookup(klass, id)
-    customer_id, invoice_id = invoice_reference(klass, id)
+    customer_id, invoice_id, organization_id = invoice_reference(klass, id)
     return unless customer_id
 
-    type, integration_id = accounting_integration(customer_id, invoice_id)
+    type, integration_id =
+      if multi_connection?(organization_id)
+        accounting_integration(customer_id, invoice_id)
+      else
+        first_accounting_integration(customer_id)
+      end
     integration_id if type == "IntegrationCustomers::QuickbooksCustomer"
+  end
+
+  def self.multi_connection?(organization_id)
+    Organization.where(id: organization_id).pick(:feature_flags)&.include?("multi_connection") || false
+  end
+
+  def self.first_accounting_integration(customer_id)
+    IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
+      .order(:id).pick(:type, :integration_id)
   end
 
   def self.invoice_reference(klass, id)
@@ -96,12 +111,13 @@ module IntegrationThrottleKey
 
     case klass.name
     when "Invoice"
-      record.pick(:customer_id, :id)
+      record.pick(:customer_id, :id, :organization_id)
     when "CreditNote"
-      record.pick(:customer_id, :invoice_id)
+      record.pick(:customer_id, :invoice_id, :organization_id)
     when "Payment"
-      customer_id, payable_type, payable_id = record.pick(:customer_id, :payable_type, :payable_id)
-      [customer_id, (payable_id if payable_type == "Invoice")]
+      customer_id, payable_type, payable_id, organization_id =
+        record.pick(:customer_id, :payable_type, :payable_id, :organization_id)
+      [customer_id, (payable_id if payable_type == "Invoice"), organization_id]
     end
   end
 
@@ -121,5 +137,5 @@ module IntegrationThrottleKey
   end
 
   private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
-    :accounting_integration, :default_accounting_integration
+    :accounting_integration, :default_accounting_integration, :multi_connection?, :first_accounting_integration
 end

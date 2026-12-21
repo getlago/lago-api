@@ -156,7 +156,7 @@ RSpec.describe Resolvers::InvoiceResolver do
     GQL
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:billable_metric) { create_default(:billable_metric) }
   let_it_be(:add_on) { create_default(:add_on) }
   let_it_be(:plan) { create_default(:plan) }
@@ -617,8 +617,10 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
     let(:hubspot_customer) { create(:hubspot_customer, customer:) }
     let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: false) }
-    let(:netsuite_customer) { create(:netsuite_customer, customer:) }
-    let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
+
+    let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false) }
 
     before do
       create(:integration_resource, integration: hubspot_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "hubspot-id")
@@ -626,6 +628,7 @@ RSpec.describe Resolvers::InvoiceResolver do
 
       create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
       create(:integration_resource, integration: xero_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "xero-id")
+      create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
     end
 
     context "when multi_connection is disabled" do
@@ -633,7 +636,7 @@ RSpec.describe Resolvers::InvoiceResolver do
         create(:invoice_connection, invoice:, category: "crm", integration_customer: hubspot_customer)
       end
 
-      it "returns the external id of each integration" do
+      it "returns the external id of each customer's first connection" do
         response = execute_query(query:, variables: {id: invoice.id})
 
         expect(response.dig("data", "invoice")).to eq(
