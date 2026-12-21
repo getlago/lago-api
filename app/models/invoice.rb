@@ -691,11 +691,11 @@ class Invoice < ApplicationRecord
   end
 
   def hubspot_integration_customer
-    crm_integration_customer_of_kind(IntegrationCustomers::HubspotCustomer)
+    crm_integration_customer(IntegrationCustomers::HubspotCustomer)
   end
 
   def salesforce_integration_customer
-    crm_integration_customer_of_kind(IntegrationCustomers::SalesforceCustomer)
+    crm_integration_customer(IntegrationCustomers::SalesforceCustomer)
   end
 
   def document_invoice_name
@@ -754,23 +754,19 @@ class Invoice < ApplicationRecord
 
   private
 
-  # Without multi_connection, a customer can hold one Hubspot and one Salesforce connection at once,
-  # and each CRM syncs through its own connection, whatever the default.
-  def crm_integration_customer_of_kind(kind)
-    if organization.feature_flag_enabled?(:multi_connection)
-      integration_customer = crm_integration_customer
-      integration_customer if integration_customer.is_a?(kind)
-    else
-      customer&.integration_customers&.where(type: kind.name)&.first
+  def crm_integration_customer(type)
+    if organization.feature_flag_disabled?(:multi_connection)
+      return customer.legacy_crm_customer(type)
     end
-  end
 
-  def crm_integration_customer
-    if crm_connection
-      crm_connection.integration_customer
-    else
-      customer.integration_connection(:crm)
-    end
+    integration_customer =
+      if crm_connection
+        crm_connection.integration_customer
+      else
+        customer.integration_connection(:crm)
+      end
+
+    integration_customer if integration_customer.is_a?(type)
   end
 
   def document_url_anchor_date
