@@ -80,17 +80,16 @@ module IntegrationThrottleKey
     "#{(sandbox == "true") ? "quickbooks-sandbox" : "quickbooks"}:#{realm_id}"
   end
 
-  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer. With multi_connection,
-  # the invoice's snapshot when it has one, even an empty one, otherwise the customer's default accounting link;
-  # without it, the customer's first accounting link. When that link is NetSuite or Xero, or there is none,
-  # QuickBooks is not called.
+  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer: with multi_connection,
+  # the link of the invoice's snapshot, none without one; without it, the customer's first accounting link.
+  # When that link is NetSuite or Xero, or there is none, QuickBooks is not called.
   def self.lookup(klass, id)
     customer_id, invoice_id, organization_id = invoice_reference(klass, id)
     return unless customer_id
 
     type, integration_id =
       if multi_connection?(organization_id)
-        accounting_integration(customer_id, invoice_id)
+        snapshot_accounting_integration(invoice_id)
       else
         first_accounting_integration(customer_id)
       end
@@ -127,19 +126,11 @@ module IntegrationThrottleKey
     Organization.where(id: organization_id).pick(:feature_flags)&.include?("multi_connection") || false
   end
 
-  def self.accounting_integration(customer_id, invoice_id)
-    snapshot = InvoiceConnection.accounting
+  def self.snapshot_accounting_integration(invoice_id)
+    InvoiceConnection.accounting
       .where(invoice_id:)
-      .left_joins(:integration_customer)
+      .joins(:integration_customer)
       .pick("integration_customers.type", "integration_customers.integration_id")
-
-    snapshot || default_accounting_integration(customer_id)
-  end
-
-  def self.default_accounting_integration(customer_id)
-    IntegrationCustomers::BaseCustomer.accounting
-      .where(customer_id:, is_default: true)
-      .pick(:type, :integration_id)
   end
 
   def self.first_accounting_integration(customer_id)
@@ -148,5 +139,5 @@ module IntegrationThrottleKey
   end
 
   private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
-    :accounting_integration, :default_accounting_integration, :multi_connection?, :first_accounting_integration, :payable_invoice_id
+    :snapshot_accounting_integration, :multi_connection?, :first_accounting_integration, :payable_invoice_id
 end

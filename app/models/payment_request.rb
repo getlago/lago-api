@@ -67,7 +67,7 @@ class PaymentRequest < ApplicationRecord
     return customer.legacy_accounting_customer unless organization.feature_flag_enabled?(:multi_connection)
 
     integration_customers = invoices.map(&:accounting_integration_customer).uniq
-    integration_customers.first if integration_customers.one?
+    integration_customers.first if integration_customers.size == 1
   end
 
   def accounting_integration

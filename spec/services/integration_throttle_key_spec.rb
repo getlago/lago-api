@@ -152,42 +152,12 @@ RSpec.describe IntegrationThrottleKey do
       context "with multi_connection" do
         let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
 
-        context "when the customer is also linked to a NetSuite integration" do
-          let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+        context "when the invoice has no accounting snapshot, so the record jobs do not sync" do
+          let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
 
-          context "when the NetSuite link is the default, so the record jobs sync to NetSuite" do
-            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
-
-            before { create(:netsuite_customer, integration: netsuite_integration, customer:) }
-
-            it "returns no limit for the jobs of a record" do
-              record_shapes.each do |shape|
-                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
-              end
-            end
-          end
-
-          context "when the QuickBooks link is the default, so the record jobs sync to QuickBooks" do
-            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
-
-            before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
-
-            it "returns the limit and the QuickBooks company digest" do
-              record_shapes.each do |shape|
-                expect(resolve(public_send(shape))).to eq([3, quickbooks_suffix]), shape.to_s
-              end
-            end
-          end
-
-          context "when neither link is the default, so the record jobs do not sync" do
-            let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: false) }
-
-            before { create(:netsuite_customer, integration: netsuite_integration, customer:, is_default: false) }
-
-            it "returns no limit for the jobs of a record" do
-              record_shapes.each do |shape|
-                expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
-              end
+          it "returns no limit for the jobs of a record, even with a QuickBooks default link" do
+            record_shapes.each do |shape|
+              expect(resolve(public_send(shape))).to eq([nil, described_class::NO_CONNECTION_SUFFIX]), shape.to_s
             end
           end
         end
