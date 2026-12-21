@@ -30,6 +30,7 @@ module CreditNotes
       previous = previous.where(sequential_id: ...credit_note.sequential_id) if credit_note.sequential_id
       credited = CreditNoteItem.where(organization_id: invoice.organization_id, credit_note_id: previous.select(:id))
         .group(:fee_id).sum(:amount_cents)
+      remaining_gross = invoice.fees.sum(&:amount_cents) - credited.values.sum if invoice.voided?
 
       @coupon = 0
       net = net_by_fee(invoice)
@@ -50,14 +51,11 @@ module CreditNotes
       precise, booked, total = previous.pick("SUM(precise_taxes_amount_cents)", "SUM(taxes_amount_cents)", "SUM(total_amount_cents)")
       remaining_tax = [invoice.taxes_amount_cents - booked.to_i, 0].max
       if invoice.voided?
-        # A void prorates one tax-inclusive amount across all fees. Its second note consumes the balance.
-        if invoice.fees.all? { |fee| credited.fetch(fee.id, 0) == fee.amount_cents }
-          @subtotal = invoice.sub_total_excluding_taxes_amount_cents - (total.to_i - booked.to_i)
-          @tax = remaining_tax
-        else
-          @subtotal = credit_note.items.sum(&:precise_sub_total_excluding_taxes_amount_cents).round
-          @tax = (credit_note.precise_total.round - @subtotal).clamp(0, remaining_tax)
-        end
+        # VoidService prorates the balance left after earlier notes, including the cents they rounded.
+        remaining_subtotal = invoice.sub_total_excluding_taxes_amount_cents - (total.to_i - booked.to_i)
+        share = remaining_gross.positive? ? items.sum(&:precise_amount_cents) / remaining_gross : 0
+        @subtotal = (remaining_subtotal * share).round
+        @tax = ((remaining_subtotal + remaining_tax) * share).round - @subtotal
         return
       end
 
