@@ -17,7 +17,9 @@ module Integrations
           check_net_total!
           check_item_amounts!
 
-          payload.lines.map { |line| build_result(line) }
+          results = payload.lines.map { |line| build_result(line) }
+          check_tax_total!(results)
+          results
         end
 
         private
@@ -36,7 +38,6 @@ module Integrations
           @subunit ||= Money::Currency.new(payload.currency).subunit_to_unit
         end
 
-        # The tax is read per line and per breakdown, never from the response total.
         def check_net_total!
           total_net = decimal(result["total_net"])
           sent_cents = payload.lines.sum(&:amount_cents)
@@ -61,6 +62,16 @@ module Integrations
               refuse!("I4", "Fonoa tax breakdown entries must have a rate and a name")
             end
           end
+        end
+
+        # The invoice tax is the sum of the line taxes, so it must match the total Fonoa reports and commits.
+        def check_tax_total!(results)
+          total_taxes = result["total_taxes"]
+          total_cents = (total_taxes.sum { |tax| decimal(tax["amount"]) || BigDecimal(0) } * subunit).round if total_taxes.is_a?(Array)
+
+          return if total_cents == results.sum(&:tax_amount_cents)
+
+          refuse!("I5", "Fonoa tax total does not match the line taxes")
         end
 
         def breakdown_of(item)
