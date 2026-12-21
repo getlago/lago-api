@@ -144,6 +144,8 @@ RSpec.describe PaymentRequests::CreateService, :premium do
 
         create(:invoice_connection, invoice: first_invoice, category: :accounting,
           payment_provider_customer: nil, integration_customer: first_invoice_connection)
+        create(:invoice_connection, invoice: second_invoice, category: :accounting,
+          payment_provider_customer: nil, integration_customer: netsuite_customer)
       end
 
       it "returns a validation failure" do
@@ -170,7 +172,7 @@ RSpec.describe PaymentRequests::CreateService, :premium do
         end
       end
 
-      context "when the snapshot is the customer's default connection" do
+      context "when both invoices snapshotted the same connection" do
         let(:first_invoice_connection) { netsuite_customer }
 
         it "creates a payment request" do

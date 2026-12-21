@@ -205,7 +205,10 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
 
       let(:netsuite_customer) { create :netsuite_customer, customer: }
 
-      before { netsuite_customer }
+      before do
+        create :invoice_connection, invoice: invoice_2, category: :accounting,
+          payment_provider_customer: nil, integration_customer: netsuite_customer
+      end
 
       context "when the overdue invoices sync to one accounting connection" do
         let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
@@ -219,7 +222,7 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
           expect(result.payment_requests).to eq [payment_request]
           expect(PaymentRequests::CreateService).to have_received(:call).once
           expect(PaymentRequests::CreateService).to have_received(:call) do |args|
-            expect(args[:params][:lago_invoice_ids]).to eq([invoice_2.id, invoice_5.id])
+            expect(args[:params][:lago_invoice_ids]).to match_array([invoice_2.id, invoice_5.id])
           end
         end
       end

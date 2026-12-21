@@ -677,12 +677,10 @@ class Invoice < ApplicationRecord
   end
 
   def accounting_integration_customer
-    if !organization.feature_flag_enabled?(:multi_connection)
-      customer.legacy_accounting_customer
-    elsif accounting_connection
-      accounting_connection.integration_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      accounting_connection&.integration_customer
     else
-      customer.integration_connection(:accounting)
+      customer.legacy_accounting_customer
     end
   end
 
