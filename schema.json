@@ -2466,6 +2466,18 @@
               "description": "Failed organization deletion was retried",
               "isDeprecated": false,
               "deprecationReason": null
+            },
+            {
+              "name": "org_deactivated",
+              "description": "Organization was deactivated",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "org_reactivated",
+              "description": "Organization was reactivated",
+              "isDeprecated": false,
+              "deprecationReason": null
             }
           ],
           "possibleTypes": null
@@ -2673,7 +2685,7 @@
             },
             {
               "name": "rollbackable",
-              "description": "False for a rollback, an entry already rolled back, an organization creation, or an entry of a sandbox, whose settings follow its production",
+              "description": "False for a rollback, an entry already rolled back, an organization creation, a deactivation or reactivation, or an entry of a sandbox, whose settings follow its production",
               "args": [],
               "type": {
                 "kind": "NON_NULL",
@@ -29613,7 +29625,7 @@
             },
             {
               "name": "activationStatus",
-              "description": "Always active when reachable: an organization waiting for a payment method is refused with organization_inactive. Clients read the waiting status from currentUser.",
+              "description": "Active, or deactivated by Lago: an organization waiting for a payment method is refused with organization_inactive. Clients read the waiting status from currentUser.",
               "args": [],
               "type": {
                 "kind": "NON_NULL",
@@ -63246,7 +63258,7 @@
         {
           "kind": "ENUM",
           "name": "OrganizationActivationStatusEnum",
-          "description": "Whether an organization is open, or a self-serve production organization waiting for a payment method",
+          "description": "Whether an organization is open, waiting for a payment method, or deactivated by Lago",
           "fields": null,
           "inputFields": null,
           "interfaces": null,
@@ -63260,6 +63272,12 @@
             {
               "name": "active",
               "description": "Open",
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "deactivated",
+              "description": "Deactivated by Lago",
               "isDeprecated": false,
               "deprecationReason": null
             }
