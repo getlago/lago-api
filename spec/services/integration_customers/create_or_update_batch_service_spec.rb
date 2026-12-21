@@ -157,10 +157,22 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
       context "when the request does not send it" do
         let(:integration_customers) { [] }
 
-        it "removes the Fonoa link" do
+        it "keeps the Fonoa link" do
           service_call
 
-          expect(IntegrationCustomers::BaseCustomer.count).to eq(0)
+          expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+        end
+
+        context "when the customer also has a NetSuite link the request omits" do
+          let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+
+          before { netsuite_customer }
+
+          it "removes the NetSuite link only" do
+            service_call
+
+            expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+          end
         end
       end
 
