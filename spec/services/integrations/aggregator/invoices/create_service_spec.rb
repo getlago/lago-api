@@ -271,7 +271,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
     }
   end
   let(:integration) { create(:netsuite_integration, organization:) }
-  let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
+  let(:integration_customer) { create(:netsuite_customer, integration:, customer:, is_default: true) }
 
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:customer) { create_default(:customer, organization:) }
@@ -333,7 +333,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
       ].each do |integration_factory, customer_factory|
         context "with a #{customer_factory}" do
           let(:integration) { create(integration_factory, organization:) }
-          let(:integration_customer) { create(customer_factory, integration:, customer:) }
+          let(:integration_customer) { create(customer_factory, integration:, customer:, is_default: true) }
 
           it "enqueues the job without find_first" do
             expect { service_call_async }
@@ -399,7 +399,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         allow(lago_client).to receive(:post_with_response)
       end
 
-      it "does not send it to the customer's live accounting connection" do
+      it "does not send it to the customer's accounting connection" do
         expect(service_call).to be_success
         expect(lago_client).not_to have_received(:post_with_response)
       end
@@ -563,7 +563,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
     context "when there is payload error" do
       let(:integration) { create(:xero_integration, organization:) }
-      let(:integration_customer) { create(:xero_customer, integration:, customer:) }
+      let(:integration_customer) { create(:xero_customer, integration:, customer:, is_default: true) }
       let(:lago_client) { instance_double(LagoHttpClient::Client) }
       let(:action_name) { "xero-create-invoice" }
       let(:integration_collection_mapping1) { nil }
@@ -607,7 +607,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
     context "with a Xero failed invoice carrying a code" do
       let(:integration) { create(:xero_integration, organization:) }
-      let(:integration_customer) { create(:xero_customer, integration:, customer:) }
+      let(:integration_customer) { create(:xero_customer, integration:, customer:, is_default: true) }
       let(:integration_collection_mapping1) do
         create(:xero_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "1", external_account_code: "11", external_name: ""})
       end
@@ -648,7 +648,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
 
     context "with a QuickBooks customer" do
       let(:integration) { create(:quickbooks_integration, organization:) }
-      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:) }
+      let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, is_default: true) }
       let(:headers) do
         {
           "Connection-Id" => "quickbooks-test-connection",
