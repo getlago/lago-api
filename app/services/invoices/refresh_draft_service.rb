@@ -3,7 +3,6 @@
 module Invoices
   class RefreshDraftService < BaseService
     Result = BaseResult[:invoice]
-    FEE_NOT_MATCHED = "credit_note_fee_not_matched"
 
     def initialize(invoice:, context: :refresh)
       @invoice = invoice
@@ -18,8 +17,7 @@ module Invoices
       result.invoice = invoice
       return result unless invoice.draft?
 
-      # A failed fee match must undo the refresh even inside the finalizer's invoice lock.
-      ActiveRecord::Base.transaction(requires_new: invoice.contract?) do
+      ActiveRecord::Base.transaction do
         invoice.update!(ready_to_be_refreshed: false) if invoice.ready_to_be_refreshed?
         old_total_amount_cents = invoice.total_amount_cents
         product_catalog_invoice = product_catalog_invoice?
@@ -81,67 +79,13 @@ module Invoices
 
     def refresh_product_catalog_fees!
       segments_by_operation = resolve_segments_by_operation
-      items = detach_draft_items
       reset_product_catalog_invoice_values!
 
-      calculation = BillingOperations::ComputeInvoiceService.call!(
+      BillingOperations::ComputeInvoiceService.call!(
         invoice:,
         segments_by_operation:,
         context: billing_segment_context
       )
-      reattach_draft_items(items) if items.any?
-      calculation
-    end
-
-    def detach_draft_items
-      return [] unless invoice.contract? && invoice.organization.catalog_wallets_enabled?
-
-      items = invoice_credit_note_items.where(credit_note: {status: :draft}).order("credit_note.sequential_id", :id).to_a
-      return [] if items.empty?
-      return [] unless invoice.has_before_tax_wallet?
-
-      # Preserve the old fees in memory while their replacement is calculated.
-      invoice_credit_note_items.where(id: items.map(&:id)).update_all(fee_id: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-      invoice.fees.reload
-      items
-    end
-
-    def reattach_draft_items(items)
-      fees = invoice.fees.group_by { |fee| contract_fee_key(fee) }
-      credited = Hash.new(0.to_d)
-      items.each do |item|
-        matches = fees[contract_fee_key(item.fee)]
-        if matches.nil? && removed_true_up?(item.fee, fees)
-          item.destroy!
-          next
-        end
-
-        unless matches&.one?
-          result.single_validation_failure!(field: :fees, error_code: FEE_NOT_MATCHED).raise_if_error!
-        end
-
-        fee = matches.first
-        # Preserve the credited share if late usage changed the fee between refreshes.
-        amount = item.fee.amount_cents.zero? ? 0.to_d : item.precise_amount_cents * fee.amount_cents / item.fee.amount_cents
-        previous = credited[fee.id]
-        credited[fee.id] += amount
-        item.update!(fee:, amount_cents: credited[fee.id].round - previous.round, precise_amount_cents: amount)
-      end
-
-      # A wallet payment already triggers recalculation at finalization.
-      if invoice.prepaid_credit_before_tax_amount_cents.zero?
-        CreditNotes::RefreshWalletDraftsService.call!(invoice:, credit_notes: invoice.credit_notes.where(id: items.map(&:credit_note_id)))
-      end
-    end
-
-    # Late usage can meet the minimum. Only drop the true-up if the same period still has a unique parent fee.
-    def removed_true_up?(fee, fees)
-      fee.true_up_parent_fee_id.present? && fees.fetch(contract_fee_key(fee, true_up: false), []).one?
-    end
-
-    def contract_fee_key(fee, true_up: fee.true_up_parent_fee_id.present?)
-      [fee.contract_rate_card_id, fee.rate_card_rate_id, fee.grouped_by, true_up,
-        fee.properties.values_at("from_datetime", "to_datetime", "charges_from_datetime", "charges_to_datetime")]
     end
 
     def refresh_subscription_fees!(refresh_data)

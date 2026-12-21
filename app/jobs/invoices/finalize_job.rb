@@ -16,11 +16,7 @@ module Invoices
     retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
     def perform(invoice)
-      result = Invoices::RefreshDraftAndFinalizeService.call(invoice:)
-      error = result.error
-      raise error if error.is_a?(BaseService::ValidationFailure) && error.messages[:base]&.include?(RefreshDraftService::FEE_NOT_MATCHED)
-
-      result
+      Invoices::RefreshDraftAndFinalizeService.call(invoice:)
     end
   end
 end

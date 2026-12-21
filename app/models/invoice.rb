@@ -205,12 +205,12 @@ class Invoice < ApplicationRecord
   # table: unnest feeds the ids straight into a correlated EXISTS that stops at
   # the first non-voided credit note.
   preloadable_aggregation :has_non_voided_credit_notes?, default: false do |ids|
-    sql = sanitize_sql_array([<<~SQL.squish, ids, CreditNote.credit_statuses[:voided], CreditNote.statuses[:deleted]])
+    sql = sanitize_sql_array([<<~SQL.squish, ids, CreditNote.credit_statuses[:voided]])
       SELECT invoice_ids.id
       FROM unnest(ARRAY[?]::uuid[]) AS invoice_ids(id)
       WHERE EXISTS (
         SELECT 1 FROM credit_notes
-        WHERE credit_notes.invoice_id = invoice_ids.id AND credit_notes.credit_status <> ? AND credit_notes.status <> ?
+        WHERE credit_notes.invoice_id = invoice_ids.id AND credit_notes.credit_status <> ?
       )
     SQL
     connection.select_values(sql).index_with(true)
@@ -284,10 +284,6 @@ class Invoice < ApplicationRecord
 
   def provider_taxes?
     applied_taxes.any?(&:provider_tax?)
-  end
-
-  def has_before_tax_wallet?
-    customer.catalog_wallets.tax_on_purchase.where(contract_id: contract_fees.select(:contract_id)).exists?
   end
 
   def preload_contract_fee_taxes

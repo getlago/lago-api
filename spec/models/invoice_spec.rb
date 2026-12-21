@@ -813,30 +813,6 @@ RSpec.describe Invoice do
     end
   end
 
-  describe "#has_before_tax_wallet?" do
-    include_context "with a contract fee"
-
-    let(:invoice_type) { :contract }
-
-    before do
-      contract_fee
-      create(:catalog_wallet, organization:, customer:, contract:, tax_application: :tax_on_consumption)
-      create(:catalog_wallet, organization:, customer:, contract: create(:contract, organization:, customer:), tax_application: :tax_on_purchase)
-    end
-
-    it "ignores after-tax wallets and other contracts of the same customer" do
-      expect(invoice).not_to have_before_tax_wallet
-    end
-
-    context "with a before-tax wallet on a billed contract" do
-      before { create(:catalog_wallet, organization:, customer:, contract:, tax_application: :tax_on_purchase, balance_cents: 0) }
-
-      it "includes the wallet even when empty" do
-        expect(invoice).to have_before_tax_wallet
-      end
-    end
-  end
-
   describe "#product_catalog?" do
     include_context "with a contract fee"
 
@@ -2679,14 +2655,6 @@ RSpec.describe Invoice do
 
   describe "#has_non_voided_credit_notes?" do
     let(:invoice) { create(:invoice) }
-
-    context "when the only credit note is a deleted draft" do
-      before { create(:credit_note, :deleted, invoice:) }
-
-      it "returns false" do
-        expect(invoice.has_non_voided_credit_notes?).to be(false)
-      end
-    end
 
     context "when there are no credit notes" do
       it "returns false" do

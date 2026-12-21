@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# A contract's card bills September; the contract wallet pays the invoice after tax at finalization.
+# The contract wallet pays for September at finalization, at the configured tax stage.
 describe "A contract invoice paid by its contract wallet", :premium do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
@@ -12,7 +12,6 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:top_up_credit) { "60" }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
-  let(:plan_tax) { nil }
   let(:billing_timing) { "arrears" }
   let(:rate_change_at) { nil }
   let(:terminated_at) { nil }
@@ -58,11 +57,6 @@ describe "A contract invoice paid by its contract wallet", :premium do
       post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
         code: "ai_credits", name: "AI credits", currency: "USD", priority: 10, tax_application:
       }})
-    end
-
-    if plan_tax
-      catalog_plan = CatalogPlan.find_by!(organization:, code: "wallet-plan")
-      create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
     end
 
     travel_to(started_at + 5.minutes) do
@@ -154,125 +148,26 @@ describe "A contract invoice paid by its contract wallet", :premium do
         expect(wallet_transactions("invoice_application").size).to eq(1)
       end
 
-      context "with a credit note issued on the draft" do
+      context "when a manual offset would exceed the balance after wallet payment" do
         let(:top_up_credit) { "80" }
-        let(:plan_tax) { create(:tax, organization:, rate: 20) }
         let(:invoice) { customer.invoices.sole }
-        let(:amounts) { {credit_amount_cents: 10_000 + 2_000} }
 
-        def finalize_draft
+        it "rejects the offset during the grace period and finalizes with only the wallet payment" do
+          post_with_token(organization, "/api/v1/credit_notes", {credit_note: {
+            invoice_id: invoice.id, reason: "other", offset_amount_cents: 5_000,
+            items: [{fee_id: invoice.fees.sole.id, amount_cents: 5_000}]
+          }})
+
+          expect(response).to have_http_status(:method_not_allowed)
+          expect(json[:code]).to eq("invalid_type_or_status")
+          expect(invoice.credit_notes).to be_empty
+          expect(invoice.invoice_settlements).to be_empty
+          expect(wallet[:balance_cents]).to eq(8_000)
+
           travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
-          invoice.reload
-        end
 
-        before do
-          travel_to(Time.zone.parse("2026-10-01 09:00:00")) do
-            api_call do
-              post_with_token(organization, "/api/v1/credit_notes", {credit_note: {
-                invoice_id: invoice.id, reason: "duplicated_charge", **amounts,
-                items: [{fee_id: invoice.fees.sole.id, amount_cents: 10_000}]
-              }})
-            end
-          end
-        end
-
-        context "when the draft fee no longer matches the billing period" do
-          include GraphQLHelper
-
-          before do
-            fee = invoice.fees.sole
-            fee.update!(properties: fee.properties.merge("from_datetime" => (started_at - 2.months).iso8601))
-          end
-
-          let(:membership) { create(:membership, organization:) }
-
-          it "fails the finalization job and keeps the original draft credit attached" do
-            item = invoice.credit_notes.sole.items.sole
-            fee_id = item.fee_id
-
-            expect { Invoices::FinalizeJob.perform_now(invoice) }.to raise_error(BaseService::ValidationFailure) do |error|
-              expect(error.messages).to eq(base: ["credit_note_fee_not_matched"])
-            end
-            expect(invoice.reload).to be_draft
-            expect(item.reload.fee_id).to eq(fee_id)
-          end
-
-          %w[v1 v2].each do |version|
-            it "returns a validation error through REST #{version}" do
-              put_with_token(organization, "/api/#{version}/invoices/#{invoice.id}/finalize")
-
-              expect(response).to have_http_status(:unprocessable_content)
-              expect(response.body).to include("credit_note_fee_not_matched")
-              expect(invoice.reload).to be_draft
-            end
-          end
-
-          it "returns a validation error through GraphQL" do
-            result = execute_graphql(
-              current_user: membership.user, current_organization: organization, permissions: "invoices:update",
-              query: "mutation($input: FinalizeInvoiceInput!) { finalizeInvoice(input: $input) { id } }",
-              variables: {input: {id: invoice.id}}
-            )
-
-            expect(result.dig("errors", 0, "extensions", "status")).to eq(422)
-            expect(result.dig("errors", 0, "extensions", "details")).to eq("base" => ["credit_note_fee_not_matched"])
-            expect(invoice.reload).to be_draft
-          end
-        end
-
-        it "credits only the remaining fee and its VAT after finalization" do
-          note = invoice.credit_notes.sole
-          item = note.items.sole
-          api_call { put_with_token(organization, "/api/v2/invoices/#{invoice.id}/refresh") }
-          expect(item.reload.fee_id).to eq(invoice.reload.fees.sole.id)
-          expect(note.reload).to have_attributes(status: "draft", total_amount_cents: 12_000)
-          expect(wallet_transactions("invoice_application")).to be_empty
-
-          finalize_draft
-          expect(invoice).to have_attributes(status: "finalized", total_amount_cents: 2_000 + 400)
-          expect(note.reload).to have_attributes(status: "finalized", taxes_amount_cents: 400,
-            credit_amount_cents: 2_400, balance_amount_cents: 2_400, total_amount_cents: 2_400)
-          expect(note.items.pluck(:fee_id, :amount_cents)).to eq([[invoice.fees.sole.id, 10_000]])
-          expect(note.applied_taxes.pluck(:base_amount_cents, :amount_cents)).to eq([[10_000 - 8_000, 400]])
-        end
-
-        it "waits for VIES and publishes the recalculated credit once" do
-          customer.billing_entity.update!(eu_tax_management: true)
-          check = create(:pending_vies_check, customer:)
-          finalize_draft
-          note = invoice.credit_notes.sole
-          expect(invoice).to be_tax_pending
-          expect(note).to have_attributes(status: "draft", total_amount_cents: 12_000)
-
-          check.destroy!
-          create(:webhook_endpoint, organization:)
-          expect do
-            2.times { Invoices::FinalizePendingViesInvoiceService.call!(invoice: invoice.reload) }
-          end.to have_enqueued_job(SendWebhookJob).with("credit_note.created", note).once
-          expect(note.reload).to have_attributes(status: "finalized", balance_amount_cents: 2_000 + 400, taxes_amount_cents: 400)
-          expect(note.items.sole.fee_id).to eq(invoice.reload.fees.sole.id)
-        end
-
-        context "with an offset instead of credit" do
-          let(:amounts) { {offset_amount_cents: 10_000 + 2_000} }
-
-          it "reduces the settlement without creating spendable credit" do
-            finalize_draft
-            note = invoice.credit_notes.sole
-            expect(note).to have_attributes(offset_amount_cents: 2_000 + 400, balance_amount_cents: 0)
-            expect(note.invoice_settlements.sole.amount_cents).to eq(note.offset_amount_cents)
-          end
-        end
-
-        context "with full wallet coverage" do
-          let(:top_up_credit) { "100" }
-
-          it "leaves no available credit or tax" do
-            finalize_draft
-            note = invoice.credit_notes.sole
-            expect(note).to have_attributes(credit_amount_cents: 0, balance_amount_cents: 0, taxes_amount_cents: 0, total_amount_cents: 0)
-            expect(note.items.sole.fee_id).to eq(invoice.fees.sole.id)
-          end
+          expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 8_000,
+            total_amount_cents: 10_000 - 8_000, total_due_amount_cents: 10_000 - 8_000)
         end
       end
     end

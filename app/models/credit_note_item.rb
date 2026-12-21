@@ -40,12 +40,6 @@ class CreditNoteItem < ApplicationRecord
     item_proportion_to_fee * fee.sub_total_excluding_taxes_amount_cents
   end
 
-  def precise_sub_total_excluding_taxes_amount_cents
-    return 0.to_d if fee.amount_cents.zero?
-
-    precise_amount_cents * fee.sub_total_excluding_taxes_amount_cents / fee.amount_cents
-  end
-
   def fee_rate
     precise_amount_cents.fdiv(fee.precise_amount_cents.nonzero? || 1)
   end
