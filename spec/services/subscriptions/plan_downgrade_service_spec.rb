@@ -325,6 +325,24 @@ RSpec.describe Subscriptions::PlanDowngradeService do
         end
       end
 
+      context "with connections in params" do
+        let(:gocardless) { create(:gocardless_customer, customer:, organization:, code: "gocardless_eu") }
+        let(:params) { {name: subscription_name, connections: {payment: {code: "gocardless_eu"}}} }
+
+        before do
+          gocardless
+          create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+        end
+
+        it "merges them onto the pending subscription's overrides" do
+          expect(result).to be_success
+          expect(subscription.reload.billing_object_connections).to contain_exactly(
+            have_attributes(category: "payment", behavior: "specific", payment_provider_customer_id: gocardless.id),
+            have_attributes(category: "tax", behavior: "skip")
+          )
+        end
+      end
+
       context "without Hubspot integration on the customer" do
         let(:customer) { create(:customer, organization:, currency:) }
 

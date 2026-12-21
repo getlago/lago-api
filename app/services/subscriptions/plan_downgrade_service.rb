@@ -21,6 +21,8 @@ module Subscriptions
         if current_subscription.starting_in_the_future?
           apply_activation_rules(current_subscription) if params[:activation_rules]
           update_pending_subscription
+          # Subscriptions::CreateService skips the attach on a downgrade, so it is done here, as on an upgrade.
+          BillingObjectConnections::AttachToResourceService.call!(resource: current_subscription, params:)
 
           result.subscription = current_subscription
           return result
