@@ -142,10 +142,11 @@ class Contract < ApplicationRecord
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
-  # A period that ended on a contract of this external id, a replaced one included, and that the billing run has not
-  # billed yet: billing writes its fees and moves the card's clock in one transaction.
-  def awaiting_billing?(timestamp)
-    ContractRateCard.due_for_billing(timestamp).exists?(organization_id:, contracts: {external_id:})
+  # A period that ended on a contract of this external id, a replaced one included, leaves the usage before the billing
+  # run writes its fees, so a lifetime value would dip: lifetime alerts wait until billing moves the card's clock.
+  def lifetime_alerts_held?(alerts, timestamp)
+    alerts.any?(&:window_lifetime?) &&
+      ContractRateCard.due_for_billing(timestamp).exists?(organization_id:, contracts: {external_id:})
   end
 
   # Rate cards are authored while draft or pending only: once the agreement is

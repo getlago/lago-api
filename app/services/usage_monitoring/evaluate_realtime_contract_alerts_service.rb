@@ -61,9 +61,9 @@ module UsageMonitoring
       # Read once, before the usage, which prices the windows open at that instant: never stamped across a renewal.
       measured_at = Time.current
 
-      # A lifetime value misses a closed period until billing writes its fees: the sweep holds those alerts until then
+      # The billing run tracks the contract for the sweep once it wrote the fees the held lifetime alerts wait for
       alerts = alerts_moved_by_codes
-      held = alerts.any?(&:window_lifetime?) && contract.awaiting_billing?(measured_at)
+      held = contract.lifetime_alerts_held?(alerts, measured_at)
       alerts = alerts.reject(&:window_lifetime?) if held
       return skip(:billing_pending) if alerts.empty?
 

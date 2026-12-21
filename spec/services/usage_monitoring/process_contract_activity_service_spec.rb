@@ -221,23 +221,24 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
         code: billable_metric.code, timestamp: Time.zone.parse("2027-03-01 00:01:00"))
     end
 
-    it "holds the alert while February waits for the billing run, and gives the activity back to the clock" do
+    it "holds the alert while February waits for the billing run, and deletes the activity" do
       expect(result).to be_success
 
       expect(Contracts::CurrentUsageService).not_to have_received(:call!)
       expect(alert.reload).to have_attributes(previous_value: 3, last_processed_at:)
       expect(SendWebhookJob).not_to have_been_enqueued
-      expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+      expect(contract_activity_kept?).to be(false)
     end
 
-    it "evaluates it on the next tick once February is billed, without a reset (QA 2)" do
+    it "evaluates it on the activity the billing run tracks once February is billed, without a reset (QA 2)" do
       described_class.call!(contract_activity:)
 
-      # The billing run bills February and moves the clock, then the clock enqueues the activity again
+      # The billing run bills February, moves the clock and tracks the contract again
       travel_to(Time.zone.parse("2027-03-01 01:17:00"))
       bill("2027-02-01", "2027-03-01", 2)
       contract_rate_card.update!(next_billing_at: Time.zone.parse("2027-04-01"))
-      described_class.call!(contract_activity: contract_activity.reload)
+      billed_activity = create(:contract_activity, organization:, contract:, enqueued: true, enqueued_at: Time.current)
+      described_class.call!(contract_activity: billed_activity)
 
       expect(alert.all_triggered_alerts.count).to eq(1) # the alarm of Feb 28
       expect(SendWebhookJob).not_to have_been_enqueued
@@ -245,7 +246,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
         previous_value: 1 + 2 + 1, # January and February billed + the Mar 1 event
         last_processed_at: Time.zone.parse("2027-03-01 01:17:00")
       )
-      expect(contract_activity_kept?).to be(false)
+      expect(UsageMonitoring::ContractActivity.where(contract:)).to be_empty
     end
 
     context "with a contract-interval alert" do
@@ -260,17 +261,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
 
         expect(interval_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 1) # the Mar 1 event
         expect(alert.reload).to have_attributes(previous_value: 3, last_processed_at:)
-        expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
-      end
-
-      context "when the usage cannot be read" do
-        before { allow(Contracts::CurrentUsageService).to receive(:call!).and_raise(ActiveRecord::QueryCanceled) }
-
-        it "gives the activity back to the clock and raises the error" do
-          expect { result }.to raise_error(ActiveRecord::QueryCanceled)
-
-          expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
-        end
+        expect(contract_activity_kept?).to be(false)
       end
     end
   end

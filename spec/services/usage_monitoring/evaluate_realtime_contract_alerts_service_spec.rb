@@ -213,6 +213,26 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
           expect(interval_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 5)
           expect(product_alert.reload.last_processed_at).to be_nil
         end
+
+        context "with a contract-wide alert on a pay in advance product, which reads its events" do
+          let(:contract_wide_alert) do
+            create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id, thresholds: [1])
+          end
+
+          before do
+            add_card(create(:product, :metered, organization:, billable_metric: create(:billable_metric, organization:, code: "storage")),
+              billing_timing: :advance)
+            contract_wide_alert
+          end
+
+          it "gives the events path as the reason" do
+            expect(result).to have_attributes(outcome: :partial, reason: :events_path)
+
+            expect(interval_alert.all_triggered_alerts.sole).to have_attributes(previous_value: 0, current_value: 5)
+            expect(contract_wide_alert.reload.last_processed_at).to be_nil
+            expect(product_alert.reload.last_processed_at).to be_nil
+          end
+        end
       end
     end
   end

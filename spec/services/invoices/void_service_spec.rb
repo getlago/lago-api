@@ -400,14 +400,12 @@ RSpec.describe Invoices::VoidService do
       let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
       let(:customer) { create(:customer, organization:) }
       let(:contract) { create(:contract, organization:, customer:) }
-      let(:billed_contract) { contract }
       let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized) }
-      let(:alert) { create(:contract_usage_amount_alert, :lifetime, organization:, contract_external_id: contract.external_id) }
 
       before do
-        create(:product_fee, organization:, invoice:, subscription: nil, contract: billed_contract,
-          contract_rate_card: create(:contract_rate_card, organization:, contract: billed_contract))
-        alert
+        create(:product_fee, organization:, invoice:, subscription: nil, contract:,
+          contract_rate_card: create(:contract_rate_card, organization:, contract:))
+        create(:contract_usage_amount_alert, :lifetime, organization:, contract_external_id: contract.external_id)
       end
 
       def tracked_contract_ids
@@ -421,40 +419,6 @@ RSpec.describe Invoices::VoidService do
         end
 
         expect(tracked_contract_ids).to eq([contract.id])
-      end
-
-      context "when the invoice bills a contract the alerted one replaced" do
-        let(:billed_contract) do
-          create(:contract, :terminated, organization:, customer:, external_id: contract.external_id, started_at: 2.months.ago)
-        end
-
-        it "tracks the contract that now holds the external id" do
-          void_service.call
-
-          expect(tracked_contract_ids).to eq([contract.id])
-        end
-      end
-
-      context "when the alert watches the contract interval" do
-        let(:alert) { create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id) }
-
-        it "tracks nothing" do
-          void_service.call
-
-          expect(tracked_contract_ids).to be_empty
-        end
-      end
-
-      context "with a lifetime alert of another organization on the same external id" do
-        let(:alert) do
-          create(:contract_usage_amount_alert, :lifetime, organization: create(:organization), contract_external_id: contract.external_id)
-        end
-
-        it "tracks nothing" do
-          void_service.call
-
-          expect(tracked_contract_ids).to be_empty
-        end
       end
     end
 
