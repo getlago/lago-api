@@ -71,10 +71,11 @@ describe "Credit purchase failed on its taxes", :premium do
         }}.to_json
       )
     else
-      stub_request(:post, payment_intents_url).and_return(
-        status: 200,
-        body: {id: "pi_purchase", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json
-      )
+      payment_intents = 0
+      stub_request(:post, payment_intents_url).and_return do
+        payment_intents += 1
+        {status: 200, body: {id: "pi_purchase_#{payment_intents}", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json}
+      end
     end
   end
 
@@ -88,18 +89,19 @@ describe "Credit purchase failed on its taxes", :premium do
     wallet.transactions.paid.sole.invoice
   end
 
-  def fund_wallet(external_id:)
-    api_call do
+  def fund_wallet(external_id:, except: nil)
+    api_call(perform_jobs: false) do
       post_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions", {wallet_transaction: {
         credit_amount: "10.00", external_id:
       }})
     end
+    perform_all_enqueued_jobs(except:)
   end
 
-  def create_credit_allocation(invoice_requires_successful_payment: false)
+  def create_credit_allocation(invoice_requires_successful_payment: false, threshold_amount_cents: 5_000)
     create(
       :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet,
-      threshold_amount_cents: 5_000, credit_amount_cents: 10_000, purchase_amount_cents: 8_000,
+      threshold_amount_cents:, credit_amount_cents: 10_000, purchase_amount_cents: 8_000,
       invoice_requires_successful_payment:
     )
   end
@@ -398,6 +400,54 @@ describe "Credit purchase failed on its taxes", :premium do
     end
 
     it_behaves_like "a failed purchase retried by hand"
+
+    context "when the wallet bought again before the retry" do
+      # Past the pause after the failure, the next balance change buys again. With the mapping fixed, that purchase
+      # is finalized and waits for its payment; then the failed one is retried and waits too.
+      def retry_next_to_a_pending_purchase(threshold_amount_cents: 5_000)
+        create_credit_allocation(threshold_amount_cents:)
+        fund_wallet(external_id: "funding-1")
+        fund_wallet(external_id: "funding-2")
+        failed_invoice = wallet.transactions.automatic_paid.sole.invoice
+
+        travel_to(Time.zone.parse("2026-12-02 11:30:00"))
+        fix_mapping
+        fund_wallet(external_id: "funding-3", except: [Invoices::Payments::CreateJob])
+        pending_invoice = wallet.transactions.automatic_paid.pending.sole.invoice
+
+        retry_taxes(failed_invoice)
+        expect(response).to have_http_status(:ok)
+        perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
+
+        [failed_invoice, pending_invoice]
+      end
+
+      it "retries the failed purchase, then settles the credits of each purchase once paid" do
+        invoices = retry_next_to_a_pending_purchase
+
+        invoices.each do |invoice|
+          expect(fetch_invoice(invoice)).to include(status: "finalized", total_amount_cents: 9_600, payment_status: "pending")
+        end
+        expect(wallet.transactions.automatic_paid.pending.map(&:invoice)).to match_array(invoices)
+        expect(balance_cents).to eq(3_000)
+
+        perform_all_enqueued_jobs
+
+        invoices.each { expect(fetch_invoice(it)).to include(payment_status: "succeeded") }
+        expect(wallet.transactions.automatic_paid.map(&:status)).to eq(%w[settled settled])
+        expect(balance_cents).to eq(23_000) # 3_000 funded + 10_000 per purchase
+        expect(payment_intent_request).to have_been_made.twice
+        expect(finalization_webhooks.count).to eq(2)
+      end
+
+      it "starts no other purchase on a balance change while they are pending" do
+        retry_next_to_a_pending_purchase(threshold_amount_cents: 30_000)
+        fund_wallet(external_id: "funding-4", except: [Invoices::Payments::CreateJob])
+
+        expect(balance_cents).to eq(4_000) # 4_000 + 20_000 pending, still below the 30_000 threshold
+        expect(wallet.transactions.automatic_paid.map(&:status)).to eq(%w[pending pending])
+      end
+    end
 
     context "when the provider times out on every attempt" do
       before do

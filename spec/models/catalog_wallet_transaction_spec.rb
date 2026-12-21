@@ -218,13 +218,14 @@ describe CatalogWalletTransaction do
         .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_on_grant_occurrence/)
     end
 
-    it "refuses a second pending ongoing-balance purchase on the wallet" do
+    # A failed automatic top-up retried by hand is pending again next to the one Lago started since.
+    it "accepts a second pending ongoing-balance purchase on the wallet" do
       rule = create(:catalog_wallet_credit_allocation, :ongoing_balance)
       attributes = {catalog_wallet: rule.catalog_wallet, credit_allocation: rule, reason: "credit_allocation", allocation_type: "ongoing_balance"}
       create(:catalog_wallet_transaction, :pending, **attributes)
 
       expect { save_unvalidated(:pending, **attributes) }
-        .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_one_pending_ongoing_balance/)
+        .to change { rule.catalog_wallet.transactions.pending.allocation_type_ongoing_balance.count }.from(1).to(2)
     end
 
     it "refuses an external id already used on the wallet" do
