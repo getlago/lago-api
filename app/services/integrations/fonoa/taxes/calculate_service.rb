@@ -27,7 +27,11 @@ module Integrations
           end
 
           client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
-          return result.fail_with_error!(client_result.error) unless client_result.success?
+          unless client_result.success?
+            # The invoice records Fonoa's own error code, which a third party failure names error_code.
+            error = client_result.error
+            return result.service_failure!(code: error.try(:error_code) || error.code, message: error.error_message)
+          end
 
           calculation = client_result.calculation
           result.fees = ResponseMapper.new(payload:, calculation:).call
