@@ -72,6 +72,26 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       end
     end
 
+    context "with a Fonoa integration_customer missing code and category" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_eu") }
+      let(:int_customer) do
+        create(:fonoa_customer, customer:, organization:, integration:).tap do |ic|
+          ic.update_columns(category: nil) # rubocop:disable Rails/SkipsModelValidations
+        end
+      end
+
+      before { int_customer }
+
+      it "derives the category and leaves the code nil" do
+        expect(result.summary[:integration_codes_set]).to eq(0)
+        expect(result.summary[:integration_categories_set]).to eq(1)
+
+        int_customer.reload
+        expect(int_customer.code).to be_nil
+        expect(int_customer.category).to eq("tax")
+      end
+    end
+
     context "with a QuickBooks integration_customer missing code and category" do
       let(:integration) { create(:quickbooks_integration, organization:, code: "quickbooks_us") }
       let(:int_customer) do

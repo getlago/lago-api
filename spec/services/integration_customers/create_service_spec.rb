@@ -130,10 +130,20 @@ RSpec.describe IntegrationCustomers::CreateService do
             external_customer_id: nil,
             category: "tax",
             is_default: true,
-            code: integration.code,
+            code: nil,
             settings: {}
           )
           expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+
+      context "when a code is provided" do
+        let(:external_customer_id) { nil }
+        let(:params) { {integration_type:, integration_code:, code: "my_tax"} }
+
+        it "links the customer without a connection code" do
+          expect(service_call).to be_success
+          expect(service_call.integration_customer.reload.code).to be_nil
         end
       end
 

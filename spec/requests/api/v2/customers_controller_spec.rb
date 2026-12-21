@@ -279,7 +279,7 @@ RSpec.describe Api::V2::CustomersController do
 
     context "with a Fonoa link" do
       let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
-      let(:fonoa_params) { {integration_type: "fonoa", integration_code: fonoa_integration.code} }
+      let(:fonoa_params) { {integration_type: "fonoa", integration_code: fonoa_integration.code, code: "my_tax"} }
       let(:attributes) { super().merge(integration_customers: [fonoa_params]) }
 
       it "links the customer to Fonoa and returns the link as type fonoa" do
@@ -304,7 +304,7 @@ RSpec.describe Api::V2::CustomersController do
               external_customer_id: nil,
               type: "fonoa",
               integration_code: "fonoa_prod",
-              code: "fonoa_prod",
+              code: nil,
               is_default: true,
               category: "tax"
             }

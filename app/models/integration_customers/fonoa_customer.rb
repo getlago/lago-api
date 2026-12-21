@@ -14,6 +14,14 @@ module IntegrationCustomers
     def fonoa_taxable?
       customer.tax_identification_number.present?
     end
+
+    private
+
+    # A Fonoa link only records that the customer uses Fonoa for its taxes, so it has no connection
+    # code: a code set by a caller is dropped on save.
+    def set_code
+      self.code = nil
+    end
   end
 end
 

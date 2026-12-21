@@ -34,6 +34,18 @@ RSpec.describe IntegrationCustomers::FonoaCustomer do
     end
   end
 
+  describe "#code" do
+    subject(:fonoa_customer) { create(:fonoa_customer, code: "custom_code") }
+
+    it "is never stored, neither from the caller nor from the integration" do
+      expect(fonoa_customer.reload.code).to be_nil
+
+      fonoa_customer.update!(code: "other_code")
+
+      expect(fonoa_customer.reload.code).to be_nil
+    end
+  end
+
   describe "#fonoa_taxable?" do
     context "when the customer has a tax identification number" do
       let(:tax_identification_number) { "FR12345678901" }
