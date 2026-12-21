@@ -281,7 +281,6 @@ RSpec.describe Mutations::Customers::Update do
                 integrationCode
                 category
                 isDefault
-                syncWithProvider
               }
             }
           }
@@ -328,8 +327,7 @@ RSpec.describe Mutations::Customers::Update do
               "integrationType" => "fonoa",
               "integrationCode" => "fonoa_prod",
               "category" => "tax",
-              "isDefault" => true,
-              "syncWithProvider" => true
+              "isDefault" => true
             }
           ]
         )
