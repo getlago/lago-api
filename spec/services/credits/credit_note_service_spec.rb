@@ -86,6 +86,13 @@ RSpec.describe Credits::CreditNoteService do
   end
 
   describe ".call" do
+    it "applies both credits without loading their original invoices or items" do
+      queries = capture_sql { expect(credit_service.call).to be_success }
+
+      expect(invoice.credit_notes_amount_cents).to eq(20 + 50)
+      expect(queries.grep(/SELECT "(?:invoices|credit_note_items)"\./)).to be_empty
+    end
+
     it "creates a list of credits" do
       result = credit_service.call
 

@@ -450,6 +450,104 @@ RSpec.describe Invoices::VoidService do
         end
       end
 
+      context "when a contract wallet paid before tax", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:fee_count) { 1 }
+        let(:gross) { 100 }
+        let(:coverage) { 50 }
+        let(:net) { fee_count * (gross - coverage) }
+        let(:vat) { 10 } # 20% of the uncovered 50 cents.
+        let(:invoice) do
+          create(:invoice, organization:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: fee_count * gross, prepaid_credit_before_tax_amount_cents: fee_count * coverage,
+            sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: vat,
+            sub_total_including_taxes_amount_cents: net + vat, total_amount_cents: net + vat)
+        end
+
+        before do
+          fees = create_list(:product_fee, fee_count, invoice:, subscription: nil, amount_cents: gross, precise_amount_cents: gross,
+            precise_wallet_coverage_before_tax_amount_cents: coverage, taxes_amount_cents: vat, taxes_precise_amount_cents: vat)
+          if vat.positive?
+            tax = create(:tax, organization:, rate: 20)
+            create(:fee_applied_tax, fee: fees.sole, tax:, amount_cents: vat, precise_amount_cents: vat)
+            create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat, fees_amount_cents: net)
+          end
+        end
+
+        it "voids only the uncovered balance and its tax" do
+          expect(void_service.call).to be_success
+          expect(invoice.credit_notes.sole).to have_attributes(credit_status: "voided", total_amount_cents: 50 + 10)
+          expect(invoice.reload.creditable_amount_cents).to eq(0)
+        end
+
+        context "when an earlier credit rounded up both the subtotal and VAT" do
+          let(:gross) { 10_000 }
+          let(:coverage) { 5_000 }
+          let(:vat) { 1_000 } # 20% of the uncovered 5,000 cents
+
+          before do
+            CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1_263 + 253,
+              items: [{fee_id: invoice.fees.sole.id, amount_cents: 2_525}])
+          end
+
+          # 2,525 / 2 and its 20% VAT round up to 1,263 and 253. That leaves 3,737 + 747.
+          [4_484 / 2, 3_000, 4_484 - 1].each do |amount|
+            context "with a requested credit of #{amount} cents" do
+              let(:params) { {generate_credit_note: true, credit_amount: amount} }
+
+              it "splits the booked balance between the requested credit and the void" do
+                expect(invoice.reload.creditable_amount_cents).to eq(6_000 - 1_516)
+                expect(void_service.call).to be_success
+
+                tax = amount - (3_737.to_d * amount / 4_484).round
+                expect(invoice.credit_notes.order(:sequential_id).pluck(:credit_status, :total_amount_cents, :taxes_amount_cents)).to eq([
+                  ["available", 1_263 + 253, 253],
+                  ["available", amount, tax],
+                  ["voided", 4_484 - amount, 747 - tax]
+                ])
+                expect(invoice.reload.creditable_amount_cents).to be_zero
+              end
+            end
+          end
+        end
+
+        context "when the requested cent is split between three untaxed fees" do
+          let(:fee_count) { 3 }
+          let(:coverage) { 10 }
+          let(:vat) { 0 }
+          let(:params) { {generate_credit_note: true, credit_amount: 1} }
+
+          it "rounds once for the invoice and voids the exact balance" do
+            expect(void_service.call).to be_success
+            expect(invoice.credit_notes.order(:sequential_id).pluck(:total_amount_cents)).to eq([1, net - 1])
+            expect(invoice.credit_notes.order(:sequential_id).map(&:wallet_adjustment_amount_cents)).to eq([0, 3 * 10])
+            expect(invoice.reload.creditable_amount_cents).to eq(0)
+          end
+
+          it "preserves the single credited cent across the three CII lines" do
+            expect(void_service.call).to be_success
+            credit_note = invoice.credit_notes.order(:sequential_id).first
+            xml = EInvoices::CreditNotes::Cii::CreateService.call!(credit_note:).xml
+            lines = Nokogiri::XML(xml).remove_namespaces!.xpath("//IncludedSupplyChainTradeLineItem//LineTotalAmount")
+
+            expect(lines.map { |line| line.text.to_d }).to match_array(["-0.01".to_d, 0, 0])
+          end
+        end
+
+        context "with a requested credit of one quarter of the balance" do
+          let(:params) { {generate_credit_note: true, credit_amount: 60 / 4} }
+
+          it "credits the requested amount and voids the remainder without rounding up twice" do
+            expect(void_service.call).to be_success
+            expect(invoice.credit_notes.order(:sequential_id).pluck(:credit_status, :total_amount_cents)).to eq([
+              ["available", 60 / 4], ["voided", 60 - 60 / 4]
+            ])
+            expect(invoice.credit_notes.sum(:taxes_amount_cents)).to eq(10)
+            expect(invoice.reload.creditable_amount_cents).to eq(0)
+          end
+        end
+      end
+
       context "when the invoice has progressive billing credits", :premium do
         let(:params) { {generate_credit_note: true, credit_amount: 200} }
         let(:organization) { create(:organization) }
