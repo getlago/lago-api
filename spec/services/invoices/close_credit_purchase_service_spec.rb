@@ -10,6 +10,7 @@ describe Invoices::CloseCreditPurchaseService do
   let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
   let(:invoice_status) { :open }
   let(:tax_status) { :pending }
+  let(:invoice_requires_successful_payment) { true }
   let(:invoice) do
     create(:invoice, :credit_purchase, organization:, customer:, status: invoice_status, tax_status:)
   end
@@ -20,6 +21,7 @@ describe Invoices::CloseCreditPurchaseService do
       organization:,
       catalog_wallet: wallet,
       invoice:,
+      invoice_requires_successful_payment:,
       purchase_amount_cents: 8_000,
       credit_amount_cents: 10_000
     )
@@ -51,6 +53,22 @@ describe Invoices::CloseCreditPurchaseService do
         [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
       )
       expect(customer.error_details.tax_error).to be_empty
+    end
+  end
+
+  context "when the purchase is finalized before its payment" do
+    let(:invoice_requires_successful_payment) { false }
+
+    it "keeps the invoice visible as failed and fails the entry" do
+      expect { result }.not_to change { wallet.reload.balance_cents }.from(5_000)
+
+      expect(result).to be_success
+      expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed")
+      expect(invoice).to be_visible
+      expect(wallet_transaction.reload).to have_attributes(status: "failed", invoice_id: invoice.id)
+      expect(invoice.error_details.tax_error.map(&:details)).to eq(
+        [{"tax_error" => "invalidAddress", "tax_error_message" => "Address is not valid"}]
+      )
     end
   end
 

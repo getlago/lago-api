@@ -1812,12 +1812,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json"))
           end
 
-          it "closes the invoice and fails the entry" do
+          it "keeps the invoice visible as failed and fails the entry" do
             expect { pull_taxes_service.call }
               .to not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
               .and not_have_enqueued_job(Invoices::Payments::CreateJob)
 
-            expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+            expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed")
             expect(wallet_transaction.reload).to be_failed
           end
         end
