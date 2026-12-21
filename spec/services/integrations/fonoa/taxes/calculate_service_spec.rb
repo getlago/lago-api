@@ -83,6 +83,25 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     end
   end
 
+  context "when no fee has an amount" do
+    let(:subtotal_cents) { 0 }
+    let(:total_net) { "0.00" }
+    let(:fees) do
+      # The second fee is created first, so the order of the list is not the order of creation.
+      later = create(:fee, invoice:, organization:, billing_entity:, amount_cents: 0, taxes_amount_cents: 0, created_at: 1.minute.ago)
+      earlier = create(:fee, invoice:, organization:, billing_entity:, amount_cents: 0, taxes_amount_cents: 0, created_at: 2.minutes.ago)
+      [later, earlier]
+    end
+    let(:items) { [{id: fees.last.id, indirect_tax_amount: "0.00", tax_breakdown: []}] }
+
+    it "sends only the earliest created fee" do
+      expect(result).to be_success
+
+      expect(WebMock).to have_requested(:post, calculations_url)
+        .with { |req| JSON.parse(req.body)["transaction"]["items"].pluck("id") == [fees.last.id] }.once
+    end
+  end
+
   context "when the lines do not add up to the invoice subtotal" do
     let(:subtotal_cents) { 14_000 }
 
