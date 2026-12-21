@@ -61,10 +61,10 @@ module Integrations
         end
 
         def record_failure(client_result)
-          Invoices::ProviderTaxes::RecordTaxErrorService.call!(
+          RecordCommitFailureService.call!(
             invoice:,
-            code: COMMIT_FAILED,
-            message: client_result.error.error_message
+            message: client_result.error.error_message,
+            error_code: client_result.error.try(:error_code)
           )
         end
 

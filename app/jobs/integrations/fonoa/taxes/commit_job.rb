@@ -12,11 +12,7 @@ module Integrations
         # so the job reaches the dead set and the error tracker. The uniqueness lock is released here because
         # until_executed only releases it after a run that did not raise.
         GIVE_UP = ->(job, error) do
-          Invoices::ProviderTaxes::RecordTaxErrorService.call!(
-            invoice: job.arguments.first,
-            code: CommitService::COMMIT_FAILED,
-            message: error.message
-          )
+          RecordCommitFailureService.call!(invoice: job.arguments.first, message: error.message)
           job.lock_strategy.unlock(resource: job.lock_key)
           raise error
         end

@@ -147,6 +147,18 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
       expect(commit_failed_errors.size).to eq(1)
       expect(commit_failed_errors.first.details["tax_error_message"]).to eq("Fonoa refused the API key")
     end
+
+    it "sends the provider error webhook" do
+      result
+
+      expect(SendWebhookJob).to have_been_enqueued.with(
+        "customer.tax_provider_error",
+        customer,
+        provider: "fonoa",
+        provider_code: integration.code,
+        provider_error: {message: "Fonoa refused the API key", error_code: "invalid_api_key"}
+      )
+    end
   end
 
   context "when Fonoa is unavailable" do

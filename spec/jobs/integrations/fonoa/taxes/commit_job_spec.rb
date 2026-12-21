@@ -59,11 +59,32 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
 
     it "records a commit_failed tax error and raises once the attempts run out" do
       # perform_enqueued_jobs wraps the error raised by the last attempt.
-      expect { perform_enqueued_jobs { described_class.perform_later(invoice) } }
+      expect { perform_enqueued_jobs(only: described_class) { described_class.perform_later(invoice) } }
         .to raise_error(Minitest::UnexpectedError) { |e| expect(e.error).to be_a(Integrations::Fonoa::Taxes::CommitPendingError) }
 
       error = invoice.error_details.tax_error.sole
       expect(error.details).to eq("tax_error" => "commit_failed", "tax_error_message" => "Fonoa still answers calculated")
+    end
+
+    context "when the invoice holds a Fonoa calculation" do
+      let(:integration) { create(:fonoa_integration, organization: invoice.organization) }
+
+      before do
+        create(:integration_resource, integration:, organization: invoice.organization, syncable: invoice, resource_type: :invoice, external_id: "calc_1")
+      end
+
+      it "sends the provider error webhook once the attempts run out" do
+        expect { perform_enqueued_jobs(only: described_class) { described_class.perform_later(invoice) } }
+          .to raise_error(Minitest::UnexpectedError)
+
+        expect(SendWebhookJob).to have_been_enqueued.with(
+          "customer.tax_provider_error",
+          invoice.customer,
+          provider: "fonoa",
+          provider_code: integration.code,
+          provider_error: {message: "Fonoa still answers calculated", error_code: "commit_failed"}
+        )
+      end
     end
 
     context "when the provider keeps throttling" do
@@ -73,7 +94,7 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitJob do
       end
 
       it "records a commit_failed tax error and raises once the attempts run out" do
-        expect { perform_enqueued_jobs { described_class.perform_later(invoice) } }
+        expect { perform_enqueued_jobs(only: described_class) { described_class.perform_later(invoice) } }
           .to raise_error(Minitest::UnexpectedError) { |e| expect(e.error).to be_a(BaseService::ThrottlingError) }
 
         expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "commit_failed")
