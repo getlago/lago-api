@@ -63,7 +63,9 @@ module Fees
     attr_reader :fee, :tax_codes, :customer, :plan, :charge_taxes_cache
 
     def applicable_taxes
-      if charge_taxes_cache && !tax_codes && fee.charge? && fee.charge_id
+      return customer.organization.taxes.where(code: tax_codes) if tax_codes
+
+      if charge_taxes_cache && fee.charge? && fee.charge_id
         # The cache is shared only by fees for the same customer and plan.
         charge_taxes_cache[fee.charge_id] ||= resolve_applicable_taxes.to_a
       else
@@ -72,8 +74,6 @@ module Fees
     end
 
     def resolve_applicable_taxes
-      # organization.taxes - are all taxes created on the organization
-      return customer.organization.taxes.where(code: tax_codes) if tax_codes
       return product_taxes if fee.product?
       return purchase_taxes if fee.credit_purchase?
       return fee.add_on.taxes if fee.add_on? && fee.add_on.taxes.any?

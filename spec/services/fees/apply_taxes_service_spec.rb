@@ -178,6 +178,29 @@ RSpec.describe Fees::ApplyTaxesService do
         end
       end
 
+      context "with a populated charge tax cache" do
+        let(:charge_taxes_cache) { {charge.id => [tax3]}.freeze }
+
+        it "uses explicit tax codes instead of the cached taxes" do
+          result = described_class.call(fee:, tax_codes: [tax2.code], charge_taxes_cache:)
+
+          expect(result).to be_success
+          expect(result.applied_taxes.map(&:tax_code)).to eq([tax2.code])
+        end
+
+        context "when the fee is a subscription fee" do
+          # Keep a matching charge ID so only the fee type prevents a cache hit.
+          let(:fee) { build(:fee, invoice:, subscription:, charge:) }
+
+          it "uses the plan taxes without accessing the charge tax cache" do
+            result = described_class.call(fee:, charge_taxes_cache:)
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+          end
+        end
+      end
+
       context "when fee is a subscription type with taxes applied to the plan" do
         let(:plan) { create(:plan, organization:) }
         let(:subscription) { create(:subscription, organization:, customer:, plan:) }

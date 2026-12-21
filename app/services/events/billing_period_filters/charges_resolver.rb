@@ -130,12 +130,7 @@ module Events
       end
 
       def delegated_codes
-        @delegated_codes ||= plan.charges
-          .joins(:billable_metric)
-          .where(billable_metrics: {code: scoped_codes})
-          .where.not(id: precomputed_charge_ids)
-          .distinct
-          .pluck("billable_metrics.code")
+        @delegated_codes ||= delegated_charge_scope(scoped_codes).distinct.pluck("billable_metrics.code")
       end
 
       def precomputed_charge_ids
@@ -148,29 +143,33 @@ module Events
       end
 
       def targets_with_events(codes)
-        return preloaded_targets_with_events(codes) if preloaded_charges
+        return [] if codes.empty?
 
-        targets = plan.charges
-          .joins(:billable_metric)
-          .where(billable_metrics: {code: codes})
-          .includes(billable_metric: :filters, filters: {values: :billable_metric_filter})
-        return targets if precomputed_filters.empty?
+        scope = delegated_charge_scope(codes)
+        if preloaded_charges
+          preloaded_targets_with_events(scope)
+        else
+          scope.includes(billable_metric: :filters, filters: {values: :billable_metric_filter})
+        end
+      end
+
+      def delegated_charge_scope(codes)
+        scope = plan.charges.joins(:billable_metric).where(billable_metrics: {code: codes})
+        return scope if precomputed_filters.empty?
 
         # A served charge sharing its code with a delegated one is in the queried codes but takes
         # its filters from the buckets, so the combinations must not reach it.
-        targets.where.not(id: precomputed_charge_ids)
+        scope.where.not(id: precomputed_charge_ids)
       end
 
-      def preloaded_targets_with_events(codes)
-        return [] if codes.empty?
+      def preloaded_targets_with_events(scope)
+        return [] if preloaded_charges.empty?
 
-        event_codes = codes.to_set
-        served_ids = precomputed_charge_ids.to_set
-        targets = preloaded_charges.select do |charge|
-          !served_ids.include?(charge.id) && event_codes.include?(charge.billable_metric.code)
-        end
+        eligible_ids = scope.pluck(:id).to_set
+        targets = preloaded_charges.select { |charge| eligible_ids.include?(charge.id) }
 
-        # Only metrics with matching events need their filters for the filter index.
+        # The caller already loaded charge filters and their values. Only the matching metrics
+        # still need their own filters for the filter index.
         ActiveRecord::Associations::Preloader.new(
           records: targets.map(&:billable_metric), associations: :filters
         ).call

@@ -774,10 +774,12 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           subscription:,
           apply_taxes: false,
           with_cache: false,
-          usage_filters: UsageFilters.new(filter_by_charge_code: charge.code)
+          usage_filters: UsageFilters.new(filter_by_charge_code: charge.code),
+          plan_charge_cache:
         )
       end
 
+      let(:plan_charge_cache) { {} }
       let(:billable_metric_2) { create(:billable_metric, aggregation_type: "count_agg") }
 
       let(:charge_2) do
@@ -793,11 +795,12 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         charge_2
       end
 
-      it "returns fees only for the specified charge" do
+      it "returns fees only for the specified charge without caching the partial plan" do
         result = usage_service.call
 
         expect(result).to be_success
         expect(result.usage.fees.map(&:charge_id).uniq).to eq([charge.id])
+        expect(plan_charge_cache).to be_empty
       end
     end
 
