@@ -185,7 +185,7 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
     end
 
     context "when the customer already has a connection in another category" do
-      let(:crm_connection) { create(:salesforce_customer, organization:, customer:, category: "crm", is_default: true) }
+      let(:crm_connection) { create(:salesforce_customer, organization:, customer:, category: "crm") }
 
       before { crm_connection }
 
