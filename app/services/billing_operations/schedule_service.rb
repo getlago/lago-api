@@ -18,9 +18,10 @@ module BillingOperations
       scheduled_operations = []
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
-          scheduled_operations.concat(reconcile_due_terms) if reconcile_units
+          contracts = schedulable_contracts
+          scheduled_operations.concat(reconcile_due_terms(contracts)) if reconcile_units
           ContractRateCard.due_for_billing(timestamp)
-            .where(organization_id: customer.organization_id).merge(schedulable_contracts)
+            .where(organization_id: customer.organization_id).merge(contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
             .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
             .find_in_batches do |cards|
@@ -52,9 +53,9 @@ module BillingOperations
       organization.pending_deletion? ? contracts.terminated : contracts
     end
 
-    def reconcile_due_terms
+    def reconcile_due_terms(contracts)
       terms = ContractRateCardTerm.due_for_reconciliation(timestamp)
-        .where(organization_id: customer.organization_id, contracts: {customer_id: customer.id})
+        .where(organization_id: customer.organization_id).merge(contracts)
         .preload(contract_rate_card: [:organization, {rate_card: [:rates, :product], rate_phases: :rate_override, contract: :customer}])
       terms.filter_map { |term| reconcile_term(term) }
     end

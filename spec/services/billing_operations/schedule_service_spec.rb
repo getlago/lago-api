@@ -57,6 +57,36 @@ RSpec.describe BillingOperations::ScheduleService do
       allow(Rails.logger).to receive(:error)
     end
 
+    context "when the organization requests deletion before the scheduled increase" do
+      before { organization.update!(deletion_requested_at: boundary - 1.day) }
+
+      it "leaves the change due until the contract ends" do
+        expect(result).to be_success
+        expect(result.billing_operations).to be_empty
+        expect(advance_card.units_changes).to be_empty
+        expect(term.reload.reconcile_at).to eq(boundary)
+      end
+
+      it "bills only the time between the increase and termination" do
+        ended_at = boundary + 1.day
+        Contracts::TerminateService.call!(contract: advance_card.contract, timestamp: ended_at)
+
+        adjustment = result.billing_operations.sole
+        expect(adjustment).to have_attributes(contract_rate_card: advance_card, coverage_started_at: boundary, coverage_ended_at: ended_at)
+        expect(adjustment.segments.sole).to have_attributes(units: 10, prepaid_units: 8)
+        expect(term.reload.reconcile_at).to be_nil
+        expect(described_class.call!(customer:, timestamp:).billing_operations).to be_empty
+      end
+
+      it "clears the change without charging it if the contract ends at the boundary" do
+        Contracts::TerminateService.call!(contract: advance_card.contract, timestamp: boundary)
+
+        expect(result).to be_success
+        expect(result.billing_operations).to be_empty
+        expect(term.reload.reconcile_at).to be_nil
+      end
+    end
+
     it "keeps the failed change due and schedules the other contract without waiting for a backfill" do
       segment = renewal.segments.order(:position).last
       segment.update!(units: nil)
