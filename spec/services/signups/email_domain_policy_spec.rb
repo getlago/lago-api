@@ -9,7 +9,7 @@ RSpec.describe Signups::EmailDomainPolicy do
         domains = %w[gmail.com outlook.com yahoo.com icloud.com proton.me pm.me protonmail.com fastmail.com
           user.fastmail.com mailinator.com abc.mailinator.com privaterelay.appleid.com mozmail.com
           outlook.fr hotmail.be yahoo.dk posteo.de protonmail.ch acme.eu.org acme.dpdns.org ec2-3-80-0-1.compute-1.amazonaws.com
-          sg.one.gb.net primevista.it.com]
+          sg.one.gb.net primevista.it.com f2b.site x.f2b.site]
 
         expect(domains.index_with { described_class.refusal_reason(it) }).to eq(
           "gmail.com" => :free_provider,
@@ -33,9 +33,18 @@ RSpec.describe Signups::EmailDomainPolicy do
           "user.fastmail.com" => :free_provider,
           "mailinator.com" => :disposable,
           "abc.mailinator.com" => :disposable,
+          "f2b.site" => :disposable, # only in signup_disposable_domains.txt
+          "x.f2b.site" => :disposable,
           "privaterelay.appleid.com" => :private_relay,
           "mozmail.com" => :private_relay
         )
+      end
+
+      it "refuses every entry of signup_disposable_domains.txt" do
+        domains = described_class.upstream_disposable_domains
+
+        expect(domains.size).to be > 5_000
+        expect(domains.select { described_class.refusal_reason(it).nil? }).to eq([])
       end
 
       it "refuses every entry of signup_email_domains.yaml as denied" do
@@ -175,6 +184,28 @@ RSpec.describe Signups::EmailDomainPolicy do
       ["acme", "http://acme.com", "jane@acme.com", "1.2.3.4", "acme..com"].each do |entry|
         expect { described_class.parse_domains(entry, source: "MY_SOURCE") }.to raise_error(ArgumentError, /MY_SOURCE/)
       end
+    end
+  end
+
+  describe ".upstream_disposable_domains" do
+    subject(:domains) { described_class.upstream_disposable_domains(path:) }
+
+    let(:path) { Pathname(file.path) }
+    let(:file) { Tempfile.new("signup_disposable_domains.txt") }
+    let(:content) { "# Source: upstream\nMailinator.com\n\nnot a domain\nf2b.site\n" }
+
+    before do
+      file.write(content)
+      file.flush
+      allow(Rails.logger).to receive(:error)
+    end
+
+    after { file.close! }
+
+    it "reads the domains, skipping comments, blank lines and logged bad entries" do
+      expect(domains).to eq(Set["mailinator.com", "f2b.site"]).and be_frozen
+      expect(Rails.logger).to have_received(:error).with(%(#{path.basename}: "not a domain" is not a domain name, entry ignored))
+      expect(Rails.logger).to have_received(:error).once
     end
   end
 

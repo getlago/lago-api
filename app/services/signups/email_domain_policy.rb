@@ -8,6 +8,7 @@ module Signups
     HOSTNAME = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)\z/
     ALLOWED_ENV = "LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS"
     OVERRIDES_PATH = Rails.root.join("app/config/signup_email_domains.yaml")
+    DISPOSABLE_PATH = Rails.root.join("app/config/signup_disposable_domains.txt")
 
     # Raises on an entry that is not a domain name, unless a block takes the message instead.
     def self.parse_domains(value, source:)
@@ -30,6 +31,13 @@ module Signups
       parse_domains(value.to_s.scrub, source: ALLOWED_ENV) { Rails.logger.error("#{it}, entry ignored") }
     end
 
+    # Copied from an upstream list by scripts/update_signup_disposable_domains.sh. A bad upstream line is logged and
+    # skipped: raising would stop signup for an entry nobody here wrote.
+    def self.upstream_disposable_domains(path: DISPOSABLE_PATH)
+      entries = File.readlines(path, chomp: true).reject { it.start_with?("#") }
+      parse_domains(entries, source: path.basename.to_s) { Rails.logger.error("#{it}, entry ignored") }
+    end
+
     OVERRIDES = YAML.safe_load_file(OVERRIDES_PATH).to_h.freeze
     DENIED_DOMAINS = parse_domains(OVERRIDES["denied"], source: "signup_email_domains.yaml")
     COMPANY_SUFFIXES = parse_domains(OVERRIDES["company_suffixes"], source: "signup_email_domains.yaml")
@@ -41,7 +49,7 @@ module Signups
 
       new(
         free: EmailData.free_email_domains,
-        disposable: EmailData.disposable_domains,
+        disposable: EmailData.disposable_domains | upstream_disposable_domains,
         private_relays: EmailData.private_relays,
         allowed: allowed_domains,
         denied: DENIED_DOMAINS,
