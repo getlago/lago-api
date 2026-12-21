@@ -78,7 +78,7 @@ module Invoices
 
       # Returns true when the taxes were applied and the side effects of the new status must run.
       def calculate_and_apply(finalizes_before_payment)
-        # The provider gets the date the invoice is saved with below.
+        # A contract and Fonoa send the provider the date the invoice is saved with below.
         issuing_date = invoice.issuing_date_on_finalization unless invoice.draft?
         # Keep the projection on failure, and save the date sent to the provider on success.
         if invoice.contract? && !draft_calculation?
@@ -102,6 +102,8 @@ module Invoices
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
+            # Only a contract and Fonoa send the date to the provider. The others take the date of the save.
+            issuing_date = invoice.issuing_date_on_finalization unless contract_issuing_date || fonoa_customer?
             invoice.issuing_date = issuing_date
             invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(issuing_date)
           end

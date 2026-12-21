@@ -177,6 +177,19 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
               .and change { invoice.reload.payment_due_date }.to(current_date)
           end
         end
+
+        it "sets the issuing date of the finalization when the tax request crosses customer-local midnight" do
+          invoice.customer.update!(timezone: "America/New_York")
+          travel_to(Time.utc(2026, 12, 9, 4, 59, 59))
+          stub_nango_action(lambda { |_request|
+            travel 2.seconds
+            {status: 200, body:}
+          })
+
+          pull_taxes_service.call
+
+          expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 9))
+        end
       end
 
       context "with a snapshotted payment term" do
