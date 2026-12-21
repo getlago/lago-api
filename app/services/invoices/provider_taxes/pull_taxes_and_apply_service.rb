@@ -19,26 +19,18 @@ module Invoices
         return result unless invoice.tax_pending?
 
         invoice.error_details.tax_error.discard_all # rubocop:disable Lago/DiscardAll
-        return call_under_fonoa_lock if fonoa_finalize? && !@fonoa_locked
         # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-        taxes_result = if fonoa_customer?
-          # Fonoa stores the transaction date, so the invoice is saved below with the date sent.
-          fonoa_issuing_date = invoice.issuing_date_on_finalization unless invoice.draft?
-          if invoice.contract? && !draft_calculation?
-            requested_on = Time.current.in_time_zone(customer.applicable_timezone).to_date
-            contract_issuing_date = fonoa_issuing_date
-          end
-          fonoa_taxes(fonoa_issuing_date)
-        elsif invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
-          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+        taxes_result = if invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
+          Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees, allow_fonoa: true)
         else
           # Keep the projection on failure, and save the date sent to the provider on success.
-          if invoice.contract?
+          # Fonoa stores the transaction date of every invoice.
+          if invoice.contract? || fonoa_customer?
             requested_on = Time.current.in_time_zone(customer.applicable_timezone).to_date
             contract_issuing_date = invoice.issuing_date_on_finalization
           end
           invoice.with(issuing_date: contract_issuing_date || invoice.issuing_date) do
-            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees, allow_fonoa: true)
           end
         end
 
@@ -77,12 +69,11 @@ module Invoices
           old_total_amount_cents = invoice.total_amount_cents
 
           unless invoice.draft?
-            invoice.issuing_date = contract_issuing_date || fonoa_issuing_date || invoice.issuing_date_on_finalization
+            invoice.issuing_date = contract_issuing_date || invoice.issuing_date_on_finalization
             invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
           end
 
           Invoices::ComputeAmountsFromFees.call(invoice:, provider_taxes:)
-          check_fonoa_taxes!(provider_taxes)
 
           create_credit_note_credit if should_create_credit_note_credit?
           create_applied_prepaid_credit if should_create_applied_prepaid_credit?
@@ -96,7 +87,7 @@ module Invoices
 
           invoice.save!
           check_tax_date!(requested_on, contract_issuing_date) if contract_issuing_date && invoice.finalized?
-          store_fonoa_calculation(taxes_result)
+          Invoices::ProviderTaxes::AfterFinalizeService.call!(invoice:)
           # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
           # would skip the finalized invoice's webhook, documents and payment below.
           RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
@@ -132,13 +123,6 @@ module Invoices
         @corrected = true
         invoice.reload
         retry
-      rescue Integrations::Fonoa::Taxes::Error => e
-        # The transaction rolled back: record the refusal as a failed calculation, outside of it.
-        raise if @fonoa_refusal
-
-        @fonoa_refusal = e
-        invoice.reload
-        retry
       rescue ActiveRecord::RecordInvalid => e
         result.record_validation_failure!(record: e.record)
       rescue ActiveRecord::InvalidForeignKey
@@ -153,77 +137,8 @@ module Invoices
 
       attr_accessor :invoice
 
-      # A finalize call stores the calculation Fonoa will commit, so it runs under the lock CommitService takes.
-      # The lock holds no transaction, which keeps the HTTP call outside of any.
-      def call_under_fonoa_lock
-        Integrations::Fonoa::Taxes::InvoiceLockService.call(invoice:) do
-          @fonoa_locked = true
-          # A run that waited for the lock may find the invoice already taxed by the run that held it.
-          invoice.reload
-          call
-        end.value
-      end
-
-      def fonoa_taxes(issuing_date)
-        taxes_result = if @fonoa_refusal
-          BaseService::Result.new.service_failure!(code: @fonoa_refusal.code, message: @fonoa_refusal.message)
-        else
-          Integrations::Fonoa::Taxes::CalculateService.call(invoice:, fees: invoice.fees, finalized: fonoa_finalize?, issuing_date:)
-        end
-
-        # The aggregator services send this webhook themselves, and the closing of a credit purchase does too.
-        send_fonoa_error_webhook(taxes_result.error) unless taxes_result.success? || invoice.credit_purchase?
-        taxes_result
-      end
-
-      def send_fonoa_error_webhook(error)
-        SendWebhookJob.perform_later(
-          "customer.tax_provider_error",
-          customer,
-          **Integrations::Aggregator::BaseService.tax_error_webhook_options(
-            integration: customer.fonoa_customer.integration, code: error.code, message: error.error_message
-          )
-        )
-      end
-
       def fonoa_customer?
         customer.tax_customer.is_a?(IntegrationCustomers::FonoaCustomer)
-      end
-
-      # The pay-in-advance fees of a regenerated advance_charges invoice were already committed one by one.
-      def draft_calculation?
-        invoice.draft? || invoice.gated? || invoice.regenerated_advance_charges?
-      end
-
-      # The credit purchase takes the draft calculation: its taxes are recomputed when it settles.
-      def fonoa_finalize?
-        fonoa_customer? && !draft_calculation? && !invoice.credit_purchase?
-      end
-
-      def check_fonoa_taxes!(provider_taxes)
-        return unless fonoa_customer?
-        return if invoice.taxes_amount_cents == provider_taxes.sum(&:tax_amount_cents)
-
-        raise Integrations::Fonoa::Taxes::Error.new(
-          code: "amount_mismatch",
-          message: "Invoice taxes do not match the Fonoa line taxes"
-        )
-      end
-
-      def store_fonoa_calculation(taxes_result)
-        return unless fonoa_finalize? && invoice.finalized?
-
-        calculation_id = taxes_result.calculation_id
-        return if calculation_id.blank?
-
-        IntegrationResource.create!(
-          organization_id: invoice.organization_id,
-          integration: customer.fonoa_customer.integration,
-          syncable: invoice,
-          external_id: calculation_id,
-          resource_type: :invoice
-        )
-        Integrations::Fonoa::Taxes::CommitJob.perform_after_commit(invoice)
       end
 
       def check_tax_date!(requested_on, sent_date)

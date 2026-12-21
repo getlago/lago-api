@@ -374,7 +374,8 @@ describe "Taxes on Invoice Scenarios", :premium do
           {id: item["id"], indirect_tax_amount: tax, tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax, type: "vat"}]}
         end
         total_net = format("%.2f", body.dig("transaction", "items").sum { it["unit_price"].to_d })
-        {status: 200, body: {data: {id: "calc_1", result: {total_net:, items:}}}.to_json, headers: {"Content-Type" => "application/json"}}
+        total_taxes = [{type: "indirect", tax_type: "VAT", amount: format("%.2f", items.sum { it[:indirect_tax_amount].to_d })}]
+        {status: 200, body: {data: {id: "calc_1", result: {total_net:, total_taxes:, items:}}}.to_json, headers: {"Content-Type" => "application/json"}}
       end
       stub_request(:get, calculation_url).to_return(
         {status: 200, body: {data: {id: "calc_1", status: "calculated"}}.to_json, headers: {"Content-Type" => "application/json"}},

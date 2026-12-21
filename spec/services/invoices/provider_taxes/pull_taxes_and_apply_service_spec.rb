@@ -853,7 +853,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService)
-              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees), allow_fonoa: true)
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
             expect(result.invoice).to have_attributes(
               status: "finalized",
@@ -902,7 +902,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
             expect(result).to be_success
             expect(Integrations::Aggregator::Taxes::Invoices::CreateService)
-              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
+              .to have_received(:call).with(invoice:, fees: a_collection_containing_exactly(*invoice.fees), allow_fonoa: true)
             expect(result.invoice).to have_attributes(
               prepaid_credit_amount_cents: 500,
               total_amount_cents: 2_850, # 2000 + 1000 fees + 350 provider taxes - 500 wallet
@@ -1352,7 +1352,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         pull_taxes_service.call
 
         expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
-          .with(invoice:, fees: a_collection_containing_exactly(*invoice.fees))
+          .with(invoice:, fees: a_collection_containing_exactly(*invoice.fees), allow_fonoa: true)
         expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
       end
 
@@ -1619,6 +1619,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
               id: "calc_1",
               result: {
                 total_net: "80.00",
+                total_taxes: [{type: "indirect", tax_type: "VAT", amount: "16.00"}],
                 items: [{id: purchase_fee.id, indirect_tax_amount: "16.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "16.00", type: "vat"}]}]
               }
             }
@@ -1853,11 +1854,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
       let(:subtotal_cents) { 3_000 }
       let(:line_ids) { [fee_subscription, fee_charge].sort_by { |fee| [fee.created_at, fee.id] }.map(&:id) }
       let(:tax_by_line) { {fee_subscription.id => "4.00", fee_charge.id => "2.00"} }
+      let(:total_taxes) { [{type: "indirect", tax_type: "VAT", amount: "6.00"}] } # 4.00 + 2.00
       let(:calculation_response) do
         items = line_ids.map do |id|
           {id:, indirect_tax_amount: tax_by_line.fetch(id), tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax_by_line.fetch(id), type: "vat"}]}
         end
-        {data: {id: "calc_1", result: {total_net: "30.00", items:}}}.to_json
+        {data: {id: "calc_1", result: {total_net: "30.00", total_taxes:, items:}}}.to_json
       end
       let(:request_bodies) { [] }
 
@@ -1899,23 +1901,6 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(request_bodies.sole.dig("transaction", "description")).to eq("lago_invoice:#{invoice.id}")
         end
 
-        context "when another run taxed the invoice while this one waited for the lock" do
-          before do
-            allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:call).and_wrap_original do |original, **args, &block|
-              Invoice.find(invoice.id).update!(tax_status: "succeeded")
-              original.call(**args, &block)
-            end
-          end
-
-          it "leaves the invoice as the other run saved it" do
-            expect { pull_taxes_service.call }.not_to have_enqueued_job(Integrations::Fonoa::Taxes::CommitJob)
-
-            expect(invoice.reload).to have_attributes(status: "pending", tax_status: "succeeded")
-            expect(invoice.error_details.tax_error).to be_empty
-            expect(request_bodies).to be_empty
-          end
-        end
-
         context "when Fonoa is unavailable" do
           before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
 
@@ -1932,7 +1917,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             items = line_ids.map do |id|
               {id:, indirect_tax_amount: tax_by_line.fetch(id), tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax_by_line.fetch(id), type: "vat"}]}
             end
-            {data: {result: {total_net: "30.00", items:}}}.to_json
+            {data: {result: {total_net: "30.00", total_taxes:, items:}}}.to_json
           end
 
           it "fails the invoice and stores no calculation" do
@@ -1942,21 +1927,6 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "calculation_id_missing")
             expect(IntegrationResource.where(syncable: invoice)).to be_empty
           end
-        end
-
-        it "takes the invoice lock around the call, with no open transaction" do
-          allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:new).and_call_original
-          open_transactions = ActiveRecord::Base.connection.open_transactions
-          seen = []
-          stub_request(:post, calculations_url).to_return do |_request|
-            seen << [ActiveRecord::Base.connection.open_transactions, ActiveRecord::Base.advisory_lock_exists?("fonoa-invoice-#{invoice.id}")]
-            {status: 200, body: calculation_response, headers: {"Content-Type" => "application/json"}}
-          end
-
-          pull_taxes_service.call
-
-          expect(Integrations::Fonoa::Taxes::InvoiceLockService).to have_received(:new).with(invoice:)
-          expect(seen).to eq([[open_transactions, true]])
         end
       end
 
@@ -1972,14 +1942,11 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
 
           it "applies the taxes without a transaction id, a stored calculation or a commit" do
-            allow(Integrations::Fonoa::Taxes::InvoiceLockService).to receive(:new).and_call_original
-
             expect { pull_taxes_service.call }.not_to have_enqueued_job(Integrations::Fonoa::Taxes::CommitJob)
 
             expect(invoice.reload).to have_attributes(status: status.to_s, tax_status: "succeeded", taxes_amount_cents: 600)
             expect(IntegrationResource.where(syncable: invoice)).to be_empty
             expect(request_bodies.sole.dig("transaction", "id")).to be_nil
-            expect(Integrations::Fonoa::Taxes::InvoiceLockService).not_to have_received(:new)
           end
         end
       end
@@ -2054,15 +2021,8 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
       end
 
-      context "when the taxes of the invoice do not match the Fonoa line taxes" do
-        before do
-          allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_wrap_original do |original, **args|
-            original.call(**args).tap do
-              args[:invoice].taxes_amount_cents += 1
-              args[:invoice].total_amount_cents += 1
-            end
-          end
-        end
+      context "when the Fonoa tax total does not match its line taxes" do
+        let(:total_taxes) { [{type: "indirect", tax_type: "VAT", amount: "6.01"}] } # lines add up to 6.00
 
         it "fails the invoice with the original amounts and stores nothing" do
           original = invoice.reload.slice(:taxes_amount_cents, :total_amount_cents, :sub_total_including_taxes_amount_cents)
