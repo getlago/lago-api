@@ -679,10 +679,10 @@ class Invoice < ApplicationRecord
   end
 
   def accounting_integration_customer
-    @accounting_integration_customer ||= if accounting_connection
+    if accounting_connection
       accounting_connection.integration_customer
     else
-      default_accounting_integration_customer
+      customer.default_connection(:accounting)
     end
   end
 
@@ -773,13 +773,6 @@ class Invoice < ApplicationRecord
     else
       customer.legacy_crm_customer(type)
     end
-  end
-
-  def default_accounting_integration_customer
-    return unless customer
-
-    connections = customer.integration_customers.where(category: InvoiceConnection::CATEGORIES[:accounting]).to_a
-    connections.one? ? connections.first : connections.find(&:is_default?)
   end
 
   def document_url_anchor_date

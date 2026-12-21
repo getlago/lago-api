@@ -87,36 +87,39 @@ module IntegrationThrottleKey
     customer_id, invoice_id = invoice_reference(klass, id)
     return unless customer_id
 
-    snapshot = InvoiceConnection.where(invoice_id:, category: InvoiceConnection::CATEGORIES[:accounting])
-      .left_joins(:integration_customer)
-      .pick("integration_customers.type", "integration_customers.integration_id")
-
-    type, integration_id = snapshot || default_accounting_link(customer_id)
+    type, integration_id = accounting_integration(customer_id, invoice_id)
     integration_id if type == "IntegrationCustomers::QuickbooksCustomer"
   end
 
-  def self.default_accounting_link(customer_id)
-    links = IntegrationCustomers::BaseCustomer
-      .where(customer_id:, category: IntegrationCustomers::BaseCustomer::CATEGORIES[:accounting])
-      .order(is_default: :desc)
-      .limit(2)
-      .pluck(:type, :integration_id, :is_default)
-    type, integration_id, is_default = links.first
-    [type, integration_id] if links.one? || is_default
-  end
-
   def self.invoice_reference(klass, id)
+    record = klass.unscoped.where(id:)
+
     case klass.name
     when "Invoice"
-      [klass.unscoped.where(id:).pick(:customer_id), id]
+      record.pick(:customer_id, :id)
     when "CreditNote"
-      klass.unscoped.where(id:).pick(:customer_id, :invoice_id)
+      record.pick(:customer_id, :invoice_id)
     when "Payment"
-      customer_id, payable_type, payable_id = klass.unscoped.where(id:).pick(:customer_id, :payable_type, :payable_id)
+      customer_id, payable_type, payable_id = record.pick(:customer_id, :payable_type, :payable_id)
       [customer_id, (payable_id if payable_type == "Invoice")]
     end
   end
 
+  def self.accounting_integration(customer_id, invoice_id)
+    snapshot = InvoiceConnection.accounting
+      .where(invoice_id:)
+      .left_joins(:integration_customer)
+      .pick("integration_customers.type", "integration_customers.integration_id")
+
+    snapshot || default_accounting_integration(customer_id)
+  end
+
+  def self.default_accounting_integration(customer_id)
+    IntegrationCustomers::BaseCustomer.accounting
+      .where(customer_id:, is_default: true)
+      .pick(:type, :integration_id)
+  end
+
   private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
-    :default_accounting_link
+    :accounting_integration, :default_accounting_integration
 end
