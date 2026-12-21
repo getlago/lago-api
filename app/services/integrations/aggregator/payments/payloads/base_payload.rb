@@ -52,7 +52,7 @@ module Integrations
               if invoice.is_a?(Invoice)
                 invoice&.accounting_integration_customer
               else
-                customer&.default_connection(:accounting)
+                customer&.integration_connection(:accounting)
               end
           end
         end
