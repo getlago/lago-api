@@ -1615,11 +1615,33 @@ RSpec.describe Customers::UpsertFromApiService do
             }
           end
 
-          it "saves the provider as sent" do
-            expect(result).to be_success
-            expect(result.customer.name).to eq("After")
-            expect(result.customer.payment_provider).to eq("gocardless")
-            expect(result.customer.payment_provider_code).to eq("stripe_1")
+          it "fails and leaves the customer unchanged" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+
+            customer.reload
+            expect(customer.name).to eq("Before")
+            expect(customer.payment_provider).to eq("stripe")
+            expect(customer.payment_provider_code).to eq("stripe_1")
+          end
+        end
+
+        context "when switching the provider type without sending a code" do
+          let(:create_args) do
+            {
+              external_id:,
+              name: "After",
+              billing_configuration: {payment_provider: "gocardless"}
+            }
+          end
+
+          it "fails and leaves the customer unchanged" do
+            expect(result).to be_failure
+            expect(result.error.messages).to eq({base: ["payment_provider_not_found"]})
+
+            customer.reload
+            expect(customer.name).to eq("Before")
+            expect(customer.payment_provider).to eq("stripe")
           end
         end
 

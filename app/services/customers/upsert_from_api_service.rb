@@ -342,14 +342,15 @@ module Customers
       end
     end
 
-    # NOTE: only a code that handle_api_billing_configuration would store is looked up,
-    #       so resending the stored code keeps working even when it has no connection.
+    # NOTE: only a type and code pair that handle_api_billing_configuration would store is looked up,
+    #       so resending the stored pair keeps working even when it has no connection.
     def refuse_unknown_payment_provider_code(customer)
       billing = params[:billing_configuration] || {}
       type = billing[:payment_provider]
-      code = billing[:payment_provider_code]
+      code = billing.key?(:payment_provider_code) ? billing[:payment_provider_code] : customer.payment_provider_code
 
-      if Customer::PAYMENT_PROVIDERS.include?(type) && code.present? && code != customer.payment_provider_code
+      if Customer::PAYMENT_PROVIDERS.include?(type) && code.present? &&
+          [type, code] != [customer.payment_provider, customer.payment_provider_code]
         required_payment_provider_for(organization_id: organization.id, type:, code:)
       end
     end
