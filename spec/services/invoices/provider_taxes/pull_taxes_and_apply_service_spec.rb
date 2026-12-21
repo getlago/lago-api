@@ -1607,6 +1607,37 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
       end
 
+      context "when the customer is linked to Fonoa and Fonoa taxes the purchase" do
+        let(:fonoa_integration) { create(:fonoa_integration, organization:) }
+        let(:integration_customer_tax) { create(:fonoa_customer, integration: fonoa_integration, customer:) }
+        let(:request_bodies) { [] }
+
+        before do
+          create(:fonoa_collection_mapping, integration: fonoa_integration, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+          calculation = {
+            data: {
+              id: "calc_1",
+              result: {
+                total_net: "80.00",
+                items: [{id: purchase_fee.id, indirect_tax_amount: "16.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "16.00", type: "vat"}]}]
+              }
+            }
+          }
+          stub_request(:post, "https://api-demo.fonoa.com/tax/v2/calculations").to_return do |request|
+            request_bodies << JSON.parse(request.body)
+            {status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"}}
+          end
+        end
+
+        it "applies the taxes without a transaction id, a stored calculation or a commit" do
+          expect { pull_taxes_service.call }.not_to have_enqueued_job(Integrations::Fonoa::Taxes::CommitJob)
+
+          expect(invoice.reload).to have_attributes(tax_status: "succeeded", taxes_amount_cents: 1_600)
+          expect(request_bodies.sole.dig("transaction", "id")).to be_nil
+          expect(IntegrationResource.where(syncable: invoice)).to be_empty
+        end
+      end
+
       context "when the organization has used a checkout URL" do
         before { create(:payment_intent, invoice: create(:invoice, customer:, organization:)) }
 
@@ -1969,6 +2000,29 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(request_bodies.sole.dig("transaction", "date")).to eq("2026-12-08T00:00:00+01:00")
           expect(request_bodies.sole.dig("transaction", "items").pluck("tax_category_code")).to eq(%w[fs_0102010000 fs_0102010000])
           expect(IntegrationResource.where(syncable: invoice).sole).to have_attributes(external_id: "calc_1", resource_type: "invoice")
+        end
+
+        context "when the tax request crosses customer-local midnight" do
+          before do
+            travel_to(Time.utc(2026, 12, 8, 22, 59, 59)) # 23:59:59 in Paris
+            calculation_ids = %w[calc_1 calc_2].each
+            stub_request(:post, calculations_url).to_return do |request|
+              request_bodies << JSON.parse(request.body)
+              travel 2.seconds if request_bodies.one?
+              body = JSON.parse(calculation_response)
+              body["data"]["id"] = calculation_ids.next
+              {status: 200, body: body.to_json, headers: {"Content-Type" => "application/json"}}
+            end
+          end
+
+          it "calls Fonoa again with the new date and commits the second calculation" do
+            expect { described_class.call!(invoice:) }
+              .to have_enqueued_job_after_commit(Integrations::Fonoa::Taxes::CommitJob).with(invoice)
+
+            expect(request_bodies.map { it.dig("transaction", "date") }).to eq(%w[2026-12-08T00:00:00+01:00 2026-12-09T00:00:00+01:00])
+            expect(invoice.reload).to have_attributes(status: "finalized", issuing_date: Date.new(2026, 12, 9))
+            expect(IntegrationResource.where(syncable: invoice).sole).to have_attributes(external_id: "calc_2", resource_type: "invoice")
+          end
         end
       end
 
