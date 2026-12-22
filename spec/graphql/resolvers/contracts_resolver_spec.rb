@@ -213,6 +213,39 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
+  context "when the taxes are requested for several contracts" do
+    let(:query) do
+      <<~GQL
+        query {
+          contracts(limit: 10) {
+            collection { id taxes { code } }
+          }
+        }
+      GQL
+    end
+    let(:taxes) { create_list(:tax, 2, organization:) }
+
+    before do
+      # Linked oldest first, the reverse of the listed order.
+      create(:contract_applied_tax, contract: active_contract, tax: taxes.first, created_at: 2.minutes.ago)
+      create(:contract_applied_tax, contract: active_contract, tax: taxes.second, created_at: 1.minute.ago)
+      create(:contract_applied_tax, contract: pending_contract, tax: taxes.first)
+      # A discarded tax whose link was kept.
+      create(:contract_applied_tax, contract: pending_contract, tax: create(:tax, organization:)).tax.discard!
+    end
+
+    it "lists each contract's kept taxes, the latest linked first, reading the links and taxes once" do
+      queries = capture_sql { execution }
+
+      expect(execution["data"]["contracts"]["collection"].to_h { [it["id"], it["taxes"].pluck("code")] }).to eq(
+        active_contract.id => [taxes.second.code, taxes.first.code],
+        pending_contract.id => [taxes.first.code]
+      )
+      expect(queries.grep(/FROM "contracts_taxes"/).size).to eq(1)
+      expect(queries.grep(/FROM "taxes"/).size).to eq(1)
+    end
+  end
+
   context "when the plan metadata is requested for several contracts" do
     let(:query) do
       <<~GQL

@@ -27,6 +27,8 @@ module Types
       argument :consolidate_invoice, Boolean, required: false
       argument :invoice_custom_section, Types::InvoiceCustomSections::ReferenceInput, required: false
       argument :purchase_order_number, String, required: false
+      # The contract's own taxes, which its fees take before its plan's.
+      argument :tax_codes, [String], required: false
       # Payment settings: mirrors the subscription input; the payment method
       # scopes to the contract's customer.
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false

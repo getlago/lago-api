@@ -38,6 +38,8 @@ module Types
       field :purchase_order_number, String, null: true
       field :selected_invoice_custom_sections, [Types::InvoiceCustomSections::Object], null: true
       field :skip_invoice_custom_sections, Boolean, null: false
+      field :taxes, [Types::Taxes::Object], null: false,
+        description: "The contract's own taxes, which its fees take before its plan's"
 
       field :customer, Types::Customers::Object, null: false
       # Nullable by design: a plan-less contract prices through directly
@@ -85,6 +87,13 @@ module Types
 
         organization = dataloader.with(Sources::ActiveRecordAssociation, :organization).load(object)
         organization.default_currency
+      end
+
+      # Latest linked first, as the REST API lists them. Both reads are batched across a list of contracts.
+      def taxes
+        links = dataloader.with(Sources::ActiveRecordAssociation, :applied_taxes).load(object)
+        links = links.sort_by { [it.created_at, it.id] }.reverse
+        dataloader.with(Sources::ActiveRecordAssociation, :tax).load_all(links).compact
       end
 
       def applied_rate_cards_count
