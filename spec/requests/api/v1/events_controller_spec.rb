@@ -95,7 +95,12 @@ RSpec.describe Api::V1::EventsController do
       end
 
       context "when it is reactivated" do
-        before { Organizations::ReactivateService.call!(organization: organization.reload, actor:, note: "Paid") }
+        before do
+          # Caches the deactivated copy, once the marker left by the deactivation is gone.
+          travel(ApiKeys::CacheService::INVALIDATED_MARKER_TTL + 1.second)
+          ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+          Organizations::ReactivateService.call!(organization: organization.reload, actor:, note: "Paid")
+        end
 
         it "accepts the event, as reactivation clears the cache" do
           subject

@@ -142,6 +142,18 @@ RSpec.describe Api::BaseController, type: :controller do
         .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_deactivated")
     end
 
+    context "when it is also pending deletion" do
+      before { production.update!(deletion_requested_at: Time.current) }
+
+      it "answers the pending deletion code first" do
+        get :index
+
+        expect(response).to have_http_status(:forbidden)
+        expect(JSON.parse(response.body))
+          .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_pending_deletion")
+      end
+    end
+
     context "with self-serve disabled" do
       let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
 
