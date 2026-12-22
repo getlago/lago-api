@@ -275,22 +275,32 @@ RSpec.describe Api::V2::InvoicesController do
       expect(json[:invoice]).to include(applied_invoice_custom_sections: [], error_details: [])
     end
 
-    it "shows the same wallet deductions on the invoice and its fully paid fee" do
-      contract_invoice.update!(fees_amount_cents: 3_000, prepaid_credit_before_tax_amount_cents: 2_000,
-        sub_total_excluding_taxes_amount_cents: 1_000, sub_total_including_taxes_amount_cents: 1_000,
-        prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0)
-      fee.update!(amount_cents: 3_000, precise_amount_cents: 3_000, taxes_amount_cents: 0,
-        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
+    context "when wallets partially pay the invoice before and after tax" do
+      let(:contract_invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :contract,
+          fees_amount_cents: 2_000, prepaid_credit_before_tax_amount_cents: 1_000,
+          sub_total_excluding_taxes_amount_cents: 1_000, taxes_amount_cents: 200,
+          sub_total_including_taxes_amount_cents: 1_200, prepaid_credit_after_tax_amount_cents: 500, total_amount_cents: 700)
+      end
+      let(:fee) do
+        create(:fee, **fee_attributes, amount_cents: 2_000, precise_amount_cents: 2_000, taxes_amount_cents: 200,
+          precise_wallet_coverage_before_tax_amount_cents: 1_000, precise_wallet_coverage_after_tax_amount_cents: 500)
+      end
 
-      subject
+      it "returns the same wallet deductions and net total on the invoice and its only fee" do
+        subject
 
-      deductions = {
-        wallet_credit_before_tax_amount_cents: 2_000,
-        sub_total_excluding_taxes_amount_cents: 3_000 - 2_000,
-        wallet_credit_after_tax_amount_cents: 1_000
-      }
-      expect(json[:invoice]).to include(deductions.merge(total_amount_cents: 3_000 - 2_000 - 1_000))
-      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_after_credits_amount_cents: 0))
+        amounts = {
+          wallet_credit_before_tax_amount_cents: 1_000,
+          sub_total_excluding_taxes_amount_cents: 1_000,
+          taxes_amount_cents: 200,
+          wallet_credit_after_tax_amount_cents: 500,
+          total_amount_cents: 2_000 - 1_000 + 200 - 500
+        }
+        expect(json[:invoice]).to include(amounts.merge(total_due_amount_cents: 700))
+        expect(json[:invoice][:fees].sole).to include(amounts)
+        expect(json[:invoice][:fees].sole).not_to have_key(:total_after_credits_amount_cents)
+      end
     end
 
     context "when a card payment settles the invoice after wallet credit" do
@@ -310,8 +320,8 @@ RSpec.describe Api::V2::InvoicesController do
 
         expect(json[:invoice][:total_due_amount_cents]).to eq(0)
         line = json[:invoice][:fees].sole
-        expect(line).to include(total_amount_cents: 10_000 + 1_000, total_after_credits_amount_cents: 10_000 - 5_000 + 1_000)
-        expect(line).not_to have_key(:total_due_amount_cents)
+        expect(line).to include(total_amount_cents: 10_000 - 5_000 + 1_000)
+        expect(line).not_to include(:total_due_amount_cents, :total_after_credits_amount_cents)
       end
     end
 

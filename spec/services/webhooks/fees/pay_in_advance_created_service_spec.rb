@@ -69,10 +69,10 @@ RSpec.describe Webhooks::Fees::PayInAdvanceCreatedService do
           "wallet_code" => nil,
           "lago_wallet_transaction_id" => nil,
           "billing_timing" => "advance",
-          "total_amount_cents" => 5_000 + 1_000,
-          "total_after_credits_amount_cents" => 5_000 + 1_000 - 2_000,
+          "total_amount_cents" => 5_000 + 1_000 - 2_000,
           "event_transaction_id" => "tx_1"
         )
+        expect(payload).not_to have_key("total_after_credits_amount_cents")
       end
     end
   end

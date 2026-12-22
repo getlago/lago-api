@@ -243,7 +243,6 @@ RSpec.describe V2::InvoiceSerializer do
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
         "total_amount_cents" => 9_600,
-        "total_after_credits_amount_cents" => 8_000 + 1_600,
         "amount_details" => {},
         "pricing_unit_details" => nil,
         "payment_status" => "pending",
@@ -352,6 +351,7 @@ RSpec.describe V2::InvoiceSerializer do
       )
       expect(result["fees"].first).not_to have_key("lago_subscription_id")
       expect(result["fees"].first).not_to have_key("applied_taxes")
+      expect(result["fees"].flat_map(&:keys)).not_to include("total_after_credits_amount_cents")
     end
 
     context "with the contracts only" do

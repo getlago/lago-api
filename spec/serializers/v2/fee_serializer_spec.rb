@@ -113,8 +113,7 @@ RSpec.describe V2::FeeSerializer do
       "wallet_credit_after_tax_amount_cents" => 0,
       "sub_total_excluding_taxes_amount_cents" => 126 - 6 - 20,
       "taxes_amount_cents" => 24,
-      "total_amount_cents" => 126 + 24,
-      "total_after_credits_amount_cents" => 126 - 6 - 20 + 24,
+      "total_amount_cents" => 126 - 6 - 20 + 24,
       "amount_details" => {},
       "pricing_unit_details" => nil,
       "payment_status" => "pending",
@@ -202,7 +201,6 @@ RSpec.describe V2::FeeSerializer do
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
         "total_amount_cents" => 9_600, # 8000 + 1600 of tax
-        "total_after_credits_amount_cents" => 8_000 + 1_600,
         "amount_details" => {},
         "pricing_unit_details" => nil,
         "payment_status" => "pending",

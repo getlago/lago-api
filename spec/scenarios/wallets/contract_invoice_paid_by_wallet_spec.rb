@@ -208,8 +208,9 @@ describe "A contract invoice paid by its contract wallet", :premium do
 
       payload = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[fees]}) }[:invoice]
       expect(payload[:wallet_credit_after_tax_amount_cents]).to eq(10_000 + 20_000)
-      expect(payload[:fees].pluck(:wallet_credit_after_tax_amount_cents, :total_amount_cents, :total_after_credits_amount_cents))
-        .to match_array([[10_000, 10_000, 0], [20_000, 20_000, 0]])
+      expect(payload[:fees].pluck(:wallet_credit_after_tax_amount_cents, :total_amount_cents))
+        .to match_array([[10_000, 0], [20_000, 0]])
+      expect(payload[:fees].flat_map(&:keys)).not_to include(:total_after_credits_amount_cents)
     end
 
     context "when a wallet alert write holds the contract", transaction: false do
