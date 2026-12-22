@@ -58,6 +58,8 @@ class Contract < ApplicationRecord
   has_many :selected_invoice_custom_sections,
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
+  has_many :applied_taxes, class_name: "Contract::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
   has_many :contract_alerts,
     ->(contract) { where(organization_id: contract.organization_id) },
     class_name: "UsageMonitoring::ContractAlert",
@@ -137,8 +139,7 @@ class Contract < ApplicationRecord
     return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
 
     operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
-    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
-    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+    operations.pending.processable.none? &&
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
@@ -152,6 +153,12 @@ class Contract < ApplicationRecord
 
   def activation_due?(at:)
     pending? && started_at.present? && started_at <= at && customer.kept?
+  end
+
+  # Whether the contract follows its plan. Until a contract can be created from a plan without
+  # syncing it, every contract with a plan follows it.
+  def sync_from_plan?
+    catalog_plan_id.present?
   end
 
   # The currency fees bill in: the plan's when there is one, otherwise the

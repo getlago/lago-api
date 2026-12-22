@@ -11,6 +11,9 @@ module Types
       value "rollback", "Change was rolled back"
       value "sandbox_linked", "Organization was linked as a sandbox"
       value "deletion_requested", "Organization deletion was requested"
+      value "deletion_retried", "Failed organization deletion was retried"
+      value "org_deactivated", "Organization was deactivated"
+      value "org_reactivated", "Organization was reactivated"
     end
   end
 end

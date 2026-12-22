@@ -51,6 +51,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
+      expect(contract).to have_many(:applied_taxes).class_name("Contract::AppliedTax").dependent(:destroy)
+      expect(contract).to have_many(:taxes).through(:applied_taxes)
       expect(contract).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
         .with_foreign_key(:contract_external_id).with_primary_key(:external_id)
       expect(contract).to have_one(:contract_activity).class_name("UsageMonitoring::ContractActivity")
@@ -523,9 +525,15 @@ RSpec.describe Contract do
     end
 
     it "ignores a pending operation that is never processed" do
-      create_operation(action_type: "reconcile_advance_coverage")
+      create_operation(action_type: "reconcile_advance_coverage", reason: :rate_change)
 
       expect(contract.billing_finished?).to be(true)
+    end
+
+    it "waits for pending termination adjustments" do
+      create_operation(action_type: "reconcile_advance_coverage", reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(false)
     end
 
     it "is false while a draft or generating invoice can still be computed again" do
@@ -558,6 +566,16 @@ RSpec.describe Contract do
       subject(:contract) { create(:contract) }
 
       it { expect(contract.billing_finished?).to be(false) }
+    end
+  end
+
+  describe "#sync_from_plan?" do
+    it "is true for a contract with a plan" do
+      expect(build_stubbed(:contract, catalog_plan: build_stubbed(:catalog_plan)).sync_from_plan?).to be(true)
+    end
+
+    it "is false for a plan-less contract" do
+      expect(build_stubbed(:contract, catalog_plan: nil).sync_from_plan?).to be(false)
     end
   end
 

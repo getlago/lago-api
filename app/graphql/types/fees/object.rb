@@ -14,6 +14,7 @@ module Types
       field :charge, Types::Charges::Object, null: true
       field :contract, Types::Contracts::Object, null: true
       field :contract_rate_card, Types::ContractAppliedRateCards::Object, null: true
+      field :contract_wallet_transaction, Types::ContractWalletTransactions::Object, null: true
       field :currency, Types::CurrencyEnum, null: false
       field :description, String, null: true
       field :fixed_charge, Types::FixedCharges::Object, null: true
@@ -49,8 +50,11 @@ module Types
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :taxes_precise_amount_cents, GraphQL::Types::Float, null: false
       field :taxes_rate, GraphQL::Types::Float, null: true
+      field :total_after_credits_amount_cents, GraphQL::Types::BigInt, null: true
       field :total_amount_cents, GraphQL::Types::BigInt, null: false
       field :units, GraphQL::Types::Float, null: false
+      field :wallet_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false
+      field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :applied_taxes, [Types::Fees::AppliedTaxes::Object]
 
@@ -64,8 +68,19 @@ module Types
       field :pricing_unit_usage, Types::PricingUnitUsages::Object, null: true
       field :properties, Types::Fees::Properties, null: true, method: :itself
 
+      def total_after_credits_amount_cents
+        object.total_after_credits_amount_cents if object.product?
+      end
+
       def wallet_transaction
         object.invoiceable if object.credit?
+      end
+
+      # Behind the same flags as the contract wallet queries.
+      def contract_wallet_transaction
+        if object.credit_purchase? && catalog_wallets_enabled?
+          dataloader.with(Sources::ActiveRecordAssociation, :invoiceable).load(object)
+        end
       end
 
       def invoice_is_regeneration
@@ -109,6 +124,13 @@ module Types
           filter: Types::Fees::PresentationBreakdownBuilder::ALL,
           filter_breakdown: Types::Fees::PresentationBreakdownBuilder::DISPLAY_IN_INVOICE
         )
+      end
+
+      private
+
+      def catalog_wallets_enabled?
+        organization = dataloader.with(Sources::ActiveRecordAssociation, :organization).load(object)
+        organization.product_catalog_enabled? && organization.catalog_wallets_enabled?
       end
     end
   end

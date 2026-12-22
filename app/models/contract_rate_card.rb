@@ -44,6 +44,7 @@ class ContractRateCard < ApplicationRecord
   has_many :rate_phases, -> { order(:position) }
   has_many :terms, -> { order(:effective_date, :created_at, :id) }, class_name: "ContractRateCardTerm", inverse_of: :contract_rate_card
   has_many :billing_operations, inverse_of: :contract_rate_card
+  has_many :units_changes, -> { units_changes.order(:billing_at) }, class_name: "BillingOperation"
   has_many :daily_usages
   has_many :fees
 
@@ -87,8 +88,22 @@ class ContractRateCard < ApplicationRecord
     billing_timezone || contract.customer.applicable_timezone
   end
 
+  def initial_term
+    terms.find(&:current_billing_cycle?)
+  end
+
+  def initial_units
+    initial_term&.units || 0.to_d
+  end
+
   def effective_date_in_billing_timezone
     effective_date.in_time_zone(applicable_billing_timezone)
+  end
+
+  # A contract can activate before the card's first local midnight. Show its starting units until then.
+  def units_display_time
+    starts_at = effective_date_in_billing_timezone
+    contract.editable? ? starts_at : [starts_at, Time.current].max
   end
 
   # The saved effective date identifies a rounded start without consulting the customer's current timezone.

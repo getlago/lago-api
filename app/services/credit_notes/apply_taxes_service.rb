@@ -2,7 +2,7 @@
 
 module CreditNotes
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts]
+    Result = BaseResult[:applied_taxes, :coupons_adjustment_amount_cents, :precise_taxes_amount_cents, :taxes_amount_cents, :taxes_rate, :precise_tax_amounts, :taxable_items]
 
     def initialize(invoice:, items:)
       @invoice = invoice
@@ -13,6 +13,7 @@ module CreditNotes
 
     def call
       result.applied_taxes = []
+      result.taxable_items = {}
       result.precise_tax_amounts = []
       result.coupons_adjustment_amount_cents = coupons_adjustment_amount_cents
 
@@ -24,7 +25,8 @@ module CreditNotes
 
       indexed_items.each do |tax_key, entry|
         invoice_applied_tax = entry[:invoice_applied_tax]
-        precise_base_amount_cents = base_amounts.fetch(tax_key) * taxes_base_rate(invoice_applied_tax)
+        base_rate = taxes_base_rate(invoice_applied_tax)
+        precise_base_amount_cents = base_amounts.fetch(tax_key) * base_rate
         precise_tax_amount_cents = if invoice_applied_tax.provider_tax?
           booked_tax_to_credit(tax_key, entry[:items].uniq)
         else
@@ -37,6 +39,7 @@ module CreditNotes
           tax_amount_cents: precise_tax_amount_cents
         )
         result.applied_taxes << applied_tax
+        result.taxable_items[applied_tax] = [entry[:items], base_rate] if invoice.prepaid_credit_before_tax_amount_cents.positive?
         result.precise_tax_amounts << precise_tax_amount_cents
 
         precise_taxes_amount_cents += precise_tax_amount_cents
@@ -120,8 +123,12 @@ module CreditNotes
       end
     end
 
-    def items_amount_cents
-      @items_amount_cents ||= items.sum(&:precise_amount_cents)
+    def total_taxable_amount_cents
+      @total_taxable_amount_cents ||= if invoice.prepaid_credit_before_tax_amount_cents.positive?
+        items.sum(&:precise_sub_total_excluding_taxes_amount_cents)
+      else
+        items.sum(&:precise_amount_cents) - result.coupons_adjustment_amount_cents
+      end
     end
 
     def coupons_adjustment_amount_cents
@@ -131,14 +138,18 @@ module CreditNotes
     end
 
     def prorated_coupon_amount_cents(item)
+      return credited_portion(item.fee.precise_coupons_amount_cents, item) if invoice.prepaid_credit_before_tax_amount_cents.positive?
+
       item_fee_rate = item.fee.amount_cents.zero? ? 0 : item.precise_amount_cents.fdiv(item.fee.amount_cents)
       item.fee.precise_coupons_amount_cents * item_fee_rate
     end
 
     def base_amounts
       @base_amounts ||= indexed_items.transform_values do |entry|
-        entry[:items].sum do |item|
-          item.precise_amount_cents - prorated_coupon_amount_cents(item)
+        if invoice.prepaid_credit_before_tax_amount_cents.positive?
+          entry[:items].sum(&:precise_sub_total_excluding_taxes_amount_cents)
+        else
+          entry[:items].sum { |item| item.precise_amount_cents - prorated_coupon_amount_cents(item) }
         end
       end
     end
@@ -148,9 +159,7 @@ module CreditNotes
     #       a pro-rata of the items attached to the tax on the total items amount
     def pro_rated_taxes_rate(applied_tax)
       tax_items_amount_cents = base_amounts.fetch(tax_key(applied_tax))
-      total_items_amount_cents = items_amount_cents - result.coupons_adjustment_amount_cents
-
-      items_rate = total_items_amount_cents.zero? ? 0 : tax_items_amount_cents.fdiv(total_items_amount_cents)
+      items_rate = total_taxable_amount_cents.zero? ? 0 : tax_items_amount_cents.fdiv(total_taxable_amount_cents)
 
       items_rate * applied_tax.tax_rate
     end

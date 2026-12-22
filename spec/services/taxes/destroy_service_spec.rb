@@ -76,6 +76,8 @@ RSpec.describe Taxes::DestroyService do
       rate_card = create(:rate_card, organization:)
       rate_card_tax = create(:rate_card_applied_tax, rate_card:, tax:, organization:)
 
+      contract_tax = create(:contract_applied_tax, contract: create(:contract, organization:), tax:)
+
       plan_wallet_tax = create(:catalog_wallet_applied_tax, :plan_level, tax:, organization:)
       catalog_wallet_tax = create(:catalog_wallet_applied_tax, tax:, organization:)
 
@@ -105,6 +107,7 @@ RSpec.describe Taxes::DestroyService do
       expect { commitment_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { fixed_charge_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { rate_card_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { contract_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { plan_wallet_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { catalog_wallet_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { credit_note_tax.reload }.to raise_error(ActiveRecord::RecordNotFound)

@@ -39,6 +39,7 @@ RSpec.describe Mutations::Contracts::Create do
           plan { id }
           appliedRateCards { id }
           appliedRateCardsCount
+          taxes { code }
         }
       }
     GQL
@@ -67,6 +68,27 @@ RSpec.describe Mutations::Contracts::Create do
     it "returns the existing concurrency error" do
       expect(execution["errors"].sole["extensions"]["code"]).to eq("lock_acquisition_failed")
       expect(organization.contracts).to be_empty
+    end
+  end
+
+  context "with tax codes" do
+    let(:tax) { create(:tax, organization:) }
+    let(:input) { super().merge(taxCodes: [tax.code]) }
+
+    it "gives the contract its taxes" do
+      result_data = execution["data"]["createContract"]
+
+      expect(result_data["taxes"]).to eq([{"code" => tax.code}])
+      expect(organization.contracts.sole.taxes).to eq([tax])
+    end
+
+    context "when a tax code is unknown" do
+      let(:input) { super().merge(taxCodes: ["unknown"]) }
+
+      it "creates nothing" do
+        expect { execution }.not_to change(Contract, :count)
+        expect(execution["errors"].sole["extensions"]).to include("code" => "not_found", "details" => {"tax" => ["not_found"]})
+      end
     end
   end
 

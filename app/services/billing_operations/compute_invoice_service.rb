@@ -24,8 +24,8 @@ module BillingOperations
       end
 
       load_invoice_fees
-      totals_result = compute_taxes_and_totals
       ActiveRecord::Base.transaction do
+        totals_result = compute_taxes_and_totals
         if context == :finalize && totals_result.success?
           apply_credit_notes
           pay_with_contract_wallets
@@ -54,7 +54,7 @@ module BillingOperations
 
       # Metered fees fall back to the taxes of their contract's billing entity instance, not the invoice's.
       entities = [invoice.billing_entity] + contracts.map(&:applicable_billing_entity)
-      sources = (rates.map(&:rate_card) + contracts.map(&:catalog_plan) + [invoice.customer] + entities).compact
+      sources = (rates.map(&:rate_card) + contracts + contracts.map(&:catalog_plan) + [invoice.customer] + entities).compact
       sources = sources.uniq(&:object_id)
       # Draft refresh can reuse the invoice after its tax rates or links have changed.
       sources.each do |source|
@@ -78,13 +78,6 @@ module BillingOperations
       invoice.association(:fees).target = ids.filter_map { computed[it] || others[it] }
     end
 
-    def preload_fee_taxes
-      ActiveRecord::Associations::Preloader.new(
-        records: invoice.fees.to_a,
-        associations: [:applied_taxes, :contract_rate_card, {rate_card_rate: {rate_card: :taxes}, billing_entity: :taxes}]
-      ).call
-    end
-
     def attach_fixed_fees(segments)
       segments.each do |segment|
         fees = compute_fixed_fees(segment)
@@ -94,7 +87,6 @@ module BillingOperations
           # Load while the fee is new so the tax guard need not query after the insert.
           fee.applied_taxes.load
           fee.save!
-          apply_taxes(fee, segment)
         end
         outputs[segment] = fees
       end
@@ -129,20 +121,8 @@ module BillingOperations
       fees_result.fees.each do |fee|
         # A fee the charge service has just created has no applied taxes: the tax guard need not query.
         fee.association(:applied_taxes).target = [] if fee.previously_new_record? && !fee.association(:applied_taxes).loaded?
-        apply_taxes(fee, segment)
       end
       fees_result.fees
-    end
-
-    def apply_taxes(fee, segment)
-      return if customer_provider_taxation?
-
-      ::Fees::ApplyTaxesService.call!(
-        fee:,
-        customer: invoice.customer,
-        plan: segment.contract.catalog_plan
-      )
-      fee.save! if fee.changed_for_autosave?
     end
 
     def compute_taxes_and_totals
@@ -152,7 +132,7 @@ module BillingOperations
       # Provider-linked invoices can still fall back to local taxes based on the current fees.
       unless customer_provider_taxation? && invoice.should_apply_provider_tax?
         preload_segment_taxes if customer_provider_taxation?
-        preload_fee_taxes
+        invoice.preload_contract_fee_taxes
       end
 
       totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice:, finalizing: context == :finalize)

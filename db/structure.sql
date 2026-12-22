@@ -92,6 +92,7 @@ ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_d53f825a88;
 ALTER TABLE IF EXISTS ONLY public.idempotency_records DROP CONSTRAINT IF EXISTS fk_rails_d4f02c82b2;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS fk_rails_d4abfdb375;
+ALTER TABLE IF EXISTS ONLY public.organizations DROP CONSTRAINT IF EXISTS fk_rails_d49d82c62b;
 ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS fk_rails_d49bc2714c;
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS fk_rails_d384ec1ebf;
 ALTER TABLE IF EXISTS ONLY public.quote_versions DROP CONSTRAINT IF EXISTS fk_rails_d2d917b73a;
@@ -300,6 +301,7 @@ ALTER TABLE IF EXISTS ONLY public.usage_monitoring_catalog_wallet_alert_threshol
 ALTER TABLE IF EXISTS ONLY public.cs_admin_audit_logs DROP CONSTRAINT IF EXISTS fk_rails_602bbeefa1;
 ALTER TABLE IF EXISTS ONLY public.fees DROP CONSTRAINT IF EXISTS fk_rails_6023b3f2dd;
 ALTER TABLE IF EXISTS ONLY public.recurring_transaction_rules DROP CONSTRAINT IF EXISTS fk_rails_5efea6fe31;
+ALTER TABLE IF EXISTS ONLY public.contracts_taxes DROP CONSTRAINT IF EXISTS fk_rails_5ef707d063;
 ALTER TABLE IF EXISTS ONLY public.invoice_connections DROP CONSTRAINT IF EXISTS fk_rails_5eaad62ac0;
 ALTER TABLE IF EXISTS ONLY public.fixed_charges DROP CONSTRAINT IF EXISTS fk_rails_5e06da3c18;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_credit_allocations DROP CONSTRAINT IF EXISTS fk_rails_5de53b35a8;
@@ -374,6 +376,7 @@ ALTER TABLE IF EXISTS ONLY public.group_properties DROP CONSTRAINT IF EXISTS fk_
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS fk_rails_3ab959bfc4;
 ALTER TABLE IF EXISTS ONLY public.invoices DROP CONSTRAINT IF EXISTS fk_rails_3a303bf667;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_catalog_wallet_alerts DROP CONSTRAINT IF EXISTS fk_rails_3a142d9ca0;
+ALTER TABLE IF EXISTS ONLY public.contracts_taxes DROP CONSTRAINT IF EXISTS fk_rails_39f20ad8f7;
 ALTER TABLE IF EXISTS ONLY public.quantified_events DROP CONSTRAINT IF EXISTS fk_rails_3926855f12;
 ALTER TABLE IF EXISTS ONLY public.agent_registrations DROP CONSTRAINT IF EXISTS fk_rails_384b08e18d;
 ALTER TABLE IF EXISTS ONLY public.products DROP CONSTRAINT IF EXISTS fk_rails_37c75ac37a;
@@ -468,6 +471,7 @@ ALTER TABLE IF EXISTS ONLY public.contract_rate_cards_terms DROP CONSTRAINT IF E
 ALTER TABLE IF EXISTS ONLY public.ai_conversations DROP CONSTRAINT IF EXISTS fk_rails_0da056ac92;
 ALTER TABLE IF EXISTS ONLY public.invoices DROP CONSTRAINT IF EXISTS fk_rails_0d349e632f;
 ALTER TABLE IF EXISTS ONLY public.customers_taxes DROP CONSTRAINT IF EXISTS fk_rails_0d2be3d72c;
+ALTER TABLE IF EXISTS ONLY public.contracts_taxes DROP CONSTRAINT IF EXISTS fk_rails_0ceeb81a0f;
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_0c9773c34d;
 ALTER TABLE IF EXISTS ONLY public.coupon_targets DROP CONSTRAINT IF EXISTS fk_rails_0bb6dcc01f;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_triggered_alerts DROP CONSTRAINT IF EXISTS fk_rails_0baa7bd751;
@@ -497,6 +501,8 @@ DROP TRIGGER IF EXISTS record_deletions_on_fees ON public.fees;
 DROP TRIGGER IF EXISTS record_deletions_on_customers_taxes ON public.customers_taxes;
 DROP TRIGGER IF EXISTS record_deletions_on_credit_notes_taxes ON public.credit_notes_taxes;
 DROP TRIGGER IF EXISTS record_deletions_on_contract_rate_cards_terms ON public.contract_rate_cards_terms;
+DROP TRIGGER IF EXISTS record_deletions_on_commitments_taxes ON public.commitments_taxes;
+DROP TRIGGER IF EXISTS record_deletions_on_commitments ON public.commitments;
 DROP TRIGGER IF EXISTS record_deletions_on_billing_entities_taxes ON public.billing_entities_taxes;
 DROP TRIGGER IF EXISTS ensure_consistency ON public.roles;
 DROP TRIGGER IF EXISTS before_payment_receipt_insert ON public.payment_receipts;
@@ -596,6 +602,7 @@ DROP INDEX IF EXISTS public.index_usage_attribution_values_on_customer_id;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_parent_id;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_organization_id_and_code;
 DROP INDEX IF EXISTS public.index_usage_attribution_types_on_organization_id;
+DROP INDEX IF EXISTS public.index_units_reconciliation_history;
 DROP INDEX IF EXISTS public.index_unique_transaction_id;
 DROP INDEX IF EXISTS public.index_unique_terminating_invoice_subscription;
 DROP INDEX IF EXISTS public.index_unique_starting_invoice_subscription;
@@ -774,6 +781,7 @@ DROP INDEX IF EXISTS public.index_plan_rate_cards_by_cursor;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_organization_id;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_customer_id;
 DROP INDEX IF EXISTS public.index_pending_vies_checks_on_billing_entity_id;
+DROP INDEX IF EXISTS public.index_pending_units_reconciliations;
 DROP INDEX IF EXISTS public.index_pending_signups_on_user_id;
 DROP INDEX IF EXISTS public.index_pending_signups_on_signup_secret_digest;
 DROP INDEX IF EXISTS public.index_pending_signups_on_open_expires_at;
@@ -831,6 +839,7 @@ DROP INDEX IF EXISTS public.index_password_resets_on_token;
 DROP INDEX IF EXISTS public.index_organizations_on_slug;
 DROP INDEX IF EXISTS public.index_organizations_on_production_organization_id;
 DROP INDEX IF EXISTS public.index_organizations_on_hmac_key;
+DROP INDEX IF EXISTS public.index_organizations_on_deactivated_by_user_id;
 DROP INDEX IF EXISTS public.index_organizations_on_api_key;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_status_and_purge_at;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_requested_by_user_id;
@@ -857,6 +866,7 @@ DROP INDEX IF EXISTS public.index_lifetime_usages_on_subscription_id;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_invoiced_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_current_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_organization_id;
+DROP INDEX IF EXISTS public.index_lifetime_usages_flagged_invoiced_by_organization;
 DROP INDEX IF EXISTS public.index_item_metadata_on_value;
 DROP INDEX IF EXISTS public.index_item_metadata_on_owner_type_and_owner_id;
 DROP INDEX IF EXISTS public.index_item_metadata_on_organization_id;
@@ -1018,6 +1028,7 @@ DROP INDEX IF EXISTS public.index_dunning_campaigns_on_deleted_at;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_organization_id;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_dunning_campaign_id;
 DROP INDEX IF EXISTS public.index_dunning_campaign_thresholds_on_deleted_at;
+DROP INDEX IF EXISTS public.index_due_units_terms;
 DROP INDEX IF EXISTS public.index_data_exports_on_organization_id;
 DROP INDEX IF EXISTS public.index_data_exports_on_membership_id;
 DROP INDEX IF EXISTS public.index_data_export_parts_on_organization_id;
@@ -1059,6 +1070,7 @@ DROP INDEX IF EXISTS public.index_customers_by_cursor;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_organization_id;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_customer_id_and_key;
 DROP INDEX IF EXISTS public.index_customer_metadata_on_customer_id;
+DROP INDEX IF EXISTS public.index_current_contract_rate_card_terms;
 DROP INDEX IF EXISTS public.index_cs_admin_audit_logs_on_organization_id;
 DROP INDEX IF EXISTS public.index_cs_admin_audit_logs_on_actor_user_id;
 DROP INDEX IF EXISTS public.index_credits_on_progressive_billing_invoice_id;
@@ -1087,6 +1099,9 @@ DROP INDEX IF EXISTS public.index_coupon_targets_on_deleted_at;
 DROP INDEX IF EXISTS public.index_coupon_targets_on_coupon_id;
 DROP INDEX IF EXISTS public.index_coupon_targets_on_catalog_plan_id;
 DROP INDEX IF EXISTS public.index_coupon_targets_on_billable_metric_id;
+DROP INDEX IF EXISTS public.index_contracts_taxes_on_tax_id;
+DROP INDEX IF EXISTS public.index_contracts_taxes_on_organization_id;
+DROP INDEX IF EXISTS public.index_contracts_taxes_on_contract_id_and_tax_id;
 DROP INDEX IF EXISTS public.index_contracts_on_started_at_pending;
 DROP INDEX IF EXISTS public.index_contracts_on_payment_method_id;
 DROP INDEX IF EXISTS public.index_contracts_on_organization_id_name_gin_trgm_ops;
@@ -1105,7 +1120,6 @@ DROP INDEX IF EXISTS public.index_contracts_invoice_custom_sections_on_organizat
 DROP INDEX IF EXISTS public.index_contracts_by_status_cursor;
 DROP INDEX IF EXISTS public.index_contracts_by_cursor;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_terms_on_organization_id;
-DROP INDEX IF EXISTS public.index_contract_rate_cards_terms_on_card_and_effective_date;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_rate_card_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_organization_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_next_billing_at;
@@ -1114,6 +1128,7 @@ DROP INDEX IF EXISTS public.index_contract_rate_cards_on_deleted_at;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_contract_id;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_on_contract_and_rate_card;
 DROP INDEX IF EXISTS public.index_contract_rate_cards_by_cursor;
+DROP INDEX IF EXISTS public.index_contract_rate_card_terms_by_date;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_tax_id;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_organization_id;
 DROP INDEX IF EXISTS public.index_commitments_taxes_on_commitment_id_and_tax_id;
@@ -1522,6 +1537,7 @@ ALTER TABLE IF EXISTS ONLY public.credit_notes DROP CONSTRAINT IF EXISTS credit_
 ALTER TABLE IF EXISTS ONLY public.credit_note_items DROP CONSTRAINT IF EXISTS credit_note_items_pkey;
 ALTER TABLE IF EXISTS ONLY public.coupons DROP CONSTRAINT IF EXISTS coupons_pkey;
 ALTER TABLE IF EXISTS ONLY public.coupon_targets DROP CONSTRAINT IF EXISTS coupon_targets_pkey;
+ALTER TABLE IF EXISTS ONLY public.contracts_taxes DROP CONSTRAINT IF EXISTS contracts_taxes_pkey;
 ALTER TABLE IF EXISTS ONLY public.contracts DROP CONSTRAINT IF EXISTS contracts_pkey;
 ALTER TABLE IF EXISTS ONLY public.contracts_invoice_custom_sections DROP CONSTRAINT IF EXISTS contracts_invoice_custom_sections_pkey;
 ALTER TABLE IF EXISTS ONLY public.contract_recurring_aggregation_snapshots DROP CONSTRAINT IF EXISTS contract_recurring_aggregation_snapshots_pkey;
@@ -1714,8 +1730,6 @@ DROP TABLE IF EXISTS public.subscriptions;
 DROP TABLE IF EXISTS public.rate_cards;
 DROP TABLE IF EXISTS public.rate_card_rates;
 DROP TABLE IF EXISTS public.products;
-DROP TABLE IF EXISTS public.plans;
-DROP TABLE IF EXISTS public.invoices;
 DROP TABLE IF EXISTS public.fixed_charges;
 DROP TABLE IF EXISTS public.fees;
 DROP VIEW IF EXISTS public.exports_entitlement_features;
@@ -1729,10 +1743,14 @@ DROP TABLE IF EXISTS public.organizations;
 DROP VIEW IF EXISTS public.exports_credit_notes_taxes;
 DROP VIEW IF EXISTS public.exports_credit_notes;
 DROP TABLE IF EXISTS public.item_metadata;
+DROP TABLE IF EXISTS public.invoices;
 DROP VIEW IF EXISTS public.exports_coupons;
 DROP VIEW IF EXISTS public.exports_contracts;
 DROP VIEW IF EXISTS public.exports_contract_rate_cards_terms;
 DROP VIEW IF EXISTS public.exports_contract_rate_cards;
+DROP VIEW IF EXISTS public.exports_commitments_taxes;
+DROP VIEW IF EXISTS public.exports_commitments;
+DROP TABLE IF EXISTS public.plans;
 DROP VIEW IF EXISTS public.exports_charges;
 DROP VIEW IF EXISTS public.exports_catalog_plans;
 DROP VIEW IF EXISTS public.exports_billing_entities_taxes;
@@ -1764,6 +1782,7 @@ DROP TABLE IF EXISTS public.credit_notes;
 DROP TABLE IF EXISTS public.credit_note_items;
 DROP TABLE IF EXISTS public.coupons;
 DROP TABLE IF EXISTS public.coupon_targets;
+DROP TABLE IF EXISTS public.contracts_taxes;
 DROP TABLE IF EXISTS public.contracts_invoice_custom_sections;
 DROP TABLE IF EXISTS public.contracts;
 DROP TABLE IF EXISTS public.contract_recurring_aggregation_snapshots;
@@ -1856,6 +1875,7 @@ DROP TYPE IF EXISTS public.payment_payable_payment_status;
 DROP TYPE IF EXISTS public.payment_method_types;
 DROP TYPE IF EXISTS public.organization_environment;
 DROP TYPE IF EXISTS public.organization_deletion_request_status;
+DROP TYPE IF EXISTS public.organization_deactivation_reason;
 DROP TYPE IF EXISTS public.organization_activation_status;
 DROP TYPE IF EXISTS public.order_status;
 DROP TYPE IF EXISTS public.order_form_void_reason;
@@ -2318,7 +2338,22 @@ CREATE TYPE public.order_status AS ENUM (
 
 CREATE TYPE public.organization_activation_status AS ENUM (
     'pending_payment_method',
-    'active'
+    'active',
+    'deactivated'
+);
+
+
+--
+-- Name: organization_deactivation_reason; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.organization_deactivation_reason AS ENUM (
+    'payment_overdue',
+    'fraud',
+    'terms_violation',
+    'compliance',
+    'customer_request',
+    'other'
 );
 
 
@@ -3348,6 +3383,9 @@ CREATE TABLE public.billing_operation_segments (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     proration_ratio numeric(30,10) NOT NULL,
+    units numeric,
+    prepaid_units numeric,
+    units_intervals jsonb,
     CONSTRAINT billing_operation_segments_positive_coverage CHECK ((ended_at > started_at)),
     CONSTRAINT billing_operation_segments_proration_ratio_bounds CHECK (((proration_ratio >= (0)::numeric) AND (proration_ratio <= (1)::numeric)))
 );
@@ -3374,6 +3412,7 @@ CREATE TABLE public.billing_operations (
     updated_at timestamp(6) without time zone NOT NULL,
     coverage_started_at timestamp(6) without time zone,
     coverage_ended_at timestamp(6) without time zone,
+    units numeric,
     cycle_duration_in_days integer
 );
 
@@ -3729,7 +3768,8 @@ CREATE TABLE public.contract_rate_cards_terms (
     effective_date date NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    application_timing public.contract_rate_cards_terms_application_timing DEFAULT 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing NOT NULL
+    application_timing public.contract_rate_cards_terms_application_timing DEFAULT 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing NOT NULL,
+    reconcile_at timestamp(6) without time zone
 );
 
 
@@ -3796,6 +3836,20 @@ CREATE TABLE public.contracts_invoice_custom_sections (
     organization_id uuid NOT NULL,
     contract_id uuid NOT NULL,
     invoice_custom_section_id uuid NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: contracts_taxes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.contracts_taxes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    contract_id uuid NOT NULL,
+    tax_id uuid NOT NULL,
+    organization_id uuid NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL
 );
@@ -4541,6 +4595,67 @@ CREATE VIEW public.exports_charges AS
 
 
 --
+-- Name: plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.plans (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    name character varying NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    code character varying NOT NULL,
+    "interval" integer,
+    description character varying,
+    amount_cents bigint,
+    amount_currency character varying NOT NULL,
+    trial_period double precision,
+    pay_in_advance boolean DEFAULT false,
+    bill_charges_monthly boolean,
+    parent_id uuid,
+    deleted_at timestamp(6) without time zone,
+    pending_deletion boolean DEFAULT false NOT NULL,
+    invoice_display_name character varying,
+    bill_fixed_charges_monthly boolean DEFAULT false
+);
+
+
+--
+-- Name: exports_commitments; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.exports_commitments AS
+ SELECT c.organization_id,
+    c.id AS lago_id,
+    c.plan_id AS lago_plan_id,
+        CASE c.commitment_type
+            WHEN 0 THEN 'minimum_commitment'::text
+            ELSE NULL::text
+        END AS commitment_type,
+    c.amount_cents,
+    p.amount_currency,
+    c.invoice_display_name,
+    c.created_at,
+    GREATEST(c.updated_at, p.updated_at) AS updated_at
+   FROM (public.commitments c
+     JOIN public.plans p ON ((p.id = c.plan_id)));
+
+
+--
+-- Name: exports_commitments_taxes; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.exports_commitments_taxes AS
+ SELECT ct.organization_id,
+    ct.id AS lago_id,
+    ct.commitment_id AS lago_commitment_id,
+    ct.tax_id AS lago_tax_id,
+    ct.created_at,
+    ct.updated_at
+   FROM public.commitments_taxes ct;
+
+
+--
 -- Name: exports_contract_rate_cards; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -4650,6 +4765,74 @@ CREATE VIEW public.exports_coupons AS
 
 
 --
+-- Name: invoices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invoices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    issuing_date date,
+    taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    total_amount_cents bigint DEFAULT 0 NOT NULL,
+    invoice_type integer DEFAULT 0 NOT NULL,
+    payment_status integer DEFAULT 0 NOT NULL,
+    number character varying DEFAULT ''::character varying NOT NULL,
+    sequential_id integer,
+    file character varying,
+    customer_id uuid,
+    taxes_rate double precision DEFAULT 0.0 NOT NULL,
+    status integer DEFAULT 1 NOT NULL,
+    timezone character varying DEFAULT 'UTC'::character varying NOT NULL,
+    payment_attempts integer DEFAULT 0 NOT NULL,
+    ready_for_payment_processing boolean DEFAULT true NOT NULL,
+    organization_id uuid NOT NULL,
+    version_number integer DEFAULT 4 NOT NULL,
+    currency character varying,
+    fees_amount_cents bigint DEFAULT 0 NOT NULL,
+    coupons_amount_cents bigint DEFAULT 0 NOT NULL,
+    credit_notes_amount_cents bigint DEFAULT 0 NOT NULL,
+    prepaid_credit_amount_cents bigint DEFAULT 0 NOT NULL,
+    sub_total_excluding_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    sub_total_including_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    payment_due_date date,
+    net_payment_term integer DEFAULT 0,
+    voided_at timestamp(6) without time zone,
+    organization_sequential_id integer DEFAULT 0 NOT NULL,
+    ready_to_be_refreshed boolean DEFAULT false NOT NULL,
+    payment_dispute_lost_at timestamp(6) without time zone DEFAULT NULL::timestamp without time zone,
+    skip_charges boolean DEFAULT false NOT NULL,
+    payment_overdue boolean DEFAULT false,
+    negative_amount_cents bigint DEFAULT 0 NOT NULL,
+    progressive_billing_credit_amount_cents bigint DEFAULT 0 NOT NULL,
+    tax_status public.tax_status,
+    total_paid_amount_cents bigint DEFAULT 0 NOT NULL,
+    self_billed boolean DEFAULT false NOT NULL,
+    applied_grace_period integer,
+    billing_entity_id uuid NOT NULL,
+    billing_entity_sequential_id integer,
+    finalized_at timestamp without time zone,
+    voided_invoice_id uuid,
+    xml_file character varying,
+    expected_finalization_date date,
+    prepaid_granted_credit_amount_cents bigint,
+    prepaid_purchased_credit_amount_cents bigint,
+    payment_method_id uuid,
+    skip_automatic_payment boolean,
+    purchase_order_number character varying,
+    payment_term jsonb,
+    payment_term_source character varying,
+    search_terms text,
+    x402_payment_token character varying,
+    x402_connection_id uuid,
+    progressive_billing_trigger public.invoice_progressive_billing_trigger,
+    prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
+    prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
+);
+
+
+--
 -- Name: item_metadata; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4701,9 +4884,12 @@ CREATE VIEW public.exports_credit_notes AS
     cn.total_amount_currency AS currency,
     cn.total_amount_cents,
     cn.taxes_amount_cents,
-    (round(((( SELECT (sum(ci.precise_amount_cents))::bigint AS sum
-           FROM public.credit_note_items ci
-          WHERE (ci.credit_note_id = cn.id)))::numeric - cn.precise_coupons_adjustment_amount_cents)))::bigint AS sub_total_excluding_taxes_amount_cents,
+        CASE
+            WHEN (i.prepaid_credit_before_tax_amount_cents > 0) THEN (cn.total_amount_cents - cn.taxes_amount_cents)
+            ELSE (round(((( SELECT (sum(ci.precise_amount_cents))::bigint AS sum
+               FROM public.credit_note_items ci
+              WHERE (ci.credit_note_id = cn.id)))::numeric - cn.precise_coupons_adjustment_amount_cents)))::bigint
+        END AS sub_total_excluding_taxes_amount_cents,
     cn.balance_amount_cents,
     cn.credit_amount_cents,
     cn.refund_amount_cents,
@@ -4722,7 +4908,8 @@ CREATE VIEW public.exports_credit_notes AS
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
           WHERE (((ed.owner_type)::text = 'CreditNote'::text) AND (ed.owner_id = cn.id))) AS error_details
-   FROM public.credit_notes cn
+   FROM (public.credit_notes cn
+     LEFT JOIN public.invoices i ON (((i.id = cn.invoice_id) AND (i.organization_id = cn.organization_id))))
   WHERE (cn.status <> 2);
 
 
@@ -4800,7 +4987,18 @@ CREATE TABLE public.organizations (
     production_organization_id uuid,
     activation_status public.organization_activation_status DEFAULT 'active'::public.organization_activation_status NOT NULL,
     deletion_requested_at timestamp(6) without time zone,
-    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR (self_serve AND (environment = 'production'::public.organization_environment)))),
+    deactivation_reason public.organization_deactivation_reason,
+    deactivation_note text,
+    deactivated_at timestamp(6) without time zone,
+    deactivated_by_user_id uuid,
+    realtime_usage_ingestion_started_at timestamp(6) without time zone,
+    realtime_usage_serving_starts_at timestamp(6) without time zone,
+    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR ((environment = 'production'::public.organization_environment) AND (self_serve OR (activation_status = 'deactivated'::public.organization_activation_status))))),
+    CONSTRAINT check_organizations_on_deactivation CHECK (
+CASE
+    WHEN (activation_status = 'deactivated'::public.organization_activation_status) THEN ((deactivation_reason IS NOT NULL) AND (deactivated_at IS NOT NULL) AND ((deactivation_reason <> 'other'::public.organization_deactivation_reason) OR (btrim(COALESCE(deactivation_note, ''::text)) <> ''::text)))
+    ELSE ((deactivation_reason IS NULL) AND (deactivation_note IS NULL) AND (deactivated_at IS NULL) AND (deactivated_by_user_id IS NULL))
+END),
     CONSTRAINT check_organizations_on_environment_link CHECK ((((environment = 'production'::public.organization_environment) AND (production_organization_id IS NULL)) OR ((environment = 'sandbox'::public.organization_environment) AND (production_organization_id IS NOT NULL)))),
     CONSTRAINT check_organizations_on_invoice_grace_period CHECK ((invoice_grace_period >= 0)),
     CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0)),
@@ -5057,100 +5255,6 @@ CREATE TABLE public.fixed_charges (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     code character varying NOT NULL
-);
-
-
---
--- Name: invoices; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.invoices (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
-    issuing_date date,
-    taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    total_amount_cents bigint DEFAULT 0 NOT NULL,
-    invoice_type integer DEFAULT 0 NOT NULL,
-    payment_status integer DEFAULT 0 NOT NULL,
-    number character varying DEFAULT ''::character varying NOT NULL,
-    sequential_id integer,
-    file character varying,
-    customer_id uuid,
-    taxes_rate double precision DEFAULT 0.0 NOT NULL,
-    status integer DEFAULT 1 NOT NULL,
-    timezone character varying DEFAULT 'UTC'::character varying NOT NULL,
-    payment_attempts integer DEFAULT 0 NOT NULL,
-    ready_for_payment_processing boolean DEFAULT true NOT NULL,
-    organization_id uuid NOT NULL,
-    version_number integer DEFAULT 4 NOT NULL,
-    currency character varying,
-    fees_amount_cents bigint DEFAULT 0 NOT NULL,
-    coupons_amount_cents bigint DEFAULT 0 NOT NULL,
-    credit_notes_amount_cents bigint DEFAULT 0 NOT NULL,
-    prepaid_credit_amount_cents bigint DEFAULT 0 NOT NULL,
-    sub_total_excluding_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    sub_total_including_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    payment_due_date date,
-    net_payment_term integer DEFAULT 0,
-    voided_at timestamp(6) without time zone,
-    organization_sequential_id integer DEFAULT 0 NOT NULL,
-    ready_to_be_refreshed boolean DEFAULT false NOT NULL,
-    payment_dispute_lost_at timestamp(6) without time zone DEFAULT NULL::timestamp without time zone,
-    skip_charges boolean DEFAULT false NOT NULL,
-    payment_overdue boolean DEFAULT false,
-    negative_amount_cents bigint DEFAULT 0 NOT NULL,
-    progressive_billing_credit_amount_cents bigint DEFAULT 0 NOT NULL,
-    tax_status public.tax_status,
-    total_paid_amount_cents bigint DEFAULT 0 NOT NULL,
-    self_billed boolean DEFAULT false NOT NULL,
-    applied_grace_period integer,
-    billing_entity_id uuid NOT NULL,
-    billing_entity_sequential_id integer,
-    finalized_at timestamp without time zone,
-    voided_invoice_id uuid,
-    xml_file character varying,
-    expected_finalization_date date,
-    prepaid_granted_credit_amount_cents bigint,
-    prepaid_purchased_credit_amount_cents bigint,
-    payment_method_id uuid,
-    skip_automatic_payment boolean,
-    purchase_order_number character varying,
-    payment_term jsonb,
-    payment_term_source character varying,
-    search_terms text,
-    x402_payment_token character varying,
-    x402_connection_id uuid,
-    progressive_billing_trigger public.invoice_progressive_billing_trigger,
-    prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
-    prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
-);
-
-
---
--- Name: plans; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.plans (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organization_id uuid NOT NULL,
-    name character varying NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
-    code character varying NOT NULL,
-    "interval" integer,
-    description character varying,
-    amount_cents bigint,
-    amount_currency character varying NOT NULL,
-    trial_period double precision,
-    pay_in_advance boolean DEFAULT false,
-    bill_charges_monthly boolean,
-    parent_id uuid,
-    deleted_at timestamp(6) without time zone,
-    pending_deletion boolean DEFAULT false NOT NULL,
-    invoice_display_name character varying,
-    bill_fixed_charges_monthly boolean DEFAULT false
 );
 
 
@@ -5659,7 +5763,9 @@ CREATE VIEW public.exports_invoices AS
           WHERE (m.invoice_id = i.id)) AS metadata,
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
-          WHERE (ed.owner_id = i.id)) AS error_details
+          WHERE (ed.owner_id = i.id)) AS error_details,
+    i.prepaid_credit_before_tax_amount_cents AS wallet_credit_before_tax_amount_cents,
+    i.prepaid_credit_after_tax_amount_cents AS wallet_credit_after_tax_amount_cents
    FROM public.invoices i
   WHERE (i.status = ANY (ARRAY[0, 1, 2, 4, 7, 8]));
 
@@ -8568,6 +8674,14 @@ ALTER TABLE ONLY public.contracts_invoice_custom_sections
 
 ALTER TABLE ONLY public.contracts
     ADD CONSTRAINT contracts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: contracts_taxes contracts_taxes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contracts_taxes
+    ADD CONSTRAINT contracts_taxes_pkey PRIMARY KEY (id);
 
 
 --
@@ -11594,6 +11708,13 @@ CREATE INDEX index_commitments_taxes_on_tax_id ON public.commitments_taxes USING
 
 
 --
+-- Name: index_contract_rate_card_terms_by_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_contract_rate_card_terms_by_date ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date);
+
+
+--
 -- Name: index_contract_rate_cards_by_cursor; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11647,13 +11768,6 @@ CREATE INDEX index_contract_rate_cards_on_organization_id ON public.contract_rat
 --
 
 CREATE INDEX index_contract_rate_cards_on_rate_card_id ON public.contract_rate_cards USING btree (rate_card_id);
-
-
---
--- Name: index_contract_rate_cards_terms_on_card_and_effective_date; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_contract_rate_cards_terms_on_card_and_effective_date ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date);
 
 
 --
@@ -11780,6 +11894,27 @@ CREATE INDEX index_contracts_on_payment_method_id ON public.contracts USING btre
 --
 
 CREATE INDEX index_contracts_on_started_at_pending ON public.contracts USING btree (started_at) WHERE (status = 'pending'::public.contract_status);
+
+
+--
+-- Name: index_contracts_taxes_on_contract_id_and_tax_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_contracts_taxes_on_contract_id_and_tax_id ON public.contracts_taxes USING btree (contract_id, tax_id);
+
+
+--
+-- Name: index_contracts_taxes_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_contracts_taxes_on_organization_id ON public.contracts_taxes USING btree (organization_id);
+
+
+--
+-- Name: index_contracts_taxes_on_tax_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_contracts_taxes_on_tax_id ON public.contracts_taxes USING btree (tax_id);
 
 
 --
@@ -11976,6 +12111,13 @@ CREATE INDEX index_cs_admin_audit_logs_on_actor_user_id ON public.cs_admin_audit
 --
 
 CREATE INDEX index_cs_admin_audit_logs_on_organization_id ON public.cs_admin_audit_logs USING btree (organization_id);
+
+
+--
+-- Name: index_current_contract_rate_card_terms; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_current_contract_rate_card_terms ON public.contract_rate_cards_terms USING btree (contract_rate_card_id, effective_date) WHERE (application_timing = 'current_billing_cycle'::public.contract_rate_cards_terms_application_timing);
 
 
 --
@@ -12263,6 +12405,13 @@ CREATE INDEX index_data_exports_on_membership_id ON public.data_exports USING bt
 --
 
 CREATE INDEX index_data_exports_on_organization_id ON public.data_exports USING btree (organization_id);
+
+
+--
+-- Name: index_due_units_terms; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_due_units_terms ON public.contract_rate_cards_terms USING btree (reconcile_at) WHERE (reconcile_at IS NOT NULL);
 
 
 --
@@ -13393,6 +13542,13 @@ CREATE INDEX index_item_metadata_on_value ON public.item_metadata USING gin (val
 
 
 --
+-- Name: index_lifetime_usages_flagged_invoiced_by_organization; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_lifetime_usages_flagged_invoiced_by_organization ON public.lifetime_usages USING btree (organization_id, id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true));
+
+
+--
 -- Name: index_lifetime_usages_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -13572,6 +13728,13 @@ CREATE INDEX index_organization_deletion_requests_on_status_and_purge_at ON publ
 --
 
 CREATE UNIQUE INDEX index_organizations_on_api_key ON public.organizations USING btree (api_key);
+
+
+--
+-- Name: index_organizations_on_deactivated_by_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organizations_on_deactivated_by_user_id ON public.organizations USING btree (deactivated_by_user_id);
 
 
 --
@@ -13971,6 +14134,13 @@ CREATE UNIQUE INDEX index_pending_signups_on_signup_secret_digest ON public.pend
 --
 
 CREATE INDEX index_pending_signups_on_user_id ON public.pending_signups USING btree (user_id);
+
+
+--
+-- Name: index_pending_units_reconciliations; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_pending_units_reconciliations ON public.billing_operations USING btree (billing_at, customer_id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL) AND (reason = 'contract_units_change'::public.billing_operation_reason));
 
 
 --
@@ -15220,6 +15390,13 @@ CREATE UNIQUE INDEX index_unique_transaction_id ON public.events USING btree (or
 
 
 --
+-- Name: index_units_reconciliation_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_units_reconciliation_history ON public.billing_operations USING btree (contract_rate_card_id, billing_at) WHERE (reason = 'contract_units_change'::public.billing_operation_reason);
+
+
+--
 -- Name: index_usage_attribution_types_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -15881,6 +16058,20 @@ CREATE CONSTRAINT TRIGGER record_deletions_on_billing_entities_taxes AFTER DELET
 
 
 --
+-- Name: commitments record_deletions_on_commitments; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER record_deletions_on_commitments AFTER DELETE ON public.commitments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion();
+
+
+--
+-- Name: commitments_taxes record_deletions_on_commitments_taxes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER record_deletions_on_commitments_taxes AFTER DELETE ON public.commitments_taxes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_deletion();
+
+
+--
 -- Name: contract_rate_cards_terms record_deletions_on_contract_rate_cards_terms; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -16101,6 +16292,14 @@ ALTER TABLE ONLY public.coupon_targets
 
 ALTER TABLE ONLY public.entitlement_entitlements
     ADD CONSTRAINT fk_rails_0c9773c34d FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
+
+
+--
+-- Name: contracts_taxes fk_rails_0ceeb81a0f; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contracts_taxes
+    ADD CONSTRAINT fk_rails_0ceeb81a0f FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -16856,6 +17055,14 @@ ALTER TABLE ONLY public.quantified_events
 
 
 --
+-- Name: contracts_taxes fk_rails_39f20ad8f7; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contracts_taxes
+    ADD CONSTRAINT fk_rails_39f20ad8f7 FOREIGN KEY (tax_id) REFERENCES public.taxes(id);
+
+
+--
 -- Name: usage_monitoring_catalog_wallet_alerts fk_rails_3a142d9ca0; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -17445,6 +17652,14 @@ ALTER TABLE ONLY public.fixed_charges
 
 ALTER TABLE ONLY public.invoice_connections
     ADD CONSTRAINT fk_rails_5eaad62ac0 FOREIGN KEY (invoice_id) REFERENCES public.invoices(id);
+
+
+--
+-- Name: contracts_taxes fk_rails_5ef707d063; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contracts_taxes
+    ADD CONSTRAINT fk_rails_5ef707d063 FOREIGN KEY (contract_id) REFERENCES public.contracts(id);
 
 
 --
@@ -19112,6 +19327,14 @@ ALTER TABLE ONLY public.scim_group_members
 
 
 --
+-- Name: organizations fk_rails_d49d82c62b; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organizations
+    ADD CONSTRAINT fk_rails_d49d82c62b FOREIGN KEY (deactivated_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: wallet_transaction_consumptions fk_rails_d4abfdb375; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19782,11 +20005,21 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261221175203'),
+('20261218101149'),
+('20261218101148'),
 ('20261217152740'),
+('20261217122606'),
+('20261216173449'),
 ('20261216164422'),
+('20261216164401'),
 ('20261216164018'),
 ('20261215134531'),
 ('20261215101551'),
+('20261214130003'),
+('20261214130002'),
+('20261214130001'),
+('20261214130000'),
 ('20261211165146'),
 ('20261211165143'),
 ('20261211164549'),
@@ -19824,6 +20057,8 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261211164510'),
 ('20261211105954'),
 ('20261211092822'),
+('20261211082250'),
+('20261211082247'),
 ('20261210171804'),
 ('20261210171801'),
 ('20261210171758'),
@@ -19838,6 +20073,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261207113001'),
 ('20261207101201'),
 ('20261207101158'),
+('20261204133412'),
 ('20261203133810'),
 ('20261203133807'),
 ('20261203081845'),
@@ -19845,11 +20081,16 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261201145956'),
 ('20261130102733'),
 ('20261130053741'),
+('20261127132448'),
 ('20261127095418'),
 ('20261127095413'),
 ('20261126155955'),
+('20261126143529'),
 ('20261125113444'),
 ('20261125113441'),
+('20261124154243'),
+('20261124154241'),
+('20261124154238'),
 ('20261124113226'),
 ('20261124100203'),
 ('20261123224020'),

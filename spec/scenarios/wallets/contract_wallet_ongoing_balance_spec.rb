@@ -541,10 +541,10 @@ describe "Contract wallet ongoing balance" do
       ongoing_balance_entry = fetch_contract_wallet_transactions.select { it[:allocation_type] == "ongoing_balance" }.sole
       expect(ongoing_balance_entry).to include(
         reason: "credit_allocation", status: "pending", credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
-        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
+        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: nil
       )
       expect(customer.invoices.credit_purchase.sole).to have_attributes(
-        id: ongoing_balance_entry[:lago_invoice_id], total_amount_cents: 4_500, currency: "USD", status: "open"
+        id: CatalogWalletTransaction.find(ongoing_balance_entry[:lago_id]).invoice_id, total_amount_cents: 4_500, currency: "USD", status: "open"
       )
       expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
 
@@ -644,6 +644,24 @@ describe "Contract wallet ongoing balance" do
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(purchase_invoices.pluck(:status, :total_amount_cents)).to eq([["finalized", 4_500], ["finalized", 4_500]])
       expect(a_request(:post, payment_intents_url)).to have_been_made.twice
+    end
+  end
+
+  context "with an early-finalized automatic top-up and no payment provider", :premium do
+    before do
+      create_paid_credit_allocation(invoice_requires_successful_payment: false)
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "keeps the invoice visible and the purchased credits unspendable" do
+      invoice = customer.invoices.credit_purchase.sole
+      invoice_json = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}") }[:invoice]
+
+      expect(invoice_json).to include(status: "finalized", payment_status: "pending")
+      expect(automatic_top_ups.sole).to include(status: "pending", remaining_credit_amount_cents: 0, lago_invoice_id: invoice.id)
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
     end
   end
 

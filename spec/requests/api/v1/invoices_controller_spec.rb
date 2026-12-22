@@ -287,6 +287,18 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "when the invoice is a credit purchase hidden until its payment" do
+      let(:invoice) { create(:invoice, :credit_purchase, :open, customer:, organization:) }
+
+      it "returns a not found error without settling it" do
+        expect { subject }.not_to change { invoice.reload.attributes }
+
+        expect(response).to have_http_status(:not_found)
+        expect(json[:code]).to eq("invoice_not_found")
+        expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+      end
+    end
+
     context "when invoice is voided" do
       let(:invoice) { create(:invoice, :voided, customer:, organization:) }
 
@@ -867,15 +879,17 @@ RSpec.describe Api::V1::InvoicesController do
 
       it "ignores unknown params for caching" do
         # First request populates the cache
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1)
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         # Add a third invoice
         create(:invoice, customer:, organization:)
 
         # Request with unknown param should return cached count (2), not fresh count (3)
+        travel(1.minute)
         get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, unknown_param: "value")
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
       end
     end
 

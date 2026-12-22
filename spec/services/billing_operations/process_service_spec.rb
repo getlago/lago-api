@@ -35,6 +35,13 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
+  it "reads due operations once when there are no units adjustments" do
+    queries = capture_sql { result }
+
+    expect(queries.grep(/DISTINCT ON \(billing_operations.contract_rate_card_id\)/).size).to eq(1)
+    expect(result.invoices.sole.total_amount_cents).to eq(3100)
+  end
+
   context "with a persisted segment window" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
     let(:operation) do
@@ -52,12 +59,20 @@ RSpec.describe BillingOperations::ProcessService do
         rate_properties: {"amount" => "62"})
     end
 
+    it "bills a pending segment created before units were saved" do
+      operation.segments.sole.update!(units: nil)
+
+      expect(result).to be_success
+      expect(result.invoices.sole.fees.sole).to have_attributes(units: 3, amount_cents: 30_000)
+      expect(operation.reload.processed_at).to eq(timestamp)
+    end
+
     it "bills and refreshes the original plan without changing its coverage or billing again" do
       invoice = result.invoices.sole
 
       expect(result).to be_success
       expect(invoice).to be_draft
-      expect(invoice.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -67,7 +82,7 @@ RSpec.describe BillingOperations::ProcessService do
         coverage_started_at: Time.utc(2026, 1, 1), coverage_ended_at: Time.utc(2026, 2, 1)
       )
       expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
-      expect(invoice.reload.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.reload.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -193,6 +208,21 @@ RSpec.describe BillingOperations::ProcessService do
     expect(result.has_more_operations).to be(false)
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
     expect(contract_rate_card.fees.count).to eq(1)
+  end
+
+  context "with an earlier units reconciliation" do
+    let(:change) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+        reason: :contract_units_change, billing_at: cursor - 1.day, target_cycle_started_at:, units: 2)
+    end
+
+    before { change }
+
+    it "leaves reconciliation and the later periodic operation for coordinated processing" do
+      expect(result.invoices).to be_empty
+      expect(change.reload.processed_at).to be_nil
+      expect(operation.reload.processed_at).to be_nil
+    end
   end
 
   context "with a persisted periodic continuation operation" do
@@ -1996,6 +2026,123 @@ RSpec.describe BillingOperations::ProcessService do
       expect(contract_rate_card.billing_operations.sole.invoice_id).to eq(paid_fee.reload.invoice_id)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+    end
+
+    context "with a persisted late-payment recovery" do
+      let(:payment_at) { Time.utc(2026, 2, 2, 0, 0, 0, 123_456) }
+      let(:timestamp) { payment_at + 1.hour }
+      let(:shortened_end) { target_cycle_started_at + 2.weeks }
+      let(:original_entity) { create(:billing_entity, organization:) }
+      let(:recovery_attributes) do
+        {organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees", reason: :late_payment,
+         billing_at: payment_at, target_cycle_started_at:, coverage_ended_at: shortened_end}
+      end
+      let(:operation) { create(:billing_operation, **recovery_attributes) }
+      let(:fee_attributes) do
+        {organization:, billing_entity: original_entity, contract:, contract_rate_card:, rate_card_rate: rate,
+         invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, amount_currency: "USD",
+         succeeded_at: payment_at, properties: {
+           "charges_from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)
+         }}
+      end
+      let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes) }
+      let(:regular_fee) do
+        create(:product_fee, :succeeded, **fee_attributes, succeeded_at: target_cycle_started_at + 1.day,
+          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_to_datetime" => BillingSegment.inclusive_end(shortened_end).iso8601(6)})
+      end
+      let(:other_window_fee) do
+        create(:product_fee, :succeeded, **fee_attributes,
+          properties: fee_attributes[:properties].merge("charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)))
+      end
+
+      before do
+        create(:billing_operation_segment, billing_operation: operation, rate_card_rate: rate)
+        regular_fee
+        other_window_fee
+      end
+
+      it "recovers only the exact payment from its original issuer without moving the periodic clock" do
+        invoice = result.invoices.sole
+        expect(invoice).to have_attributes(billing_entity: original_entity, issuing_date: Date.new(2026, 2, 2),
+          invoice_type: "advance_charges", payment_status: "succeeded", status: "finalized")
+        expect(invoice.fees).to eq([paid_fee])
+        expect(regular_fee.reload.invoice_id).to be_nil
+        expect(other_window_fee.reload.invoice_id).to be_nil
+        expect(operation.reload).to have_attributes(invoice_id: invoice.id, processed_at: timestamp)
+        expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+        expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+        expect(customer.invoices).to eq([invoice])
+      end
+
+      context "when another recovery already invoiced the matching fee" do
+        let(:invoice) do
+          create(:invoice, organization:, customer:, billing_entity: original_entity, currency: "USD",
+            invoice_type: :advance_charges, status: :finalized, payment_status: :succeeded)
+        end
+        let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes, invoice:) }
+
+        it "completes without an invoice or a change to the periodic clock" do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+          expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+          expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+          expect(customer.invoices).to eq([invoice])
+          expect(paid_fee.reload.invoice_id).to eq(invoice.id)
+        end
+      end
+
+      context "with a periodic regroup in the same consolidation group" do
+        let(:consolidate_invoice) { true }
+        let(:periodic_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
+        let(:periodic_card) do
+          create(:contract_rate_card, organization:, contract: periodic_contract, rate_card:, next_billing_at: payment_at,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:periodic_operation) do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: periodic_card,
+            action_type: "regroup_paid_fees", reason: :periodic_continuation, billing_at: payment_at, target_cycle_started_at:)
+        end
+        let(:periodic_fee) do
+          create(:product_fee, :succeeded, **fee_attributes, contract: periodic_contract, contract_rate_card: periodic_card,
+            billing_entity: customer.billing_entity, succeeded_at: regular_fee.succeeded_at,
+            properties: fee_attributes[:properties].merge("charges_from_datetime" => target_cycle_started_at.iso8601(6)))
+        end
+
+        before do
+          periodic_operation
+          periodic_fee
+        end
+
+        it "invoices the recovery and periodic regroup separately" do
+          expect(result.invoices.map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [periodic_fee]]])
+          expect(operation.reload.invoice_id).not_to eq(periodic_operation.reload.invoice_id)
+        end
+      end
+
+      context "with simultaneous payments from different issuers" do
+        let(:second_operation) { create(:billing_operation, **recovery_attributes) }
+        let(:other_issuer_fee) { create(:product_fee, :succeeded, **fee_attributes, billing_entity: customer.billing_entity) }
+
+        before do
+          create(:billing_operation_segment, billing_operation: second_operation, rate_card_rate: rate)
+          other_issuer_fee
+          contract.update!(purchase_order_number: "PO-2")
+        end
+
+        it "uses each fee's original issuer and the contract's current purchase order" do
+          first_invoice = result.invoices.sole
+          expect(result.has_more_operations).to be(true)
+          second_invoice = described_class.call!(customer:, timestamp:).invoices.sole
+
+          expect([first_invoice, second_invoice].map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [other_issuer_fee]]])
+          expect([first_invoice, second_invoice]).to all(have_attributes(purchase_order_number: "PO-2"))
+          expect([operation.reload.invoice_id, second_operation.reload.invoice_id]).to match_array([first_invoice.id, second_invoice.id])
+        end
+      end
     end
 
     context "when the card captured another timezone than the customer's current one" do

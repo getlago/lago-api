@@ -35,28 +35,31 @@ module Api
         )
 
         if result.success?
+          # The cached count checks the rendered page, so both read the same relation.
+          fees = result.fees.includes(
+            :billable_metric,
+            subscription: :plan
+          ).preload(
+            :add_on,
+            :applied_taxes,
+            :charge,
+            :charge_filter,
+            :customer,
+            :fixed_charge,
+            :fixed_charge_add_on,
+            :invoice,
+            :invoiceable,
+            :true_up_fee,
+            :presentation_breakdowns
+          )
+
           render(
             json: ::CollectionSerializer.new(
-              result.fees.includes(
-                :billable_metric,
-                subscription: :plan
-              ).preload(
-                :add_on,
-                :applied_taxes,
-                :charge,
-                :charge_filter,
-                :customer,
-                :fixed_charge,
-                :fixed_charge_add_on,
-                :invoice,
-                :invoiceable,
-                :true_up_fee,
-                :presentation_breakdowns
-              ),
+              fees,
               ::V1::FeeSerializer,
               collection_name: "fees",
               meta: pagination_metadata(
-                result.fees,
+                fees,
                 key: "fees",
                 organization_id: current_organization.id,
                 params: index_filters.merge(page: page_number, per_page: page_size)

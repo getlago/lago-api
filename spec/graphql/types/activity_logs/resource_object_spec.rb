@@ -34,14 +34,15 @@ RSpec.describe Types::ActivityLogs::ResourceObject do
       Types::Contracts::Object,
       Types::Quotes::Object,
       Types::OrderForms::Object,
-      Types::Orders::Object
+      Types::Orders::Object,
+      Types::PlanWallets::Object,
+      Types::ContractWallets::Object,
+      Types::CatalogWallets::CreditAllocations::Object
     )
   end
 
-  it "resolves every resource type an activity log can name, unless it is listed as having no GraphQL type" do
-    resource_types = Clickhouse::ActivityLog::RESOURCE_TYPES.values - Types::ActivityLogs::Object::RESOURCE_TYPES_WITHOUT_OBJECT
-
-    resource_types.each do |resource_type|
+  it "resolves every resource type an activity log can name" do
+    Clickhouse::ActivityLog::RESOURCE_TYPES.values.each do |resource_type|
       expect(subject.possible_types).to include(subject.resolve_type(resource_type.constantize.new, nil)), resource_type
     end
   end
@@ -70,6 +71,10 @@ RSpec.describe Types::ActivityLogs::ResourceObject do
     let(:quote) { create(:quote) }
     let(:order_form) { create(:order_form) }
     let(:order) { create(:order) }
+    let(:plan_wallet) { create(:plan_wallet) }
+    let(:catalog_wallet) { create(:catalog_wallet) }
+    let(:plan_wallet_credit_allocation) { create(:plan_wallet_credit_allocation) }
+    let(:catalog_wallet_credit_allocation) { create(:catalog_wallet_credit_allocation) }
 
     it "returns Types::BillableMetrics::Object for BillableMetric objects" do
       expect(subject.resolve_type(billable_metric, {})).to eq(Types::BillableMetrics::Object)
@@ -156,6 +161,19 @@ RSpec.describe Types::ActivityLogs::ResourceObject do
 
     it "returns Types::Orders::Object for Order objects" do
       expect(subject.resolve_type(order, {})).to eq(Types::Orders::Object)
+    end
+
+    it "returns Types::PlanWallets::Object for PlanWallet objects" do
+      expect(subject.resolve_type(plan_wallet, {})).to eq(Types::PlanWallets::Object)
+    end
+
+    it "returns Types::ContractWallets::Object for CatalogWallet objects" do
+      expect(subject.resolve_type(catalog_wallet, {})).to eq(Types::ContractWallets::Object)
+    end
+
+    it "returns Types::CatalogWallets::CreditAllocations::Object for plan and contract credit allocations" do
+      expect(subject.resolve_type(plan_wallet_credit_allocation, {})).to eq(Types::CatalogWallets::CreditAllocations::Object)
+      expect(subject.resolve_type(catalog_wallet_credit_allocation, {})).to eq(Types::CatalogWallets::CreditAllocations::Object)
     end
   end
 end

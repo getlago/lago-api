@@ -145,6 +145,25 @@ RSpec.describe Mutations::CreditNotes::Create, :premium do
       expect(credit_note.fees.sole.subscription_id).to be_nil
     end
 
+    context "when only the fees identify the draft as a contract invoice" do
+      let(:invoice) do
+        create(:invoice, :draft, customer:, organization: contract_organization, fees_amount_cents: 100, total_amount_cents: 100)
+      end
+
+      it "rejects the credit note on a draft with a contract fee" do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: graphql_organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {reason: "other", invoiceId: invoice.id, creditAmountCents: 50, items: [{feeId: fee1.id, amountCents: 50}]}}
+        )
+
+        expect(result.dig("errors", 0, "extensions", "code")).to eq("invalid_type_or_status")
+        expect(invoice.credit_notes).to be_empty
+      end
+    end
+
     context "when the product catalog flag is disabled" do
       before { Organization.find(organization.id).disable_feature_flag!(:product_catalog) }
 

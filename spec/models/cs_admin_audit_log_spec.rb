@@ -8,7 +8,8 @@ RSpec.describe CsAdminAuditLog, type: :model do
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:action)
-        .with_values(toggle_on: 0, toggle_off: 1, org_created: 2, rollback: 3, sandbox_linked: 4, deletion_requested: 5)
+        .with_values(toggle_on: 0, toggle_off: 1, org_created: 2, rollback: 3, sandbox_linked: 4, deletion_requested: 5,
+          deletion_retried: 6, org_deactivated: 7, org_reactivated: 8)
         .validating
 
       expect(subject).to define_enum_for(:feature_type)
@@ -62,6 +63,11 @@ RSpec.describe CsAdminAuditLog, type: :model do
 
     it "is false for an organization creation" do
       expect(build(:cs_admin_audit_log, action: :org_created, feature_type: :organization).rollbackable?).to be(false)
+    end
+
+    it "is false for a deactivation" do
+      expect(build(:cs_admin_audit_log, action: :org_deactivated, feature_type: :organization).rollbackable?)
+        .to be(false)
     end
 
     it "is false for an entry of a sandbox" do

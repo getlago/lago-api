@@ -97,6 +97,9 @@ module Organizations
         "sandbox_has_sandbox"
       elsif target.self_serve?
         "sandbox_is_self_serve"
+      elsif target.activation_status_deactivated?
+        # A sandbox is never deactivated itself: CS reactivates the target first.
+        "sandbox_is_deactivated"
       elsif target.payment_providers.any? { !it.test_mode_credentials? }
         # A sandbox only connects test-mode payment providers, so it never charges a real card.
         "sandbox_has_live_payment_provider"
@@ -108,6 +111,9 @@ module Organizations
         "sandbox_has_extra_feature_flags"
       elsif target.x402_connections.any?(&:mainnet?)
         "sandbox_has_mainnet_x402_connection"
+      elsif Integrations::FonoaIntegration.where(organization: target).any? { it.environment == "production" }
+        # A sandbox only connects the Fonoa test environment, so its invoices never commit live tax calculations.
+        "sandbox_has_production_fonoa_integration"
       end
     end
   end

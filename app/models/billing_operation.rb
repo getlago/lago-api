@@ -12,6 +12,8 @@ class BillingOperation < ApplicationRecord
   ACTION_TYPES = (PERIODIC_ACTIONS.keys + ["reconcile_advance_coverage"]).index_by(&:to_sym).freeze
   ADVANCE_RENEWALS = ACTION_TYPES.values_at(:renew_fixed_advance, :renew_recurring_metered_advance).freeze
 
+  UNITS_ADJUSTMENT_REASONS = %w[contract_units_change contract_termination].freeze
+
   REASONS = {
     contract_activation: "contract_activation",
     periodic_continuation: "periodic_continuation",
@@ -36,16 +38,23 @@ class BillingOperation < ApplicationRecord
   belongs_to :invoice, optional: true
   has_many :segments, -> { order(:position) }, class_name: "BillingOperationSegment", inverse_of: :billing_operation
 
+  # Several priced renewals can share one cycle and its reconciliation history.
+  has_many :reconciliations, ->(operation) {
+    where(organization_id: operation.organization_id, target_cycle_started_at: operation.target_cycle_started_at,
+      action_type: "reconcile_advance_coverage").order(:billing_at, :created_at, :id)
+  }, class_name: "BillingOperation", foreign_key: :contract_rate_card_id, primary_key: :contract_rate_card_id, inverse_of: false
+
   scope :pending, -> { where(processed_at: nil, cancelled_at: nil) }
   scope :completed, -> { where.not(processed_at: nil) }
   scope :periodic, -> { where(action_type: PERIODIC_ACTIONS.keys).where.not(reason: :late_payment) }
+  scope :fixed_advance_renewals, -> { periodic.where(action_type: "renew_fixed_advance") }
   scope :reconciliation_sources, ->(at:) {
-    periodic.where(action_type: "renew_fixed_advance", cancelled_at: nil, created_at: ..at)
+    fixed_advance_renewals.where(cancelled_at: nil, created_at: ..at)
       .where("processed_at IS NULL OR processed_at >= ?", at)
       .order(:target_cycle_started_at, :billing_at, :id)
   }
   scope :to_cancel_on_termination, ->(timestamp:, effective_end:, include_renewals:) {
-    future = pending.where("billing_at > ?", timestamp)
+    future = pending.where.not(reason: :late_payment).where("billing_at > ?", timestamp)
     if include_renewals
       renewals = pending.periodic.where(action_type: ADVANCE_RENEWALS)
       future.or(renewals.where("coverage_ended_at > ?", effective_end))
@@ -59,9 +68,16 @@ class BillingOperation < ApplicationRecord
       .order(:contract_rate_card_id, billing_at: :desc, created_at: :desc, id: :desc)
   }
   scope :due_for_processing, ->(timestamp) { pending.where(billing_at: ..timestamp) }
+  scope :units_changes, -> { where(action_type: "reconcile_advance_coverage", reason: "contract_units_change") }
+  # A termination replacement is billable, but only the original change belongs in units history.
+  scope :units_adjustments, -> { where(action_type: "reconcile_advance_coverage", reason: UNITS_ADJUSTMENT_REASONS) }
+  scope :advance_coverage, -> { fixed_advance_renewals.or(units_adjustments) }
+  scope :missing_coverage, -> { where(coverage_started_at: nil).or(where(coverage_ended_at: nil)) }
+  scope :processable, -> { where(action_type: PERIODIC_ACTIONS.keys).or(units_adjustments) }
   scope :earliest_per_contract_rate_card, -> {
     select("DISTINCT ON (billing_operations.contract_rate_card_id) billing_operations.*")
-      .reorder(:contract_rate_card_id, :billing_at, :created_at, :id)
+      .reorder(:contract_rate_card_id, :billing_at,
+        Arel.sql("CASE WHEN billing_operations.action_type = 'reconcile_advance_coverage' THEN 1 ELSE 0 END"), :created_at, :id)
   }
 
   validates :action_type, inclusion: {in: ACTION_TYPES.values}
@@ -70,6 +86,8 @@ class BillingOperation < ApplicationRecord
   validates :coverage_ended_at, comparison: {greater_than: :coverage_started_at}, if: -> { coverage_started_at.present? && coverage_ended_at.present? }
   validate :validate_identity, if: :identity_changed?
   validate :validate_state
+  validates :units, numericality: {greater_than_or_equal_to: 0}, if: :units_adjustment?
+  validate :validate_units_adjustment_immutability, if: :persisted_units_adjustment?
 
   def self.latest_periodic_by_card(cards, organization_id:, through:)
     history = cards.group_by(&:periodic_billing_action).filter_map do |action_type, group|
@@ -86,7 +104,34 @@ class BillingOperation < ApplicationRecord
 
   def cycle_coverage_window = coverage_started_at...coverage_ended_at
 
+  # A failed scheduling pass may have rolled back a renewal due before this change.
+  def waiting_for_renewal?(first_in_batch: nil)
+    return false unless units_adjustment?
+    return false if first_in_batch&.action_type == "renew_fixed_advance" && first_in_batch.cycle_coverage_window.cover?(billing_at)
+
+    contract_rate_card.needs_reconciliation? && contract_rate_card.next_billing_at && contract_rate_card.next_billing_at <= billing_at
+  end
+
+  def units_adjustment?
+    action_type == "reconcile_advance_coverage" && reason.in?(UNITS_ADJUSTMENT_REASONS)
+  end
+
+  def units_change?
+    action_type == "reconcile_advance_coverage" && reason == "contract_units_change"
+  end
+
   private
+
+  def persisted_units_adjustment?
+    persisted? && action_type_in_database == "reconcile_advance_coverage" &&
+      reason_in_database.in?(UNITS_ADJUSTMENT_REASONS)
+  end
+
+  def validate_units_adjustment_immutability
+    %w[units billing_at target_cycle_started_at contract_rate_card_id customer_id organization_id action_type reason].each do |attribute|
+      errors.add(attribute, :readonly) if will_save_change_to_attribute?(attribute)
+    end
+  end
 
   def validate_identity
     return if contract_rate_card_id.blank? || customer_id.blank? || organization_id.blank?
@@ -146,6 +191,7 @@ end
 #  processed_at            :datetime
 #  reason                  :enum             not null
 #  target_cycle_started_at :datetime         not null
+#  units                   :decimal(, )
 #  created_at              :datetime         not null
 #  updated_at              :datetime         not null
 #  contract_rate_card_id   :uuid             not null
@@ -162,6 +208,8 @@ end
 #  index_pending_billing_operations_on_card_and_date      (contract_rate_card_id,billing_at) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
 #  index_pending_billing_operations_on_org_and_date       (organization_id,billing_at,id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
 #  index_pending_billing_operations_on_org_customer_date  (organization_id,customer_id,billing_at,id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL))
+#  index_pending_units_reconciliations                    (billing_at,customer_id) WHERE ((processed_at IS NULL) AND (cancelled_at IS NULL) AND (reason = 'contract_units_change'::billing_operation_reason))
+#  index_units_reconciliation_history                     (contract_rate_card_id,billing_at) UNIQUE WHERE (reason = 'contract_units_change'::billing_operation_reason)
 #
 # Foreign Keys
 #

@@ -16,9 +16,13 @@ module Admin
       if audit_log.sandbox_linked?
         return result.single_validation_failure!(error_code: "cannot_rollback_sandbox_link", field: :feature_type)
       end
-      # A deletion request cannot be canceled.
-      if audit_log.deletion_requested?
+      # A deletion request cannot be canceled, nor its retry.
+      if audit_log.deletion_requested? || audit_log.deletion_retried?
         return result.single_validation_failure!(error_code: "cannot_rollback_deletion_request", field: :feature_type)
+      end
+      if audit_log.org_deactivated? || audit_log.org_reactivated?
+        # Reactivating or deactivating again is its own action, with its own reason.
+        return result.single_validation_failure!(error_code: "cannot_rollback_activation_change", field: :feature_type)
       end
 
       unless CsAdminAuditLog::TOGGLEABLE_FEATURE_TYPES.include?(audit_log.feature_type)

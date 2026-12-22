@@ -115,7 +115,21 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
 
   it "ends with the v1 totals" do
     expect(rendered_text).to include("Subtotal (excl. tax) €28.00 Tax (0%) €0.00 Subtotal (incl. tax) €28.00 Total €28.00")
+    expect(rendered_text).not_to include("Wallet credits")
     expect(rendered_text).not_to include("Amount due")
+  end
+
+  it "shows both wallet deductions between the fees and the amount paid" do
+    paid = 2_800 - 800 - 500
+    invoice.update!(prepaid_credit_before_tax_amount_cents: 800, sub_total_excluding_taxes_amount_cents: 2_800 - 800,
+      sub_total_including_taxes_amount_cents: 2_800 - 800, prepaid_credit_after_tax_amount_cents: 500,
+      total_amount_cents: paid, total_paid_amount_cents: paid)
+    payment.update!(amount_cents: paid)
+
+    expect(rendered_text).to include(
+      "€28.00 Wallet credits -€8.00 Subtotal (excl. tax) €20.00 " \
+      "Tax (0%) €0.00 Subtotal (incl. tax) €20.00 Wallet credits -€5.00 Total €15.00"
+    )
   end
 
   context "when the fee is billed on a product filter" do

@@ -12,6 +12,10 @@ RSpec.describe Types::IntegrationCustomers::Object do
       expect(described_class.resolve_type(build(:quickbooks_customer), {})).to eq(Types::IntegrationCustomers::Quickbooks)
     end
 
+    it "resolves a Fonoa customer" do
+      expect(described_class.resolve_type(build(:fonoa_customer), {})).to eq(Types::IntegrationCustomers::Fonoa)
+    end
+
     it "still resolves a Xero customer" do
       expect(described_class.resolve_type(build(:xero_customer), {})).to eq(Types::IntegrationCustomers::Xero)
     end

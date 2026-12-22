@@ -151,6 +151,22 @@ RSpec.describe InvoiceMailer do
         }
       end
 
+      context "with a contract invoice paid by both kinds of wallet" do
+        let(:amounts) do
+          super().merge(invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 1_000,
+            sub_total_excluding_taxes_amount_cents: 4_000, taxes_amount_cents: 800,
+            sub_total_including_taxes_amount_cents: 4_800, prepaid_credit_after_tax_amount_cents: 300, total_amount_cents: 4_500)
+        end
+
+        it "shows the wallet payments on either side of tax" do
+          expect(rows).to eq([
+            "Invoice total (incl. tax) $48.00", "Amount due $45.00", "Amount (excl. tax) $50.00",
+            "Wallet credits -$10.00", "Subtotal (excl. tax) $40.00", "Taxes $8.00",
+            "Subtotal (incl. tax) $48.00", "Wallet credits -$3.00", "Total due $45.00"
+          ])
+        end
+      end
+
       context "with the reference invoice" do
         # 5000 fees - 1000 coupons = 4000; 4000 + 800 taxes = 4800;
         # 4800 - 800 credit notes - 1000 free credits - 3000 prepaid credits = 0 due.

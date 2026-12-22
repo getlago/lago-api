@@ -51,6 +51,7 @@ module Organizations
       "contract_recurring_aggregation_snapshots" => {},
       "contracts" => {},
       "contracts_invoice_custom_sections" => {},
+      "contracts_taxes" => {},
       "coupon_targets" => {},
       "coupons" => {},
       "credit_note_items" => {},

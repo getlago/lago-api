@@ -15,7 +15,9 @@ module Clock
       timestamp = Time.current
       due_cards = ContractRateCard.due_for_billing(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
         .distinct.order("contracts.customer_id").pluck("contracts.customer_id")
-      due_cards | Customer.with_due_periodic_operations(timestamp).where.not(id: closing_customer_ids).order(:id).ids
+      due_terms = ContractRateCardTerm.due_for_reconciliation(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
+        .distinct.pluck("contracts.customer_id")
+      (due_terms | due_cards | Customer.with_due_billing_operations(timestamp).where.not(id: closing_customer_ids).order(:id).ids).sort
     end
 
     # A contract of an organization pending deletion waits for its termination, which keeps its overdue coverage on the

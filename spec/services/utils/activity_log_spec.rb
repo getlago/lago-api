@@ -808,9 +808,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             )
           end
 
-          before { create(:contract_rate_card, organization:, contract:) }
+          before do
+            create(:contract_rate_card, organization:, contract:)
+            create(:contract_applied_tax, organization:, contract:, tax: vat, created_at: 2.minutes.ago)
+          end
 
-          it "serializes the contract, without the count of its rate cards" do
+          it "serializes the contract with its taxes, without the count of its rate cards" do
             produce
 
             expect(produced_payload[:activity_object]).to eq(
@@ -821,6 +824,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               external_customer_id: "acme",
               name: "Acme 2023",
               plan_code: nil,
+              sync_from_plan: false,
               status: "active",
               consolidate_invoice: true,
               purchase_order_number: "PO-42",
@@ -832,8 +836,27 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               canceled_at: nil,
               skip_invoice_custom_sections: false,
               created_at: timestamp,
-              updated_at: timestamp
+              updated_at: timestamp,
+              taxes: [vat_v2_payload]
             )
+          end
+
+          context "when its taxes change" do
+            subject(:produce) do
+              activity_log.produce(contract, "contract.updated") do
+                # Listed by their links, the latest first.
+                create(:contract_applied_tax, organization:, contract:, tax: gst, created_at: 1.minute.ago)
+                BaseService::Result.new
+              end
+            end
+
+            it "logs the taxes as the only change" do
+              produce
+
+              expect(produced_payload[:activity_object_changes]).to eq(
+                taxes: [[vat_v2_payload], [gst_v2_payload, vat_v2_payload]]
+              )
+            end
           end
         end
 
@@ -964,9 +987,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
                   unit_amount_cents: 80,
                   precise_unit_amount_cents: "80.0",
                   amount_cents: 8_000,
+                  wallet_credit_before_tax_amount_cents: 0,
+                  wallet_credit_after_tax_amount_cents: 0,
                   sub_total_excluding_taxes_amount_cents: 8_000,
                   taxes_amount_cents: 0,
                   total_amount_cents: 8_000,
+                  total_after_credits_amount_cents: 8_000,
                   amount_details: {},
                   pricing_unit_details: nil,
                   payment_status: "pending",
@@ -1022,6 +1048,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               product_code: "api",
               product_filter_code: nil,
               units: nil,
+              scheduled_units: nil,
+              scheduled_units_effective_at: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",
               billing_scope: "cycle",

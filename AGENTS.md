@@ -88,7 +88,7 @@ Business logic, and every create, update or delete of a model, lives in a servic
 - They include `AuthenticableApiUser` and `RequiredOrganization` and declare `REQUIRED_PERMISSION` from `config/permissions.yml`. Older resolvers without a permission are not a model. The customer portal and admin ones use their own modules.
 - A public mutation or query (no session) that checks a credential or a token counts its attempts with `Auth::AttemptsThrottle` (`ThrottlesAuthAttempts`) before any other work. The `invite` and `passwordReset` queries and the Google, Okta and Entra ID mutations do not yet: do not copy them.
 - Return `result.success? ? result.record : result_error(result)`. Query logic lives in a query object.
-- Use `dataload_association` in types. Field nullability matches the model, except fields of the shared `Organization` type hidden from non-members, which are nullable.
+- Load associations in types through `Sources::ActiveRecordAssociation`: `dataload_association` when a field returns the association as is, `dataloader.with(Sources::ActiveRecordAssociation, :name)` when it reads or reshapes it. Field nullability matches the model, except fields of the shared `Organization` type hidden from non-members, which are nullable.
 - A secret field (`WebhookEndpoint.signingKeys`, `ApiKey.value`) is exposed only on the single-record query and on the mutations that create, update or rotate it, never on a list (`SanitizedApiKey`). `rotateApiKey` must return the new value. A type that other fields also reach uses an allow-list: those resolvers call `context.scoped_set!(:expose_<name>, true)`, and the field returns `nil` without it. Never hide it with a deny-list. `destroyApiKey` returning the value is not a model.
 
 ## Models and queries

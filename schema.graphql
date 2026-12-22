@@ -72,7 +72,7 @@ type ActivityLogCollection {
 """
 Activity log resource
 """
-union ActivityLogResourceObject = BillableMetric | BillingEntity | CatalogPlan | Contract | ContractAppliedRateCard | Coupon | CreditNote | Customer | FeatureObject | Invoice | Order | OrderForm | PaymentReceipt | PaymentRequest | Plan | PlanAppliedRateCard | Product | ProductCategory | ProductFilter | Quote | RateCard | RateCardRate | Subscription | Wallet
+union ActivityLogResourceObject = BillableMetric | BillingEntity | CatalogPlan | Contract | ContractAppliedRateCard | ContractWallet | Coupon | CreditNote | Customer | FeatureObject | Invoice | Order | OrderForm | PaymentReceipt | PaymentRequest | Plan | PlanAppliedRateCard | PlanWallet | Product | ProductCategory | ProductFilter | Quote | RateCard | RateCardRate | Subscription | Wallet | WalletCreditAllocation
 
 """
 Activity Logs source enums
@@ -825,6 +825,23 @@ input AddStripePaymentProviderInput {
   supports3ds: Boolean
 }
 
+"""
+Whop input arguments
+"""
+input AddWhopPaymentProviderInput {
+  accountId: String!
+  apiKey: String!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  name: String!
+  sandbox: Boolean
+  successRedirectUrl: String
+}
+
 enum AdjustedFeeTypeEnum {
   adjusted_amount
   adjusted_units
@@ -837,9 +854,24 @@ enum AdminActionEnum {
   deletion_requested
 
   """
+  Failed organization deletion was retried
+  """
+  deletion_retried
+
+  """
   Feature set during org creation
   """
   org_created
+
+  """
+  Organization was deactivated
+  """
+  org_deactivated
+
+  """
+  Organization was reactivated
+  """
+  org_reactivated
 
   """
   Change was rolled back
@@ -879,7 +911,8 @@ type AdminAuditLog {
 
   """
   False for a rollback, an entry already rolled back, an organization creation,
-  or an entry of a sandbox, whose settings follow its production
+  a deactivation or reactivation, or an entry of a sandbox, whose settings
+  follow its production
   """
   rollbackable: Boolean!
   rolledBack: Boolean!
@@ -927,6 +960,58 @@ type AdminCreateOrganizationPayload {
   sandboxOrganization: AdminOrganization
 }
 
+"""
+Deactivate organization input arguments
+"""
+input AdminDeactivateOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Required for the other reason, at most 400 characters
+  """
+  note: String
+  organizationId: ID!
+  reason: AdminDeactivationReasonEnum!
+}
+
+"""
+Why CS deactivated an organization
+"""
+enum AdminDeactivationReasonEnum {
+  """
+  Sanctions, KYC failure, legal request; locks the sandbox too
+  """
+  compliance
+
+  """
+  The customer asked to stop or close
+  """
+  customer_request
+
+  """
+  Stolen cards, fake identity, payment fraud; locks the sandbox too
+  """
+  fraud
+
+  """
+  Anything else; a note is required
+  """
+  other
+
+  """
+  Lago bill unpaid after dunning
+  """
+  payment_overdue
+
+  """
+  Spam, API misuse, anything against our terms; locks the sandbox too
+  """
+  terms_violation
+}
+
 enum AdminFeatureTypeEnum {
   """
   Feature flag toggle
@@ -965,6 +1050,14 @@ type AdminLinkSandboxOrganizationPayload {
 type AdminOrganization {
   activationStatus: OrganizationActivationStatusEnum!
   createdAt: ISO8601DateTime!
+  deactivatedAt: ISO8601DateTime
+
+  """
+  The CS admin who deactivated it
+  """
+  deactivatedByEmail: String
+  deactivationNote: String
+  deactivationReason: AdminDeactivationReasonEnum
 
   """
   The deletion request of the organization, or of its production for a sandbox
@@ -1017,6 +1110,22 @@ enum AdminOrganizationDeletionRequestStatusEnum {
 }
 
 """
+Reactivate organization input arguments
+"""
+input AdminReactivateOrganizationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Why the organization reopens, at most 400 characters
+  """
+  note: String!
+  organizationId: ID!
+}
+
+"""
 Request organization deletion input arguments
 """
 input AdminRequestOrganizationDeletionInput {
@@ -1030,6 +1139,18 @@ input AdminRequestOrganizationDeletionInput {
   Retyped to confirm the organization
   """
   organizationName: String!
+  reason: String!
+}
+
+"""
+Retry organization deletion input arguments
+"""
+input AdminRetryOrganizationDeletionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  deletionRequestId: ID!
   reason: String!
 }
 
@@ -2214,6 +2335,16 @@ type Contract {
   skipInvoiceCustomSections: Boolean!
   startedAt: ISO8601DateTime
   status: ContractStatusEnum!
+
+  """
+  Whether the contract follows its plan
+  """
+  syncFromPlan: Boolean!
+
+  """
+  The contract's own taxes, which its fees take before its plan's
+  """
+  taxes: [Tax!]!
   terminatedAt: ISO8601DateTime
   updatedAt: ISO8601DateTime!
 }
@@ -2309,8 +2440,15 @@ type ContractAppliedRateCard {
   rateCard: RateCard!
   ratePhases: [RatePhase!]!
   ratePhasesCount: Int!
+  scheduledUnits: Float
+  scheduledUnitsEffectiveAt: ISO8601DateTime
   units: Float
   updatedAt: ISO8601DateTime!
+}
+
+enum ContractAppliedRateCardApplyUnitsEnum {
+  next_billing_cycle
+  now
 }
 
 enum ContractAppliedRateCardBillingScopeEnum {
@@ -2445,6 +2583,159 @@ enum ContractStatusEnum {
   draft
   pending
   terminated
+}
+
+"""
+A wallet of a contract, holding prepaid credits
+"""
+type ContractWallet {
+  balanceCents: BigInt!
+  code: String!
+  contract: Contract!
+  createdAt: ISO8601DateTime!
+  currency: CurrencyEnum!
+  id: ID!
+  invoiceDisplayName: String
+  metadata: [ItemMetadata!]
+  name: String
+  ongoingBalanceCents: BigInt!
+  priority: Int!
+  scope: [WalletScope!]!
+  taxApplication: WalletTaxApplicationEnum!
+  taxes: [Tax!]!
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
+  updatedAt: ISO8601DateTime!
+}
+
+"""
+ContractWalletCollection type
+"""
+type ContractWalletCollection {
+  """
+  A collection of paginated ContractWalletCollection
+  """
+  collection: [ContractWallet!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+"""
+Credits of an inbound contract wallet entry spent by an outbound entry
+"""
+type ContractWalletConsumption {
+  createdAt: ISO8601DateTime!
+
+  """
+  Credits spent, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+  creditAmountCents: BigInt!
+  currency: CurrencyEnum!
+  feeId: ID
+  id: ID!
+  inboundTransaction: ContractWalletTransaction!
+  invoiceId: ID
+  outboundTransaction: ContractWalletTransaction!
+  walletId: ID!
+}
+
+"""
+ContractWalletConsumptionCollection type
+"""
+type ContractWalletConsumptionCollection {
+  """
+  A collection of paginated ContractWalletConsumptionCollection
+  """
+  collection: [ContractWalletConsumption!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+"""
+An entry of a contract wallet: credits in (top-up, grant, invoice void) or out (invoice application, void)
+"""
+type ContractWalletTransaction {
+  allocationType: WalletCreditAllocationTriggerEnum
+  createdAt: ISO8601DateTime!
+  creditAllocationCode: String
+  creditAllocationId: ID
+
+  """
+  Credits of the entry, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+  creditAmountCents: BigInt!
+  currency: CurrencyEnum!
+  direction: ContractWalletTransactionDirectionEnum!
+  externalId: String
+  failedAt: ISO8601DateTime
+  id: ID!
+  invoice: Invoice
+
+  """
+  For a paid top-up, whether its invoice waits for a successful payment. Null for other entries.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+  metadata: [ItemMetadata!]
+
+  """
+  Spending priority of an inbound entry. Null for an outbound entry.
+  """
+  priority: Int
+  purchaseAmountCents: BigInt
+  reason: ContractWalletTransactionReasonEnum!
+
+  """
+  Credits left to spend, as a decimal in the wallet currency
+  """
+  remainingCreditAmount: String
+  remainingCreditAmountCents: BigInt
+  settledAt: ISO8601DateTime
+  status: ContractWalletTransactionStatusEnum!
+  updatedAt: ISO8601DateTime!
+  wallet: ContractWallet!
+  walletId: ID!
+}
+
+"""
+ContractWalletTransactionCollection type
+"""
+type ContractWalletTransactionCollection {
+  """
+  A collection of paginated ContractWalletTransactionCollection
+  """
+  collection: [ContractWalletTransaction!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+enum ContractWalletTransactionDirectionEnum {
+  inbound
+  outbound
+}
+
+enum ContractWalletTransactionReasonEnum {
+  credit_allocation
+  invoice_application
+  invoice_void
+  top_up
+  void
+}
+
+enum ContractWalletTransactionStatusEnum {
+  failed
+  pending
+  settled
 }
 
 """
@@ -4080,6 +4371,7 @@ input CreateContractInput {
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
   status: CreateContractStatusEnum
+  taxCodes: [String!]
 }
 
 """
@@ -4101,6 +4393,97 @@ input CreateContractRatePhaseInput {
 
 enum CreateContractStatusEnum {
   draft
+}
+
+"""
+Create wallet alert input arguments
+"""
+input CreateContractWalletAlertInput {
+  alertType: WalletAlertTypeEnum!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  contractWalletId: ID!
+  name: String
+  thresholds: [ThresholdInput!]!
+}
+
+"""
+Create wallet credit allocation input arguments
+"""
+input CreateContractWalletCreditAllocationInput {
+  """
+  billing_cycle trigger only. Number of cycles granted, unlimited when null.
+  """
+  billingCycles: Int
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  contractWalletId: ID!
+
+  """
+  Credits granted, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+
+  """
+  ongoing_balance trigger only, required.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+  priority: Int!
+
+  """
+  billing_cycle trigger only, required. Product priced on the plan or the contract of the wallet.
+  """
+  productCode: String
+
+  """
+  billing_cycle trigger only. Filter of that product.
+  """
+  productFilterCode: String
+
+  """
+  ongoing_balance trigger only, required.
+  """
+  purchaseAmountCents: BigInt
+
+  """
+  ongoing_balance trigger only, required. Balance under which credits are granted, as a decimal in the wallet currency.
+  """
+  thresholdCredits: String
+  trigger: WalletCreditAllocationTriggerEnum!
+}
+
+"""
+Create contract wallet input arguments
+"""
+input CreateContractWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  contractId: ID!
+  currency: CurrencyEnum!
+  invoiceDisplayName: String
+
+  """
+  Omit or null for none, [] to store an empty set.
+  """
+  metadata: [MetadataInput!]
+  name: String
+  priority: Int
+  scope: [WalletScopeInput!]
+  taxApplication: WalletTaxApplicationEnum
+  taxCodes: [String!]
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
 }
 
 """
@@ -4503,6 +4886,21 @@ input CreateNangoConnectSessionInput {
 }
 
 """
+Autogenerated input type of CreateNangoReconnectSession
+"""
+input CreateNangoReconnectSessionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  The integration whose Nango connection is re-authorized
+  """
+  id: ID!
+}
+
+"""
 Autogenerated input type of CreateNetsuiteIntegration
 """
 input CreateNetsuiteIntegrationInput {
@@ -4663,6 +5061,97 @@ input CreatePlanInput {
   taxCodes: [String!]
   trialPeriod: Float
   usageThresholds: [UsageThresholdInput!]
+}
+
+"""
+Create wallet alert input arguments
+"""
+input CreatePlanWalletAlertInput {
+  alertType: WalletAlertTypeEnum!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  name: String
+  planWalletId: ID!
+  thresholds: [ThresholdInput!]!
+}
+
+"""
+Create wallet credit allocation input arguments
+"""
+input CreatePlanWalletCreditAllocationInput {
+  """
+  billing_cycle trigger only. Number of cycles granted, unlimited when null.
+  """
+  billingCycles: Int
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+
+  """
+  Credits granted, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+
+  """
+  ongoing_balance trigger only, required.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+  planWalletId: ID!
+  priority: Int!
+
+  """
+  billing_cycle trigger only, required. Product priced on the plan or the contract of the wallet.
+  """
+  productCode: String
+
+  """
+  billing_cycle trigger only. Filter of that product.
+  """
+  productFilterCode: String
+
+  """
+  ongoing_balance trigger only, required.
+  """
+  purchaseAmountCents: BigInt
+
+  """
+  ongoing_balance trigger only, required. Balance under which credits are granted, as a decimal in the wallet currency.
+  """
+  thresholdCredits: String
+  trigger: WalletCreditAllocationTriggerEnum!
+}
+
+"""
+Create plan wallet input arguments
+"""
+input CreatePlanWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  currency: CurrencyEnum!
+  invoiceDisplayName: String
+
+  """
+  Omit or null for none, [] to store an empty set.
+  """
+  metadata: [MetadataInput!]
+  name: String
+  planId: ID!
+  priority: Int
+  scope: [WalletScopeInput!]
+  taxApplication: WalletTaxApplicationEnum
+  taxCodes: [String!]
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
 }
 
 """
@@ -5097,6 +5586,7 @@ type CreditNote {
   totalAmountCents: BigInt!
   updatedAt: ISO8601DateTime!
   voidedAt: ISO8601DateTime
+  walletCreditBeforeTaxAdjustmentAmountCents: BigInt!
   xmlUrl: String
   xmlUrlExpiresAt: ISO8601DateTime
 }
@@ -5153,6 +5643,7 @@ type CreditNoteEstimate {
   subTotalExcludingTaxesAmountCents: BigInt!
   taxesAmountCents: BigInt!
   taxesRate: Float!
+  walletCreditBeforeTaxAdjustmentAmountCents: BigInt!
 }
 
 enum CreditNoteExportTypeEnum {
@@ -5943,8 +6434,8 @@ type CurrentOrganization {
   accessibleByCurrentSession: Boolean!
 
   """
-  Always active when reachable: an organization waiting for a payment method is
-  refused with organization_inactive. Clients read the waiting status from currentUser.
+  Active, or deactivated by Lago: an organization waiting for a payment method
+  is refused with organization_inactive. Clients read the waiting status from currentUser.
   """
   activationStatus: OrganizationActivationStatusEnum!
   addressLine1: String
@@ -6933,6 +7424,28 @@ input DestroyContractRatePhaseInput {
 }
 
 """
+Autogenerated input type of DestroyContractWalletAlert
+"""
+input DestroyContractWalletAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+}
+
+"""
+Autogenerated input type of DestroyContractWalletCreditAllocation
+"""
+input DestroyContractWalletCreditAllocationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+}
+
+"""
 Autogenerated input type of DestroyCoupon
 """
 input DestroyCouponInput {
@@ -7255,6 +7768,39 @@ type DestroyPlanPayload {
   """
   clientMutationId: String
   id: ID
+}
+
+"""
+Autogenerated input type of DestroyPlanWalletAlert
+"""
+input DestroyPlanWalletAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+}
+
+"""
+Autogenerated input type of DestroyPlanWalletCreditAllocation
+"""
+input DestroyPlanWalletCreditAllocationInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+}
+
+"""
+Autogenerated input type of DestroyPlanWallet
+"""
+input DestroyPlanWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
 }
 
 """
@@ -7994,6 +8540,7 @@ enum FeatureFlagEnum {
   sso_cross_organization_sessions
   standard_webhooks_signature
   stripe_shared_payment_token
+  top_prio_wallet_stamping
   usage_prefilter_incremental
   usage_prefilter_short_cache
   wallet_traceability
@@ -8044,6 +8591,7 @@ type Fee implements InvoiceItem {
   chargeFilter: ChargeFilter
   contract: Contract
   contractRateCard: ContractAppliedRateCard
+  contractWalletTransaction: ContractWalletTransaction
   creditableAmountCents: BigInt!
   currency: CurrencyEnum!
   description: String
@@ -8082,10 +8630,13 @@ type Fee implements InvoiceItem {
   taxesAmountCents: BigInt!
   taxesPreciseAmountCents: Float!
   taxesRate: Float
+  totalAfterCreditsAmountCents: BigInt
   totalAmountCents: BigInt!
   trueUpFee: Fee
   trueUpParentFee: Fee
   units: Float!
+  walletCreditAfterTaxAmountCents: BigInt!
+  walletCreditBeforeTaxAmountCents: BigInt!
   walletTransaction: WalletTransaction
 }
 
@@ -8428,6 +8979,24 @@ type FlutterwaveProvider {
   webhookSecret: String
 }
 
+type FonoaCustomer {
+  category: IntegrationConnectionCategoryEnum
+  code: String
+  externalCustomerId: String
+  id: ID!
+  integrationCode: String
+  integrationId: ID
+  integrationType: IntegrationTypeEnum
+  isDefault: Boolean!
+  syncWithProvider: Boolean
+}
+
+type FonoaIntegration {
+  code: String!
+  id: ID!
+  name: String!
+}
+
 """
 Autogenerated input type of GenerateCheckoutUrl
 """
@@ -8700,7 +9269,7 @@ An ISO 8601-encoded datetime
 """
 scalar ISO8601DateTime @specifiedBy(url: "https://tools.ietf.org/html/rfc3339")
 
-union Integration = AgentStorefrontIntegration | AnrokIntegration | AvalaraIntegration | EntraIdIntegration | HubspotIntegration | NetsuiteIntegration | OktaIntegration | QuickbooksIntegration | SalesforceIntegration | XeroIntegration
+union Integration = AgentStorefrontIntegration | AnrokIntegration | AvalaraIntegration | EntraIdIntegration | FonoaIntegration | HubspotIntegration | NetsuiteIntegration | OktaIntegration | QuickbooksIntegration | SalesforceIntegration | XeroIntegration
 
 """
 IntegrationCollection type
@@ -8724,7 +9293,7 @@ enum IntegrationConnectionCategoryEnum {
   tax
 }
 
-union IntegrationCustomer = AnrokCustomer | AvalaraCustomer | HubspotCustomer | NetsuiteCustomer | QuickbooksCustomer | SalesforceCustomer | XeroCustomer
+union IntegrationCustomer = AnrokCustomer | AvalaraCustomer | FonoaCustomer | HubspotCustomer | NetsuiteCustomer | QuickbooksCustomer | SalesforceCustomer | XeroCustomer
 
 input IntegrationCustomerInput {
   code: String
@@ -8781,6 +9350,7 @@ enum IntegrationTypeEnum {
   custom_roles
   entra_id
   events_targeting_wallets
+  fonoa
   forecasted_usage
   from_email
   granular_lifetime_usage
@@ -8916,6 +9486,8 @@ type Invoice {
   voidable: Boolean!
   voidedAt: ISO8601DateTime
   voidedInvoiceId: String
+  walletCreditAfterTaxAmountCents: BigInt!
+  walletCreditBeforeTaxAmountCents: BigInt!
   xmlUrl: String
   xmlUrlExpiresAt: ISO8601DateTime
 }
@@ -9654,6 +10226,16 @@ type Mutation {
   ): StripeProvider
 
   """
+  Add Whop payment provider
+  """
+  addWhopPaymentProvider(
+    """
+    Parameters for AddWhopPaymentProvider
+    """
+    input: AddWhopPaymentProviderInput!
+  ): WhopProvider
+
+  """
   Create a new organization with pre-configured features
   """
   adminCreateOrganization(
@@ -9662,6 +10244,16 @@ type Mutation {
     """
     input: AdminCreateOrganizationInput!
   ): AdminCreateOrganizationPayload
+
+  """
+  Deactivates a production organization: its API, app and billing stop until CS reactivates it
+  """
+  adminDeactivateOrganization(
+    """
+    Parameters for AdminDeactivateOrganization
+    """
+    input: AdminDeactivateOrganizationInput!
+  ): AdminOrganization
 
   """
   Turns an existing organization into the sandbox of a production organization
@@ -9674,6 +10266,16 @@ type Mutation {
   ): AdminLinkSandboxOrganizationPayload
 
   """
+  Reactivates an organization that CS deactivated: it opens as active
+  """
+  adminReactivateOrganization(
+    """
+    Parameters for AdminReactivateOrganization
+    """
+    input: AdminReactivateOrganizationInput!
+  ): AdminOrganization
+
+  """
   Requests the deletion of an organization and its sandbox, purged 90 days later
   """
   adminRequestOrganizationDeletion(
@@ -9682,6 +10284,16 @@ type Mutation {
     """
     input: AdminRequestOrganizationDeletionInput!
   ): AdminOrganization
+
+  """
+  Sets a failed organization deletion request back to pending, so its purge starts again within the hour
+  """
+  adminRetryOrganizationDeletion(
+    """
+    Parameters for AdminRetryOrganizationDeletion
+    """
+    input: AdminRetryOrganizationDeletionInput!
+  ): AdminOrganizationDeletionRequest
 
   """
   Rollback a single admin audit log entry
@@ -9946,6 +10558,36 @@ type Mutation {
   ): RatePhase
 
   """
+  Adds a wallet to a contract
+  """
+  createContractWallet(
+    """
+    Parameters for CreateContractWallet
+    """
+    input: CreateContractWalletInput!
+  ): ContractWallet
+
+  """
+  Adds an alert to a wallet of a contract
+  """
+  createContractWalletAlert(
+    """
+    Parameters for CreateContractWalletAlert
+    """
+    input: CreateContractWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Adds a credit allocation to a wallet of a contract
+  """
+  createContractWalletCreditAllocation(
+    """
+    Parameters for CreateContractWalletCreditAllocation
+    """
+    input: CreateContractWalletCreditAllocationInput!
+  ): WalletCreditAllocation
+
+  """
   Creates a new Coupon
   """
   createCoupon(
@@ -10156,6 +10798,16 @@ type Mutation {
   ): NangoConnectSession
 
   """
+  Creates a Nango connect session bound to an existing connection of the organization
+  """
+  createNangoReconnectSession(
+    """
+    Parameters for CreateNangoReconnectSession
+    """
+    input: CreateNangoReconnectSessionInput!
+  ): NangoConnectSession
+
+  """
   Create Netsuite integration
   """
   createNetsuiteIntegration(
@@ -10254,6 +10906,36 @@ type Mutation {
     """
     input: CreatePlanAppliedRateCardInput!
   ): PlanAppliedRateCard
+
+  """
+  Adds a wallet template to a catalog plan
+  """
+  createPlanWallet(
+    """
+    Parameters for CreatePlanWallet
+    """
+    input: CreatePlanWalletInput!
+  ): PlanWallet
+
+  """
+  Adds an alert to a wallet template of a catalog plan
+  """
+  createPlanWalletAlert(
+    """
+    Parameters for CreatePlanWalletAlert
+    """
+    input: CreatePlanWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Adds a credit allocation to a wallet template of a catalog plan
+  """
+  createPlanWalletCreditAllocation(
+    """
+    Parameters for CreatePlanWalletCreditAllocation
+    """
+    input: CreatePlanWalletCreditAllocationInput!
+  ): WalletCreditAllocation
 
   """
   Creates a new pricing unit
@@ -10596,6 +11278,26 @@ type Mutation {
   ): RatePhase
 
   """
+  Deletes an alert of a contract wallet, with its thresholds
+  """
+  destroyContractWalletAlert(
+    """
+    Parameters for DestroyContractWalletAlert
+    """
+    input: DestroyContractWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Deletes a credit allocation of a wallet of a contract
+  """
+  destroyContractWalletCreditAllocation(
+    """
+    Parameters for DestroyContractWalletCreditAllocation
+    """
+    input: DestroyContractWalletCreditAllocationInput!
+  ): WalletCreditAllocation
+
+  """
   Deletes a coupon
   """
   destroyCoupon(
@@ -10754,6 +11456,36 @@ type Mutation {
     """
     input: DestroyPlanAppliedRateCardInput!
   ): PlanAppliedRateCard
+
+  """
+  Deletes a wallet template of a catalog plan, with its credit allocations and alerts
+  """
+  destroyPlanWallet(
+    """
+    Parameters for DestroyPlanWallet
+    """
+    input: DestroyPlanWalletInput!
+  ): PlanWallet
+
+  """
+  Deletes an alert of a wallet template, with its thresholds
+  """
+  destroyPlanWalletAlert(
+    """
+    Parameters for DestroyPlanWalletAlert
+    """
+    input: DestroyPlanWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Deletes a credit allocation of a wallet template of a catalog plan
+  """
+  destroyPlanWalletCreditAllocation(
+    """
+    Parameters for DestroyPlanWalletCreditAllocation
+    """
+    input: DestroyPlanWalletCreditAllocationInput!
+  ): WalletCreditAllocation
 
   """
   Deletes a product
@@ -11590,6 +12322,16 @@ type Mutation {
   ): Subscription
 
   """
+  Adds credits to a contract wallet, free or invoiced through a credit purchase
+  """
+  topUpContractWallet(
+    """
+    Parameters for TopUpContractWallet
+    """
+    input: TopUpContractWalletInput!
+  ): ContractWalletTransaction
+
+  """
   Update an existing add-on
   """
   updateAddOn(
@@ -11726,7 +12468,7 @@ type Mutation {
   ): ContractAlert
 
   """
-  Updates a rate card attached to a pending contract
+  Updates a pending contract rate card or changes units on an active contract
   """
   updateContractAppliedRateCard(
     """
@@ -11754,6 +12496,36 @@ type Mutation {
     """
     input: UpdateContractRatePhaseInput!
   ): RatePhase
+
+  """
+  Updates a wallet of a contract
+  """
+  updateContractWallet(
+    """
+    Parameters for UpdateContractWallet
+    """
+    input: UpdateContractWalletInput!
+  ): ContractWallet
+
+  """
+  Updates the name and the thresholds of an alert of a contract wallet
+  """
+  updateContractWalletAlert(
+    """
+    Parameters for UpdateContractWalletAlert
+    """
+    input: UpdateContractWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Updates a credit allocation of a wallet of a contract
+  """
+  updateContractWalletCreditAllocation(
+    """
+    Parameters for UpdateContractWalletCreditAllocation
+    """
+    input: UpdateContractWalletCreditAllocationInput!
+  ): WalletCreditAllocation
 
   """
   Update an existing coupon
@@ -12044,6 +12816,36 @@ type Mutation {
     """
     input: UpdatePlanAppliedRateCardInput!
   ): PlanAppliedRateCard
+
+  """
+  Updates a wallet template of a catalog plan
+  """
+  updatePlanWallet(
+    """
+    Parameters for UpdatePlanWallet
+    """
+    input: UpdatePlanWalletInput!
+  ): PlanWallet
+
+  """
+  Updates the name and the thresholds of a wallet template's alert
+  """
+  updatePlanWalletAlert(
+    """
+    Parameters for UpdatePlanWalletAlert
+    """
+    input: UpdatePlanWalletAlertInput!
+  ): WalletAlert
+
+  """
+  Updates a credit allocation of a wallet template of a catalog plan
+  """
+  updatePlanWalletCreditAllocation(
+    """
+    Parameters for UpdatePlanWalletCreditAllocation
+    """
+    input: UpdatePlanWalletCreditAllocationInput!
+  ): WalletCreditAllocation
   updatePricingUnit(
     """
     Parameters for UpdatePricingUnit
@@ -12252,6 +13054,16 @@ type Mutation {
   ): WebhookEndpoint
 
   """
+  Update Whop payment provider
+  """
+  updateWhopPaymentProvider(
+    """
+    Parameters for UpdateWhopPaymentProvider
+    """
+    input: UpdateWhopPaymentProviderInput!
+  ): WhopProvider
+
+  """
   Updates an x402 connection
   """
   updateX402Connection(
@@ -12290,6 +13102,16 @@ type Mutation {
     """
     input: VerifyQuickbooksIntegrationConnectionInput!
   ): QuickbooksIntegration
+
+  """
+  Voids credits of a settled inbound entry of a contract wallet
+  """
+  voidContractWalletTransaction(
+    """
+    Parameters for VoidContractWalletTransaction
+    """
+    input: VoidContractWalletTransactionInput!
+  ): ContractWalletTransaction
 
   """
   Voids a Credit Note
@@ -12583,13 +13405,18 @@ type Organization {
 }
 
 """
-Whether an organization is open, or a self-serve production organization waiting for a payment method
+Whether an organization is open, waiting for a payment method, or deactivated by Lago
 """
 enum OrganizationActivationStatusEnum {
   """
   Open
   """
   active
+
+  """
+  Deactivated by Lago
+  """
+  deactivated
 
   """
   Waiting for a payment method before it opens
@@ -12739,7 +13566,7 @@ enum PaymentMethodTypeEnum {
   provider
 }
 
-union PaymentProvider = AdyenProvider | CashfreeProvider | FlutterwaveProvider | GocardlessProvider | MoneyhashProvider | StripeProvider
+union PaymentProvider = AdyenProvider | CashfreeProvider | FlutterwaveProvider | GocardlessProvider | MoneyhashProvider | StripeProvider | WhopProvider
 
 """
 PaymentProviderCollection type
@@ -13318,6 +14145,41 @@ input PlanOverridesInput {
   trialPeriod: Float
 }
 
+"""
+A wallet template of a catalog plan, copied to the contracts of the plan
+"""
+type PlanWallet {
+  code: String!
+  createdAt: ISO8601DateTime!
+  currency: CurrencyEnum!
+  id: ID!
+  invoiceDisplayName: String
+  metadata: [ItemMetadata!]
+  name: String
+  priority: Int!
+  scope: [WalletScope!]!
+  taxApplication: WalletTaxApplicationEnum!
+  taxes: [Tax!]!
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
+  updatedAt: ISO8601DateTime!
+}
+
+"""
+PlanWalletCollection type
+"""
+type PlanWalletCollection {
+  """
+  A collection of paginated PlanWalletCollection
+  """
+  collection: [PlanWallet!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
 enum PremiumIntegrationTypeEnum {
   agent_storefront
   analytics_dashboards
@@ -13328,6 +14190,7 @@ enum PremiumIntegrationTypeEnum {
   custom_roles
   entra_id
   events_targeting_wallets
+  fonoa
   forecasted_usage
   from_email
   granular_lifetime_usage
@@ -13716,6 +14579,7 @@ enum ProviderTypeEnum {
   gocardless
   moneyhash
   stripe
+  whop
 }
 
 """
@@ -14024,9 +14888,120 @@ type Query {
   contractUsages(contractId: ID!, limit: Int, page: Int, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): RateCardUsageCollection!
 
   """
+  Query a single wallet of a contract
+  """
+  contractWallet(
+    """
+    Unique ID of the contract wallet
+    """
+    id: ID!
+  ): ContractWallet
+
+  """
+  Query a single alert of a wallet of a contract
+  """
+  contractWalletAlert(
+    """
+    Unique ID of the alert
+    """
+    id: ID!
+  ): WalletAlert
+
+  """
+  Query the alerts of a wallet of a contract
+  """
+  contractWalletAlerts(
+    """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
+    limit: Int
+    page: Int
+  ): WalletAlertCollection!
+
+  """
+  Query the consumptions of a wallet of a contract: the credits its inbound entries paid to its outbound ones
+  """
+  contractWalletConsumptions(
+    """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
+    limit: Int
+    page: Int
+
+    """
+    Only the consumptions of this entry: what an inbound entry paid, or what funded an outbound one
+    """
+    walletTransactionId: ID
+  ): ContractWalletConsumptionCollection!
+
+  """
+  Query a single credit allocation of a wallet of a contract
+  """
+  contractWalletCreditAllocation(
+    """
+    Unique ID of the credit allocation
+    """
+    id: ID!
+  ): WalletCreditAllocation
+
+  """
+  Query the credit allocations of a wallet of a contract
+  """
+  contractWalletCreditAllocations(
+    """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
+    limit: Int
+    page: Int
+  ): WalletCreditAllocationCollection!
+
+  """
+  Query a single entry of a wallet of a contract
+  """
+  contractWalletTransaction(
+    """
+    Unique ID of the contract wallet entry
+    """
+    id: ID!
+  ): ContractWalletTransaction
+
+  """
+  Query the entries of a wallet of a contract
+  """
+  contractWalletTransactions(
+    """
+    Unique ID of the contract wallet
+    """
+    contractWalletId: ID!
+    createdAtFrom: ISO8601DateTime
+    createdAtTo: ISO8601DateTime
+    creditAllocationCode: String
+    direction: ContractWalletTransactionDirectionEnum
+    limit: Int
+    page: Int
+    reason: ContractWalletTransactionReasonEnum
+    status: ContractWalletTransactionStatusEnum
+  ): ContractWalletTransactionCollection!
+
+  """
+  Query the wallets of a contract
+  """
+  contractWallets(
+    """
+    Unique ID of the contract
+    """
+    contractId: ID!
+    limit: Int
+    page: Int
+  ): ContractWalletCollection!
+
+  """
   Query contracts of an organization
   """
-  contracts(billingEntityIds: [ID!], externalCustomerId: String, externalId: String, hasRateOverrides: Boolean, limit: Int, page: Int, planCode: String, searchTerm: String, status: [ContractStatusEnum!]): ContractCollection!
+  contracts(billingEntityIds: [ID!], externalCustomerId: String, externalId: String, hasRateOverrides: Boolean, limit: Int, page: Int, planCode: String, searchTerm: String, status: [ContractStatusEnum!], syncFromPlan: Boolean): ContractCollection!
 
   """
   Query a single coupon of an organization
@@ -14607,6 +15582,75 @@ type Query {
   Query rate cards applied to a plan
   """
   planAppliedRateCards(hasRateOverrides: Boolean, limit: Int, page: Int, planId: ID, productCategoryIds: [ID!], productFilterIds: [ID!], productIds: [ID!], productType: ProductTypeEnum, searchTerm: String, withoutProductCategory: Boolean, withoutProductFilter: Boolean): PlanAppliedRateCardCollection!
+
+  """
+  Query a single wallet template of a catalog plan
+  """
+  planWallet(
+    """
+    Unique ID of the wallet template
+    """
+    id: ID!
+  ): PlanWallet
+
+  """
+  Query a single alert of a wallet template of a catalog plan
+  """
+  planWalletAlert(
+    """
+    Unique ID of the alert
+    """
+    id: ID!
+  ): WalletAlert
+
+  """
+  Query the alerts of a wallet template of a catalog plan
+  """
+  planWalletAlerts(
+    limit: Int
+    page: Int
+
+    """
+    Unique ID of the wallet template
+    """
+    planWalletId: ID!
+  ): WalletAlertCollection!
+
+  """
+  Query a single credit allocation of a wallet template of a catalog plan
+  """
+  planWalletCreditAllocation(
+    """
+    Unique ID of the credit allocation
+    """
+    id: ID!
+  ): WalletCreditAllocation
+
+  """
+  Query the credit allocations of a wallet template of a catalog plan
+  """
+  planWalletCreditAllocations(
+    limit: Int
+    page: Int
+
+    """
+    Unique ID of the wallet template
+    """
+    planWalletId: ID!
+  ): WalletCreditAllocationCollection!
+
+  """
+  Query the wallet templates of a catalog plan
+  """
+  planWallets(
+    limit: Int
+    page: Int
+
+    """
+    Unique ID of the catalog plan
+    """
+    planId: ID!
+  ): PlanWalletCollection!
 
   """
   Query plans of an organization
@@ -17639,6 +18683,41 @@ enum TimezoneEnum {
   TZ_UTC
 }
 
+"""
+Top up contract wallet input arguments
+"""
+input TopUpContractWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  contractWalletId: ID!
+
+  """
+  Credits to add, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+  externalId: String!
+  ignoreTopUpLimits: Boolean
+
+  """
+  For a paid top-up, finalize its invoice only once the payment succeeds. Omit,
+  null or false to finalize it before the payment
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+
+  """
+  Omit or null for none, [] to store an empty set.
+  """
+  metadata: [MetadataInput!]
+  priority: Int
+
+  """
+  Amount invoiced for the credits. Omit or 0 for a free top-up
+  """
+  purchaseAmountCents: BigInt
+}
+
 type TransactionMetadata {
   key: String!
   value: String!
@@ -17866,6 +18945,7 @@ input UpdateContractAlertInput {
 Update contract applied rate card input arguments
 """
 input UpdateContractAppliedRateCardInput {
+  applyUnits: ContractAppliedRateCardApplyUnitsEnum
   billingAnchorDate: ISO8601Date
   billingScope: ContractAppliedRateCardBillingScopeEnum
 
@@ -17909,6 +18989,7 @@ input UpdateContractInput {
   planCode: String
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
+  taxCodes: [String!]
 }
 
 """
@@ -17927,6 +19008,95 @@ input UpdateContractRatePhaseInput {
   newCode: String
   position: Int
   rateOverride: RateOverrideInput
+}
+
+"""
+Update wallet alert input arguments. The code and the alert type cannot be changed.
+"""
+input UpdateContractWalletAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+  name: String
+
+  """
+  Replaces every threshold of the alert when sent
+  """
+  thresholds: [ThresholdInput!]
+}
+
+"""
+Update wallet credit allocation input arguments. The trigger and the product cannot be changed.
+"""
+input UpdateContractWalletCreditAllocationInput {
+  """
+  billing_cycle trigger only. Number of cycles granted, unlimited when null.
+  """
+  billingCycles: Int
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+
+  """
+  Credits granted, as a decimal in the wallet currency
+  """
+  creditAmount: String
+  id: ID!
+
+  """
+  ongoing_balance trigger only.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+  priority: Int
+
+  """
+  ongoing_balance trigger only.
+  """
+  purchaseAmountCents: BigInt
+
+  """
+  ongoing_balance trigger only. Balance under which credits are granted, as a decimal in the wallet currency.
+  """
+  thresholdCredits: String
+}
+
+"""
+Update contract wallet input arguments
+"""
+input UpdateContractWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  currency: CurrencyEnum
+  id: ID!
+  invoiceDisplayName: String
+
+  """
+  Replaces all pairs. Omit to keep them, [] to empty, null to remove.
+  """
+  metadata: [MetadataInput!]
+  name: String
+  priority: Int
+
+  """
+  Replaces the list. Omit or null to keep it, [] to empty.
+  """
+  scope: [WalletScopeInput!]
+  taxApplication: WalletTaxApplicationEnum
+
+  """
+  Replaces the list. Omit or null to keep it, [] to empty.
+  """
+  taxCodes: [String!]
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
 }
 
 """
@@ -18497,6 +19667,95 @@ input UpdatePlanInput {
 }
 
 """
+Update wallet alert input arguments. The code and the alert type cannot be changed.
+"""
+input UpdatePlanWalletAlertInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  id: ID!
+  name: String
+
+  """
+  Replaces every threshold of the alert when sent
+  """
+  thresholds: [ThresholdInput!]
+}
+
+"""
+Update wallet credit allocation input arguments. The trigger and the product cannot be changed.
+"""
+input UpdatePlanWalletCreditAllocationInput {
+  """
+  billing_cycle trigger only. Number of cycles granted, unlimited when null.
+  """
+  billingCycles: Int
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+
+  """
+  Credits granted, as a decimal in the wallet currency
+  """
+  creditAmount: String
+  id: ID!
+
+  """
+  ongoing_balance trigger only.
+  """
+  invoiceRequiresSuccessfulPayment: Boolean
+  priority: Int
+
+  """
+  ongoing_balance trigger only.
+  """
+  purchaseAmountCents: BigInt
+
+  """
+  ongoing_balance trigger only. Balance under which credits are granted, as a decimal in the wallet currency.
+  """
+  thresholdCredits: String
+}
+
+"""
+Update plan wallet input arguments
+"""
+input UpdatePlanWalletInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  currency: CurrencyEnum
+  id: ID!
+  invoiceDisplayName: String
+
+  """
+  Replaces all pairs. Omit to keep them, [] to empty, null to remove.
+  """
+  metadata: [MetadataInput!]
+  name: String
+  priority: Int
+
+  """
+  Replaces the list. Omit or null to keep it, [] to empty.
+  """
+  scope: [WalletScopeInput!]
+  taxApplication: WalletTaxApplicationEnum
+
+  """
+  Replaces the list. Omit or null to keep it, [] to empty.
+  """
+  taxCodes: [String!]
+  topUpMaxAmountCents: BigInt
+  topUpMinAmountCents: BigInt
+}
+
+"""
 Autogenerated input type of UpdatePricingUnit
 """
 input UpdatePricingUnitInput {
@@ -18854,6 +20113,26 @@ input UpdateUsageAttributionTypeInput {
 }
 
 """
+Whop update input arguments
+"""
+input UpdateWhopPaymentProviderInput {
+  apiKey: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  flowId: String
+  id: ID!
+  name: String
+  requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
+  successRedirectUrl: String
+  supports3ds: Boolean
+}
+
+"""
 Autogenerated input type of UpdateX402Connection
 """
 input UpdateX402ConnectionInput {
@@ -18999,6 +20278,23 @@ input VerifyQuickbooksIntegrationConnectionInput {
 }
 
 """
+Void contract wallet transaction input arguments
+"""
+input VoidContractWalletTransactionInput {
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+
+  """
+  Credits to void, as a decimal in the wallet currency. Omit to void the whole remainder.
+  """
+  creditAmount: String
+  externalId: String!
+  id: ID!
+}
+
+"""
 Autogenerated input type of VoidCreditNote
 """
 input VoidCreditNoteInput {
@@ -19129,6 +20425,41 @@ type Wallet {
   updatedAt: ISO8601DateTime!
 }
 
+"""
+An alert on the balance of a wallet, triggered when it falls under one of its thresholds
+"""
+type WalletAlert {
+  alertType: WalletAlertTypeEnum!
+  code: String!
+  createdAt: ISO8601DateTime!
+  direction: DirectionEnum!
+  id: ID!
+  name: String
+  thresholds: [AlertThreshold!]!
+  updatedAt: ISO8601DateTime!
+  walletId: ID!
+}
+
+"""
+WalletAlertCollection type
+"""
+type WalletAlertCollection {
+  """
+  A collection of paginated WalletAlertCollection
+  """
+  collection: [WalletAlert!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+enum WalletAlertTypeEnum {
+  balance
+  ongoing_balance
+}
+
 type WalletAppliesTo {
   billableMetrics: [BillableMetric!]
   feeTypes: [FeeTypesEnum!]
@@ -19175,9 +20506,106 @@ type WalletCollectionMetadata {
   totalPages: Int!
 }
 
+"""
+A rule that grants credits to a wallet, each billing cycle or when its balance runs low
+"""
+type WalletCreditAllocation {
+  billingCycles: Int
+  code: String!
+  createdAt: ISO8601DateTime!
+
+  """
+  Credits granted, as a decimal in the wallet currency
+  """
+  creditAmount: String!
+  currency: CurrencyEnum!
+
+  """
+  Contract wallets only: billing cycles granted so far, settled or pending. Null
+  for an ongoing_balance allocation and for a plan wallet template.
+  """
+  grantedBillingCycles: Int
+  id: ID!
+  invoiceRequiresSuccessfulPayment: Boolean
+  priority: Int!
+  productCode: String
+  productFilterCode: String
+  purchaseAmountCents: BigInt
+
+  """
+  Contract wallets only: billing cycles left to grant. Null when unlimited, for
+  an ongoing_balance allocation and for a plan wallet template.
+  """
+  remainingBillingCycles: Int
+
+  """
+  Balance under which credits are granted, as a decimal in the wallet currency
+  """
+  thresholdCredits: String
+  trigger: WalletCreditAllocationTriggerEnum!
+  updatedAt: ISO8601DateTime!
+  walletId: ID!
+}
+
+"""
+WalletCreditAllocationCollection type
+"""
+type WalletCreditAllocationCollection {
+  """
+  A collection of paginated WalletCreditAllocationCollection
+  """
+  collection: [WalletCreditAllocation!]!
+
+  """
+  Pagination Metadata for navigating the Pagination
+  """
+  metadata: CollectionMetadata!
+}
+
+enum WalletCreditAllocationTriggerEnum {
+  billing_cycle
+  ongoing_balance
+}
+
+"""
+An entry of a wallet scope: fee types, a product, or filters of a product
+"""
+type WalletScope {
+  feeTypes: [WalletScopeFeeTypeEnum!]
+  productCode: String
+  productFilterCodes: [String!]
+  type: WalletScopeTypeEnum!
+  withProductFilters: Boolean
+}
+
+enum WalletScopeFeeTypeEnum {
+  fixed
+  metered
+}
+
+"""
+A scope entry of a wallet: `feeTypes`, `productCode` with `withProductFilters`, or `productCode` with `productFilterCodes`
+"""
+input WalletScopeInput {
+  feeTypes: [WalletScopeFeeTypeEnum!]
+  productCode: String
+  productFilterCodes: [String!]
+  type: WalletScopeTypeEnum!
+  withProductFilters: Boolean
+}
+
+enum WalletScopeTypeEnum {
+  contract
+}
+
 enum WalletStatusEnum {
   active
   terminated
+}
+
+enum WalletTaxApplicationEnum {
+  tax_on_consumption
+  tax_on_purchase
 }
 
 type WalletTransaction {
@@ -19420,6 +20848,16 @@ enum WebhookStatusEnum {
 
 enum WeightedIntervalEnum {
   seconds
+}
+
+type WhopProvider {
+  accountId: String
+  apiKey: ObfuscatedString
+  code: String!
+  id: ID!
+  name: String!
+  sandbox: Boolean!
+  successRedirectUrl: String
 }
 
 enum X402AssetEnum {

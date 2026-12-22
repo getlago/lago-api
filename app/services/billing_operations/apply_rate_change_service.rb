@@ -41,7 +41,7 @@ module BillingOperations
       ContractRateCard.starting_before_contract_end.where(organization_id: customer.organization_id, rate_card_id: rate.rate_card_id)
         .where(contracts: {customer_id: customer.id, status: Contract::BILLABLE_STATUSES, started_at: ..Time.current})
         .preload(:organization, rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
-        .preload(:earliest_pending_periodic_operation, :latest_completed_periodic_operation)
+        .preload(:terms, :earliest_pending_periodic_operation, :latest_completed_periodic_operation)
     end
 
     def reconciliation_sources(cards, rate)
@@ -52,7 +52,10 @@ module BillingOperations
 
     def apply_rate_change(contract_rate_card, rate, sources)
       schedule = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:).schedule
-      record_reconciliation(contract_rate_card, rate, schedule, sources) if schedule && contract_rate_card.needs_reconciliation?
+      if contract_rate_card.needs_reconciliation?
+        reschedule_units(contract_rate_card, schedule, rate.updated_at)
+        record_reconciliation(contract_rate_card, rate, schedule, sources) if schedule
+      end
       recompute_credit_allocations(contract_rate_card, rate) if customer.organization.catalog_wallets_enabled?
     end
 
@@ -69,6 +72,19 @@ module BillingOperations
       credit_allocations.order(:next_grant_at, :id).each do |credit_allocation|
         CatalogWalletCreditAllocations::RecomputeNextGrantAtService.call!(credit_allocation:, floor: rate.updated_at)
       end
+    end
+
+    def reschedule_units(contract_rate_card, schedule, edited_at)
+      term = contract_rate_card.terms.to_a.rfind(&:next_billing_cycle?)
+      return unless term
+
+      boundary = schedule&.next_segment_start(after_date: term.effective_date)
+      return if term.reconcile_at == boundary
+      # A cleared wake-up date can mean the term was already handled. An edit can
+      # also restore a missing future boundary after the last price was removed.
+      return if !term.reconcile_at && boundary < edited_at
+
+      term.update!(reconcile_at: boundary)
     end
 
     def record_reconciliation(contract_rate_card, rate, schedule, sources)

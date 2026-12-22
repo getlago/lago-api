@@ -58,6 +58,21 @@ RSpec.describe ContractRateCardTerm do
         expect(unit).not_to be_valid
         expect(unit.errors.attribute_names).to include(:effective_date)
       end
+
+      context "when the existing term is scheduled" do
+        let(:existing_unit) { create(:contract_rate_card_term, application_timing: :next_billing_cycle) }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when multiple changes are requested on the starting date" do
+        before do
+          unit.application_timing = :next_billing_cycle
+          unit.dup.save!
+        end
+
+        it { is_expected.to be_valid }
+      end
     end
   end
 
@@ -82,6 +97,25 @@ RSpec.describe ContractRateCardTerm do
       it "rejects the value" do
         expect(unit).not_to be_valid
         expect(unit.errors.attribute_names).to include(:application_timing)
+      end
+    end
+  end
+
+  describe "#effective_at" do
+    let(:customer) { build(:customer, timezone: "America/New_York") }
+    let(:contract) { build(:contract, customer:) }
+    let(:card) { build(:contract_rate_card, contract:) }
+    let(:term) { build(:contract_rate_card_term, contract_rate_card: card, effective_date: Date.new(2026, 9, 1)) }
+
+    it "uses the customer timezone for a legacy card" do
+      expect(term.effective_at).to eq(Time.utc(2026, 9, 1, 4))
+    end
+
+    context "when the customer has moved to another timezone" do
+      let(:card) { build(:contract_rate_card, contract:, billing_timezone: "Europe/Paris") }
+
+      it "keeps the card's original midnight" do
+        expect(term.effective_at).to eq(Time.utc(2026, 8, 31, 22))
       end
     end
   end

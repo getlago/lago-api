@@ -94,7 +94,12 @@ RSpec.describe DunningCampaignsQuery do
   context "with applied_to_organization is false" do
     let(:filters) { {applied_to_organization: false} }
 
-    it "returns second, third and fourth campaigns" do
+    before do
+      create(:billing_entity, organization:, applied_dunning_campaign: dunning_campaign_first)
+      create(:billing_entity, organization:, applied_dunning_campaign: dunning_campaign_fourth)
+    end
+
+    it "excludes the default campaign and returns each other campaign once" do
       expect(result.dunning_campaigns).to eq([dunning_campaign_second, dunning_campaign_third, dunning_campaign_fourth])
     end
   end
@@ -104,6 +109,27 @@ RSpec.describe DunningCampaignsQuery do
 
     it "returns only the first dunning campaign" do
       expect(result.dunning_campaigns).to eq([dunning_campaign_first])
+    end
+  end
+
+  context "when the default billing entity has no campaign" do
+    before { default_billing_entity.update!(applied_dunning_campaign: nil) }
+
+    context "with applied_to_organization false" do
+      let(:filters) { {applied_to_organization: false} }
+
+      it "includes every campaign" do
+        expect(returned_ids).to contain_exactly(dunning_campaign_first.id, dunning_campaign_second.id,
+          dunning_campaign_third.id, dunning_campaign_fourth.id)
+      end
+    end
+
+    context "with applied_to_organization true" do
+      let(:filters) { {applied_to_organization: true} }
+
+      it "returns no campaigns" do
+        expect(returned_ids).to be_empty
+      end
     end
   end
 

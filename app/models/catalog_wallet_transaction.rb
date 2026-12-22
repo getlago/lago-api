@@ -63,6 +63,11 @@ class CatalogWalletTransaction < ApplicationRecord
   def automatic_paid?
     inbound? && allocation_type_ongoing_balance? && purchase_amount_cents.to_i.positive?
   end
+
+  # An outbound entry stores the column default, which is not a spending priority.
+  def spending_priority
+    inbound? ? priority : nil
+  end
 end
 
 # == Schema Information
