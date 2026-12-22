@@ -16,6 +16,7 @@ module IntegrationCustomers
       integration_customer.save! if integration_customer.changed?
 
       return result if integration_customer.type == "IntegrationCustomers::AnrokCustomer"
+      return result if integration_customer.type == "IntegrationCustomers::FonoaCustomer"
       return result if integration_customer.type == "IntegrationCustomers::SalesforceCustomer"
 
       integration_customer.external_customer_id = external_customer_id if external_customer_id.present?
