@@ -8855,12 +8855,14 @@ type FlutterwaveProvider {
 
 type FonoaCustomer {
   category: IntegrationConnectionCategoryEnum
+  code: String
   externalCustomerId: String
   id: ID!
   integrationCode: String
   integrationId: ID
   integrationType: IntegrationTypeEnum
   isDefault: Boolean!
+  syncWithProvider: Boolean
 }
 
 enum FonoaEnvironmentEnum {
