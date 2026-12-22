@@ -14,6 +14,7 @@ module Types
       field :max_refundable_amount_cents, GraphQL::Types::BigInt, method: :refund_amount_cents, null: false
       field :precise_coupons_adjustment_amount_cents, GraphQL::Types::Float, null: false
       field :sub_total_excluding_taxes_amount_cents, GraphQL::Types::BigInt, null: false
+      field :wallet_credit_before_tax_adjustment_amount_cents, GraphQL::Types::BigInt, method: :wallet_adjustment_amount_cents, null: false
 
       field :precise_taxes_amount_cents, GraphQL::Types::Float, null: false
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false

@@ -69,7 +69,7 @@ describe "Credit purchase waiting for its payment", :premium do
         payment_status: "succeeded"
       )
       expect(fetch_wallet).to include(balance_cents: 10_000) # the 10_000 credits
-      expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "settled")
+      expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "settled", lago_invoice_id: invoice.id)
       expect(webhook_types.count("invoice.paid_credit_added")).to eq(1)
     end
   end
@@ -153,54 +153,49 @@ describe "Credit purchase waiting for its payment", :premium do
   end
 
   context "when nothing can charge the purchase" do
-    it "keeps the purchase open until a payment is recorded" do
+    it "keeps the purchase open and its invoice hidden" do
       invoice = build_purchase
       perform_all_enqueued_jobs
 
       expect(invoice.reload).to have_attributes(status: "open", payment_status: "pending", total_amount_cents: 9_600)
       request_invoice(invoice)
-      expect(response).to have_http_status(:not_found) # an open invoice is not served until it is paid
+      expect(response).to have_http_status(:not_found)
       expect(fetch_wallet).to include(balance_cents: 0)
-      expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
+      expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending", lago_invoice_id: nil)
     end
 
-    context "when the whole total is paid by hand" do
-      before do
-        invoice = build_purchase
-        perform_all_enqueued_jobs
-        create_payment(customer, invoice, 9_600)
+    shared_examples "a purchase that refuses a payment recorded by hand" do
+      it "answers as for an unknown invoice and changes nothing" do
+        expect(invoice).to be_open
+
+        json = nil
+        expect { json = create_payment(customer, invoice, 9_600, perform_jobs: false, raise_on_error: false) }
+          .not_to change { invoice.reload.attributes }
+        expect(json).to include(code: "invoice_not_found")
+        expect(response).to have_http_status(:not_found)
+        expect(invoice.payments).to be_empty
+        expect(fetch_wallet).to include(balance_cents: 0)
+        expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
+        expect(webhook_types).not_to include("invoice.paid_credit_added")
       end
-
-      it_behaves_like "a purchase finalized once paid"
     end
 
-    it "refuses a payment for part of the total" do
-      invoice = build_purchase
-      perform_all_enqueued_jobs
+    context "when its taxes are computed" do
+      let(:invoice) { build_purchase.tap { perform_all_enqueued_jobs } }
 
-      expect(create_payment(customer, invoice, 5_000, raise_on_error: false)).to include(
-        error_details: {amount_cents: ["invalid_amount"]}
-      )
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(invoice.reload).to have_attributes(status: "open", payment_status: "pending")
-      expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "pending")
+      it_behaves_like "a purchase that refuses a payment recorded by hand"
     end
 
     context "when the purchase waits for its provider taxes" do
+      let(:invoice) do
+        build_purchase.tap { perform_all_enqueued_jobs(except: [Invoices::ProviderTaxes::PullTaxesAndApplyJob]) }
+      end
+
       before do
         create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:)
       end
 
-      it "refuses a payment recorded by hand" do
-        invoice = build_purchase
-        perform_all_enqueued_jobs(except: [Invoices::ProviderTaxes::PullTaxesAndApplyJob])
-
-        expect(create_payment(customer, invoice, 8_000, perform_jobs: false, raise_on_error: false))
-          .to include(code: "invoice_taxes_pending")
-        expect(response).to have_http_status(:forbidden)
-        expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending", payment_status: "pending")
-        expect(invoice.payments).to be_empty
-      end
+      it_behaves_like "a purchase that refuses a payment recorded by hand"
     end
   end
 end

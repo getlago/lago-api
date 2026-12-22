@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# One row per category the invoice had a connection for: a skipped category has no row.
+# Integration customers are hard deleted and their references here are nullified,
+# so a nil integration_customer_id means the connection was deleted since the invoice was created.
 class InvoiceConnection < ApplicationRecord
   CATEGORIES = {
     payment: "payment",

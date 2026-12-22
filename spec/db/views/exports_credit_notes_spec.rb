@@ -229,6 +229,81 @@ RSpec.describe "exports_credit_notes view" do # rubocop:disable RSpec/DescribeCl
       row_for(id)["sub_total_excluding_taxes_amount_cents"]
     end
 
+    context "with before-tax wallet credit on the invoice" do
+      let_it_be(:invoice) do
+        create(:invoice, invoice_type: :contract, fees_amount_cents: 100, prepaid_credit_before_tax_amount_cents: 50,
+          sub_total_excluding_taxes_amount_cents: 50, taxes_amount_cents: 10, total_amount_cents: 50 + 10)
+      end
+      let_it_be(:fee) do
+        create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+          precise_wallet_coverage_before_tax_amount_cents: 50)
+      end
+      let(:partial_note) { recorded_note(item_amount: 50, total: 30, tax: 5) }
+      let(:quarter_notes) { [2, 3, 2, 3].map { |tax| recorded_note(item_amount: 25, total: 15, tax:) } }
+
+      def recorded_note(item_amount:, total:, tax:)
+        note = create(:credit_note, invoice:, customer: invoice.customer, total_amount_cents: total,
+          credit_amount_cents: total, balance_amount_cents: total, taxes_amount_cents: tax)
+        create(:credit_note_item, credit_note: note, fee:, amount_cents: item_amount, precise_amount_cents: item_amount)
+        note
+      end
+
+      it "exports the partial credit net of tax" do
+        expect(sub_total_for(partial_note.id)).to eq(30 - 5) # Half of the 50 cents left after wallet credit.
+      end
+
+      it "preserves the rounding recorded on each partial credit" do
+        # Each note totals 15 cents, with the 10 cents of tax split across the four notes.
+        expect(quarter_notes.map { sub_total_for(it.id) }).to eq([15 - 2, 15 - 3, 15 - 2, 15 - 3])
+      end
+    end
+
+    context "when the invoice was paid with before-tax wallet credit", :premium do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :contract, status: :finalized, payment_status: :succeeded,
+          fees_amount_cents: 100, prepaid_credit_before_tax_amount_cents: 50, sub_total_excluding_taxes_amount_cents: 50,
+          taxes_amount_cents: 10, sub_total_including_taxes_amount_cents: 50 + 10, total_amount_cents: 50 + 10,
+          total_paid_amount_cents: 50 + 10)
+      end
+      let(:fee) do
+        create(:product_fee, invoice:, subscription: nil, amount_cents: 100, precise_amount_cents: 100,
+          precise_wallet_coverage_before_tax_amount_cents: 50, taxes_rate: 20, taxes_amount_cents: 10)
+      end
+      let(:tax) { create(:tax, organization:, rate: 20) }
+
+      before do
+        create(:fee_applied_tax, fee:, tax:, amount_cents: 10)
+        create(:invoice_applied_tax, invoice:, tax:, amount_cents: 10)
+      end
+
+      def issue_note(amount)
+        items = [{fee_id: fee.id, amount_cents: amount}]
+        estimate = CreditNotes::EstimateService.call!(invoice: invoice.reload, items:).credit_note
+        CreditNotes::CreateService.call!(invoice:, items:, credit_amount_cents: estimate.credit_amount_cents).credit_note
+      end
+
+      it "excludes both the wallet share and the tax from a partial credit" do
+        note = issue_note(50)
+
+        expect(note.total_amount_cents).to eq(25 + 5) # Half of the uncovered 50 cents plus 20% tax.
+        expect(sub_total_for(note.id)).to eq(25)
+      end
+
+      it "preserves the cumulative rounding of the issued notes" do
+        notes = Array.new(4) { issue_note(25) }
+
+        # Each quarter of the uncovered 50 cents is 12.5 cents before cumulative rounding.
+        subtotals = notes.map { sub_total_for(it.id) }
+        expect(subtotals).to eq([13, 12, 13, 12])
+        expect(subtotals).to eq(notes.map { it.reload.sub_total_excluding_taxes_amount_cents })
+        expect(notes.sum(&:taxes_amount_cents)).to eq(10)
+        expect(notes.sum(&:total_amount_cents)).to eq(50 + 10)
+        expect(invoice.reload.creditable_amount_cents).to eq(0)
+      end
+    end
+
     context "when the credit note has items" do
       let(:credit_note) { create(:credit_note, precise_coupons_adjustment_amount_cents: 0.5) }
 

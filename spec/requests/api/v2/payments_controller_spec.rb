@@ -363,6 +363,19 @@ RSpec.describe Api::V2::PaymentsController do
       end
     end
 
+    context "with a credit purchase invoice hidden until its payment" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, status: :open, total_amount_cents: 1_000)
+      end
+
+      it "does not create a payment or change the invoice" do
+        expect { request }.not_to change { invoice.reload.attributes }
+
+        expect(response).to be_v2_not_found_error("invoice")
+        expect(invoice.payments).to be_empty
+      end
+    end
+
     context "with a missing invoice" do
       let(:attributes) { super().merge(invoice_id: SecureRandom.uuid) }
 

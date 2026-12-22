@@ -44,6 +44,8 @@ module Types
       # attached rate cards. Exposed as `plan`, but the record lives in
       # catalog_plans, so it carries the CatalogPlan type.
       field :plan, Types::CatalogPlans::Object, null: true
+      field :sync_from_plan, Boolean, null: false, method: :sync_from_plan?,
+        description: "Whether the contract follows its plan"
 
       field :applied_rate_cards, [Types::ContractAppliedRateCards::Object], null: false
       field :applied_rate_cards_count, Integer, null: false

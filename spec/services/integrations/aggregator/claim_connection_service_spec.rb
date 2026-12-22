@@ -11,6 +11,7 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   let(:dry_run) { false }
   let(:backfill) { false }
   let(:connection_url) { "https://api.nango.dev/connections/#{connection_id}?provider_config_key=xero" }
+  let(:list_url) { "https://api.nango.dev/connections?connectionId=#{connection_id}" }
   let(:tags) { {} }
   let(:log_output) { StringIO.new }
   let!(:patch_stub) { stub_nango_connection(connection_id:, provider_config_key: "xero", tags:) }
@@ -88,7 +89,7 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
     it "does not ask Nango" do
       result
 
-      expect(a_request(:get, connection_url)).not_to have_been_made
+      expect(a_request(:get, list_url)).not_to have_been_made
     end
 
     context "with backfill" do
@@ -122,17 +123,70 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when Nango does not know the connection" do
-    before { stub_request(:get, connection_url).to_return(status: 404, body: {error: "not found"}.to_json) }
+    # The list answers 200 with an empty set for an unknown id, it never returns 404.
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200, body: {connections: []}.to_json, headers: {"Content-Type" => "application/json"}
+      )
+    end
 
-    it "returns a third party failure" do
+    it "returns a connection_not_found failure without writing a tag" do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_code).to eq("connection_not_found")
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the id exists only under another provider config key" do
+    # Nango keys a connection by id and provider config key: a result under another key is another integration's.
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200,
+        body: {connections: [
+          {connection_id:, provider_config_key: "quickbooks", tags: {"organization_id" => create(:organization).id}}
+        ]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
+    end
+
+    it "does not read the other integration's tags and reports it not found" do
+      expect(result).not_to be_success
+      expect(result.error.error_code).to eq("connection_not_found")
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the id is shared across providers" do
+    before do
+      stub_request(:get, list_url).to_return(
+        status: 200,
+        body: {connections: [
+          {connection_id:, provider_config_key: "quickbooks", tags: {"organization_id" => create(:organization).id}},
+          {connection_id:, provider_config_key: "xero", tags: {"organization_id" => organization.id}}
+        ]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
+    end
+
+    it "reads only this provider's connection" do
+      expect(result).to be_success
+      expect(result.claimed).to eq(false)
+      expect(patch_stub).not_to have_been_requested
+    end
+  end
+
+  context "when the claim read answers 404" do
+    before { stub_request(:get, list_url).to_return(status: 404, body: {error: "not found"}.to_json) }
+
+    it "returns a connection_not_found failure" do
+      expect(result).not_to be_success
       expect(result.error.error_code).to eq("connection_not_found")
     end
   end
 
   context "when Nango fails" do
-    before { stub_request(:get, connection_url).to_return(status: 500, body: "fake-access-token") }
+    before { stub_request(:get, list_url).to_return(status: 500, body: "fake-access-token") }
 
     it "returns a lookup failure without the Nango body" do
       expect(result).not_to be_success
@@ -144,7 +198,7 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
   end
 
   context "when the connection cannot be reached" do
-    before { stub_request(:get, connection_url).to_raise(Errno::ECONNREFUSED) }
+    before { stub_request(:get, list_url).to_raise(Errno::ECONNREFUSED) }
 
     it "returns a lookup failure" do
       expect(result.error.error_code).to eq("connection_lookup_failed")
@@ -182,10 +236,49 @@ RSpec.describe Integrations::Aggregator::ClaimConnectionService do
 
     before { stub_nango_connection(connection_id:, provider_config_key: "quickbooks-sandbox", tags: {"organization_id" => organization.id}) }
 
-    it "still checks the connection with the sandbox provider config key" do
+    it "reads the connection of the sandbox provider config key from the list" do
       expect(result).to be_success
-      expect(a_request(:get, "https://api.nango.dev/connections/#{connection_id}?provider_config_key=quickbooks-sandbox"))
+      expect(a_request(:get, "https://api.nango.dev/connections").with(query: {connectionId: connection_id}))
         .to have_been_made.once
+    end
+  end
+
+  describe "with tag_if_unowned (reconnect)" do
+    subject(:result) { described_class.call(integration:, tag_if_unowned: true) }
+
+    context "when the connection has no organization tag and no other organization uses its id" do
+      let(:tags) { {"end_user_id" => "someone"} }
+
+      it "claims it, keeping the other tags" do
+        expect(result).to be_success
+        expect(result.claimed).to eq(true)
+        expect(
+          a_request(:patch, connection_url).with(
+            body: {tags: {"end_user_id" => "someone", "organization_id" => organization.id}}.to_json
+          )
+        ).to have_been_made.once
+      end
+    end
+
+    context "when another organization already uses the connection id" do
+      before { create(:netsuite_integration, secrets: {connection_id:, client_secret: "secret"}.to_json) }
+
+      it "refuses it and writes no tag, unlike backfill" do
+        expect(result).not_to be_success
+        expect(result.error.code).to eq("connection_not_owned")
+        expect(patch_stub).not_to have_been_requested
+        expect(a_request(:get, list_url)).not_to have_been_made
+      end
+    end
+
+    context "when the connection is already tagged with another organization" do
+      let(:tags) { {"organization_id" => create(:organization).id} }
+
+      it "refuses it and writes no tag" do
+        expect(result).not_to be_success
+        expect(result.error.code).to eq("connection_not_owned")
+        expect(patch_stub).not_to have_been_requested
+      end
     end
   end
 end
