@@ -131,16 +131,17 @@ module Invoices
           # Saved with these taxes: once finalized, the purchase is sent to the provider with its issuing date.
           @purchase_issuing_date = invoice.issuing_date_on_finalization if invoice.credit_purchase?
           invoice.with(issuing_date: @purchase_issuing_date || invoice.issuing_date) do
-            Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+            Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees, allow_fonoa: true)
           end
         else
           # Keep the projection on failure, and save the date sent to the provider on success.
-          if invoice.contract?
+          # Fonoa stores the transaction date of every invoice.
+          if invoice.contract? || fonoa_customer?
             @requested_on = Time.current.in_time_zone(customer.applicable_timezone).to_date
             @contract_issuing_date = invoice.issuing_date_on_finalization
           end
           invoice.with(issuing_date: @contract_issuing_date || invoice.issuing_date) do
-            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees)
+            Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:, fees: invoice.fees, allow_fonoa: true)
           end
         end
       end
@@ -194,6 +195,7 @@ module Invoices
 
         invoice.save!
         check_tax_date!(@requested_on, @contract_issuing_date) if @contract_issuing_date && invoice.finalized?
+        Invoices::ProviderTaxes::AfterFinalizeService.call!(invoice:)
         # In a job: before the commit its contract lock would follow the wallet payment's locks, and a failure after it
         # would skip the finalized invoice's webhook, documents and payment below.
         RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob.perform_after_commit(invoice) if invoice.contract? && !invoice.draft?
@@ -205,6 +207,10 @@ module Invoices
         invoice.reload
 
         result.invoice = invoice
+      end
+
+      def fonoa_customer?
+        customer.tax_customer.is_a?(IntegrationCustomers::FonoaCustomer)
       end
 
       def check_tax_date!(requested_on, sent_date)

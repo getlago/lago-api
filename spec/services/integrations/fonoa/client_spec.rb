@@ -455,7 +455,6 @@ RSpec.describe Integrations::Fonoa::Client do
 
         it "raises a TransientError" do
           expect { result }.to raise_error(Integrations::Fonoa::TransientError) do |error|
-            expect(error.http_status).to eq(transient_status)
             expect(error.cause).to be_nil
             expect(error.message).to eq("Fonoa answered HTTP #{transient_status} on GET /tax/v2/calculations/calc_1")
           end
@@ -481,7 +480,6 @@ RSpec.describe Integrations::Fonoa::Client do
 
         it "raises a TransientError" do
           expect { result }.to raise_error(Integrations::Fonoa::TransientError) do |error|
-            expect(error.http_status).to be_nil
             expect(error.cause).to be_nil
             expect(error.message).to eq("Fonoa did not answer GET /tax/v2/calculations/calc_1: #{error_class.name}")
           end

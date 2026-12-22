@@ -10,10 +10,10 @@ module Integrations
           # reuse_tax_rates: the caller only needs an estimate (a wallet ongoing balance), so the
           # rates of an earlier answer may price it without calling the provider. Invoices and
           # previews never pass it, they always get the provider's exact answer.
-          def initialize(invoice:, fees: nil, reuse_tax_rates: false)
+          def initialize(invoice:, fees: nil, reuse_tax_rates: false, allow_fonoa: false)
             @reuse_tax_rates = reuse_tax_rates
 
-            super(invoice:, fees:)
+            super(invoice:, fees:, allow_fonoa:)
           end
 
           def action_name
@@ -27,6 +27,7 @@ module Integrations
 
           def call
             return result unless integration
+            return fonoa_taxes(finalized: false) if fonoa?
             return result unless ::Integrations::BaseIntegration::INTEGRATION_TAX_TYPES.include?(integration.type)
             return no_taxable_fees_result if taxable_fees.empty?
 
