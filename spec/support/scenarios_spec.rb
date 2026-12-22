@@ -463,7 +463,11 @@ RSpec.describe Scenarios do
       "a REST action without a path" => ["- { name: x, method: get }\n", /`x`: `path` takes a path/],
       "an unknown key" => ["- { name: x, method: get, path: x, body: {} }\n", /`x`: a REST action takes .*, not \["body"\]/],
       "a GraphQL action with a REST key" => [
-        "- { name: x, graphql: \"query { x }\", path: x }\n", /`x`: a GraphQL action takes name, graphql, variable, not \["path"\]/
+        "- { name: x, graphql: \"query { x }\", path: x }\n", /`x`: a GraphQL action takes name, graphql, variable, default_params, not \["path"\]/
+      ],
+      "default params that are not references" => [
+        "- { name: x, method: get, path: x, default_params: { a: plain } }\n",
+        /`x`: `default_params` takes a hash of arguments, each a reference such as `\$subscription.external_id`/
       ],
       "a response_root equal to root" => [
         "- { name: x, method: post, path: x, root: a, response_root: a }\n", /`x`: `response_root` is the same as `root`/
@@ -493,6 +497,62 @@ RSpec.describe Scenarios do
         it "raises" do
           expect { aliases }.to raise_error(Scenarios::InvalidScenario, message)
         end
+      end
+    end
+  end
+
+  describe "Loader.load with default params" do
+    subject(:scenario) { Scenarios::Loader.load(path) }
+
+    def bodies
+      scenario.steps.drop(scenario.setup_size).map { it["options"]["body"] }
+    end
+
+    context "when the resource of a default param is bound" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
+          description: ingests
+          setup:
+            customer:
+            plan:
+            subscription:
+          steps:
+            - ingest_event: { code: calls }
+            - ingest_event: { code: calls, external_subscription_id: other }
+        YAML
+      end
+
+      it "adds the default params the step leaves out, and keeps the ones it gives" do
+        expect(bodies).to eq([
+          {"event" => {"code" => "calls", "external_subscription_id" => "$subscription.external_id"}},
+          {"event" => {"code" => "calls", "external_subscription_id" => "other"}}
+        ])
+      end
+    end
+
+    context "when the resource of a default param is not bound before the step" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
+          description: ingests
+          steps:
+            - ingest_event: { code: calls }
+            - value: { text: x }
+              as: subscription
+        YAML
+      end
+
+      it "leaves the default param out" do
+        expect(bodies.first).to eq({"event" => {"code" => "calls"}})
+      end
+    end
+
+    context "when a path takes a default param whose resource is not bound" do
+      let(:path) { scenario_file("kind: flow\ndescription: x\nsteps:\n  - update_plan_charge: { code: amount }\n") }
+
+      it "raises on the missing path argument" do
+        expect { scenario }.to raise_error(Scenarios::InvalidScenario, /step 1 \(update_plan_charge\): `update_plan_charge` needs `plan_code` for its path/)
       end
     end
   end

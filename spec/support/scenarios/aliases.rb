@@ -6,8 +6,10 @@ module Scenarios
   # A name has REST actions, one per API version, and at most one GraphQL action.
   module Aliases
     FILE = File.expand_path("actions.yml", __dir__)
-    HTTP_KEYS = %w[name method path root response_root raw_response api_version].freeze
-    GRAPHQL_KEYS = %w[name graphql variable].freeze
+    HTTP_KEYS = %w[name method path root response_root raw_response api_version default_params].freeze
+    GRAPHQL_KEYS = %w[name graphql variable default_params].freeze
+    # A default param is a reference to a bound value: `$subscription.external_id`.
+    DEFAULT_PARAM = /\A\$([a-z_][a-z0-9_]*)(\.[a-z0-9_.]+)?\z/
     # `:name` in a path takes the argument `name` of the step.
     PATH_PARAM = /:([a-z_][a-z0-9_]*)/
     # The `via` option of a step: which action of the name it runs.
@@ -35,6 +37,7 @@ module Scenarios
       name = definition["name"]
       at = ->(message) { invalid.call("`#{name}`: #{message}") }
       at.call("is already an action or an option") if (ACTIONS + ALL_OPTIONS).include?(name)
+      validate_default_params(definition, at) if definition.key?("default_params")
       if definition.key?("graphql")
         unknown = definition.keys - GRAPHQL_KEYS
         at.call("a GraphQL action takes #{GRAPHQL_KEYS.join(", ")}, not #{unknown}") if unknown.any?
@@ -49,6 +52,23 @@ module Scenarios
         end
         validate_response(definition, at)
       end
+    end
+
+    def validate_default_params(definition, at)
+      defaults = definition["default_params"]
+      return if defaults.is_a?(Hash) && defaults.any? && defaults.values.all? { it.is_a?(String) && DEFAULT_PARAM.match?(it) }
+
+      at.call("`default_params` takes a hash of arguments, each a reference such as `$subscription.external_id`")
+    end
+
+    # The arguments of a step, with each default param it leaves out whose resource is bound before the
+    # step, or every one of them without `bound`.
+    def with_default_params(name, args, options, api_version, bound = nil)
+      defaults = definition(name, api_version, options).fetch("default_params", {})
+      return args unless args.nil? || args.is_a?(Hash)
+
+      added = defaults.reject { |key, reference| args&.key?(key) || (bound && !bound.include?(reference[DEFAULT_PARAM, 1])) }
+      added.empty? ? args : (args || {}).merge(added)
     end
 
     # The response is read under `response_root`, else under `root`, unless `raw_response` keeps it whole.

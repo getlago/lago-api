@@ -18,6 +18,10 @@
 # named by `variable`. A name can have one GraphQL action next to its REST
 # actions: a step runs the REST action, and the GraphQL one with
 # `via: graphql`.
+#
+# Any action takes `default_params`: arguments, each a reference such as
+# `$subscription.external_id`. A step that leaves one out gets it when the
+# resource of its reference (`subscription`) is bound before the step.
 
 # Index (a spec checks that it lists every action, in order)
 #
@@ -380,6 +384,8 @@
   path: /plans/:plan_code/charges/:code
   root: charge
   api_version: 1
+  default_params:
+    plan_code: $plan.code
 
 # Events
 
@@ -388,6 +394,8 @@
   path: /events
   root: event
   api_version: 1
+  default_params:
+    external_subscription_id: $subscription.external_id
 
 # Invoices
 
@@ -396,6 +404,8 @@
   path: /invoices
   response_root: invoices
   api_version: 1
+  default_params:
+    external_customer_id: $customer.external_id
 
 - name: get_invoice
   method: get

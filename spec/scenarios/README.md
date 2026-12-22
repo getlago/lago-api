@@ -184,6 +184,7 @@ A GraphQL answer with errors fails the step, unless the step has an `error`.
 - The other arguments make the body, under the `root` of the action, or the query string of a `get` or `delete`.
 - The step gives the value under the `response_root` of the action, or under its `root` when it has no `response_root`, and fails when the response has no such key. `raw_response: true` on the action, or `raw: true` on the step, gives the whole response. An action with none of these keys gives the response as a REST step does.
 - The arguments of a GraphQL action are its variables, one per argument, or all together the one variable named by its `variable`.
+- `default_params` on the action gives arguments the step can leave out, each a reference: `external_subscription_id: $subscription.external_id` on `ingest_event`. The step gets one only when it leaves it out and the resource of the reference (`subscription`) is bound before the step; otherwise the argument stays out.
 - The step binds the result under the name of the action, or under `as`.
 - It takes the options of a REST or `graphql` step, without `body`, `params` and `variables`.
 

@@ -48,6 +48,7 @@ module Scenarios
       steps = setup_steps(resources, lines, invalid, api_version) +
         flow_steps(flow, lines, path, invalid, api_version, via: settings["via"], prefix:)
       organization = data.fetch("organization", nil) || {}
+      steps = with_default_params(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
       steps.each { |step| validate_step(step, organization, invalid) }
       validate_references(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
 
@@ -311,9 +312,12 @@ module Scenarios
       end
       unknown = options.keys - OPTIONS.fetch(Aliases.graphql?(action, options) ? "graphql_alias" : "http_alias")
       invalid.call("#{label}: `#{action}` does not take #{unknown}", line) if unknown.any?
-      plain_action, plain_args, plain_options = Aliases.expand(action, args, options, api_version:)
+      # Built first with every default param; `with_default_params` builds it again without the unbound ones.
+      all_args = Aliases.with_default_params(action, args, options, api_version)
+      plain_action, plain_args, plain_options = Aliases.expand(action, all_args, options, api_version:)
       {"action" => plain_action, "args" => plain_args, "options" => plain_options.except("as"),
-       "name" => options.fetch("as", action), "line" => line, "label" => label}
+       "name" => options.fetch("as", action), "line" => line, "label" => label,
+       "alias" => {"action" => action, "args" => args, "all_args" => all_args, "options" => options, "api_version" => api_version}}
     rescue ArgumentError => e
       invalid.call("#{label}: #{e.message}", line)
     end
@@ -449,6 +453,29 @@ module Scenarios
     end
 
     # Every reference names an organization or a name bound by an earlier step.
+    # An action step takes the `default_params` of its action that it leaves out, when their resource is
+    # bound before it, and is expanded again with them.
+    def with_default_params(steps, organizations, invalid)
+      bound = Set.new(organizations)
+      steps.map do |step|
+        source = step.delete("alias")
+        if source
+          args = Aliases.with_default_params(source["action"], source["args"], source["options"], source["api_version"], bound)
+          step = step.merge(expanded_alias(source, args, step, invalid)) unless args == source["all_args"]
+        end
+        bound << step["name"] if step["name"]
+        bound << step["collect"].first if step["collect"]
+        step
+      end
+    end
+
+    def expanded_alias(source, args, step, invalid)
+      plain_action, plain_args, plain_options = Aliases.expand(source["action"], args, source["options"], api_version: source["api_version"])
+      {"action" => plain_action, "args" => plain_args, "options" => plain_options.except("as")}
+    rescue ArgumentError => e
+      invalid.call("#{step["label"]}: #{e.message}", step["line"])
+    end
+
     def validate_references(steps, organizations, invalid)
       bound = Set.new(organizations)
       steps.each do |step|

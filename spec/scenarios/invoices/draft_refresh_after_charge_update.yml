@@ -25,13 +25,13 @@ setup:
 steps:
   - repeat: 2
     step:
-      ingest_event: { transaction_id: tx_$index, external_subscription_id: $subscription.external_id, code: $billable_metric.code, properties: { amount: 50 } }
+      ingest_event: { transaction_id: tx_$index, code: $billable_metric.code, properties: { amount: 50 } }
       at: "2026-03-05T10:00:00Z"
 
   - perform_billing:
     at: "2026-04-01T01:00:00Z"
 
-  - get_invoices: { external_customer_id: $customer.external_id }
+  - get_invoices:
     math: |
       2 events of 50 = 100 units, at 1.00 = 10_000 cents.
       The plan is free, so the total is the charge fee.
@@ -42,7 +42,7 @@ steps:
         fees_amount_cents: 10000
         total_amount_cents: 10000
 
-  - update_plan_charge: { plan_code: $plan.code, code: amount, charge_model: standard, properties: { amount: "2" } }
+  - update_plan_charge: { code: amount, charge_model: standard, properties: { amount: "2" } }
     at: "2026-04-02T10:00:00Z"
     expect: { properties: { amount: "2" } }
 
