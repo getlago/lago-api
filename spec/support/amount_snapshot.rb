@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+# Writes the amounts of the billing records created by each scenario example to the file named by
+# LAGO_AMOUNT_SNAPSHOT, one JSON line per example, so that two branches can be compared with `diff`.
+module AmountSnapshot
+  MODELS = %w[
+    Invoice Fee Credit Invoice::AppliedTax Fee::AppliedTax
+    CreditNote CreditNoteItem CreditNote::AppliedTax WalletTransaction
+  ].freeze
+  LABEL_COLUMNS = %w[
+    currency status invoice_type fee_type payment_status tax_status
+    credit_status refund_status transaction_type tax_code
+  ].freeze
+  NUMERIC_TYPES = %i[integer decimal float].freeze
+  EXCLUDED_COLUMNS = %w[lock_version].freeze
+
+  module_function
+
+  def path
+    ENV["LAGO_AMOUNT_SNAPSHOT"].presence
+  end
+
+  def columns(model)
+    numeric = model.columns.select { |c| NUMERIC_TYPES.include?(c.type) && !c.name.end_with?("_id") }.map(&:name)
+    ((numeric + (LABEL_COLUMNS & model.column_names)).uniq - EXCLUDED_COLUMNS).sort
+  end
+
+  def rows(model)
+    names = columns(model)
+    model.unscoped.map { |record|
+      record.attributes.slice(*names).transform_values { |v| v.is_a?(BigDecimal) ? v.to_s("F") : v }
+    }.sort_by(&:to_json)
+  end
+
+  def line(example)
+    {
+      example: example.full_description,
+      file: example.metadata[:file_path],
+      records: MODELS.index_with { |name| rows(name.constantize) }
+    }.to_json
+  end
+
+  def dump(example)
+    File.open(path, "a") { |f| f.puts(line(example)) }
+  end
+end
+
+RSpec.configure do |config|
+  # The seed is not known yet when support files load.
+  config.before(:suite) do
+    if AmountSnapshot.path
+      Kernel.srand(config.seed)
+      Faker::Config.random = Random.new(config.seed)
+    end
+  end
+
+  config.after do |example|
+    AmountSnapshot.dump(example) if AmountSnapshot.path && example.metadata[:file_path].include?("/spec/scenarios/")
+  end
+end
