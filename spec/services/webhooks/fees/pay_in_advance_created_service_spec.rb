@@ -69,6 +69,10 @@ RSpec.describe Webhooks::Fees::PayInAdvanceCreatedService do
           "wallet_code" => nil,
           "lago_wallet_transaction_id" => nil,
           "billing_timing" => "advance",
+          "wallet_credits_before_tax_amount_cents" => 0,
+          "wallet_credits_after_tax_amount_cents" => 2_000,
+          "sub_total_including_taxes_amount_cents" => 5_000 + 1_000,
+          "credit_notes_amount_cents" => 0,
           "total_amount_cents" => 5_000 + 1_000 - 2_000,
           "event_transaction_id" => "tx_1"
         )

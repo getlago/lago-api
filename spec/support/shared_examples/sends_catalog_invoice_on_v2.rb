@@ -24,12 +24,13 @@ RSpec.shared_examples "sends the catalog invoice on v2" do
         "lago_id" => catalog_invoice.id,
         "invoice_type" => "contract",
         "applied_taxes" => [],
-        "wallet_credit_before_tax_amount_cents" => 100,
-        "wallet_credit_after_tax_amount_cents" => 200,
+        "wallet_credits_before_tax_amount_cents" => 100,
+        "wallet_credits_after_tax_amount_cents" => 200,
         "contracts" => [],
         "applied_invoice_custom_sections" => [],
         "error_details" => []
       )
+      expect(payload).not_to include("wallet_credit_before_tax_amount_cents", "wallet_credit_after_tax_amount_cents")
       expect(payload).not_to include("fees", "customer")
       expect(payload).not_to have_key("subscriptions")
       expect(payload).not_to have_key("self_billed")

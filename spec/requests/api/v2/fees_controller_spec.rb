@@ -51,8 +51,10 @@ RSpec.describe Api::V2::FeesController do
         wallet_code: nil,
         lago_wallet_transaction_id: nil,
         billing_timing: "arrears",
-        wallet_credit_before_tax_amount_cents: 0,
-        wallet_credit_after_tax_amount_cents: 0,
+        wallet_credits_before_tax_amount_cents: 0,
+        sub_total_including_taxes_amount_cents: 200 + 2,
+        credit_notes_amount_cents: 0,
+        wallet_credits_after_tax_amount_cents: 0,
         total_amount_cents: 200 + 2
       )
       expect(json[:fees].sole).not_to have_key(:total_after_credits_amount_cents)
@@ -179,9 +181,17 @@ RSpec.describe Api::V2::FeesController do
         subject
 
         expect(response).to have_http_status(:ok)
-        expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 1_000, wallet_credit_after_tax_amount_cents: 500,
-          sub_total_excluding_taxes_amount_cents: 1_000, taxes_amount_cents: 200, total_amount_cents: 2_000 - 1_000 + 200 - 500)
-        expect(json[:fee]).not_to have_key(:total_after_credits_amount_cents)
+        expect(json[:fee]).to include(
+          amount_cents: 2_000,
+          wallet_credits_before_tax_amount_cents: 1_000,
+          sub_total_excluding_taxes_amount_cents: 1_000,
+          taxes_amount_cents: 200,
+          sub_total_including_taxes_amount_cents: 1_000 + 200,
+          credit_notes_amount_cents: 0,
+          wallet_credits_after_tax_amount_cents: 500,
+          total_amount_cents: 2_000 - 1_000 + 200 - 500
+        )
+        expect(json[:fee]).not_to include(:wallet_credit_before_tax_amount_cents, :wallet_credit_after_tax_amount_cents, :total_after_credits_amount_cents)
       end
     end
 
@@ -194,7 +204,7 @@ RSpec.describe Api::V2::FeesController do
       it "returns a zero fee total" do
         subject
 
-        expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 12_000,
+        expect(json[:fee]).to include(wallet_credits_before_tax_amount_cents: 0, wallet_credits_after_tax_amount_cents: 12_000,
           sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 0)
         expect(json[:fee]).not_to have_key(:total_after_credits_amount_cents)
       end
@@ -209,7 +219,8 @@ RSpec.describe Api::V2::FeesController do
       it "deducts the coupon and applied credit note from the fee total" do
         subject
 
-        expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 0,
+        expect(json[:fee]).to include(wallet_credits_before_tax_amount_cents: 0, wallet_credits_after_tax_amount_cents: 0,
+          sub_total_including_taxes_amount_cents: 2_000 - 1_000 + 200, credit_notes_amount_cents: 500,
           total_amount_cents: 2_000 - 1_000 + 200 - 500)
       end
     end

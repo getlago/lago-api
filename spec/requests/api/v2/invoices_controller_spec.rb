@@ -189,8 +189,9 @@ RSpec.describe Api::V2::InvoicesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract",
-        wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 0)
-      expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts)
+        wallet_credits_before_tax_amount_cents: 0, wallet_credits_after_tax_amount_cents: 0)
+      expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts,
+        :wallet_credit_before_tax_amount_cents, :wallet_credit_after_tax_amount_cents)
     end
 
     context "when the invoice is a credit purchase invoice" do
@@ -202,6 +203,7 @@ RSpec.describe Api::V2::InvoicesController do
 
         expect(response).to have_http_status(:success)
         expect(json[:invoice]).to include(lago_id: credit_purchase_invoice.id, invoice_type: "credit_purchase")
+        expect(json[:invoice]).not_to include(:wallet_credits_before_tax_amount_cents, :wallet_credits_after_tax_amount_cents)
       end
 
       context "when it is hidden" do
@@ -276,30 +278,48 @@ RSpec.describe Api::V2::InvoicesController do
     end
 
     context "when wallets partially pay the invoice before and after tax" do
+      let(:credit_notes_amount_cents) { 0 }
       let(:contract_invoice) do
         create(:invoice, organization:, customer:, invoice_type: :contract,
           fees_amount_cents: 2_000, prepaid_credit_before_tax_amount_cents: 1_000,
-          sub_total_excluding_taxes_amount_cents: 1_000, taxes_amount_cents: 200,
-          sub_total_including_taxes_amount_cents: 1_200, prepaid_credit_after_tax_amount_cents: 500, total_amount_cents: 700)
+          sub_total_excluding_taxes_amount_cents: 1_000, taxes_amount_cents: 200, credit_notes_amount_cents:,
+          sub_total_including_taxes_amount_cents: 1_200, prepaid_credit_after_tax_amount_cents: 500,
+          total_amount_cents: 700 - credit_notes_amount_cents)
       end
       let(:fee) do
         create(:fee, **fee_attributes, amount_cents: 2_000, precise_amount_cents: 2_000, taxes_amount_cents: 200,
-          precise_wallet_coverage_before_tax_amount_cents: 1_000, precise_wallet_coverage_after_tax_amount_cents: 500)
+          precise_wallet_coverage_before_tax_amount_cents: 1_000, precise_credit_notes_amount_cents: credit_notes_amount_cents,
+          precise_wallet_coverage_after_tax_amount_cents: 500)
       end
 
-      it "returns the same wallet deductions and net total on the invoice and its only fee" do
+      it "returns the same amount breakdown on the invoice and its only fee" do
         subject
 
         amounts = {
-          wallet_credit_before_tax_amount_cents: 1_000,
+          wallet_credits_before_tax_amount_cents: 1_000,
           sub_total_excluding_taxes_amount_cents: 1_000,
           taxes_amount_cents: 200,
-          wallet_credit_after_tax_amount_cents: 500,
+          sub_total_including_taxes_amount_cents: 1_000 + 200,
+          credit_notes_amount_cents: 0,
+          wallet_credits_after_tax_amount_cents: 500,
           total_amount_cents: 2_000 - 1_000 + 200 - 500
         }
         expect(json[:invoice]).to include(amounts.merge(total_due_amount_cents: 700))
         expect(json[:invoice][:fees].sole).to include(amounts)
         expect(json[:invoice][:fees].sole).not_to have_key(:total_after_credits_amount_cents)
+      end
+
+      context "when a credit note also pays part of the invoice" do
+        let(:credit_notes_amount_cents) { 100 }
+
+        it "shows the applied credit note and deducts it from both totals" do
+          subject
+
+          amounts = {sub_total_including_taxes_amount_cents: 1_200, credit_notes_amount_cents: 100,
+                     total_amount_cents: 1_200 - 100 - 500}
+          expect(json[:invoice]).to include(amounts)
+          expect(json[:invoice][:fees].sole).to include(amounts)
+        end
       end
     end
 
