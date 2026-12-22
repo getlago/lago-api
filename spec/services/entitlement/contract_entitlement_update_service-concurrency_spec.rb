@@ -176,7 +176,6 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService, transaction: false
             described_class.call(
               contract: Contract.find(contract.id),
               entitlements_params: {new_feature.code => {}},
-              pinned: true,
               require_unapplied_features: true
             )
           end
