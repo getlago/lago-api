@@ -12,9 +12,7 @@ module Integrations
       def call(**args)
         organization = Organization.find_by(id: args[:organization_id])
 
-        unless organization&.fonoa_enabled?
-          return result.forbidden_failure!(code: "premium_integration_missing")
-        end
+        return result.forbidden_failure!(code: "premium_integration_missing") unless organization&.fonoa_enabled?
 
         integration = Integrations::FonoaIntegration.new(
           organization:,
@@ -25,6 +23,11 @@ module Integrations
           lookup_enabled: args[:lookup_enabled]
         )
         return result.record_validation_failure!(record: integration) unless integration.valid?
+        # Checked again under the lock below: this early answer only saves the call to Fonoa.
+        return sandbox_failure if organization.sandbox? && integration.environment == "production"
+
+        connection = Integrations::Fonoa::ConnectionCheckService.call(integration:)
+        return result.fail_with_error!(connection.error) unless connection.success?
 
         ActiveRecord::Base.transaction do
           if production_in_sandbox?(integration)
