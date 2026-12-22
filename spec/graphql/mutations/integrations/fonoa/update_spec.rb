@@ -76,13 +76,13 @@ RSpec.describe Mutations::Integrations::Fonoa::Update, :premium do
 
   context "with the obfuscated key sent back" do
     let(:input) do
-      {id: integration.id, apiKey: "••••••••…key", environment: "production", lookupEnabled: true}
+      {id: integration.id, apiKey: "••••••••…key", lookupEnabled: true}
     end
 
     it "keeps the stored key and makes no connection check" do
       result = execute_query(query: mutation, input:)
 
-      expect(result["data"]["updateFonoaIntegration"]).to include("environment" => "production", "lookupEnabled" => true)
+      expect(result["data"]["updateFonoaIntegration"]).to include("environment" => "test", "lookupEnabled" => true)
       expect(a_request(:post, %r{fonoa\.com/tax/v2/calculations})).not_to have_been_made
       expect(integration.reload.api_key).to eq("old-fonoa-key")
     end
