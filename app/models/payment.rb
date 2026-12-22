@@ -85,7 +85,7 @@ class Payment < ApplicationRecord
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
-      customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_payments } &&
+      payable.syncs_to_accounting?(:sync_payments) &&
       !payable.product_catalog?
   end
 
@@ -136,7 +136,7 @@ class Payment < ApplicationRecord
   # A payment request pays several invoices with one payment. Only QuickBooks books it, as one payment
   # with a line per invoice.
   def quickbooks_payment_request_syncable?
-    integration = customer.integration_customers.accounting_kind.first&.integration
+    integration = payable.accounting_integration
 
     succeeded? && integration.is_a?(Integrations::QuickbooksIntegration) && integration.sync_payments &&
       payable.invoices.all? { |invoice| invoice.finalized? && !invoice.product_catalog? }

@@ -60,6 +60,19 @@ class PaymentRequest < ApplicationRecord
   def total_due_amount_cents
     (payment_status.to_sym == :succeeded) ? 0 : total_amount_cents
   end
+
+  # With multi_connection, the accounting connection shared by every invoice of the request: one payment is
+  # booked in one accounting company. A request created before mixed connections were refused stays unsynced.
+  def accounting_integration_customer
+    return customer.legacy_accounting_customer unless organization.feature_flag_enabled?(:multi_connection)
+
+    integration_customers = invoices.map(&:accounting_integration_customer).uniq
+    integration_customers.first if integration_customers.size == 1
+  end
+
+  def accounting_integration
+    accounting_integration_customer&.integration
+  end
 end
 
 # == Schema Information

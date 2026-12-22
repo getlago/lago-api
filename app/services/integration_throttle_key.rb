@@ -80,16 +80,64 @@ module IntegrationThrottleKey
     "#{(sandbox == "true") ? "quickbooks-sandbox" : "quickbooks"}:#{realm_id}"
   end
 
+  # The record jobs sync to the accounting link of Invoice#accounting_integration_customer: with multi_connection,
+  # the link of the invoice's snapshot, none without one; without it, the customer's first accounting link.
+  # When that link is NetSuite or Xero, or there is none, QuickBooks is not called.
   def self.lookup(klass, id)
-    customer_id = klass.unscoped.where(id:).pick(:customer_id)
+    customer_id, invoice_id, organization_id = invoice_reference(klass, id)
     return unless customer_id
 
-    # The record jobs sync to the customer's first accounting link, read as customer.integration_customers
-    # .accounting_kind.first: when that link is NetSuite or Xero, QuickBooks is not called.
-    type, integration_id = IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
-      .order(:id).pick(:type, :integration_id)
+    type, integration_id =
+      if multi_connection?(organization_id)
+        snapshot_accounting_integration(invoice_id)
+      else
+        first_accounting_integration(customer_id)
+      end
     integration_id if type == "IntegrationCustomers::QuickbooksCustomer"
   end
 
-  private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup
+  def self.invoice_reference(klass, id)
+    record = klass.unscoped.where(id:)
+
+    case klass.name
+    when "Invoice"
+      record.pick(:customer_id, :id, :organization_id)
+    when "CreditNote"
+      record.pick(:customer_id, :invoice_id, :organization_id)
+    when "Payment"
+      customer_id, payable_type, payable_id, organization_id =
+        record.pick(:customer_id, :payable_type, :payable_id, :organization_id)
+      [customer_id, payable_invoice_id(payable_type, payable_id), organization_id]
+    end
+  end
+
+  # A payment request is synced only when all its invoices share one accounting link
+  # (PaymentRequest#accounting_integration_customer), so any of its invoices names it.
+  def self.payable_invoice_id(payable_type, payable_id)
+    case payable_type
+    when "Invoice"
+      payable_id
+    when "PaymentRequest"
+      PaymentRequest::AppliedInvoice.where(payment_request_id: payable_id).order(:invoice_id).pick(:invoice_id)
+    end
+  end
+
+  def self.multi_connection?(organization_id)
+    Organization.find_by(id: organization_id)&.feature_flag_enabled?(:multi_connection) || false
+  end
+
+  def self.snapshot_accounting_integration(invoice_id)
+    InvoiceConnection.accounting
+      .where(invoice_id:)
+      .joins(:integration_customer)
+      .pick("integration_customers.type", "integration_customers.integration_id")
+  end
+
+  def self.first_accounting_integration(customer_id)
+    IntegrationCustomers::BaseCustomer.where(customer_id:).accounting_kind
+      .order(:created_at, :id).pick(:type, :integration_id)
+  end
+
+  private_class_method :company_key, :warn_fail_open, :cached, :company_key_for, :lookup, :invoice_reference,
+    :snapshot_accounting_integration, :multi_connection?, :first_accounting_integration, :payable_invoice_id
 end

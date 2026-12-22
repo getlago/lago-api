@@ -731,11 +731,72 @@ RSpec.describe Payment do
 
         before do
           create(:quickbooks_integration, organization:, sync_payments: true)
-          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:)
+          create(:hubspot_customer, integration: create(:hubspot_integration, organization:), customer:, is_default: true)
         end
 
         it "returns false" do
           expect(method_call).to eq(false)
+        end
+      end
+
+      context "when the customer has two accounting links with different settings" do
+        let(:customer) { create(:customer, organization:) }
+        let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+        # NetSuite is the oldest link despite its higher id, so it is the customer's first accounting link.
+        let(:netsuite_customer) do
+          create(:netsuite_customer, id: link_ids.last, customer:, created_at: 2.days.ago,
+            integration: create(:netsuite_integration, organization:, sync_payments: false))
+        end
+        let(:xero_customer) do
+          create(:xero_customer, id: link_ids.first, customer:, is_default: false,
+            integration: create(:xero_integration, organization:, sync_payments: true))
+        end
+
+        before do
+          netsuite_customer
+          xero_customer
+        end
+
+        it "returns false, following the first link only" do
+          expect(method_call).to eq(false)
+        end
+
+        context "with multi_connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+          it "returns true when the invoice snapshotted the link that syncs" do
+            create(:invoice_connection, invoice: invoice, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer)
+
+            expect(method_call).to eq(true)
+          end
+
+          it "returns false when the invoice snapshotted the link that does not sync" do
+            create(:invoice_connection, invoice: invoice, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
+
+            expect(method_call).to eq(false)
+          end
+        end
+      end
+
+      context "when the invoice skipped the accounting connection" do
+        let(:customer) { create(:customer, organization:) }
+
+        before do
+          integration = create(:netsuite_integration, organization:, sync_payments: true)
+          create(:netsuite_customer, integration:, customer:)
+          create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: nil)
+        end
+
+        it "returns true" do
+          expect(method_call).to eq(true)
+        end
+
+        context "with multi_connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+          it "returns false" do
+            expect(method_call).to eq(false)
+          end
         end
       end
     end
@@ -828,6 +889,38 @@ RSpec.describe Payment do
 
       it "returns false" do
         expect(method_call).to eq(false)
+      end
+    end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      # The Xero default comes first by id, so the customer's first accounting link is not QuickBooks.
+      let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+      let(:quickbooks_customer) do
+        integration = create(:quickbooks_integration, organization:, sync_payments: true)
+        create(:quickbooks_customer, id: link_ids.last, integration:, customer:, is_default: false)
+      end
+
+      before do
+        create(:xero_customer, id: link_ids.first, integration: create(:xero_integration, organization:, sync_payments: true), customer:)
+        create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+      end
+
+      context "when the invoices of the request are synced to QuickBooks" do
+        it "returns true, whatever the customer default" do
+          expect(method_call).to eq(true)
+        end
+      end
+
+      context "when the invoices of the request use different accounting connections" do
+        before do
+          other_invoice = create(:invoice, customer:, organization:, status: :finalized)
+          create(:payment_request_applied_invoice, payment_request:, invoice: other_invoice)
+        end
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
       end
     end
   end

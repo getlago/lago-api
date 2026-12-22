@@ -47,7 +47,7 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
     it "returns a successful result with customer and payment request object" do
       expect(result).to be_success
       expect(result.customer).to eq customer
-      expect(result.payment_request).to eq payment_request
+      expect(result.payment_requests).to eq [payment_request]
     end
 
     it "creates a payment request with customer overdue invoices" do
@@ -187,7 +187,7 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
       before { invoice_5 }
 
       it "creates payment only for ready_for_processing invoice" do
-        expect(result.payment_request).to eq payment_request
+        expect(result.payment_requests).to eq [payment_request]
         expect(PaymentRequests::CreateService).to have_received(:call)
           .with(organization:,
             params: {
@@ -195,6 +195,55 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
               lago_invoice_ids: [invoice_2.id]
             },
             dunning_campaign:)
+      end
+    end
+
+    context "when multi_connection is enabled" do
+      let(:organization) do
+        create :organization, premium_integrations: %w[auto_dunning], feature_flags: ["multi_connection"]
+      end
+
+      let(:netsuite_customer) { create :netsuite_customer, customer: }
+
+      before do
+        create :invoice_connection, invoice: invoice_2, category: :accounting,
+          payment_provider_customer: nil, integration_customer: netsuite_customer
+      end
+
+      context "when the overdue invoices sync to one accounting connection" do
+        let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+
+        before do
+          create :invoice_connection, invoice: invoice_5, category: :accounting,
+            payment_provider_customer: nil, integration_customer: netsuite_customer
+        end
+
+        it "creates one payment request" do
+          expect(result.payment_requests).to eq [payment_request]
+          expect(PaymentRequests::CreateService).to have_received(:call).once
+          expect(PaymentRequests::CreateService).to have_received(:call) do |args|
+            expect(args[:params][:lago_invoice_ids]).to match_array([invoice_2.id, invoice_5.id])
+          end
+        end
+      end
+
+      context "when the overdue invoices sync to different accounting connections" do
+        let(:xero_customer) { create :xero_customer, customer:, is_default: false }
+        let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+
+        before do
+          create :invoice_connection, invoice: invoice_5, category: :accounting,
+            payment_provider_customer: nil, integration_customer: xero_customer
+        end
+
+        it "creates one payment request per accounting connection" do
+          expect(result.payment_requests).to eq [payment_request, payment_request]
+
+          expect(PaymentRequests::CreateService).to have_received(:call)
+            .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]}, dunning_campaign:)
+          expect(PaymentRequests::CreateService).to have_received(:call)
+            .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_5.id]}, dunning_campaign:)
+        end
       end
     end
   end

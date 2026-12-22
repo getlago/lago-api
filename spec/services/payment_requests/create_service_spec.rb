@@ -133,6 +133,62 @@ RSpec.describe PaymentRequests::CreateService, :premium do
       end
     end
 
+    context "when invoices sync to different accounting connections" do
+      let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+      let(:xero_customer) { create(:xero_customer, customer:, is_default: false) }
+      let(:first_invoice_connection) { xero_customer }
+
+      before do
+        organization.update!(feature_flags: ["multi_connection"])
+        netsuite_customer
+
+        create(:invoice_connection, invoice: first_invoice, category: :accounting,
+          payment_provider_customer: nil, integration_customer: first_invoice_connection)
+        create(:invoice_connection, invoice: second_invoice, category: :accounting,
+          payment_provider_customer: nil, integration_customer: netsuite_customer)
+      end
+
+      it "returns a validation failure" do
+        result = create_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("invoices_have_different_accounting_connections")
+      end
+
+      it "does not create a payment request" do
+        expect { create_service.call }.not_to change { customer.payment_requests.count }
+      end
+
+      context "when one invoice skipped the accounting connection" do
+        let(:first_invoice_connection) { nil }
+
+        it "returns a validation failure" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("invoices_have_different_accounting_connections")
+        end
+      end
+
+      context "when both invoices snapshotted the same connection" do
+        let(:first_invoice_connection) { netsuite_customer }
+
+        it "creates a payment request" do
+          expect { create_service.call }.to change { customer.payment_requests.count }.by(1)
+        end
+      end
+
+      context "when multi_connection is disabled" do
+        before { organization.update!(feature_flags: []) }
+
+        it "creates a payment request" do
+          expect { create_service.call }.to change { customer.payment_requests.count }.by(1)
+        end
+      end
+    end
+
     context "when a payment method is provided" do
       let(:payment_method) { create(:payment_method, organization:, customer:) }
 
