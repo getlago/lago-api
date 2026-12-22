@@ -80,6 +80,17 @@ RSpec.describe "have_produced matcher", aggregate_failures: false do # rubocop:d
       .to raise_error(RSpec::Expectations::ExpectationNotMetError, /Sent logs: none/)
   end
 
+  it "refuses an option it does not check, a count in a negation and another target" do
+    expect { have_produced("wallet.updated").with_options(chnages: {}) }
+      .to raise_error(ArgumentError, /cannot check chnages/)
+    expect { have_produced("wallet.updated").with_options(after_commit: true) }
+      .to raise_error(ArgumentError, /use .after_commit/)
+    expect { expect(Utils::ActivityLog).not_to have_produced("wallet.updated").once }
+      .to raise_error(ArgumentError, /count in a negation/)
+    expect { expect(Utils::SecurityLog).not_to have_produced("wallet.updated") }
+      .to raise_error(ArgumentError, /not Utils::SecurityLog/)
+  end
+
   it "fails on a type missing from the activity types, also in a negation" do
     expect { expect(Utils::ActivityLog).to have_produced("wallet.unknown") }
       .to raise_error(RSpec::Expectations::ExpectationNotMetError, /'wallet.unknown' is not in/)

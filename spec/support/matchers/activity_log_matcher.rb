@@ -9,6 +9,9 @@ module ActivityLogRecorder
 
   Log = Data.define(:object, :activity_type, :options)
 
+  # The options `with_options` checks. `after_commit` has its own chain.
+  CHECKED_OPTIONS = %i[changes activity_object activity_id].freeze
+
   class << self
     def reset
       MUTEX.synchronize { @logs = [] }
@@ -58,9 +61,11 @@ end
 #
 # A positive match of a type without `.after_commit` expects a log sent right away (`after_commit: false`).
 # A negated match refuses any log of the type, whatever the options it was not given.
-# Other options (`changes:`, `activity_object:`, `activity_id:`) are checked only when given.
+# Other options (`changes:`, `activity_object:`, `activity_id:`) are checked only when given. Any other key,
+# a count in a negation, or a target other than `Utils::ActivityLog` raises an ArgumentError.
 RSpec::Matchers.define :have_produced do |activity_type = nil|
   match do |actual|
+    check_target!(actual)
     next false if unknown_type?
 
     # A bare count (`have_produced.twice`) counts every log, whenever it was sent.
@@ -70,6 +75,9 @@ RSpec::Matchers.define :have_produced do |activity_type = nil|
   end
 
   match_when_negated do |actual|
+    check_target!(actual)
+    # `not_to have_produced.once` reads as "not exactly once", but would check that no log was sent.
+    raise ArgumentError, "have_produced does not take a count in a negation" if @count
     next false if unknown_type?
 
     @matching_logs = ActivityLogRecorder.logs.select { |log| matches_log?(log, after_commit_default: nil) }
@@ -89,7 +97,13 @@ RSpec::Matchers.define :have_produced do |activity_type = nil|
   end
 
   chain :with_options do |options|
-    @options = options
+    unknown = options.keys.map(&:to_sym) - ActivityLogRecorder::CHECKED_OPTIONS
+    if unknown.any?
+      raise ArgumentError, "have_produced cannot check #{unknown.join(", ")} with with_options " \
+        "(use .after_commit for after_commit)"
+    end
+
+    @options = options.transform_keys(&:to_sym)
   end
 
   chain :once do
@@ -106,6 +120,12 @@ RSpec::Matchers.define :have_produced do |activity_type = nil|
 
   # For `.exactly(n).times`.
   chain :times do
+  end
+
+  define_method :check_target! do |actual|
+    return if actual == Utils::ActivityLog
+
+    raise ArgumentError, "have_produced reads the logs of Utils::ActivityLog, not #{actual.inspect}"
   end
 
   define_method :unknown_type? do
