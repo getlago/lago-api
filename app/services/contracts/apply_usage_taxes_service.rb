@@ -36,7 +36,7 @@ module Contracts
     delegate :customer, to: :contract
 
     def customer_provider_taxation?
-      customer.tax_customer.present?
+      customer.legacy_tax_customer.present?
     end
 
     def preload_local_taxes
@@ -65,7 +65,7 @@ module Contracts
     end
 
     def tax_provider
-      customer.tax_customer.integration.provider_key
+      customer.legacy_tax_customer.integration.provider_key
     end
 
     # Never saved: it only carries what the provider prices a draft with.
