@@ -201,5 +201,25 @@ module Organizations
       "user_devices" => "user accounts outlive their organizations",
       "users" => "user accounts outlive their organizations"
     }.freeze
+
+    # The ClickHouse tables that store rows, from db/clickhouse_migrate and db/clickhouse_migrate/cloud, with the
+    # expression naming the organization of a row. Kafka tables and materialized views store nothing: their rows land
+    # in these. The dead letter queues are Kafka tables when self-hosted, and store each failed event in Cloud.
+    CLICKHOUSE_TABLES = {
+      "activity_logs" => "organization_id",
+      "api_logs" => "organization_id",
+      "events_dead_letter" => "organization_id",
+      "events_dead_letter_queue" => "toString(event.organization_id)",
+      "events_enriched" => "organization_id",
+      "events_raw" => "organization_id",
+      "ingested_events_per_minute" => "organization_id",
+      "product_events_dead_letter" => "organization_id",
+      "product_events_dead_letter_queue" => "toString(event.organization_id)",
+      "product_events_enriched" => "organization_id",
+      "product_events_raw" => "organization_id",
+      "product_usage_buckets_15m" => "organization_id",
+      "security_logs" => "organization_id",
+      "usage_buckets_15m" => "organization_id"
+    }.freeze
   end
 end

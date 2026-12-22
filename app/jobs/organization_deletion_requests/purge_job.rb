@@ -13,7 +13,11 @@ module OrganizationDeletionRequests
       return unless deletion_request
 
       result = OrganizationDeletionRequests::PurgeService.call!(deletion_request:)
-      self.class.perform_later(deletion_request_id) if result.resume
+      return unless result.resume
+
+      # Waiting on ClickHouse: the next run checks again later rather than holding this thread.
+      job = result.resume_after ? self.class.set(wait: result.resume_after) : self.class
+      job.perform_later(deletion_request_id)
     end
   end
 end

@@ -16,5 +16,6 @@
 ### ClickHouse
 
 - Self-hosted migrations live in `db/clickhouse_migrate/`. ClickHouse Cloud DDL lives in `db/clickhouse_migrate/cloud/NN_*.sql`, run by hand in order when a cluster is created, so a change to an existing Cloud table is a new numbered `ALTER` script, not an edit.
+- A table that stores rows of an organization, self-hosted or Cloud, is listed in `Organizations::Purge::CLICKHOUSE_TABLES` with the expression naming its organization, so its deletion purges it. `spec/services/organizations/purge_spec.rb` checks the migrated test database and the Cloud scripts.
 - ClickHouse DDL is not transactional: one DDL change per migration, explicit `up` and `down`, `IF NOT EXISTS` and `IF EXISTS` guards.
 - Kafka engine tables cannot be altered: drop and recreate the queue table and its materialized view.

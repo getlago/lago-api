@@ -28,6 +28,15 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
     )
   end
 
+  context "when the purge failed in its ClickHouse step" do
+    before { deletion_request.update!(clickhouse_started_at: 3.hours.ago) }
+
+    it "gives the step a new window" do
+      expect(result).to be_success
+      expect(deletion_request.reload.clickhouse_started_at).to be_nil
+    end
+  end
+
   context "when the purge failed on its last temporary failure in a row" do
     let(:last_error) { {"class" => "ActiveRecord::LockWaitTimeout", "temporary_failures" => 5} }
 

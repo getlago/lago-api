@@ -34,7 +34,8 @@ module Admin
         next result.not_found_failure!(resource: "organization") unless production
 
         last_error = deletion_request.last_error&.except("temporary_failures")
-        deletion_request.update!(status: :pending, failed_at: nil, last_error:)
+        # A new window for the ClickHouse step, unless it has ended.
+        deletion_request.update!(status: :pending, failed_at: nil, last_error:, clickhouse_started_at: nil)
         deletion_audit_logs!([production, production.sandbox_organization].compact, deletion_request, action: :deletion_retried)
 
         result.deletion_request = deletion_request

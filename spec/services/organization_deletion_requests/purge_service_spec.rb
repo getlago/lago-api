@@ -5,11 +5,14 @@ require "rails_helper"
 RSpec.describe OrganizationDeletionRequests::PurgeService do
   subject(:result) { described_class.call(deletion_request:, time_budget:) }
 
+  include_context "with clickhouse availability"
+
   let(:organization) { create(:organization, deletion_requested_at: 91.days.ago) }
   let(:deletion_request) do
     create(:organization_deletion_request, organization_id: organization.id, purge_at:, status:, last_error:, deleted_counts:,
-      versions_cursors:)
+      versions_cursors:, disconnected_at:)
   end
+  let(:disconnected_at) { nil }
   let(:purge_at) { 1.minute.ago }
   let(:status) { :pending }
   let(:last_error) { nil }
@@ -17,6 +20,7 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
   let(:versions_cursors) { {} }
   let(:time_budget) { 1.minute }
   let(:customer) { create(:customer, organization:) }
+  let(:clickhouse_enabled) { nil }
 
   before do
     customer
@@ -118,6 +122,11 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         expect(deletion_request.attempts).to eq(1)
         expect(deletion_request.last_error).to be_nil
         expect(deletion_request.deleted_counts).to include("customers" => 1)
+        # The 1-day sweep follows the 1-hour one: 24 - 1 = 23 hours.
+        expect(Organizations::PurgeClickhouseJob).to have_been_enqueued
+          .with([organization.id], deletion_request.id, [23.hours.to_i]).at(1.hour.from_now)
+        expect(deletion_request.disconnected_at).to eq(Time.current)
+        expect(deletion_request.clickhouse_purged_at).to eq(Time.current)
       end
 
       expect(Organization.exists?(organization.id)).to be(false)
@@ -129,6 +138,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
     context "when the time budget is spent" do
       let(:time_budget) { 0 }
 
+      before { stub_const("#{described_class}::MIN_POSTGRES_SLICE", 0.seconds) }
+
       it "keeps the request purging and asks for another run" do
         travel_to(2.hours.from_now) do
           expect(result.resume).to be(true)
@@ -139,6 +150,41 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         end
 
         expect(Organization.exists?(organization.id)).to be(true)
+      end
+    end
+
+    context "when the disconnects spend the time budget" do
+      let(:time_budget) { 0 }
+
+      it "still gives the PostgreSQL slice its minimum, so the next run does not disconnect again" do
+        expect(result.resume).to be(false)
+        expect(deletion_request.reload).to be_purged
+        expect(deletion_request.deleted_counts).to include("customers" => 1)
+      end
+    end
+
+    context "when it was disconnected by an earlier run that deleted nothing" do
+      let(:disconnected_at) { 1.hour.ago }
+
+      it "does not disconnect again" do
+        expect(result.resume).to be(false)
+        expect(OrganizationDeletionRequests::DisconnectService).not_to have_received(:call!)
+      end
+    end
+
+    context "when a ClickHouse sweep adds its counts during the run" do
+      before do
+        allow(Organizations::PurgeService).to receive(:call!).and_wrap_original do |purge, **options|
+          OrganizationDeletionRequests::MergeProgressService.call!(
+            deletion_request: OrganizationDeletionRequest.find(deletion_request.id), deleted_counts: {"clickhouse.api_logs" => 4}
+          )
+          purge.call(**options)
+        end
+      end
+
+      it "keeps them" do
+        result
+        expect(deletion_request.reload.deleted_counts).to include("clickhouse.api_logs" => 4, "customers" => 1)
       end
     end
 
@@ -194,6 +240,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
 
     it "disconnects both, purges the sandbox, then the production on the next run" do
       expect(result.resume).to be(true)
+      expect(Organizations::PurgeClickhouseJob).to have_been_enqueued.with([sandbox.id], deletion_request.id, [23.hours.to_i])
+      expect(Organizations::PurgeClickhouseJob).not_to have_been_enqueued.with([organization.id], any_args)
       expect(OrganizationDeletionRequests::DisconnectService).to have_received(:call!).with(organizations: [sandbox, organization])
       expect(Organization.exists?(sandbox.id)).to be(false)
       expect(Organization.exists?(organization.id)).to be(true)
@@ -208,11 +256,223 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       # One customer in the sandbox, then one in the production.
       expect(deletion_request.deleted_counts["customers"]).to eq(2)
       expect(OrganizationDeletionRequests::DisconnectService).to have_received(:call!).once
+      expect(Organizations::PurgeClickhouseJob).to have_been_enqueued.with([organization.id], deletion_request.id, [23.hours.to_i])
+    end
+  end
+
+  context "when ClickHouse holds rows of the organization and its sandbox", clickhouse: true do
+    let(:clickhouse_enabled) { "true" }
+    let(:organization) { create(:organization, :with_sandbox, deletion_requested_at: 91.days.ago) }
+    let(:sandbox) { organization.sandbox_organization }
+    let(:other_organization) { create(:organization) }
+    let(:clickhouse) { Clickhouse::BaseRecord.connection }
+    let(:time_budget) { 0 }
+
+    before do
+      stub_const("Organizations::PurgeClickhouseService::POLL_INTERVAL", 0.05.seconds)
+      [organization, sandbox, other_organization].each do
+        clickhouse.execute(sanitize("INSERT INTO events_raw (organization_id, ingested_at) VALUES (?, now())", it.id), format: nil)
+      end
+    end
+
+    def sanitize(sql, *values)
+      Clickhouse::BaseRecord.sanitize_sql_array([sql, *values])
+    end
+
+    def events(*organizations)
+      clickhouse.select_value(sanitize("SELECT count() FROM events_raw WHERE organization_id IN (?)", organizations.map(&:id))).to_i
+    end
+
+    it "deletes them first, and purges the organizations once ClickHouse has applied the deletes" do
+      expect(result.resume).to be(true)
+      expect(Organization.where(id: [organization.id, sandbox.id]).count).to eq(2)
+      expect(deletion_request.reload).to be_purging
+      expect(deletion_request.deleted_counts).to eq("clickhouse.events_raw" => 2)
+
+      expect(described_class.call(deletion_request: deletion_request.reload, time_budget: 1.minute).resume).to be(true)
+      expect(events(organization, sandbox)).to eq(0)
+      expect(Organization.exists?(sandbox.id)).to be(false)
+
+      expect(described_class.call(deletion_request: deletion_request.reload, time_budget: 1.minute).resume).to be(false)
+      deletion_request.reload
+      expect(deletion_request).to be_purged
+      expect(deletion_request.deleted_counts).to include("clickhouse.events_raw" => 2, "customers" => 1)
+      expect(events(other_organization)).to eq(1)
+    end
+
+    context "when ClickHouse is still applying the deletes of an earlier run" do
+      before { clickhouse.execute("SYSTEM STOP MERGES events_raw") }
+      after { clickhouse.execute("SYSTEM START MERGES events_raw") }
+
+      it "touches the request and asks for a later run, without counting the rows again" do
+        result
+        first_touch = deletion_request.reload.updated_at
+
+        travel(10.minutes) do
+          rerun = described_class.call(deletion_request: deletion_request.reload, time_budget:)
+
+          expect(rerun.resume).to be(true)
+          expect(rerun.resume_after).to eq(described_class::CLICKHOUSE_RECHECK_DELAY)
+          deletion_request.reload
+          expect(deletion_request.deleted_counts).to eq("clickhouse.events_raw" => 2)
+          expect(deletion_request.updated_at).to be > first_touch
+        end
+      end
+    end
+
+    context "when the ClickHouse step has ended" do
+      before do
+        deletion_request.update!(status: :purging, disconnected_at: 2.hours.ago, clickhouse_started_at: 2.hours.ago,
+          clickhouse_purged_at: 1.hour.ago)
+        allow(Organizations::PurgeClickhouseService).to receive(:call!).and_call_original
+      end
+
+      it "skips it, and purges the organizations" do
+        expect(described_class.call(deletion_request:, time_budget: 1.minute).resume).to be(true)
+        expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+        expect(Organization.exists?(sandbox.id)).to be(false)
+      end
+    end
+
+    context "when ClickHouse is still not clean an hour after the step started" do
+      around { |example| freeze_time { example.run } }
+
+      before do
+        clickhouse.execute("SYSTEM STOP MERGES events_raw")
+        deletion_request.update!(status: :purging, disconnected_at: 1.hour.ago, clickhouse_started_at: 1.hour.ago)
+      end
+
+      after { clickhouse.execute("SYSTEM START MERGES events_raw") }
+
+      it "ends the step, and purges the organizations, leaving the rest to the late sweeps" do
+        expect(described_class.call(deletion_request:, time_budget: 1.minute).resume).to be(true)
+        expect(deletion_request.reload.clickhouse_purged_at).to eq(Time.current)
+        expect(Organization.exists?(sandbox.id)).to be(false)
+      end
+    end
+
+    context "when another run holds the ClickHouse step" do
+      before do
+        allow(OrganizationDeletionRequest).to receive(:with_advisory_lock_result).and_call_original
+        allow(OrganizationDeletionRequest).to receive(:with_advisory_lock_result)
+          .with(described_class::CLICKHOUSE_STEP_LOCK, timeout_seconds: 0).and_return(WithAdvisoryLock::FAILED_TO_LOCK)
+        allow(Organizations::PurgeClickhouseService).to receive(:call!).and_call_original
+      end
+
+      it "waits for it, without issuing any delete" do
+        expect(result.resume).to be(true)
+        expect(result.resume_after).to eq(described_class::CLICKHOUSE_RECHECK_DELAY)
+        expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+        expect(deletion_request.reload.clickhouse_started_at).to be_nil
+      end
+    end
+
+    context "when another request is in its ClickHouse step" do
+      let(:other_request) do
+        create(:organization_deletion_request, organization_id: other_organization.id, status: :purging, purge_at: 1.day.ago,
+          started_at: 1.hour.ago, clickhouse_started_at: 1.hour.ago)
+      end
+
+      before do
+        other_request
+        allow(Organizations::PurgeClickhouseService).to receive(:call!).and_call_original
+      end
+
+      it "waits for its turn, touching the request, without starting its own step" do
+        travel(1.minute) do
+          expect(result.resume).to be(true)
+          expect(result.resume_after).to eq(described_class::CLICKHOUSE_RECHECK_DELAY)
+          deletion_request.reload
+          expect(deletion_request).to be_purging
+          expect(deletion_request.updated_at).to eq(Time.current)
+          expect(deletion_request.clickhouse_started_at).to be_nil
+        end
+        expect(Organizations::PurgeClickhouseService).not_to have_received(:call!)
+        expect(events(organization, sandbox)).to eq(2)
+      end
+
+      context "when that request has ended its step" do
+        before { other_request.update!(clickhouse_purged_at: 1.minute.ago) }
+
+        it "starts its own" do
+          result
+          expect(Organizations::PurgeClickhouseService).to have_received(:call!)
+          expect(deletion_request.reload.clickhouse_started_at).to be_present
+        end
+      end
+    end
+
+    context "when ClickHouse fails after issuing deletes" do
+      let(:error) do
+        Organizations::PurgeClickhouseService::TemporaryError.new("ClickHouse answered 503")
+          .tap { it.deleted_counts = {"clickhouse.events_raw" => 2} }
+      end
+      let(:last_error) { {"class" => "Net::ReadTimeout", "temporary_failures" => 2} }
+      let(:status) { :purging }
+
+      before { allow(Organizations::PurgeClickhouseService).to receive(:call!).and_raise(error) }
+
+      it "counts the rows of those deletes, and keeps counting the temporary failures" do
+        expect(result.resume).to be(false)
+
+        deletion_request.reload
+        expect(deletion_request.deleted_counts).to eq("clickhouse.events_raw" => 2)
+        expect(deletion_request.last_error).to eq(
+          "class" => "Organizations::PurgeClickhouseService::TemporaryError",
+          "message" => "ClickHouse answered 503",
+          "temporary_failures" => 3
+        )
+      end
+    end
+
+    context "without ClickHouse" do
+      let(:clickhouse_enabled) { nil }
+      let(:time_budget) { 1.minute }
+
+      it "purges the organizations without reaching ClickHouse" do
+        described_class.call(deletion_request:, time_budget:)
+        described_class.call(deletion_request: deletion_request.reload, time_budget:)
+
+        expect(deletion_request.reload).to be_purged
+        expect(deletion_request.deleted_counts.keys).not_to include(a_string_starting_with("clickhouse."))
+        expect(events(organization, sandbox)).to eq(2)
+      end
+    end
+
+    context "when ClickHouse cannot be reached" do
+      before { allow(clickhouse).to receive(:execute).and_raise(Net::ReadTimeout) }
+
+      it "keeps the request purging with a temporary failure, and deletes nothing" do
+        expect(result.resume).to be(false)
+
+        deletion_request.reload
+        expect(deletion_request).to be_purging
+        expect(deletion_request.last_error).to eq(
+          "class" => "Organizations::PurgeClickhouseService::TemporaryError",
+          "message" => "ClickHouse unreachable: Net::ReadTimeout",
+          "temporary_failures" => 1
+        )
+        expect(Organization.exists?(sandbox.id)).to be(true)
+      end
+    end
+
+    context "when ClickHouse refuses a statement" do
+      before { stub_const("Organizations::Purge::CLICKHOUSE_TABLES", {"events_raw" => "unknown_column"}) }
+
+      it "fails the request with the ClickHouse error code, not its message, before deleting anything" do
+        expect { result }.to raise_error(Organizations::PurgeClickhouseService::Error)
+
+        deletion_request.reload
+        expect(deletion_request).to be_failed
+        expect(deletion_request.last_error).to eq("class" => "Organizations::PurgeClickhouseService::Error", "message" => "ClickHouse error 47")
+        expect(Organization.exists?(sandbox.id)).to be(true)
+      end
     end
   end
 
   context "when the request is purging" do
     let(:status) { :purging }
+    let(:disconnected_at) { 1.hour.ago }
     let(:deleted_counts) { {"customers" => 3} }
     let(:last_error) { {"class" => "Stripe::APIConnectionError", "temporary_failures" => 2} }
 
@@ -229,6 +489,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
 
     context "when the time budget is spent" do
       let(:time_budget) { 0 }
+
+      before { stub_const("#{described_class}::MIN_POSTGRES_SLICE", 0.seconds) }
 
       it "clears the temporary failures once the slice ends" do
         expect(result.resume).to be(true)

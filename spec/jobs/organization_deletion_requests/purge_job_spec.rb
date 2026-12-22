@@ -28,6 +28,24 @@ RSpec.describe OrganizationDeletionRequests::PurgeJob do
     end
   end
 
+  context "when the purge waits on ClickHouse" do
+    before do
+      allow(OrganizationDeletionRequests::PurgeService).to receive(:call!)
+        .and_return(OrganizationDeletionRequests::PurgeService::Result.new.tap do
+          it.resume = true
+          it.resume_after = 1.minute
+        end)
+    end
+
+    it "enqueues the next run after that delay" do
+      freeze_time do
+        described_class.perform_now(deletion_request.id)
+
+        expect(described_class).to have_been_enqueued.with(deletion_request.id).at(1.minute.from_now)
+      end
+    end
+  end
+
   context "without the request" do
     it "does nothing" do
       described_class.perform_now(SecureRandom.uuid)

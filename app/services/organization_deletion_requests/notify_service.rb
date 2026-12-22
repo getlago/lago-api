@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 module OrganizationDeletionRequests
-  # Posts a transition of a deletion request to the CS Admin Slack channel, or a billing termination that gave up. It
-  # gives ids, never names, as the message stays in the channel after the purge. `organization_id` and `error_class`
-  # name the organization whose termination failed, a sandbox included, and its error, never the error's message.
+  # Posts a transition of a deletion request to the CS Admin Slack channel, a billing termination that gave up, or a
+  # ClickHouse sweep after the purge that gave up. It gives ids, never names, as the message stays in the channel after
+  # the purge. `organization_id` and `error_class` name the organization whose termination or sweep failed, a sandbox
+  # included, and its error, never the error's message.
   class NotifyService < BaseService
     Result = BaseResult
 
-    EVENTS = %w[held purging purged failed termination_failed].freeze
+    EVENTS = %w[held purging purged failed termination_failed clickhouse_sweep_failed].freeze
 
     class DeliveryError < StandardError; end
 
@@ -56,6 +57,9 @@ module OrganizationDeletionRequests
       when "termination_failed"
         "[❌ Billing termination failed] #{subject}: #{error_class}. " \
           "Some subscriptions, contracts or wallets may still be live."
+      when "clickhouse_sweep_failed"
+        "[❌ ClickHouse sweep failed] #{subject}: #{error_class || reason}. " \
+          "Rows of the organization may remain in ClickHouse: enqueue `Organizations::PurgeClickhouseJob` again once this is fixed."
       end
     end
 
