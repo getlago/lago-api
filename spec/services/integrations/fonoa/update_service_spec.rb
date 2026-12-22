@@ -110,6 +110,18 @@ RSpec.describe Integrations::Fonoa::UpdateService do
 
         it_behaves_like "a failure that keeps the stored integration", BaseService::ThirdPartyFailure
       end
+
+      context "when another integration of the organization uses the code" do
+        before { create(:anrok_integration, organization:, code: "fonoa1") }
+
+        it_behaves_like "a failure that keeps the stored integration", BaseService::ValidationFailure
+
+        it "answers value_already_exist on the code without calling Fonoa" do
+          expect(service_call.error.messages).to eq(code: ["value_already_exist"])
+          expect(a_request(:post, calculations_url)).not_to have_been_made
+          expect(integration.reload.code).to eq("fonoa")
+        end
+      end
     end
 
     context "without a new API key", :premium do

@@ -74,6 +74,17 @@ RSpec.describe Mutations::Integrations::Fonoa::Update, :premium do
     end
   end
 
+  context "when Fonoa throttles the check of the new key" do
+    let(:check_status) { 429 }
+
+    it "answers too_many_provider_requests and keeps the stored key" do
+      result = execute_query(query: mutation, input:)
+
+      expect_graphql_error(result:, message: "too_many_provider_requests")
+      expect(integration.reload.api_key).to eq("old-fonoa-key")
+    end
+  end
+
   context "with the obfuscated key sent back" do
     let(:input) do
       {id: integration.id, apiKey: "••••••••…key", lookupEnabled: true}
