@@ -3,7 +3,6 @@
 module PaymentRequests
   module Payments
     class CashfreeService < BaseService
-      include Customers::PaymentProviderFinder
       include Updatable
       include TypedResults
 
@@ -68,7 +67,11 @@ module PaymentRequests
       delegate :organization, :customer, to: :payable
 
       def cashfree_payment_provider
-        @cashfree_payment_provider ||= payment_provider(customer)
+        @cashfree_payment_provider ||= payable.payment_provider
+      end
+
+      def cashfree_customer
+        @cashfree_customer ||= payable.payment_provider_customer
       end
 
       def client
@@ -162,7 +165,7 @@ module PaymentRequests
           payable:,
           customer:,
           payment_provider_id: cashfree_payment_provider.id,
-          payment_provider_customer_id: customer.cashfree_customer.id,
+          payment_provider_customer_id: cashfree_customer.id,
           amount_cents: payable.total_amount_cents,
           amount_currency: payable.currency.upcase,
           provider_payment_id: cashfree_payment.id
@@ -171,7 +174,7 @@ module PaymentRequests
 
       def deliver_error_webhook(cashfree_error)
         DeliverErrorWebhookService.call_async(payable, {
-          provider_customer_id: customer.cashfree_customer.id,
+          provider_customer_id: cashfree_customer.id,
           provider_error: {
             message: cashfree_error.error_body,
             error_code: cashfree_error.error_code
