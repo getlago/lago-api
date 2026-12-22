@@ -54,7 +54,7 @@ RSpec.describe Webhooks::ContractWalletTransactions::CreatedService do
     let(:params) { {external_id: "top-up-1", credit_amount: "100", priority: 10} }
     let(:event_types) { nil }
 
-    it "only reports creation, already settled" do
+    it "reports a settled entry and a single wallet balance change" do
       perform_enqueued_jobs(only: SendWebhookJob) { top_up }
 
       entry = top_up.wallet_transaction
@@ -63,7 +63,11 @@ RSpec.describe Webhooks::ContractWalletTransactions::CreatedService do
         "purchase_amount_cents" => 0, "invoice_requires_successful_payment" => nil,
         "remaining_credit_amount_cents" => 10_000, "remaining_credit_amount" => "100.00"
       )
-      expect(endpoint.webhooks.sole.payload).to eq(webhook_payload("contract_wallet_transaction.created", settled))
+      expect(endpoint.webhooks.pluck(:webhook_type)).to match_array(%w[contract_wallet_transaction.created contract_wallet.updated])
+      created = endpoint.webhooks.find_by!(webhook_type: "contract_wallet_transaction.created")
+      expect(created.payload).to eq(webhook_payload("contract_wallet_transaction.created", settled))
+      updated = endpoint.webhooks.find_by!(webhook_type: "contract_wallet.updated")
+      expect(updated.payload.dig("contract_wallet", "balance_cents")).to eq(10_000)
     end
   end
 

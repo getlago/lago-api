@@ -7,11 +7,12 @@ module V2
 
     timestamps :last_ongoing_balance_sync_at, :terminated_at, :created_at, :updated_at, :deleted_at
 
-    expandable :taxes, serializer: ::V2::TaxSerializer
-    expandable :metadata, serializer: ::V1::MetadataSerializer
+    expandable :taxes, serializer: ::V2::TaxSerializer, webhooks: true
+    expandable :metadata, serializer: ::V1::MetadataSerializer, webhooks: true
     expandable :credit_allocations, serializer: ::V2::CatalogWalletCreditAllocationSerializer
 
     PRELOADS = [:contract, :customer, SELECTORS_PRELOAD].freeze
+    WEBHOOK_PRELOADS = [*PRELOADS, :metadata, {applied_taxes: :tax}].freeze
 
     def serialize
       {
@@ -39,7 +40,13 @@ module V2
     private
 
     # The kept taxes, latest linked first.
-    def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
+    def taxes
+      if model.applied_taxes.loaded?
+        model.applied_taxes.sort_by { [it.created_at, it.id] }.reverse.filter_map(&:tax)
+      else
+        model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
+      end
+    end
 
     def credit_allocations = ::V2::CatalogWalletCreditAllocationSerializer.listed(model.credit_allocations)
   end

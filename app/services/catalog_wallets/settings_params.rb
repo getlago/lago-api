@@ -33,8 +33,9 @@ module CatalogWallets
     end
 
     def replace_taxes_and_scope!(wallet)
-      CatalogWallets::ApplyTaxesService.call!(wallet:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
-      CatalogWalletSelectors::ReplaceService.call!(wallet:, scope: params[:scope]) unless params[:scope].nil?
+      taxes = CatalogWallets::ApplyTaxesService.call!(wallet:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
+      scope = CatalogWalletSelectors::ReplaceService.call!(wallet:, scope: params[:scope]) unless params[:scope].nil?
+      [taxes&.taxes_changed, scope&.scope_changed]
     end
 
     def malformed_credit_allocation

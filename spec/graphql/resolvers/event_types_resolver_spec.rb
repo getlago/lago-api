@@ -3,6 +3,10 @@
 require "rails_helper"
 
 RSpec.describe Resolvers::EventTypesResolver do
+  let(:wallet_events) do
+    %w[contract_wallet.created contract_wallet.updated contract_wallet_transaction.created contract_wallet_transaction.updated]
+  end
+
   let(:expected_product_catalog_event_types) do
     %w[
       product_category.created product_category.updated product_category.deleted
@@ -14,9 +18,8 @@ RSpec.describe Resolvers::EventTypesResolver do
       plan_entitlement.created plan_entitlement.updated plan_entitlement.deleted
       contract_rate_card.created contract_rate_card.updated contract_rate_card.deleted
       contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
-      contract_wallet_transaction.created contract_wallet_transaction.updated
       contract.created contract.updated contract.published contract.started contract.terminated contract.canceled
-    ]
+    ] + wallet_events
   end
 
   let(:required_permission) { "developers:manage" }
@@ -57,11 +60,11 @@ RSpec.describe Resolvers::EventTypesResolver do
   context "when only product catalog is enabled" do
     let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
 
-    it "hides contract wallet transactions" do
+    it "hides contract wallet and transaction events" do
       result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
 
       expect(result["data"]["eventTypes"].pluck("name")).to match_array(
-        WebhookEndpoint::WEBHOOK_EVENT_TYPES - %w[contract_wallet_transaction.created contract_wallet_transaction.updated]
+        WebhookEndpoint::WEBHOOK_EVENT_TYPES - wallet_events
       )
     end
   end
@@ -101,8 +104,6 @@ RSpec.describe Resolvers::EventTypesResolver do
         contract_rate_card.created contract_rate_card.updated contract_rate_card.deleted
         contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
       ]
-
-      wallet_events = %w[contract_wallet_transaction.created contract_wallet_transaction.updated]
 
       expect(categories_by_name.slice(*plan_events)).to eq(plan_events.index_with("PLANS"))
       expect(categories_by_name.slice(*contract_events)).to eq(contract_events.index_with("CONTRACTS"))

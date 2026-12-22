@@ -3,11 +3,9 @@
 module Webhooks
   module ContractWalletTransactions
     module ContractWalletTransactionPayload
-      private
+      include CatalogWalletPayload
 
-      def object_serializer
-        RenderedBody.new(body: JSON.parse(options.fetch(:payload)))
-      end
+      private
 
       def object_type
         "contract_wallet_transaction"

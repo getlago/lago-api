@@ -28,9 +28,10 @@ module Contracts
         # Every write to a template, its scope, taxes, rules, metadata and alerts included, locks the template's row first:
         # the copy waits for it, so it never mixes two versions of a template.
         templates = contract.catalog_plan.wallets.lock("FOR SHARE")
-        templates.includes(:selectors, :applied_taxes, :credit_allocations, :metadata, alerts: :thresholds).find_each do |plan_wallet|
+        templates.includes(:selectors, :credit_allocations, :metadata, applied_taxes: :tax, alerts: :thresholds).find_each do |plan_wallet|
           wallets << copy(plan_wallet)
         end
+        CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.created", *wallets)
       end
 
       result.wallets = wallets
@@ -54,7 +55,7 @@ module Contracts
         wallet.selectors.create!(organization:, **selector.attributes.slice(*SELECTOR_ATTRIBUTES))
       end
       plan_wallet.applied_taxes.each do |applied_tax|
-        wallet.applied_taxes.create!(organization:, tax_id: applied_tax.tax_id)
+        wallet.applied_taxes.create!(organization:, tax: applied_tax.tax)
       end
       plan_wallet.credit_allocations.each do |allocation|
         wallet.credit_allocations.create!(organization:, **allocation.attributes.slice(*CREDIT_ALLOCATION_ATTRIBUTES))

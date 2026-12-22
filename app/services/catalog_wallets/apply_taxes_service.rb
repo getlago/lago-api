@@ -2,7 +2,7 @@
 
 module CatalogWallets
   class ApplyTaxesService < BaseService
-    Result = BaseResult[:applied_taxes]
+    Result = BaseResult[:applied_taxes, :taxes_changed]
 
     def initialize(wallet:, tax_codes:)
       @wallet = wallet
@@ -17,7 +17,7 @@ module CatalogWallets
       wallet.with_lock do
         requested_tax_ids = taxes_by_code.values.map(&:id)
 
-        wallet.applied_taxes.where.not(tax_id: requested_tax_ids).destroy_all
+        removed = wallet.applied_taxes.where.not(tax_id: requested_tax_ids).destroy_all
 
         result.applied_taxes = tax_codes.map do |tax_code|
           wallet.applied_taxes
@@ -25,6 +25,7 @@ module CatalogWallets
             .find_or_create_by!(tax: taxes_by_code.fetch(tax_code))
         end
 
+        result.taxes_changed = removed.any? || result.applied_taxes.any?(&:previously_new_record?)
         wallet.applied_taxes.reset
         wallet.taxes.reset
       end

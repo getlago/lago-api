@@ -36,18 +36,22 @@ describe CatalogWallets::Ledger::DebitService do
     end
   end
 
-  shared_examples "an outbound transaction webhook" do
-    it "only reports the outbound entry, once for all consumptions" do
+  shared_examples "an outbound transaction webhook" do |remaining_balance|
+    it "reports one outbound entry and one new wallet balance for all consumptions" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
         .with("contract_wallet_transaction.created", an_instance_of(CatalogWalletTransaction), anything)
-      expect(SendWebhookJob).to have_been_enqueued.once
       perform_enqueued_jobs(only: SendWebhookJob)
 
-      expect(organization.webhooks.sole.object_id).to eq(result.wallet_transaction.id)
+      expect(organization.webhooks.pluck(:webhook_type, :object_id)).to match_array([
+        ["contract_wallet_transaction.created", result.wallet_transaction.id],
+        ["contract_wallet.updated", wallet.id]
+      ])
+      updated = organization.webhooks.find_by!(webhook_type: "contract_wallet.updated")
+      expect(updated.payload.dig("contract_wallet", "balance_cents")).to eq(remaining_balance)
     end
   end
 
-  it_behaves_like "an outbound transaction webhook"
+  it_behaves_like "an outbound transaction webhook", 15_000 - 5_000 - 2_000 - 3_000
 
   it "writes one outbound entry for the total" do
     freeze_time do
@@ -143,7 +147,7 @@ describe CatalogWallets::Ledger::DebitService do
     let(:invoice) { nil }
     let(:reason) { "void" }
 
-    it_behaves_like "an outbound transaction webhook"
+    it_behaves_like "an outbound transaction webhook", 15_000 - 4_000
 
     it "takes the credit out of the entry" do
       expect(result).to be_success
