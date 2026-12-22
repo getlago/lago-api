@@ -296,22 +296,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
-    context "when a breakdown entry has an empty rate" do
-      let(:response_items) do
-        [
-          response_item("1", net: 100, tax: 20, breakdown: [{"type" => "indirect", "tax_type" => "VAT", "name" => "TVA", "rate" => "", "amount" => BigDecimal("20")}]),
-          response_item("2", net: 50, tax: 10),
-          response_item("3", net: 30, tax: 6)
-        ]
-      end
-
-      it "raises amount_mismatch and reports I4" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax breakdown entries must have a rate and a name") { |e| expect(e.code).to eq("amount_mismatch") }
-        expect(Sentry).to have_received(:capture_message)
-          .with(kind_of(String), level: :warning, extra: {check: "I4", invoice_id: invoice.id, integration_id: integration.id})
-      end
-    end
-
     context "when a tax amount is not a number" do
       let(:response_items) do
         [
@@ -328,13 +312,39 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
-    context "when total_net is empty" do
-      let(:result_overrides) { {"total_net" => ""} }
+    [
+      ["an empty rate", {"rate" => ""}],
+      ["an empty tax amount", {"amount" => ""}],
+      ["a NaN tax amount", {"amount" => "NaN"}],
+      ["an infinite rate", {"rate" => "Infinity"}]
+    ].each do |label, override|
+      context "when a breakdown entry has #{label}" do
+        let(:response_items) do
+          entry = {"type" => "indirect", "tax_type" => "VAT", "name" => "TVA", "rate" => BigDecimal("0.2"), "amount" => BigDecimal("20")}.merge(override)
+          [
+            response_item("1", net: 100, tax: 20, breakdown: [entry]),
+            response_item("2", net: 50, tax: 10),
+            response_item("3", net: 30, tax: 6)
+          ]
+        end
 
-      it "raises amount_mismatch and reports I2" do
-        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error) { |e| expect(e.code).to eq("amount_mismatch") }
-        expect(Sentry).to have_received(:capture_message)
-          .with(kind_of(String), level: :warning, extra: {check: "I2", invoice_id: invoice.id, integration_id: integration.id})
+        it "raises amount_mismatch and reports I6" do
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa answer has an amount that is not a number") { |e| expect(e.code).to eq("amount_mismatch") }
+          expect(Sentry).to have_received(:capture_message)
+            .with(kind_of(String), level: :warning, extra: {check: "I6", invoice_id: invoice.id, integration_id: integration.id})
+        end
+      end
+    end
+
+    ["", "NaN"].each do |total_net|
+      context "when total_net is #{total_net.inspect}" do
+        let(:result_overrides) { {"total_net" => total_net} }
+
+        it "raises amount_mismatch and reports I6" do
+          expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error) { |e| expect(e.code).to eq("amount_mismatch") }
+          expect(Sentry).to have_received(:capture_message)
+            .with(kind_of(String), level: :warning, extra: {check: "I6", invoice_id: invoice.id, integration_id: integration.id})
+        end
       end
     end
 

@@ -58,7 +58,7 @@ module Integrations
             refuse!("I3", ROUNDING_MESSAGE) unless valid
 
             # Applying provider taxes keys each tax on its name and rate, and fails on a missing one.
-            if breakdown_of(item).any? { |entry| decimal(entry["rate"]).nil? || (entry["name"].blank? && entry["tax_type"].blank?) }
+            if breakdown_of(item).any? { |entry| entry["rate"].nil? || (entry["name"].blank? && entry["tax_type"].blank?) }
               refuse!("I4", "Fonoa tax breakdown entries must have a rate and a name")
             end
           end
@@ -129,12 +129,19 @@ module Integrations
           ((decimal(value) || BigDecimal(0)) * subunit).to_i
         end
 
-        # A blank value counts as missing. A value that is not a number refuses the whole answer.
+        # A missing value is nil. Any other value that is not a finite number refuses the whole answer.
         def decimal(value)
-          return if value.blank?
+          return if value.nil?
 
-          BigDecimal(value.to_s)
+          number = BigDecimal(value.to_s)
+          return number if number.finite?
+
+          refuse_not_a_number!
         rescue ArgumentError, TypeError
+          refuse_not_a_number!
+        end
+
+        def refuse_not_a_number!
           refuse!("I6", "Fonoa answer has an amount that is not a number")
         end
       end
