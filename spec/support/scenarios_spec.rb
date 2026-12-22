@@ -347,7 +347,7 @@ RSpec.describe Scenarios do
         "kind: flow\ntests: [{ steps: [] }]\n", /test 1: `description` is required/
       ],
       "a test without steps" => [
-        "kind: flow\ntests: [{ description: a }]\n", /test 1 takes `steps` or `interfaces`/
+        "kind: flow\ntests: [{ description: a }]\n", /test 1: `steps` takes a list/
       ],
       "two tests with one description" => [
         "kind: flow\ntests: [{ description: a, steps: [] }, { description: a, steps: [] }]\n", /each test needs its own `description`: \["a"\]/
@@ -356,15 +356,15 @@ RSpec.describe Scenarios do
         "kind: flow\nsetup: { customer: }\ntests: [{ description: a, setup: { customer: }, steps: [] }]\n",
         /test 1: the `setup` of the file already binds \["customer"\]/
       ],
-      "steps with interfaces" => [
-        "kind: flow\ndescription: x\nsteps: []\ninterfaces: { v1: { steps: [] } }\n",
-        /`steps` and `interfaces` cannot go together/
+      "an unknown via on the file" => [
+        "kind: flow\ndescription: x\nvia: soap\nsteps: []\n", /`via` must be one of rest, graphql/
       ],
-      "an unknown interface" => [
-        "kind: flow\ndescription: x\ninterfaces: { v3: { steps: [] } }\n", /`interfaces` takes a hash of v1, v2, graphql/
+      "a test with an unknown organization key" => [
+        "kind: flow\ntests: [{ description: a, organization: { colour: red }, steps: [] }]\n",
+        /test 1: unknown `organization` keys \["colour"\]/
       ],
-      "an interface without steps" => [
-        "kind: flow\ndescription: x\ninterfaces: { v1: [] }\n", /the `v1` interface takes `steps`, a list/
+      "a test with an unknown api_version" => [
+        "kind: flow\ntests: [{ description: a, api_version: 3, steps: [] }]\n", /test 1: `api_version` must be one of 1, 2/
       ],
       "at on a travel" => [
         "kind: flow\ndescription: x\nsteps:\n  - travel: \"@now+1d\"\n    at: \"@now\"\n", /step 1 \(travel\): `travel` takes no `at`/
@@ -630,48 +630,66 @@ RSpec.describe Scenarios do
               tags: [slow]
               steps:
                 - get_feature: { code: seats }
-            - description: reads it on each interface
+            - description: reads it again
               setup:
                 plan:
-              interfaces:
-                v2:
-                  steps:
-                    - get_feature: { code: seats }
-                graphql:
-                  steps:
-                    - get_feature: { code: seats }
+              steps:
+                - get_feature: { code: seats }
         YAML
       end
 
-      it "gives one scenario per test and interface, each with the setup of the file and of its test" do
-        expect(scenarios.map { it.to_h.values_at(:description, :interface, :tags, :setup_size) }).to eq([
-          ["reads a feature", nil, %i[entitlements slow], 1],
-          ["reads it on each interface", "v2", %i[entitlements], 2],
-          ["reads it on each interface", "graphql", %i[entitlements], 2]
+      it "gives one scenario per test, each with the setup of the file and of its test" do
+        expect(scenarios.map { it.to_h.values_at(:description, :tags, :setup_size) }).to eq([
+          ["reads a feature", %i[entitlements slow], 1],
+          ["reads it again", %i[entitlements], 2]
         ])
         expect(scenarios.map { it.steps.map { |step| step["label"] } }).to eq([
           ["setup customer (customer)", "test 1 step 1 (get_feature)"],
-          ["setup customer (customer)", "setup plan (plan)", "test 2 v2 step 1 (get_feature)"],
-          ["setup customer (customer)", "setup plan (plan)", "test 2 graphql step 1 (get_feature)"]
+          ["setup customer (customer)", "setup plan (plan)", "test 2 step 1 (get_feature)"]
         ])
       end
     end
 
-    context "with interfaces" do
+    context "with an organization on a test" do
       let(:path) do
         scenario_file(<<~YAML)
           kind: flow
-          description: reads a feature
+          organization:
+            premium: true
+            feature_flags: [product_catalog]
+          tests:
+            - description: keeps the organization of the file
+              steps: []
+            - description: replaces the feature flags
+              organization: { feature_flags: [] }
+              steps: []
+        YAML
+      end
+
+      it "replaces the keys of the file organization that the test names" do
+        expect(scenarios.map(&:organization)).to eq([
+          {"premium" => true, "feature_flags" => ["product_catalog"]},
+          {"premium" => true, "feature_flags" => []}
+        ])
+      end
+    end
+
+    context "with an api_version and a via on each test" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
           setup:
             customer:
-          interfaces:
-            v1:
+          tests:
+            - description: reads through v1
               steps:
                 - get_feature: { code: seats }
-            v2:
+            - description: reads through v2
+              api_version: 2
               steps:
                 - get_feature: { code: seats }
-            graphql:
+            - description: reads through GraphQL
+              via: graphql
               steps:
                 - get_feature: { code: seats }
                 - repeat: 1
@@ -682,24 +700,24 @@ RSpec.describe Scenarios do
         YAML
       end
 
-      it "gives one scenario per interface, each with the setup resources and the steps of its block" do
+      it "runs the action steps of each test through its interface" do
         query = Scenarios::Aliases.all["get_feature"].find { it.key?("graphql") }["graphql"]
-        steps = scenarios.to_h { [it.interface, it.steps.drop(it.setup_size).map { |step| step.values_at("action", "args") }] }
+        steps = scenarios.map { it.steps.drop(it.setup_size).map { |step| step.values_at("action", "args") } }
 
-        expect(scenarios.map { it.to_h.values_at(:interface, :api_version, :setup_size) }).to eq([["v1", 1, 1], ["v2", 2, 1], ["graphql", 1, 1]])
-        expect(steps).to eq(
-          "v1" => [["get", "/api/v1/features/seats"]],
-          "v2" => [["get", "/api/v2/features/seats"]],
-          "graphql" => [["graphql", query], ["graphql", query], ["get", "/api/v1/features/seats"], ["perform_billing", nil]]
-        )
+        expect(scenarios.map(&:api_version)).to eq([1, 2, 1])
+        expect(steps).to eq([
+          [["get", "/api/v1/features/seats"]],
+          [["get", "/api/v2/features/seats"]],
+          [["graphql", query], ["graphql", query], ["get", "/api/v1/features/seats"], ["perform_billing", nil]]
+        ])
       end
     end
 
-    context "without interfaces" do
+    context "without tests" do
       let(:path) { scenario_file("kind: flow\ndescription: x\nsteps:\n  - perform_billing\n") }
 
       it "gives the one scenario of the file" do
-        expect(scenarios.map { [it.interface, it.steps.map { |step| step["action"] }] }).to eq([[nil, ["perform_billing"]]])
+        expect(scenarios.map { it.steps.map { |step| step["action"] } }).to eq([["perform_billing"]])
       end
     end
   end
@@ -725,24 +743,6 @@ RSpec.describe Scenarios do
         "finds a bug", [:slow],
         {caller: ["#{File.expand_path(path)}:1"], aggregate_failures: false, pending: "Known failure: BUG-PLANS-1"}
       ]])
-    end
-  end
-
-  describe "ClassMethods#scenario_examples with interfaces" do
-    let(:examples) { [] }
-    let(:group) do
-      recorded = examples
-      Class.new do
-        extend Scenarios::ClassMethods
-
-        define_singleton_method(:it) { |description, *_tags, **_metadata| recorded << description }
-      end
-    end
-
-    it "defines one example per interface, named after it" do
-      group.scenario_examples(scenario_file("kind: flow\ndescription: reads\ninterfaces: { v2: { steps: [] }, graphql: { steps: [] } }\n"))
-
-      expect(examples).to eq(["reads (v2)", "reads (graphql)"])
     end
   end
 

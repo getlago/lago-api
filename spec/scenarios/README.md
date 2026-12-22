@@ -25,32 +25,32 @@ A scenario stays in Ruby when it needs what the format cannot express, such as a
 | `api_version` | 1 or 2: the prefix of relative REST paths and the version of the actions (default 1) |
 | `setup` | named resources, built in order: `{ name: { type: action, attributes... } }` |
 | `steps` | ordered steps: `{ action: args, as: name, error: expected error, expect: expected result, ...options }` |
-| `interfaces` | instead of `steps`: one block of steps per interface, each run as its own example (below) |
-| `tests` | instead of `description`, `steps` and `interfaces`: several examples in one file (below) |
+| `via` | `graphql`: each action step that has a GraphQL action runs it, unless the step says `via: rest` |
+| `tests` | instead of `description` and `steps`: several examples in one file (below) |
 | `pins` | `[BUG-PLANS-1]`: the scenario expects the correct behaviour of a known bug and runs as pending until it is fixed |
 | `canary` | `{ guards:, fails_with: }`: the scenario is built to fail, to prove that one assertion mechanism still asserts (`spec/scenarios/canaries`) |
 
-### Interfaces
+### Tests
 
-A file that checks the same behaviour through several interfaces has `interfaces` in place of `steps`: a hash of `v1`, `v2` and `graphql`, each with its own `steps`. Each block runs as its own example, named `<description> (<interface>)`, on a new organization with the same `organization` and `setup`. A `v1` or `v2` block sets the `api_version` of its steps. In a `graphql` block, an action that has a GraphQL action runs it (`via: graphql`), unless the step says `via: rest`. The blocks repeat the steps, because the payloads and the responses differ between interfaces. Failures and load errors name the block: `v2 step 3`.
+A file with several examples that share their `organization` and `setup` has `tests`: a list of tests, each with its own `description` and `steps`, and optionally `setup`, `organization`, `tags`, `pins`, `at`, `api_version` and `via`. Each test runs as its own example on a new organization, after the `setup` of the file and then its own. A test cannot rebind a name of the file `setup`, and its `tags` add to the file ones; its `at`, `api_version` and `via` replace the file ones, and each key of its `organization` replaces the same key of the file one (`feature_flags: [product_catalog]` replaces the whole list of the file). Failures and load errors name the test: `test 2 step 1`.
+
+A behaviour that REST v1, REST v2 and GraphQL share is one test per interface in the same file: `api_version: 2` on a test sends its action steps to REST v2, and `via: graphql` runs the GraphQL action of each action step that has one, unless the step says `via: rest`. The tests repeat the steps, because the payloads and the responses differ between interfaces.
 
 ```yaml
-interfaces:
-  v1:
+tests:
+  - description: creates a feature through REST v1
     steps:
       - create_feature: { code: seats, name: Seats, privileges: [{ code: tier, value_type: select, config: { select_options: [small] } }] }
-  v2:
+  - description: creates a feature through REST v2
+    api_version: 2
     steps:
       - create_feature: { code: seats, name: Seats, privileges: [{ code: tier, value_type: select, select_options: [small] }] }
-  graphql:
+  - description: creates a feature through GraphQL
+    via: graphql
     steps:
       - create_feature: { code: seats, name: Seats, privileges: [{ code: tier, valueType: select, config: { selectOptions: [small] } }] }
         permissions: [features:create]
 ```
-
-### Tests
-
-A file with several examples that share their `organization` and `setup` has `tests`: a list of tests, each with its own `description` and `steps` or `interfaces`, and optionally `setup`, `tags` and `pins`. Each test runs as its own example on a new organization, after the `setup` of the file and then its own. A test cannot rebind a name of the file `setup`, and its `tags` add to the file ones. Failures and load errors name the test: `test 2 step 1`, `test 1 v2 step 3`.
 
 ```yaml
 setup:

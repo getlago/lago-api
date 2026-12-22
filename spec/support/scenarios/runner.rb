@@ -2,16 +2,14 @@
 
 module Scenarios
   module ClassMethods
-    # One example per scenario of the file: one per block of `interfaces`, named after it.
+    # One example per scenario of the file: one per test of `tests`.
     def scenario_examples(file)
       Scenarios::Loader.load_all(file).each do |scenario|
         # Each step aggregates its own failures, and the scenario stops after a failed step.
         metadata = {caller: ["#{File.expand_path(file)}:1"], aggregate_failures: false}
         metadata[:premium] = true if scenario.organization["premium"]
         metadata[:pending] = "Known failure: #{scenario.pins.join(", ")}" if scenario.pins
-        description = scenario.interface ? "#{scenario.description} (#{scenario.interface})" : scenario.description
-
-        it(description, *scenario.tags, **metadata) do
+        it(scenario.description, *scenario.tags, **metadata) do
           scenario.canary ? expect_canary(scenario) : expect_scenario(scenario)
         end
       end

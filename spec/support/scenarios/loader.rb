@@ -11,20 +11,16 @@ module Scenarios
     NAME = /\A[a-z_][a-z0-9_]*\z/
     INDEX = /\$index\b/
 
-    # One Scenario per test of `tests` and per block of `interfaces`, or the one Scenario of a plain file.
+    # One Scenario per test of `tests`, or the one Scenario of a plain file.
     def load_all(file)
       data = YAML.safe_load_file(file, aliases: true)
       return [load(file)] unless data.is_a?(Hash)
 
       tests = data["tests"].is_a?(Array) ? data["tests"].each_index.to_a : [nil]
-      tests.flat_map do |test|
-        base = test ? data["tests"][test] : data
-        interfaces = (base.is_a?(Hash) && base["interfaces"].is_a?(Hash)) ? base["interfaces"].keys : [nil]
-        interfaces.map { |interface| load(file, test:, interface:) }
-      end
+      tests.map { |test| load(file, test:) }
     end
 
-    def load(file, test: nil, interface: nil)
+    def load(file, test: nil)
       data = YAML.safe_load_file(file, aliases: true)
       invalid = ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line}: #{message}" }
       invalid.call("the file must start with a comment: what it checks and the code that decides it") \
@@ -36,19 +32,18 @@ module Scenarios
       invalid.call("the file has no test #{test}") unless test.nil? || data.fetch("tests", nil)&.[](test)
       base = test ? data["tests"][test] : data
       base_path = test ? ["tests", test] : []
-      validate_interface(base, interface, invalid)
 
       lines = Lines.parse(file)
-      settings = INTERFACES.fetch(interface, {})
-      api_version = settings.fetch("api_version") { data.fetch("api_version", 1) }
-      flow = interface ? base["interfaces"][interface]["steps"] : base.fetch("steps", nil)
-      path = base_path + (interface ? ["interfaces", interface, "steps"] : ["steps"])
+      api_version = base.fetch("api_version") { data.fetch("api_version", 1) }
+      via = base.fetch("via") { data.fetch("via", nil) }
+      flow = base.fetch("steps", nil)
+      path = base_path + ["steps"]
       resources = setup_resources(data, test)
-      prefix = [test && "test #{test + 1}", interface].compact.join(" ").presence
+      prefix = test && "test #{test + 1}"
       setup = start_steps(test ? base.fetch("at", data["at"]) : data["at"], lines, base_path, invalid, api_version) +
         setup_steps(resources, lines, invalid, api_version)
-      steps = setup + flow_steps(flow, lines, path, invalid, api_version, via: settings["via"], prefix:)
-      organization = data.fetch("organization", nil) || {}
+      steps = setup + flow_steps(flow, lines, path, invalid, api_version, via:, prefix:)
+      organization = (data.fetch("organization", nil) || {}).merge((test && base["organization"]) || {})
       steps = with_default_params(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
       steps.each { |step| validate_step(step, organization, invalid) }
       validate_references(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
@@ -63,8 +58,7 @@ module Scenarios
         setup_size: setup.size,
         pins: (test && base["pins"]) || data["pins"],
         canary: data["canary"],
-        activity_logs: steps.any? { |step| step["action"] == "activity_logs" },
-        interface:
+        activity_logs: steps.any? { |step| step["action"] == "activity_logs" }
       )
     end
 
@@ -78,21 +72,19 @@ module Scenarios
         invalid.call("`description` is required") unless data["description"].is_a?(String)
       end
       invalid.call("`tags` takes a list of names") unless Array(data["tags"]).all?(String)
-      if data.key?("api_version") && !API_VERSIONS.include?(data["api_version"])
-        invalid.call("`api_version` must be one of #{API_VERSIONS.join(", ")}")
-      end
+      validate_interface(data, "", invalid)
       invalid.call("`setup` takes a hash of named resources") unless data.fetch("setup", nil).nil? || data["setup"].is_a?(Hash)
       invalid.call("`steps` takes a list") unless data.fetch("steps", nil).nil? || data["steps"].is_a?(Array)
-      validate_interfaces(data, invalid) if data.key?("interfaces")
       validate_organization(data.fetch("organization", nil) || {}, invalid)
       Rules.check(data, invalid)
     end
 
-    # `tests` holds several examples that share the `organization` and `setup` of the file.
+    # `tests` holds several examples that share the `setup` of the file. The `organization` of a test replaces
+    # the keys of the file one that it names.
     def validate_tests(data, invalid)
       tests = data["tests"]
       invalid.call("`tests` takes a list of tests, each with a `description`") unless tests.is_a?(Array) && tests.any?
-      %w[description steps interfaces].each do |key|
+      %w[description steps].each do |key|
         invalid.call("`#{key}` goes in each test of `tests`") if data.key?(key)
       end
       tests.each_with_index do |test, index|
@@ -105,32 +97,23 @@ module Scenarios
         invalid.call("#{label}: `setup` takes a hash of named resources") unless test.fetch("setup", nil).nil? || test["setup"].is_a?(Hash)
         both = (data.fetch("setup", nil) || {}).keys & (test.fetch("setup", nil) || {}).keys
         invalid.call("#{label}: the `setup` of the file already binds #{both}") if both.any?
-        invalid.call("#{label} takes `steps` or `interfaces`") unless test.key?("steps") || test.key?("interfaces")
-        invalid.call("#{label}: `steps` takes a list") unless test.fetch("steps", nil).nil? || test["steps"].is_a?(Array)
-        validate_interfaces(test, invalid) if test.key?("interfaces")
+        invalid.call("#{label}: `steps` takes a list") unless test["steps"].is_a?(Array)
+        validate_interface(test, "#{label}: ", invalid)
+        if test.key?("organization")
+          validate_organization(test["organization"] || {}, ->(message, line = 1) { invalid.call("#{label}: #{message}", line) })
+        end
         Rules.check_pins(test, invalid)
       end
       duplicates = tests.map { it["description"] }.tally.select { |_, count| count > 1 }.keys
       invalid.call("each test needs its own `description`: #{duplicates}") if duplicates.any?
     end
 
-    def validate_interfaces(data, invalid)
-      interfaces = data["interfaces"]
-      invalid.call("`steps` and `interfaces` cannot go together: each interface has its own steps") if data.key?("steps")
-      unless interfaces.is_a?(Hash) && interfaces.any? && (interfaces.keys - INTERFACES.keys).empty?
-        invalid.call("`interfaces` takes a hash of #{INTERFACES.keys.join(", ")}")
+    # `api_version` and `via` of a file or a test: the interface its action steps run through.
+    def validate_interface(data, label, invalid)
+      if data.key?("api_version") && !API_VERSIONS.include?(data["api_version"])
+        invalid.call("#{label}`api_version` must be one of #{API_VERSIONS.join(", ")}")
       end
-      interfaces.each do |name, block|
-        next if block.is_a?(Hash) && block.keys == ["steps"] && block["steps"].is_a?(Array)
-
-        invalid.call("the `#{name}` interface takes `steps`, a list")
-      end
-    end
-
-    def validate_interface(data, interface, invalid)
-      return if data.key?("interfaces") ? data["interfaces"].key?(interface) : interface.nil?
-
-      invalid.call("the file has no `#{interface}` interface")
+      invalid.call("#{label}`via` must be one of #{Aliases::VIAS.join(", ")}") if data.key?("via") && !Aliases::VIAS.include?(data["via"])
     end
 
     def validate_organization(organization, invalid)
@@ -205,8 +188,8 @@ module Scenarios
       end
     end
 
-    # The steps of the file, or of one block of `interfaces`. In the `graphql` block (`via: graphql`), an
-    # action with a GraphQL action runs it, unless the step says `via: rest`.
+    # The steps of the file or of a test. With `via: graphql` on the file or the test, an action with a
+    # GraphQL action runs it, unless the step says `via: rest`.
     def flow_steps(flow, lines, path, invalid, api_version, via: nil, prefix: nil)
       (flow || []).each_with_index.flat_map do |step, index|
         line = lines.at(*path, index)

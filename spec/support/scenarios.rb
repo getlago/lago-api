@@ -10,11 +10,10 @@ require "yaml"
 # and spec/support/scenarios/actions.yml names the REST and GraphQL calls.
 module Scenarios
   KINDS = %w[flow].freeze
-  TOP_LEVEL_KEYS = %w[kind description tags organization api_version at setup steps interfaces tests pins canary].freeze
-  # The keys of one test of `tests`: it runs with the `organization` and `setup` of the file.
-  TEST_KEYS = %w[description tags at setup steps interfaces pins].freeze
-  # The blocks of steps of `interfaces`: each one runs as its own example, with this api_version or `via`.
-  INTERFACES = {"v1" => {"api_version" => 1}, "v2" => {"api_version" => 2}, "graphql" => {"via" => "graphql"}}.freeze
+  TOP_LEVEL_KEYS = %w[kind description tags organization api_version via at setup steps tests pins canary].freeze
+  # The keys of one test of `tests`: it runs with the `setup` of the file, and with the `organization` of the
+  # file where its own `organization` leaves a key out.
+  TEST_KEYS = %w[description tags organization api_version via at setup steps pins].freeze
   ORGANIZATION_KEYS = %w[feature_flags premium premium_integrations webhook_endpoint self_serve sandbox].freeze
   SANDBOX_KEYS = %w[feature_flags premium_integrations].freeze
   # The organizations a request can run in.
@@ -109,7 +108,7 @@ module Scenarios
   # `steps` holds the `setup` resources first, then the steps, each as
   # `{"action", "args", "options", "line", "label"}`.
   Scenario = Struct.new(:file, :description, :tags, :organization, :api_version, :steps, :setup_size, :pins,
-    :canary, :activity_logs, :interface, keyword_init: true)
+    :canary, :activity_logs, keyword_init: true)
 
   # Raised when a scenario file is invalid, before any request.
   class InvalidScenario < StandardError; end
