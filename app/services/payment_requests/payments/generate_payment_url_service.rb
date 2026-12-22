@@ -5,13 +5,11 @@ module PaymentRequests
     class GeneratePaymentUrlService < BaseService
       Result = BaseResult[:payment_url]
 
-      include Customers::PaymentProviderFinder
-
       PROVIDER_GOCARDLESS = "gocardless"
 
       def initialize(payable:)
         @payable = payable
-        @provider = payable.customer.payment_provider.to_s
+        @provider = payable.payment_provider_type.to_s
 
         super
       end
@@ -53,15 +51,12 @@ module PaymentRequests
 
       attr_reader :payable, :provider
 
-      delegate :customer, to: :payable
-
       def gocardless_provider?
         provider == PROVIDER_GOCARDLESS
       end
 
       def current_payment_provider_customer
-        @current_payment_provider_customer ||= customer.payment_provider_customers
-          .find_by(payment_provider_id: current_payment_provider.id)
+        @current_payment_provider_customer ||= payable.payment_provider_customer
       end
 
       def stripe_shared_payment_token_only?
@@ -70,7 +65,7 @@ module PaymentRequests
       end
 
       def current_payment_provider
-        @current_payment_provider ||= payment_provider(customer)
+        @current_payment_provider ||= payable.payment_provider
       end
 
       def deliver_error_webhook(payment_url_result)

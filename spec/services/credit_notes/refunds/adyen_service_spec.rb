@@ -8,7 +8,7 @@ RSpec.describe CreditNotes::Refunds::AdyenService do
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:code) { "adyen_1" }
   let_it_be(:customer) { create(:customer, payment_provider_code: code) }
-  let_it_be(:invoice) { create(:invoice, customer:, organization:) }
+  let_it_be(:invoice, refind: true) { create(:invoice, customer:, organization:) }
   let(:adyen_payment_provider) { create(:adyen_provider, organization:, code:) }
   let(:payment) do
     create(
@@ -71,6 +71,32 @@ RSpec.describe CreditNotes::Refunds::AdyenService do
 
       expect(result.credit_note).not_to be_succeeded
       expect(result.credit_note.refunded_at).not_to be_present
+    end
+
+    context "when the payment was charged through another provider than the invoice's" do
+      let(:other_provider) { create(:adyen_provider, organization:, code: "adyen_2") }
+      let(:payment) do
+        create(
+          :payment,
+          payment_provider: other_provider,
+          payment_provider_customer: adyen_customer,
+          amount_cents: 200,
+          amount_currency: "CHF",
+          payable_payment_status: "succeeded",
+          payable: credit_note.invoice
+        )
+      end
+
+      before { adyen_payment_provider }
+
+      it "refunds through the provider of the payment" do
+        adyen_service.create
+
+        expect(Adyen::Client).to have_received(:new)
+          .with(api_key: other_provider.api_key, env: other_provider.environment, live_url_prefix: other_provider.live_prefix)
+        expect(modifications_api).to have_received(:refund_captured_payment)
+          .with(hash_including(merchantAccount: other_provider.merchant_account), payment.provider_payment_id)
+      end
     end
 
     it "call SegmentTrackJob" do

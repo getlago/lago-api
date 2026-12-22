@@ -3,7 +3,6 @@
 module Invoices
   module Payments
     class StripeService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       PROVIDER_NAME = "Stripe"
@@ -128,7 +127,7 @@ module Invoices
           payable: @invoice,
           customer:,
           payment_provider_id: stripe_payment_provider.id,
-          payment_provider_customer_id: customer.stripe_customer.id,
+          payment_provider_customer_id: stripe_customer.id,
           amount_cents: amount_cents || @invoice.total_due_amount_cents,
           amount_currency: @invoice.currency,
           status: "pending"
@@ -169,8 +168,8 @@ module Invoices
           ],
           mode: "payment",
           success_url: success_redirect_url,
-          customer: customer.stripe_customer.provider_customer_id,
-          payment_method_types: customer.stripe_customer.provider_payment_methods,
+          customer: stripe_customer.provider_customer_id,
+          payment_method_types: stripe_customer.provider_payment_methods,
           expires_at: payment_intent.expires_at.to_i,
           payment_intent_data: {
             description:,
@@ -227,7 +226,7 @@ module Invoices
 
       def deliver_error_webhook(stripe_error)
         DeliverErrorWebhookService.call_async(invoice, {
-          provider_customer_id: customer.stripe_customer.provider_customer_id,
+          provider_customer_id: stripe_customer.provider_customer_id,
           provider_error: {
             message: stripe_error.message,
             error_code: stripe_error.code
@@ -257,13 +256,17 @@ module Invoices
       # crypto payments don't support 'off_session'
       def setup_future_usage?
         return false if customer.country == "IN"
-        return false if customer.stripe_customer.provider_payment_methods.include?("crypto")
+        return false if stripe_customer.provider_payment_methods.include?("crypto")
 
         true
       end
 
       def stripe_payment_provider
-        @stripe_payment_provider ||= payment_provider(customer)
+        @stripe_payment_provider ||= invoice.payment_provider
+      end
+
+      def stripe_customer
+        @stripe_customer ||= invoice.payment_provider_customer
       end
     end
   end

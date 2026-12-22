@@ -8,7 +8,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:code) { "gocardless_1" }
   let_it_be(:customer) { create(:customer, payment_provider_code: code) }
-  let_it_be(:invoice) { create(:invoice, organization:, customer:) }
+  let_it_be(:invoice, refind: true) { create(:invoice, organization:, customer:) }
   let(:gocardless_payment_provider) { create(:gocardless_provider, organization:, code:) }
   let(:payment) do
     create(
@@ -71,6 +71,37 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
       expect(result.refund.provider_refund_id).to eq("re_123456")
 
       expect(result.credit_note).to be_succeeded
+    end
+
+    context "when the invoice snapshotted another connection than the customer's" do
+      let(:other_provider) { create(:gocardless_provider, organization:, code: "gocardless_2") }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: other_provider) }
+
+      before do
+        gocardless_payment_provider
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer)
+      end
+
+      context "with multi_connection" do
+        # The payment created above already loaded the invoice's organization.
+        before { invoice.organization.enable_feature_flag!(:multi_connection) }
+
+        it "refunds through the provider of the snapshot" do
+          gocardless_service.create
+
+          expect(GoCardlessPro::Client).to have_received(:new)
+            .with(access_token: other_provider.access_token, environment: other_provider.environment)
+        end
+      end
+
+      context "without multi_connection" do
+        it "ignores the snapshot and refunds through the customer's provider" do
+          gocardless_service.create
+
+          expect(GoCardlessPro::Client).to have_received(:new)
+            .with(access_token: gocardless_payment_provider.access_token, environment: gocardless_payment_provider.environment)
+        end
+      end
     end
 
     it "call SegmentTrackJob" do

@@ -114,6 +114,58 @@ RSpec.describe Invoices::Payments::GeneratePaymentUrlService do
       end
     end
 
+    context "when the invoice snapshotted a payment connection other than the customer's provider" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:invoice) { create(:invoice, customer:, organization:) }
+      let(:provider) { "gocardless" }
+
+      before do
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: provider_customer)
+
+        allow(::Stripe::Checkout::Session).to receive(:create)
+          .and_return({"url" => "https://example55.com"})
+      end
+
+      it "generates the payment url through the snapshotted connection" do
+        result = generate_payment_url_service.call
+
+        expect(result.payment_url).to eq("https://example55.com")
+        expect(::Stripe::Checkout::Session).to have_received(:create)
+          .with(hash_including(customer: provider_customer.provider_customer_id), hash_including(api_key: payment_provider.secret_key))
+      end
+    end
+
+    context "when the invoice skipped the payment connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:invoice) { create(:invoice, customer:, organization:) }
+
+      before { create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: nil) }
+
+      it "returns an error" do
+        result = generate_payment_url_service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:base]).to eq(["no_linked_payment_provider"])
+      end
+
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        before do
+          allow(::Stripe::Checkout::Session).to receive(:create)
+            .and_return({"url" => "https://example55.com"})
+        end
+
+        it "generates the payment url through the customer's provider" do
+          result = generate_payment_url_service.call
+
+          expect(result.payment_url).to eq("https://example55.com")
+          expect(::Stripe::Checkout::Session).to have_received(:create)
+            .with(hash_including(customer: provider_customer.provider_customer_id), hash_including(api_key: payment_provider.secret_key))
+        end
+      end
+    end
+
     context "when invoice payment status is invalid" do
       before { invoice.payment_succeeded! }
 
