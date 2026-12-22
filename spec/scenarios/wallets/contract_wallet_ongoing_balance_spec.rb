@@ -541,10 +541,10 @@ describe "Contract wallet ongoing balance" do
       ongoing_balance_entry = fetch_contract_wallet_transactions.select { it[:allocation_type] == "ongoing_balance" }.sole
       expect(ongoing_balance_entry).to include(
         reason: "credit_allocation", status: "pending", credit_amount_cents: 6_000, purchase_amount_cents: 4_500,
-        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: be_present
+        invoice_requires_successful_payment: true, credit_allocation_code: "cw-purchase", lago_invoice_id: nil
       )
       expect(customer.invoices.credit_purchase.sole).to have_attributes(
-        id: ongoing_balance_entry[:lago_invoice_id], total_amount_cents: 4_500, currency: "USD", status: "open"
+        id: CatalogWalletTransaction.find(ongoing_balance_entry[:lago_id]).invoice_id, total_amount_cents: 4_500, currency: "USD", status: "open"
       )
       expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
 

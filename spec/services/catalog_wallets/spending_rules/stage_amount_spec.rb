@@ -51,6 +51,7 @@ describe CatalogWallets::SpendingRules::StageAmount do
         precise_amount_cents: row[:amount],
         taxes_amount_cents: row.fetch(:tax, 0),
         taxes_precise_amount_cents: row.fetch(:exact_tax, row.fetch(:tax, 0)),
+        precise_wallet_coverage_before_tax_amount_cents: row.fetch(:coverage, 0),
         precise_credit_notes_amount_cents: row.fetch(:credit_notes, 0),
         properties: {"from_datetime" => march_start.iso8601}
       )
@@ -70,6 +71,24 @@ describe CatalogWallets::SpendingRules::StageAmount do
 
   def labelled_amounts
     amounts.map { |input, cents| [labels.fetch(input.fee), cents] }
+  end
+
+  context "with before-tax coverage and a credit note" do
+    let(:invoice_credit_notes) { 30 }
+    let(:rows) do
+      {
+        "Support" => {code: "support", amount: 90, coverage: 70},
+        "Data exports" => {code: "data_exports", amount: 100}
+      }
+    end
+
+    it "spreads the credit only over the remaining 20 and 100 cents" do
+      # The 30-cent credit is split over 100 for Data exports and 90 - 70 = 20 for Support.
+      expect(labelled_amounts).to eq([
+        ["Data exports", 100 - 30 * 100 / 120],
+        ["Support", 20 - 30 * 20 / 120]
+      ])
+    end
   end
 
   context "with the before-tax stage" do
