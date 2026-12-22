@@ -221,7 +221,7 @@ RSpec.describe Wallets::ThresholdTopUpService do
         expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
           .with(
             organization_id: wallet.organization.id,
-            params: hash_including(connections: {payment: {behavior: "specific", code: "gocardless_eu"}}),
+            params: hash_including(connections: {payment: {code: "gocardless_eu"}}),
             unique_transaction: true
           )
       end

@@ -655,7 +655,7 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
           expect(WalletTransactions::CreateJob).to have_been_enqueued
             .with(
               organization_id: customer.organization_id,
-              params: hash_including(connections: {payment: {behavior: "specific", code: "gocardless_eu"}})
+              params: hash_including(connections: {payment: {code: "gocardless_eu"}})
             )
         end
       end

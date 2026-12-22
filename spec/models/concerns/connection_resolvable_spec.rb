@@ -88,9 +88,9 @@ RSpec.describe ConnectionResolvable do
 
       it "returns its own overrides, not the inherited ones" do
         expect(connection_params).to eq(
-          payment: {behavior: "specific", code: "gocardless_eu"},
+          payment: {code: "gocardless_eu"},
           tax: {behavior: "skip"},
-          accounting: {behavior: "specific", code: "netsuite_main"}
+          accounting: {code: "netsuite_main"}
         )
       end
 
@@ -100,7 +100,7 @@ RSpec.describe ConnectionResolvable do
         it "leaves it out" do
           expect(connection_params).to eq(
             tax: {behavior: "skip"},
-            accounting: {behavior: "specific", code: "netsuite_main"}
+            accounting: {code: "netsuite_main"}
           )
         end
       end

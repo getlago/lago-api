@@ -58,7 +58,7 @@ module ConnectionResolvable
       if override.skip?
         params[override.category.to_sym] = {behavior: override.behavior}
       elsif (code = pinned_connection(override)&.code)
-        params[override.category.to_sym] = {behavior: override.behavior, code:}
+        params[override.category.to_sym] = {code:}
       end
     end
   end
