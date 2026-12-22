@@ -15,6 +15,7 @@ module PaymentRequests
       def create(payable)
         @payable = payable
         result.payable = payable
+        return result if moneyhash_payment_provider.blank?
         return result.not_found_failure!(resource: "moneyhash_customer") if moneyhash_customer&.provider_customer_id.blank?
         return result.not_found_failure!(resource: "payment_method") if moneyhash_payment_method_id.nil?
         return result unless should_process_payment?
@@ -119,7 +120,16 @@ module PaymentRequests
       end
 
       def moneyhash_payment_method_id
-        customer.default_payment_method&.provider_method_id || moneyhash_customer.payment_method_id
+        default_payment_method&.provider_method_id || moneyhash_customer.payment_method_id
+      end
+
+      # With multi_connection, the default among the methods of the request's connection.
+      def default_payment_method
+        if payable.organization.feature_flag_enabled?(:multi_connection)
+          moneyhash_customer.payment_methods.find_by(is_default: true)
+        else
+          customer.default_payment_method
+        end
       end
 
       def should_process_payment?

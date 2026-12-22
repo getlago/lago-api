@@ -126,6 +126,9 @@ RSpec.describe PaymentRequests::Payments::FlutterwaveService do
 
       context "when the invoices snapshotted another connection with multi_connection" do
         let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "flutterwave", payment_provider_code: flutterwave_provider.code)
+        end
         let(:other_provider) { create(:flutterwave_provider, organization:, code: "flutterwave_2") }
         let(:flutterwave_customer) { create(:flutterwave_customer, customer:, payment_provider: other_provider) }
 

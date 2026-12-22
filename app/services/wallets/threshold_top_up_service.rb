@@ -94,11 +94,11 @@ module Wallets
       return false if stripe_customer_balance_only?(provider_customer)
       return false if provider_payment_method_pending_backfill?(provider_customer)
 
-      top_up_payment_method.nil?
+      top_up_payment_method(provider_customer).nil?
     end
 
-    # The top-up invoice snapshots the rule's payment connection only with multi_connection; without it the
-    # invoice is collected through the customer's provider.
+    # With multi_connection, the top-up invoice is collected through the rule's payment connection; without it,
+    # through the customer's provider.
     def top_up_payment_connection
       if wallet.organization.feature_flag_enabled?(:multi_connection)
         rule.effective_payment_connection
@@ -107,11 +107,18 @@ module Wallets
       end
     end
 
-    def top_up_payment_method
+    # With multi_connection, the top-up is charged through the rule's payment connection, which can only use its
+    # own methods. Without it, any method of the customer.
+    def top_up_payment_method(provider_customer)
       payment_method_id = rule.payment_method_id || wallet.payment_method_id
-      return customer.payment_methods.find_by(id: payment_method_id) if payment_method_id
 
-      customer.default_payment_method
+      if !wallet.organization.feature_flag_enabled?(:multi_connection)
+        payment_method_id ? customer.payment_methods.find_by(id: payment_method_id) : customer.default_payment_method
+      elsif payment_method_id
+        provider_customer.payment_methods.find_by(id: payment_method_id)
+      else
+        provider_customer.payment_methods.find_by(is_default: true)
+      end
     end
 
     # A Stripe bank transfer customer has no payment method, and is still charged through its cash balance

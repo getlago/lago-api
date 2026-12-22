@@ -652,10 +652,15 @@ RSpec.describe Invoices::Payments::CreateService do
     context "when the invoice snapshotted a payment connection other than the customer's provider" do
       let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:customer) { create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_1") }
+      let(:gocardless_customer) do
+        create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization:, code: "gocardless_1"))
+      end
+      let(:default_payment_method) do
+        create(:payment_method, customer:, payment_provider_customer: provider_customer, is_default: true)
+      end
 
       before do
-        gocardless_provider = create(:gocardless_provider, organization:, code: "gocardless_1")
-        create(:gocardless_customer, customer:, payment_provider: gocardless_provider)
+        gocardless_customer
         create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: provider_customer)
       end
 
@@ -665,7 +670,35 @@ RSpec.describe Invoices::Payments::CreateService do
         expect(result).to be_success
         expect(result.payment.payment_provider).to eq(payment_provider)
         expect(result.payment.payment_provider_customer).to eq(provider_customer)
+        expect(result.payment.payment_method).to eq(default_payment_method)
         expect(provider_service).to have_received(:call!)
+      end
+
+      context "when the customer's default payment method is on another connection" do
+        let(:default_payment_method) do
+          create(:payment_method, customer:, payment_provider_customer: gocardless_customer, is_default: true)
+        end
+
+        it "does not charge the snapshotted connection with that method" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.payment).to be_nil
+          expect(provider_class).not_to have_received(:new)
+        end
+
+        context "when the snapshotted connection still has a provider-side method to backfill" do
+          before { provider_customer.update!(payment_method_id: "pm_legacy") }
+
+          it "charges the snapshotted connection without a payment method" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.payment.payment_provider_customer).to eq(provider_customer)
+            expect(result.payment.payment_method).to be_nil
+            expect(provider_service).to have_received(:call!)
+          end
+        end
       end
     end
 

@@ -82,6 +82,40 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
       end
     end
 
+    context "with multi_connection and invoices snapshotted to the moneyhash connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      before do
+        [invoice_1, invoice_2].each do |invoice|
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: moneyhash_customer)
+        end
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(payment_response_json.to_json)
+      end
+
+      it "charges the default payment method of that connection" do
+        result = described_class.call(:create, payable)
+
+        expect(result).to be_success
+        expect(lago_client).to have_received(:post_with_response)
+          .with(hash_including(card_token: "test_payment_method"), anything)
+      end
+
+      context "when the customer's default payment method is on another connection" do
+        let(:default_payment_method) do
+          create(:payment_method, customer:, payment_provider_customer: create(:stripe_customer, customer:), provider_method_id: "pm_stripe")
+        end
+
+        it "does not charge it" do
+          result = described_class.call(:create, payable)
+
+          expect(result).not_to be_success
+          expect(result.error.resource).to eq("payment_method")
+          expect(lago_client).not_to have_received(:post_with_response)
+        end
+      end
+    end
+
     context "when there is no default payment method but the moneyhash customer has a legacy payment method id" do
       before do
         default_payment_method.update!(is_default: false)

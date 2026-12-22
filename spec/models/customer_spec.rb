@@ -1765,6 +1765,14 @@ RSpec.describe Customer do
       it "returns nil" do
         expect(method_call).to be_nil
       end
+
+      context "when the customer has the manual connection, which has no provider" do
+        before { create(:manual_payment_provider_customer, customer:) }
+
+        it "returns nil" do
+          expect(method_call).to be_nil
+        end
+      end
     end
   end
 

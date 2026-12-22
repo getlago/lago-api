@@ -524,5 +524,95 @@ RSpec.describe PaymentMethods::DetermineService do
         end
       end
     end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :one_off) }
+      let(:stripe_customer) { create(:stripe_customer, customer:) }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:) }
+      let(:snapshot_connection) { stripe_customer }
+      let(:default_payment_method) do
+        create(:payment_method, customer:, payment_provider_customer: stripe_customer, is_default: true)
+      end
+
+      before { create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: snapshot_connection) }
+
+      it "returns the default payment method of the snapshotted connection" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.payment_method).to eq(default_payment_method)
+      end
+
+      context "when the default payment method is on another connection" do
+        let(:snapshot_connection) { gocardless_customer }
+
+        before { create(:payment_method, customer:, payment_provider_customer: gocardless_customer, is_default: false) }
+
+        it "returns nil" do
+          result = service.call
+
+          expect(result).to be_success
+          expect(result.payment_method).to be_nil
+        end
+
+        context "when multi_connection is disabled" do
+          let(:organization) { create(:organization) }
+
+          it "returns the customer default payment method" do
+            expect(service.call.payment_method).to eq(default_payment_method)
+          end
+        end
+      end
+
+      context "when the invoice skipped the payment connection" do
+        let(:snapshot_connection) { nil }
+
+        it "returns nil" do
+          expect(service.call.payment_method).to be_nil
+        end
+      end
+
+      context "when payment_method_params name a payment method" do
+        let(:payment_method_params) { {payment_method_id: override_payment_method.id} }
+
+        context "when it is on the snapshotted connection" do
+          let(:override_payment_method) do
+            create(:payment_method, customer:, payment_provider_customer: stripe_customer, provider_method_id: "pm_other", is_default: false)
+          end
+
+          it "returns it" do
+            expect(service.call.payment_method).to eq(override_payment_method)
+          end
+        end
+
+        context "when it is on another connection" do
+          let(:override_payment_method) do
+            create(:payment_method, customer:, payment_provider_customer: gocardless_customer, is_default: false)
+          end
+
+          it "returns nil" do
+            expect(service.call.payment_method).to be_nil
+          end
+        end
+      end
+
+      context "with a subscription invoice whose subscription has a payment method on another connection" do
+        let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :subscription) }
+        let(:subscription_payment_method) do
+          create(:payment_method, customer:, payment_provider_customer: gocardless_customer, is_default: false)
+        end
+        let(:subscription) do
+          create(:subscription, customer:, organization:, plan: create(:plan, organization:), payment_method: subscription_payment_method)
+        end
+
+        before { create(:invoice_subscription, invoice:, subscription:) }
+
+        it "returns nil" do
+          expect(service.call.payment_method).to be_nil
+        end
+      end
+    end
   end
 end
