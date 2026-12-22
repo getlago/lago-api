@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Refreshes app/config/signup_disposable_domains.txt from the disposable-email-domains blocklist (CC0).
+# Refreshes app/config/signup/disposable_domains.txt from the disposable-email-domains blocklist (CC0).
 # Needs the GitHub CLI (gh), signed in or with GH_TOKEN set. Run it from the repository root.
+#
+# Usage: scripts/update_signup_disposable_domains.sh [sha]
+# Takes the list as of the given upstream commit, or the latest one by default.
 set -euo pipefail
 
 REPO="disposable-email-domains/disposable-email-domains"
 FILE="disposable_email_blocklist.conf"
-TARGET="app/config/signup_disposable_domains.txt"
+TARGET="app/config/signup/disposable_domains.txt"
 
-read -r sha date < <(gh api "repos/$REPO/commits?per_page=1&path=$FILE" --jq '.[0] | .sha + " " + .commit.committer.date')
+# The last commit that changed the list, as of the given one. An unknown sha fails here, before anything is written.
+commit=$(gh api "repos/$REPO/commits?per_page=1&path=$FILE${1:+&sha=$1}" --jq '.[0] | .sha + " " + .commit.committer.date')
+read -r sha date <<<"$commit"
 body=$(gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/$FILE?ref=$sha")
 
 # A truncated or empty download would silently let every disposable domain through.

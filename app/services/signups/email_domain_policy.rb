@@ -7,10 +7,10 @@ module Signups
     # Lowercase only. The last label is a TLD: letters, or a punycode label.
     HOSTNAME = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)\z/
     ALLOWED_ENV = "LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS"
-    OVERRIDES_PATH = Rails.root.join("app/config/signup_email_domains.yaml")
-    DISPOSABLE_PATH = Rails.root.join("app/config/signup_disposable_domains.txt")
+    OVERRIDES_PATH = Rails.root.join("app/config/signup/email_domains.yaml")
+    DISPOSABLE_PATH = Rails.root.join("app/config/signup/disposable_domains.txt")
 
-    # Raises on an entry that is not a domain name, unless a block takes the message instead.
+    # Raises on an entry that is not a domain name, unless a block takes the entry instead.
     def self.parse_domains(value, source:)
       entries = value.is_a?(String) ? value.split(",") : Array(value)
 
@@ -19,8 +19,9 @@ module Signups
         next if domain.empty?
         next domain.freeze if HOSTNAME.match?(domain)
 
-        message = "#{source}: #{entry.inspect} is not a domain name"
-        block_given? ? yield(message) : raise(ArgumentError, message)
+        raise ArgumentError, "#{source}: #{entry.inspect} is not a domain name" unless block_given?
+
+        yield(entry)
         nil
       end.to_set.freeze
     end
@@ -28,19 +29,25 @@ module Signups
     # Allowed entries name prospects, so they come from the environment, not from this public repository. A typo can
     # never match a domain, so it is logged and skipped: raising would stop signup, or every process if read at boot.
     def self.allowed_domains(value: ENV[ALLOWED_ENV])
-      parse_domains(value.to_s.scrub, source: ALLOWED_ENV) { Rails.logger.error("#{it}, entry ignored") }
+      parse_domains(value.to_s.scrub, source: ALLOWED_ENV) do |entry|
+        Rails.logger.error({msg: "Failed to parse signup allowed domain entry", source: ALLOWED_ENV, entry:})
+      end
     end
 
     # Copied from an upstream list by scripts/update_signup_disposable_domains.sh. A bad upstream line is logged and
     # skipped: raising would stop signup for an entry nobody here wrote.
     def self.upstream_disposable_domains(path: DISPOSABLE_PATH)
       entries = File.readlines(path, chomp: true).reject { it.start_with?("#") }
-      parse_domains(entries, source: path.basename.to_s) { Rails.logger.error("#{it}, entry ignored") }
+      source = path.basename.to_s
+
+      parse_domains(entries, source:) do |entry|
+        Rails.logger.error({msg: "Failed to parse signup disposable domain entry", source:, entry:})
+      end
     end
 
     OVERRIDES = YAML.safe_load_file(OVERRIDES_PATH).to_h.freeze
-    DENIED_DOMAINS = parse_domains(OVERRIDES["denied"], source: "signup_email_domains.yaml")
-    COMPANY_SUFFIXES = parse_domains(OVERRIDES["company_suffixes"], source: "signup_email_domains.yaml")
+    DENIED_DOMAINS = parse_domains(OVERRIDES["denied"], source: "signup/email_domains.yaml")
+    COMPANY_SUFFIXES = parse_domains(OVERRIDES["company_suffixes"], source: "signup/email_domains.yaml")
 
     # Built on first use, once per process, so self-hosted installs never load the lists.
     DEFAULT = Concurrent::Delay.new do

@@ -33,21 +33,21 @@ RSpec.describe Signups::EmailDomainPolicy do
           "user.fastmail.com" => :free_provider,
           "mailinator.com" => :disposable,
           "abc.mailinator.com" => :disposable,
-          "f2b.site" => :disposable, # only in signup_disposable_domains.txt
+          "f2b.site" => :disposable, # only in signup/disposable_domains.txt
           "x.f2b.site" => :disposable,
           "privaterelay.appleid.com" => :private_relay,
           "mozmail.com" => :private_relay
         )
       end
 
-      it "refuses every entry of signup_disposable_domains.txt" do
+      it "refuses every entry of signup/disposable_domains.txt" do
         domains = described_class.upstream_disposable_domains
 
         expect(domains.size).to be > 5_000
         expect(domains.select { described_class.refusal_reason(it).nil? }).to eq([])
       end
 
-      it "refuses every entry of signup_email_domains.yaml as denied" do
+      it "refuses every entry of signup/email_domains.yaml as denied" do
         domains = described_class::DENIED_DOMAINS
 
         expect(domains.index_with { described_class.refusal_reason(it) }).to eq(domains.index_with { :denied })
@@ -191,7 +191,7 @@ RSpec.describe Signups::EmailDomainPolicy do
     subject(:domains) { described_class.upstream_disposable_domains(path:) }
 
     let(:path) { Pathname(file.path) }
-    let(:file) { Tempfile.new("signup_disposable_domains.txt") }
+    let(:file) { Tempfile.new("disposable_domains.txt") }
     let(:content) { "# Source: upstream\nMailinator.com\n\nnot a domain\nf2b.site\n" }
 
     before do
@@ -204,7 +204,11 @@ RSpec.describe Signups::EmailDomainPolicy do
 
     it "reads the domains, skipping comments, blank lines and logged bad entries" do
       expect(domains).to eq(Set["mailinator.com", "f2b.site"]).and be_frozen
-      expect(Rails.logger).to have_received(:error).with(%(#{path.basename}: "not a domain" is not a domain name, entry ignored))
+      expect(Rails.logger).to have_received(:error).with({
+        msg: "Failed to parse signup disposable domain entry",
+        source: path.basename.to_s,
+        entry: "not a domain"
+      })
       expect(Rails.logger).to have_received(:error).once
     end
   end
@@ -237,9 +241,13 @@ RSpec.describe Signups::EmailDomainPolicy do
 
       it "skips and logs each of them, keeping the others" do
         expect(domains).to eq(Set["gamma.io"])
-        expect(Rails.logger).to have_received(:error).with(%(LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS: "acme.com;beta.io" is not a domain name, entry ignored))
-        expect(Rails.logger).to have_received(:error).with(%(LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS: " jane@acme.com" is not a domain name, entry ignored))
-        expect(Rails.logger).to have_received(:error).with(%(LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS: " �.com" is not a domain name, entry ignored))
+        ["acme.com;beta.io", " jane@acme.com", " \uFFFD.com"].each do |entry|
+          expect(Rails.logger).to have_received(:error).with({
+            msg: "Failed to parse signup allowed domain entry",
+            source: "LAGO_SIGNUP_ALLOWED_EMAIL_DOMAINS",
+            entry:
+          })
+        end
         expect(Rails.logger).to have_received(:error).exactly(3).times
       end
     end
