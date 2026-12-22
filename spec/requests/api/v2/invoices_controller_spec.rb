@@ -759,7 +759,33 @@ RSpec.describe Api::V2::InvoicesController do
       expect(response).to have_http_status(:success)
       expect(response.body).to be_empty
       expect(Invoices::Payments::RetryService).to have_received(:call)
-        .with(invoice: contract_invoice, payment_method_params: {payment_method_type: "manual"}, validate_payment_method: true)
+        .with(invoice: contract_invoice, payment_method_params: {payment_method_type: "manual"}, validate_payment_method: true, connection_code: nil)
+    end
+
+    context "with a connection code" do
+      let(:params) { {connection_code: "gocardless_eu"} }
+
+      it "retries the payment through that connection" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(Invoices::Payments::RetryService).to have_received(:call)
+          .with(invoice: contract_invoice, payment_method_params: nil, validate_payment_method: true, connection_code: "gocardless_eu")
+      end
+    end
+
+    context "when the connection code is unknown" do
+      let(:params) { {connection_code: "unknown"} }
+      let(:retry_result) do
+        Invoices::Payments::RetryService::Result.new.single_validation_failure!(field: :connection_code, error_code: "connection_not_found")
+      end
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "connection_not_found", field: "connection_code", meta: {}}])
+      end
     end
 
     context "when the payment method is invalid" do

@@ -139,11 +139,131 @@ RSpec.describe Invoices::Payments::RetryService do
         end
       end
 
+      context "with a payment method of another payment connection" do
+        let(:customer) { create(:customer, payment_provider:, organization: create(:organization, feature_flags: ["multi_connection"])) }
+        let(:gocardless_customer) { create(:gocardless_customer, customer:, is_default: false) }
+        let(:payment_method) { create(:payment_method, customer:, organization: customer.organization, payment_provider_customer: gocardless_customer) }
+        let(:payment_method_params) { {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+        before { create(:stripe_customer, customer:) }
+
+        it "refuses it without creating a payment" do
+          result = nil
+
+          expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(payment_method: ["invalid_payment_method"])
+        end
+      end
+
       context "without a payment method override" do
         let(:payment_method_params) { nil }
 
         it "enqueues a job to create the payment" do
           expect { retry_service.call }.to have_enqueued_job(Invoices::Payments::CreateJob)
+        end
+      end
+    end
+
+    context "with a connection code" do
+      subject(:retry_service) { described_class.new(invoice:, payment_method_params:, validate_payment_method: true, connection_code:) }
+
+      let(:customer) { create(:customer, payment_provider:, organization: create(:organization, feature_flags: ["multi_connection"])) }
+      let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: create(:stripe_provider, organization: customer.organization), is_default: true) }
+      let(:gocardless_customer) do
+        create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization: customer.organization, code: "gocardless_eu"))
+      end
+      let(:payment_method_params) { nil }
+      let(:connection_code) { "gocardless_eu" }
+
+      before do
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
+        gocardless_customer
+      end
+
+      it "collects the invoice through that connection" do
+        expect { retry_service.call }
+          .to have_enqueued_job(Invoices::Payments::CreateJob)
+          .with(invoice:, payment_provider: :gocardless, payment_method_params: nil)
+
+        expect(invoice.reload.payment_provider_customer).to eq(gocardless_customer)
+      end
+
+      context "when the invoice has no payment connection snapshot" do
+        before { invoice.payment_connection.destroy! }
+
+        it "snapshots the connection" do
+          expect { retry_service.call }.to change(InvoiceConnection, :count).by(1)
+
+          expect(invoice.reload.payment_connection.payment_provider_customer).to eq(gocardless_customer)
+        end
+      end
+
+      context "with a payment method of that connection" do
+        let(:payment_method) { create(:payment_method, customer:, organization: customer.organization, payment_provider_customer: gocardless_customer) }
+        let(:payment_method_params) { {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+        it "enqueues a job to create the payment with it" do
+          expect { retry_service.call }
+            .to have_enqueued_job(Invoices::Payments::CreateJob)
+            .with(invoice:, payment_provider: :gocardless, payment_method_params:)
+        end
+      end
+
+      context "with a payment method of the invoice's current connection" do
+        let(:payment_method) { create(:payment_method, customer:, organization: customer.organization, payment_provider_customer: stripe_customer) }
+        let(:payment_method_params) { {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+        it "refuses it and keeps the invoice's connection" do
+          result = nil
+
+          expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+          expect(result.error.messages).to eq(payment_method: ["invalid_payment_method"])
+          expect(invoice.reload.payment_provider_customer).to eq(stripe_customer)
+        end
+      end
+
+      context "when the code matches no connection of the customer" do
+        let(:connection_code) { "unknown" }
+
+        it "returns a validation error and keeps the invoice's connection" do
+          result = nil
+
+          expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+          expect(result.error.messages).to eq(connection_code: ["connection_not_found"])
+          expect(invoice.reload.payment_provider_customer).to eq(stripe_customer)
+        end
+      end
+
+      context "when the code belongs to a connection of another customer" do
+        before do
+          gocardless_customer.discard!
+          create(:gocardless_customer, customer: create(:customer, organization: customer.organization), code: "gocardless_eu")
+        end
+
+        it "returns a validation error" do
+          expect(retry_service.call.error.messages).to eq(connection_code: ["connection_not_found"])
+        end
+      end
+
+      context "when the payment cannot be retried" do
+        let(:invoice) { create(:invoice, customer:, status: "finalized", payment_status: "succeeded", organization: customer.organization) }
+
+        it "returns an error and keeps the invoice's connection" do
+          expect(retry_service.call.error.code).to eq("invalid_status")
+          expect(invoice.reload.payment_provider_customer).to eq(stripe_customer)
+        end
+      end
+
+      context "when multi_connection is disabled" do
+        let(:customer) { create(:customer, payment_provider:) }
+
+        it "returns a forbidden error without creating a payment" do
+          result = nil
+
+          expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(invoice.reload.payment_connection.payment_provider_customer).to eq(stripe_customer)
         end
       end
     end
@@ -159,6 +279,21 @@ RSpec.describe Invoices::Payments::RetryService do
             invoice,
             error_details: {code: "customer_must_have_payment_provider"}
           ).on_queue(webhook_queue)
+      end
+
+      context "when the invoice is collected manually through the manual connection" do
+        let(:customer) { create(:customer, payment_provider:, organization: create(:organization, feature_flags: ["multi_connection"])) }
+
+        before do
+          manual_connection = create(:manual_payment_provider_customer, customer:, is_default: true)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: manual_connection)
+        end
+
+        it "neither enqueues a payment nor delivers an error webhook" do
+          expect { retry_service.call }
+            .to not_have_enqueued_job(Invoices::Payments::CreateJob)
+            .and not_have_enqueued_job(SendWebhookJob)
+        end
       end
     end
   end
