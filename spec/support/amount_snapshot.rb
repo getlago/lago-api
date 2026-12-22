@@ -13,11 +13,13 @@ module AmountSnapshot
   ].freeze
   NUMERIC_TYPES = %i[integer decimal float].freeze
   EXCLUDED_COLUMNS = %w[lock_version].freeze
+  # Read once at load: some specs stub ENV, and a read from a hook would hit their stub.
+  PATH = ENV["LAGO_AMOUNT_SNAPSHOT"].presence
 
   module_function
 
   def path
-    ENV["LAGO_AMOUNT_SNAPSHOT"].presence
+    PATH
   end
 
   def seed(value)
