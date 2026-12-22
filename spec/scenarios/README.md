@@ -91,7 +91,7 @@ Values starting with `$` are references: `$plan` is the bound value and `$plan.e
 
 `@now`, `@now+10d` and `@now-1h` (units s, m, h, d) are times in iso8601, resolved when the step runs, on the clock of the example (see `travel`). Expected values resolve references and times too: `{ ~time: "@now+1d" }` matches a time one day after the step runs.
 
-## Given
+## Setup
 
 A resource in `setup` is a hash of attributes with a `type`, the action that builds it; the type defaults to the name of the resource. Without attributes, `customer:` is enough, and `other: customer` gives the type alone. The builders call the API, as a user would, and bind the resource of the response (`$customer.external_id`). Their attributes are merged over these defaults (`<name>` is the name of the resource):
 
