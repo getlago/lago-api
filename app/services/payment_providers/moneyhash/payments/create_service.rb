@@ -35,15 +35,16 @@ module PaymentProviders
         attr_reader :payment, :invoice, :provider_customer
 
         delegate :customer, to: :invoice
+        delegate :payment_provider, to: :provider_customer
 
         def create_moneyhash_payment
           payment_params = {
             amount: Money.from_cents(payment.amount_cents, payment.amount_currency).to_f,
             amount_currency: payment.amount_currency.upcase,
-            flow_id: moneyhash_payment_provider.flow_id,
+            flow_id: payment_provider.flow_id,
             billing_data: provider_customer.mh_billing_data,
             customer: provider_customer.provider_customer_id,
-            webhook_url: moneyhash_payment_provider.webhook_end_point,
+            webhook_url: payment_provider.webhook_end_point,
             payment_type: "UNSCHEDULED",
             merchant_initiated: true,
             recurring_data: {
@@ -71,7 +72,7 @@ module PaymentProviders
 
           headers = {
             "Content-Type" => "application/json",
-            "x-Api-Key" => moneyhash_payment_provider.api_key
+            "x-Api-Key" => payment_provider.api_key
           }
 
           response = client.post_with_response(payment_params, headers)
@@ -80,10 +81,6 @@ module PaymentProviders
 
         def client
           @client || LagoHttpClient::Client.new("#{::PaymentProviders::MoneyhashProvider.api_base_url}/api/v1.1/payments/intent/")
-        end
-
-        def moneyhash_payment_provider
-          @moneyhash_payment_provider ||= invoice.payment_provider
         end
 
         def moneyhash_payment_method_id

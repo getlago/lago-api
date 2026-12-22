@@ -150,7 +150,7 @@ module CreditNotes
       end
 
       def adyen_payment_provider
-        @adyen_payment_provider ||= invoice.payment_provider
+        @adyen_payment_provider ||= payment.payment_provider
       end
     end
   end

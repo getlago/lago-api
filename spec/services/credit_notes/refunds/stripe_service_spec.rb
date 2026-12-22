@@ -114,41 +114,41 @@ RSpec.describe CreditNotes::Refunds::StripeService do
       )
     end
 
-    context "when the invoice snapshotted another connection than the customer's" do
+    context "when the payment was taken through another provider than the invoice's" do
       let(:other_stripe_provider) { create(:stripe_provider, organization:, code: "stripe_2") }
+      let(:other_stripe_customer) { create(:stripe_customer, customer:, payment_provider: other_stripe_provider) }
+      let(:payment) do
+        create(
+          :payment,
+          payment_provider: other_stripe_provider,
+          payment_provider_customer: other_stripe_customer,
+          amount_cents: 200,
+          amount_currency: "CHF",
+          payable_payment_status: "succeeded",
+          payable: credit_note.invoice
+        )
+      end
 
-      context "with multi_connection" do
-        let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: other_stripe_provider) }
+      it "refunds through the provider that took the payment" do
+        stripe_service.create
 
+        expect(Stripe::Refund).to have_received(:create)
+          .with(anything, hash_including(api_key: other_stripe_provider.secret_key))
+      end
+
+      context "with multi_connection and a snapshot of another connection" do
         before do
           # The payment created above already loaded the invoice's organization.
           invoice.organization.enable_feature_flag!(:multi_connection)
-          stripe_payment_provider
-          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
+          gocardless_customer = create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization:))
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer)
         end
 
-        it "refunds through the provider of the snapshot" do
+        it "refunds through the provider that took the payment" do
           stripe_service.create
 
           expect(Stripe::Refund).to have_received(:create)
             .with(anything, hash_including(api_key: other_stripe_provider.secret_key))
-        end
-      end
-
-      context "without multi_connection" do
-        let(:gocardless_customer) do
-          create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization:))
-        end
-
-        before do
-          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer)
-        end
-
-        it "ignores the snapshot and refunds through the customer's provider" do
-          stripe_service.create
-
-          expect(Stripe::Refund).to have_received(:create)
-            .with(anything, hash_including(api_key: stripe_payment_provider.secret_key))
         end
       end
     end

@@ -266,7 +266,7 @@ module CreditNotes
       end
 
       def stripe_payment_provider
-        @stripe_payment_provider ||= invoice.payment_provider
+        @stripe_payment_provider ||= payment.payment_provider
       end
     end
   end

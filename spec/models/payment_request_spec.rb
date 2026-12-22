@@ -219,11 +219,11 @@ RSpec.describe PaymentRequest do
       let(:invoices) { [first_invoice] }
       let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
 
-      it "returns the customer's default connection" do
-        expect(payment_request.payment_provider_customer).to eq(gocardless_customer)
-        expect(payment_request.payment_provider).to eq(gocardless)
-        expect(payment_request.payment_provider_type).to eq("gocardless")
-        expect(payment_request.payment_provider_code).to eq("gocardless_eu")
+      it "returns nothing, even when the customer has a default connection" do
+        expect(payment_request.payment_provider_customer).to be_nil
+        expect(payment_request.payment_provider).to be_nil
+        expect(payment_request.payment_provider_type).to be_nil
+        expect(payment_request.payment_provider_code).to be_nil
       end
     end
   end
