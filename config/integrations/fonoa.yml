@@ -1,99 +1,17 @@
-# Fonoa taxonomy codes, from the Fonoa tax engine API guide (list of 14 December 2026).
+# Fonoa taxonomy codes offered to Lago users, from the tax codes tab of the Fonoa tax engine API guide.
 # Every Fonoa integration stores them as its tax items.
-# Fonoa lists fs_0506010000 and fs_0506020000 both for streaming video and for audio books:
-# each of them keeps both labels until Fonoa confirms the audio book codes.
 tax_codes:
-  - code: fs_0501010000
-    label: "Electronically Delivered Information, Digital Information"
-  - code: fs_0501020000
-    label: "Data Processing Services"
-  - code: fs_0501030000
-    label: "Digital advertising"
-  - code: fs_0502010000
-    label: "Computer Programming and Code Writing"
-  - code: fs_0502020000
-    label: "Software Modification"
-  - code: fs_0502030000
-    label: "Software Implementation"
-  - code: fs_0502040000
-    label: "Website Development"
-  - code: fs_0503010000
-    label: "Prewritten Computer Software Delivered Electronically - Personal use"
-  - code: fs_0503020000
-    label: "Prewritten Computer Software Delivered Electronically - Business use"
-  - code: fs_0503030000
-    label: "Custom Computer Software Delivered Electronically - Personal use"
-  - code: fs_0503040000
-    label: "Custom Computer Software Delivered Electronically - Business use"
   - code: fs_0504010000
     label: "Software as a Service (SaaS) - Personal use"
   - code: fs_0504020000
     label: "Software as a Service (SaaS) - Business use"
-  - code: fs_0504030000
-    label: "Infrastructure as a Service (IaaS) / Website Hosting - Personal use"
-  - code: fs_0504040000
-    label: "Infrastructure as a Service (IaaS) / Website Hosting - Business use"
-  - code: fs_0504050000
-    label: "Platform as a Service (PaaS) - Personal use"
   - code: fs_0504060000
     label: "Platform as a Service (PaaS) - Business use"
-  - code: fs_0505010000
-    label: "Downloaded video game - With Rights for Permanent Use"
-  - code: fs_0505020000
-    label: "Downloaded video game - With Rights of Use Less Than Permanent Use"
-  - code: fs_0505030000
-    label: "Downloaded video game - With Rights of Use Conditioned on Continued Payment"
-  - code: fs_0505040000
-    label: "Digital newspapers"
-  - code: fs_0505050000
-    label: "Digital photographs / images"
-  - code: fs_0505060000
-    label: "Digital artwork"
-  - code: fs_0505070000
-    label: "Digital greeting cards"
-  - code: fs_0506010000
-    label: "Streaming Video Subscription / Audio Book Sold to an End User With Rights for Permanent Use"
-  - code: fs_0506020000
-    label: "Streaming Video Without Subscription / Audio Book Sold to an End User With Rights of Use Less Than Permanent Use"
-  - code: fs_0507010000
-    label: "Bundle - Digital Audio Visual Sold to End User With Permanent Rights and Streamed"
-  - code: fs_0507020000
-    label: "Bundle - Digital Audio Visual Sold to End User With Rights of Use Less Than Permanent Use and Streamed"
-  - code: fs_0507030000
-    label: "Bundle - Digital Audio Visual Sold to End User With Rights of Use Conditioned on Continued Payment and Streamed"
-  - code: fs_0507040000
-    label: "Digital Audio Visual Work Sold to an End User With Rights for Permanent Use"
-  - code: fs_0507050000
-    label: "Digital Audio Visual Work Sold to an End User With Rights of Use Less Than Permanent Use"
-  - code: fs_0507060000
-    label: "Digital Audio Visual Work Sold to an End User With Rights of Use Conditioned on Continued Payment"
-  - code: fs_0507070000
-    label: "Digital Audio Visual Work Sold to Users Other Than the End User"
-  - code: fs_0508010000
-    label: "Digital Audio Work Sold to an End User With Rights for Permanent Use"
-  - code: fs_0508020000
-    label: "Digital Audio Work Sold to an End User With Rights of Use Less Than Permanent Use"
-  - code: fs_0508030000
-    label: "Digital Audio Work Sold to an End User With Rights of Use Conditioned on Continued Payment"
-  - code: fs_0508040000
-    label: "Digital Audio Work Sold to Users Other Than the End User"
-  - code: fs_0509010000
-    label: "Digital Book Sold to an End User With Rights for Permanent Use"
-  - code: fs_0509020000
-    label: "Digital Book Sold to an End User With Rights of Use Less Than Permanent Use"
-  - code: fs_0509030000
-    label: "Digital Book Sold to an End User With Rights of Use Conditioned on Continued Payment"
-  - code: fs_0509040000
-    label: "Digital Book Sold to Users Other Than the End User"
-  - code: fs_0506030000
-    label: "Audio Book Sold to an End User With Rights of Use Conditioned on Continued Payment"
-  - code: fs_0506040000
-    label: "Audio Book Sold to Users Other Than the End User"
-  - code: fs_0601030000
-    label: "Educational and Professional Training Downloaded - Permanent use"
-  - code: fs_0601040000
-    label: "Educational and Professional Training Downloaded - Less than permanent use"
-  - code: fs_0601050000
-    label: "Educational and Professional Training Live / With Live Components - Subscription"
-  - code: fs_0601060000
-    label: "Educational and Professional Training Live / With Live Components - Non Subscription"
+  - code: fs_0502030000
+    label: "Software Implementation"
+  - code: fs_0504040000
+    label: "Infrastructure as a Service (IaaS) / Website Hosting - Business use"
+  - code: fs_0001000000
+    label: "Admissions"
+  - code: fg_0000000000
+    label: "General goods"

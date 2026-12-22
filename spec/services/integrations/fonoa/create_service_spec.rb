@@ -15,7 +15,7 @@ RSpec.describe Integrations::Fonoa::CreateService do
       codes = described_class::TAX_CODES.map(&:first)
 
       expect(codes).not_to be_empty
-      expect(codes).to all(match(/\Afs_\d{10}\z/))
+      expect(codes).to all(match(/\Af[gs]_\d{10}\z/))
       expect(codes.uniq.size).to eq(codes.size)
       expect(described_class::TAX_CODES.map(&:last)).to all(be_present)
     end
