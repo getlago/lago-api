@@ -58,6 +58,75 @@ describe "Invoice Payments Scenarios" do
         })
       end
     end
+
+    context "when an offset credit note lowers the amount due after a payment URL was created" do
+      let(:add_on) { create(:add_on, organization:, amount_cents: 141_243, amount_currency: "EUR") }
+
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:create) do |payload, _opts|
+          unit_amount = payload[:line_items].first[:price_data][:unit_amount]
+          {"id" => "cs_#{unit_amount}", "url" => "https://checkout.stripe.com/c/pay/cs_#{unit_amount}"}
+        end
+        allow(::Stripe::Checkout::Session).to receive(:retrieve)
+          .and_return(::Stripe::Checkout::Session.construct_from(status: "open"))
+        allow(::Stripe::Checkout::Session).to receive(:expire)
+      end
+
+      it "returns a new Checkout session at the reduced amount due", :premium, aggregate_failures: false do
+        travel_to(DateTime.new(2025, 1, 1, 10)) do
+          create_one_off_invoice(customer, [add_on])
+          invoice = customer.invoices.sole
+
+          post_with_token(organization, "/api/v1/invoices/#{invoice.id}/payment_url")
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://checkout.stripe.com/c/pay/cs_141243")
+
+          create_credit_note({
+            invoice_id: invoice.id,
+            reason: "other",
+            credit_amount_cents: 0,
+            refund_amount_cents: 0,
+            offset_amount_cents: 50_000,
+            items: [{fee_id: invoice.fees.sole.id, amount_cents: 50_000}]
+          }, perform_jobs: false)
+
+          old_intent = PaymentIntent.find_by!(invoice:, provider_session_id: "cs_141243")
+          expect(old_intent).to be_expired
+          expect(PaymentIntents::ExpireJob).to have_been_enqueued.with(invoice, old_intent)
+
+          post_with_token(organization, "/api/v1/invoices/#{invoice.id}/payment_url")
+          # 141_243 invoice total - 50_000 offset
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://checkout.stripe.com/c/pay/cs_91243")
+
+          perform_all_enqueued_jobs
+
+          expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_141243", any_args).once
+          expect(::Stripe::Checkout::Session).not_to have_received(:expire).with("cs_91243", any_args)
+
+          post_with_token(organization, "/api/v1/invoices/#{invoice.id}/payment_url")
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://checkout.stripe.com/c/pay/cs_91243")
+        end
+      end
+
+      it "returns a new Checkout session at the amount due after a partial payment", :premium, aggregate_failures: false do
+        travel_to(DateTime.new(2025, 1, 1, 10)) do
+          create_one_off_invoice(customer, [add_on])
+          invoice = customer.invoices.sole
+
+          post_with_token(organization, "/api/v1/invoices/#{invoice.id}/payment_url")
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://checkout.stripe.com/c/pay/cs_141243")
+
+          create_payment(customer, invoice, 50_000, perform_jobs: false)
+
+          old_intent = PaymentIntent.find_by!(invoice:, provider_session_id: "cs_141243")
+          expect(old_intent).to be_expired
+          expect(PaymentIntents::ExpireJob).to have_been_enqueued.with(invoice, old_intent)
+
+          post_with_token(organization, "/api/v1/invoices/#{invoice.id}/payment_url")
+          # 141_243 invoice total - 50_000 manual payment
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://checkout.stripe.com/c/pay/cs_91243")
+        end
+      end
+    end
   end
 
   context "with Adyen" do

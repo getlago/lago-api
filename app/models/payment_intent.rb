@@ -15,6 +15,12 @@ class PaymentIntent < ApplicationRecord
 
   validates :status, :expires_at, presence: true
   validates :status, uniqueness: {scope: :invoice_id}, if: :active?
+
+  # NOTE: also move expires_at into the past so the intent leaves the reuse window
+  #       (non_expired is time-based) and a fresh intent is generated next time.
+  def expire_now!
+    update!(status: :expired, expires_at: Time.current)
+  end
 end
 
 # == Schema Information

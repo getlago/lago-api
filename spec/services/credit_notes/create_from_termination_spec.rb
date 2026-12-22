@@ -838,6 +838,22 @@ RSpec.describe CreditNotes::CreateFromTermination do
             fee: subscription_fee
           })
         end
+
+        context "when the invoice has an active payment intent and the offset leaves an amount due" do
+          let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+
+          before { payment_intent }
+
+          it "expires the payment intent and enqueues a job to close its session" do
+            expect { create_service.call }
+              .to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+
+            invoice.reload
+            expect(invoice.total_due_amount_cents).to eq(invoice.total_amount_cents - 19_20) # total - offset
+            expect(invoice.total_due_amount_cents).to be_positive
+            expect(payment_intent.reload).to be_expired
+          end
+        end
       end
 
       context "when it's an upgrade" do

@@ -7,8 +7,9 @@ module PaymentIntents
     retry_on ::Stripe::RateLimitError, ::Stripe::APIConnectionError, wait: :polynomially_longer, attempts: 5
     retry_on LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout, wait: :polynomially_longer, attempts: 5
 
-    def perform(invoice)
-      PaymentIntents::ExpireService.call!(invoice:)
+    # NOTE: jobs enqueued by the previous version carry only the invoice.
+    def perform(invoice, payment_intent = nil)
+      PaymentIntents::ExpireService.call!(invoice:, payment_intent:)
     end
   end
 end

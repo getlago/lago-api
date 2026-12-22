@@ -8,13 +8,23 @@ RSpec.describe PaymentIntents::ExpireJob do
   context "with the expire service stubbed" do
     before do
       allow(PaymentIntents::ExpireService)
-        .to receive(:call!).with(invoice:).and_return(PaymentIntents::ExpireService::Result.new)
+        .to receive(:call!).and_return(PaymentIntents::ExpireService::Result.new)
     end
 
     it "calls the expire service" do
       described_class.perform_now(invoice)
 
-      expect(PaymentIntents::ExpireService).to have_received(:call!).with(invoice:)
+      expect(PaymentIntents::ExpireService).to have_received(:call!).with(invoice:, payment_intent: nil)
+    end
+
+    context "when a payment intent is given" do
+      let(:payment_intent) { create(:payment_intent, invoice:) }
+
+      it "calls the expire service for that payment intent" do
+        described_class.perform_now(invoice, payment_intent)
+
+        expect(PaymentIntents::ExpireService).to have_received(:call!).with(invoice:, payment_intent:)
+      end
     end
   end
 

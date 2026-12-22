@@ -31,6 +31,7 @@ module InvoiceSettlements
 
         result.invoice_settlement = invoice_settlement
 
+        PaymentIntents::InvalidateService.call!(invoice:)
         mark_invoice_as_paid! if invoice_fully_settled?
       end
 

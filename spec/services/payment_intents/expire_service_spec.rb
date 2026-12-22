@@ -89,6 +89,40 @@ RSpec.describe PaymentIntents::ExpireService do
       end
     end
 
+    context "when a payment intent is given" do
+      subject(:result) { described_class.call(invoice:, payment_intent:) }
+
+      let(:customer) { create(:customer, :with_stripe_payment_provider) }
+      let(:payment_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_old") }
+      let!(:newer_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_new") }
+
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:retrieve)
+          .and_return(::Stripe::Checkout::Session.construct_from(status: "open"))
+        allow(::Stripe::Checkout::Session).to receive(:expire)
+      end
+
+      it "closes the session of that intent, already expired in Lago, and leaves the newer link open" do
+        expect { result }.not_to change { newer_intent.reload.attributes }
+
+        expect(result.payment_intents).to contain_exactly(payment_intent)
+        expect(payment_intent.reload).to be_expired
+        expect(newer_intent).to be_active
+        expect(::Stripe::Checkout::Session).to have_received(:expire).once
+        expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_old", {}, anything)
+      end
+
+      context "when it belongs to another invoice" do
+        let(:payment_intent) { create(:payment_intent, provider_session_id: "cs_other") }
+
+        it "does not touch it" do
+          expect { result }.not_to change { payment_intent.reload.attributes }
+
+          expect(::Stripe::Checkout::Session).not_to have_received(:expire)
+        end
+      end
+    end
+
     context "when the customer has no payment provider" do
       let(:payment_provider) { nil }
 

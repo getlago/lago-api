@@ -32,17 +32,84 @@ RSpec.describe Invoices::UpdateService do
     end
 
     context "when the invoice settles with an open checkout session" do
-      before { create(:payment_intent, invoice:) }
+      let(:payment_intent) { create(:payment_intent, invoice:) }
 
-      it "enqueues a job to expire the checkout session" do
-        expect { result }.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice)
+      before { payment_intent }
+
+      it "expires the checkout session and enqueues a job to close it" do
+        freeze_time do
+          expect { result }.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+          expect(payment_intent.reload).to have_attributes(status: "expired", expires_at: Time.current)
+        end
+      end
+
+      context "when the paid amount does not change" do
+        let(:invoice) { create(:invoice, payment_overdue: true, total_paid_amount_cents: 100) }
+
+        it "expires the checkout session and enqueues a job to close it" do
+          expect { result }.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+          expect(payment_intent.reload).to be_expired
+        end
       end
 
       context "when the invoice was already succeeded" do
-        let(:invoice) { create(:invoice, payment_status: :succeeded) }
+        let(:invoice) { create(:invoice, payment_status: :succeeded, total_paid_amount_cents: 100) }
 
         it "does not enqueue the expire job" do
           expect { result }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+          expect(payment_intent.reload).to be_active
+        end
+      end
+    end
+
+    context "when a partial payment lowers the amount due with an open checkout session" do
+      let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 0) }
+      let(:payment_intent) { create(:payment_intent, invoice:) }
+      let(:update_args) { {total_paid_amount_cents: 400} }
+
+      before { payment_intent }
+
+      it "expires the checkout session and enqueues a job to close it" do
+        freeze_time do
+          expect { result }.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+          expect(payment_intent.reload).to have_attributes(status: "expired", expires_at: Time.current)
+        end
+      end
+
+      context "when the paid amount does not change" do
+        let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 400) }
+
+        it "keeps the checkout session" do
+          expect { result }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+          expect(payment_intent.reload).to be_active
+        end
+      end
+
+      context "when the paid amount is blank" do
+        let(:update_args) { {total_paid_amount_cents: nil} }
+
+        it "keeps the checkout session" do
+          expect { result }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+          expect(payment_intent.reload).to be_active
+        end
+      end
+
+      context "when the payment settles the invoice" do
+        let(:update_args) { {payment_status: "succeeded", total_paid_amount_cents: 1000} }
+
+        it "expires the checkout session once and enqueues a job to close it" do
+          expect { result }
+            .to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent).exactly(:once)
+          expect(payment_intent.reload).to be_expired
+        end
+      end
+
+      context "when the invoice was already succeeded" do
+        let(:invoice) { create(:invoice, payment_status: :succeeded, total_amount_cents: 1000, total_paid_amount_cents: 0) }
+
+        it "expires the checkout session as the paid amount changed" do
+          expect { result }.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+          expect(payment_intent.reload).to be_expired
         end
       end
     end

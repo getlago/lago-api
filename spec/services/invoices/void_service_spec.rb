@@ -131,6 +131,45 @@ RSpec.describe Invoices::VoidService do
           end
         end
 
+        context "when a payment link was opened before the void" do
+          let(:payment_intent) { create(:payment_intent, invoice:, status: :active, provider_session_id: "cs_test_123") }
+
+          before { payment_intent }
+
+          it "expires the link in the void transaction and closes its session after commit" do
+            freeze_time do
+              expect { void_service.call }
+                .to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+
+              expect(payment_intent.reload).to be_expired
+              expect(payment_intent.expires_at).to eq(Time.current)
+            end
+          end
+
+          context "when the void fails" do
+            before do
+              allow(LifetimeUsages::FlagRefreshFromInvoiceService).to receive(:call)
+                .and_return(BaseResult.new.service_failure!(code: "boom", message: "boom"))
+            end
+
+            it "keeps the link active and enqueues nothing" do
+              result = nil
+
+              expect { result = void_service.call }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+
+              expect(result).not_to be_success
+              expect(invoice.reload).to be_finalized
+              expect(payment_intent.reload).to be_active
+            end
+          end
+        end
+
+        context "without a payment link" do
+          it "enqueues no job to close a session" do
+            expect { void_service.call }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+          end
+        end
+
         context "when the invoice has applied credits from the wallet" do
           let(:wallet) { create(:wallet, credits_balance: 100, balance_cents: 100) }
           let(:wallet_transaction) do
@@ -277,6 +316,10 @@ RSpec.describe Invoices::VoidService do
 
                 expect(payment_intent.reload).to be_expired
                 expect(pending_top_up.reload).to be_failed
+              end
+
+              it "expires it synchronously, without a job to close the session" do
+                expect { void_service.call }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
               end
 
               context "when the provider refuses to expire it" do

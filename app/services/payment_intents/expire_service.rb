@@ -4,22 +4,20 @@ module PaymentIntents
   class ExpireService < BaseService
     Result = BaseResult[:payment_intents]
 
-    def initialize(invoice:)
+    # NOTE: without a payment intent, the active link of the invoice is expired.
+    def initialize(invoice:, payment_intent: nil)
       @invoice = invoice
+      @payment_intent = payment_intent
       super
     end
 
     def call
-      payment_intents = PaymentIntent.active.where(invoice:)
+      payment_intents = PaymentIntent.where(invoice:)
+      payment_intents = payment_intent ? payment_intents.where(id: payment_intent.id) : payment_intents.active
 
-      payment_intents.find_each do |payment_intent|
-        if payment_intent.provider_session_id.present?
-          expire_provider_link(payment_intent)
-        end
-
-        # NOTE: also move expires_at into the past so the intent leaves the reuse window
-        #       (PaymentIntent.non_expired is time-based) and a fresh intent is generated next time.
-        payment_intent.update!(status: :expired, expires_at: Time.current)
+      payment_intents.find_each do |intent|
+        expire_provider_link(intent) if intent.provider_session_id.present?
+        intent.expire_now!
       end
 
       result.payment_intents = payment_intents
@@ -28,18 +26,18 @@ module PaymentIntents
 
     private
 
-    attr_reader :invoice
+    attr_reader :invoice, :payment_intent
 
-    def expire_provider_link(payment_intent)
+    def expire_provider_link(intent)
       # NOTE: the customer's provider was removed, or replaced by one that cannot expire links.
       #       The link is expired in Lago only: it stays payable at the provider until it expires
       #       there on its own, and a late payment can still reach the invoice through the provider webhook.
       if link_expiry_service
-        link_expiry_service.call!(:expire_payment_url, invoice, payment_intent)
+        link_expiry_service.call!(:expire_payment_url, invoice, intent)
       else
         Rails.logger.warn(
           "PaymentIntents::ExpireService: provider cannot expire payment link, " \
-          "expired in Lago only for invoice #{invoice.id} payment_intent #{payment_intent.id}"
+          "expired in Lago only for invoice #{invoice.id} payment_intent #{intent.id}"
         )
       end
     end

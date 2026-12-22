@@ -36,6 +36,7 @@ module Invoices
         return result.not_allowed_failure!(code: "not_voidable") if invoice.voided?
 
         invoice.void!
+        PaymentIntents::InvalidateService.call!(invoice:)
         flag_lifetime_usage_for_refresh
         cancel_open_provider_payment
         fail_pending_top_ups
