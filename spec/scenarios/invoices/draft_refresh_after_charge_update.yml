@@ -1,0 +1,84 @@
+# A draft invoice keeps the price it was billed with when the charge is
+# repriced, and takes the new price only once it is refreshed.
+# Charges::UpdateService#call changes the charge without touching the fees of
+# the draft. Invoices::RefreshDraftService#call rebuilds the fees from the
+# charges as they are now (Fees::ChargeService).
+# Ported from the row mid_flight/charge_amount/on-draft/regenerated of the
+# billing matrix, with its control row (the draft before the refresh).
+kind: flow
+description: keeps the draft price after a charge update and reprices the draft on refresh
+organization:
+  premium: true                # the grace period of the customer is a premium feature
+
+setup:
+  amount:
+    type: billable_metric
+    at: "2026-03-01T00:00:00Z"
+    aggregation_type: sum_agg
+    field_name: amount
+  pro:
+    type: plan
+    charges:
+      - { billable_metric_id: $amount.lago_id, code: amount, charge_model: standard, properties: { amount: "1" } }
+  acme:
+    type: customer
+    billing_configuration: { invoice_grace_period: 5 }   # holds the invoice as a draft
+  sub:
+    type: subscription
+    external_customer_id: $acme.external_id
+    plan_code: $pro.code
+
+steps:
+  - repeat: 2
+    step:
+      post: events
+      at: "2026-03-05T10:00:00Z"
+      body: { event: { transaction_id: tx_$index, external_subscription_id: $sub.external_id, code: amount, properties: { amount: 50 } } }
+
+  - perform_billing:
+    at: "2026-04-01T01:00:00Z"
+
+  - get: invoices
+    params: { external_customer_id: $acme.external_id }
+    math: |
+      2 events of 50 = 100 units, at 1.00 = 10_000 cents.
+      The plan is free, so the total is the charge fee.
+      The grace period of 5 days keeps the invoice as a draft.
+    expect:
+      - invoice_type: subscription
+        status: draft
+        fees_amount_cents: 10000
+        total_amount_cents: 10000
+
+  - put: plans/$pro.code/charges/amount
+    at: "2026-04-02T10:00:00Z"
+    body: { charge: { charge_model: standard, properties: { amount: "2" } } }
+    expect: { properties: { amount: "2" } }
+
+  - get: invoices/$get.0.lago_id
+    as: draft
+    math: |
+      The charge update leaves the fees of the draft as they were:
+      100 units at 1.00 = 10_000 cents.
+    expect:
+      status: draft
+      fees_amount_cents: 10000
+      total_amount_cents: 10000
+      fees:
+        ~unordered:
+          - { amount_cents: 0, item: { type: subscription } }
+          - { amount_cents: 10000, units: { ~decimal: 100 }, item: { type: charge, code: amount } }
+
+  - put: invoices/$draft.lago_id/refresh
+    at: "2026-04-02T11:00:00Z"
+    math: |
+      The refresh rebuilds the fees from the charge as it is now:
+      100 units at 2.00 = 20_000 cents. The invoice stays a draft.
+    expect:
+      status: draft
+      fees_amount_cents: 20000
+      total_amount_cents: 20000
+      fees:
+        ~unordered:
+          - { amount_cents: 0, item: { type: subscription } }
+          - { amount_cents: 20000, units: { ~decimal: 100 }, item: { type: charge, code: amount } }

@@ -1,0 +1,13 @@
+# The `feature` query of an unknown code answers a `not_found` error
+# (Resolvers::Entitlement::FeatureResolver, ExecutionErrorResponder#not_found_error).
+# The step expects the REST code.
+kind: flow
+description: fails on a GraphQL error with another code
+canary:
+  guards: '`error:` checks the code of a GraphQL error'
+  fails_with: '"code" => "not_found"'
+
+steps:
+  - graphql: |
+      query { feature(code: "missing") { code } }
+    error: { status: 404, code: feature_not_found }

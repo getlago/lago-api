@@ -1,0 +1,14 @@
+# A partial hash ignores the keys it does not list, but every key it lists
+# must be in the actual hash: `description` is not there.
+kind: flow
+description: fails on an expected key the actual hash does not have
+canary:
+  guards: a partial hash checks every key it lists
+  fails_with: '"description" => "<missing>"'
+
+setup:
+  feature: { type: value, value: { code: seats, name: Seats } }
+
+steps:
+  - expect:
+      $feature: { code: seats, description: null }

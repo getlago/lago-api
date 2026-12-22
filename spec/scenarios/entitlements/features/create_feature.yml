@@ -1,0 +1,141 @@
+# Creates a feature with one privilege of each value type, then reads it back,
+# through REST v1, REST v2 and GraphQL: the same flow on each interface. Each
+# create sends one feature.created webhook, with the v1 render whatever the
+# interface. The select options of a privilege are kept in its config: v1 and
+# GraphQL read and write them there, v2 flat (`select_options`).
+# Entitlement::FeatureCreateService#call creates the feature and its
+# privileges; Api::V2::FeaturesController#privilege_params builds the config.
+kind: flow
+description: creates a feature with a privilege of each value type and reads it back
+organization:
+  feature_flags: [product_catalog]
+
+interfaces:
+  v1:
+    steps:
+      - create_feature:
+          code: seats
+          name: Seats
+          description: Seats of the account
+          privileges:
+            - { code: max, name: Maximum, value_type: integer }
+            - { code: label, name: Label }
+            - { code: sso, name: SSO, value_type: boolean }
+            - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+        expect:
+          ~exact:
+            code: seats
+            name: Seats
+            description: Seats of the account
+            created_at: { ~format: timestamp }
+            privileges:
+              ~unordered:
+                - { code: max, name: Maximum, value_type: integer, config: {} }
+                - { code: label, name: Label, value_type: string, config: {} }
+                - { code: sso, name: SSO, value_type: boolean, config: {} }
+                - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+      - webhooks: { types: [feature.*] }
+        expect:
+          - ~exact:
+              webhook_type: feature.created
+              object_type: feature
+              organization_id: $organization.id
+              feature: { ~exact: $create_feature }
+      - get_feature: { code: seats }
+        expect: { ~exact: $create_feature }
+
+  v2:
+    steps:
+      - create_feature:
+          code: seats
+          name: Seats
+          description: Seats of the account
+          privileges:
+            - { code: max, name: Maximum, value_type: integer }
+            - { code: label, name: Label }
+            - { code: sso, name: SSO, value_type: boolean }
+            - { code: tier, name: Tier, value_type: select, select_options: [small, large] }
+        expect:
+          ~exact:
+            lago_id: { ~format: uuid }
+            code: seats
+            name: Seats
+            description: Seats of the account
+            created_at: { ~format: timestamp_usec }
+            updated_at: { ~format: timestamp_usec }
+            deleted_at: null
+      - webhooks: { types: [feature.*] }
+        expect:
+          - ~exact:
+              webhook_type: feature.created
+              object_type: feature
+              organization_id: $organization.id
+              feature:
+                code: seats
+                name: Seats
+                description: Seats of the account
+                created_at: { ~format: timestamp }
+                privileges:
+                  ~unordered:
+                    - { code: max, name: Maximum, value_type: integer, config: {} }
+                    - { code: label, name: Label, value_type: string, config: {} }
+                    - { code: sso, name: SSO, value_type: boolean, config: {} }
+                    - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+      - get_feature: { code: seats, expands: [privileges] }
+        expect:
+          lago_id: $create_feature.lago_id
+          code: seats
+          name: Seats
+          description: Seats of the account
+          deleted_at: null
+          privileges:
+            ~unordered:
+              - { feature_code: seats, code: max, name: Maximum, value_type: integer, select_options: null }
+              - { feature_code: seats, code: label, name: Label, value_type: string, select_options: null }
+              - { feature_code: seats, code: sso, name: SSO, value_type: boolean, select_options: null }
+              - { feature_code: seats, code: tier, name: Tier, value_type: select, select_options: [small, large] }
+
+  graphql:
+    steps:
+      - create_feature:
+          code: seats
+          name: Seats
+          description: Seats of the account
+          privileges:
+            - { code: max, name: Maximum, valueType: integer }
+            - { code: label, name: Label }
+            - { code: sso, name: SSO, valueType: boolean }
+            - { code: tier, name: Tier, valueType: select, config: { selectOptions: [small, large] } }
+        permissions: [features:create]
+        expect:
+          ~exact:
+            id: { ~format: uuid }
+            code: seats
+            name: Seats
+            description: Seats of the account
+            privilegesCount: 4
+            privileges:
+              ~unordered:
+                - { code: max, name: Maximum, valueType: integer, config: { selectOptions: null } }
+                - { code: label, name: Label, valueType: string, config: { selectOptions: null } }
+                - { code: sso, name: SSO, valueType: boolean, config: { selectOptions: null } }
+                - { code: tier, name: Tier, valueType: select, config: { selectOptions: [small, large] } }
+      - webhooks: { types: [feature.*] }
+        expect:
+          - ~exact:
+              webhook_type: feature.created
+              object_type: feature
+              organization_id: $organization.id
+              feature:
+                code: seats
+                name: Seats
+                description: Seats of the account
+                created_at: { ~format: timestamp }
+                privileges:
+                  ~unordered:
+                    - { code: max, name: Maximum, value_type: integer, config: {} }
+                    - { code: label, name: Label, value_type: string, config: {} }
+                    - { code: sso, name: SSO, value_type: boolean, config: {} }
+                    - { code: tier, name: Tier, value_type: select, config: { select_options: [small, large] } }
+      - get_feature: { code: seats }
+        expect: { ~exact: $create_feature }

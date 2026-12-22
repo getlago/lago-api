@@ -1,0 +1,13 @@
+# A list has exactly the expected items: an extra item does not match.
+kind: flow
+description: fails on a list with an extra item
+canary:
+  guards: a list has exactly the expected items
+  fails_with: 'Actual:   [{"code" => "a"}, {"code" => "a"}]'
+
+setup:
+  privileges: { type: value, value: [{ code: a }, { code: a }] }
+
+steps:
+  - expect:
+      $privileges: [{ code: a }]

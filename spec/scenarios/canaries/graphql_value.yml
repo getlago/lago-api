@@ -1,0 +1,17 @@
+# The `feature` query returns the feature created with its default name
+# (Resolvers::Entitlement::FeatureResolver). The expected name differs.
+kind: flow
+description: fails on a GraphQL value that differs
+canary:
+  guards: the `graphql` step binds the value of the queried field
+  fails_with: 'Actual:   {"code" => "seats", "name" => "seats"}'
+
+setup:
+  seats: feature
+
+steps:
+  - graphql: |
+      query { feature(code: "seats") { code name } }
+    as: fetched
+  - expect:
+      $fetched: { code: seats, name: Seats }

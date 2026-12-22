@@ -1,0 +1,14 @@
+# `format: timestamp_usec` takes microseconds: a time in whole seconds is the
+# other format.
+kind: flow
+description: fails on a timestamp without microseconds
+canary:
+  guards: '`format: timestamp_usec` checks the format'
+  fails_with: 'Actual:   "2026-01-01T00:00:00Z"'
+
+setup:
+  at: { type: value, value: "2026-01-01T00:00:00Z" }
+
+steps:
+  - expect:
+      $at: { ~format: timestamp_usec }

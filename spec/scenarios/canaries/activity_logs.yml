@@ -1,0 +1,18 @@
+# Creating a feature produces one feature.created activity log, whose object
+# is the V1::Entitlement::FeatureSerializer render of the feature
+# (Entitlement::FeatureCreateService, `activity_loggable`). The expected log
+# has another name.
+kind: flow
+description: fails on an activity log object with another value
+canary:
+  guards: the `activity_logs` step binds the logs the app produced
+  fails_with: '"activity_object" => {"name" => "storage"}'
+
+steps:
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+  - activity_logs: { types: [feature.created] }
+  - expect:
+      $activity_logs:
+        - activity_type: feature.created
+          activity_object: { name: Storage }

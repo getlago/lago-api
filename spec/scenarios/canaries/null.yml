@@ -1,0 +1,13 @@
+# `null` is compared with equality: an empty string is not null.
+kind: flow
+description: fails on an empty string where null is expected
+canary:
+  guards: '`null` matches null only'
+  fails_with: 'Actual:   {"description" => ""}'
+
+setup:
+  feature: { type: value, value: { description: "" } }
+
+steps:
+  - expect:
+      $feature: { description: null }
