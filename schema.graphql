@@ -8846,6 +8846,7 @@ type FonoaCustomer {
   integrationId: ID
   integrationType: IntegrationTypeEnum
   isDefault: Boolean!
+  syncWithProvider: Boolean
 }
 
 type FonoaIntegration {
