@@ -230,11 +230,14 @@ The step can be any step, except another `repeat`.
 
 ### Time
 
-`at: "2027-01-01T00:00:00Z"` (or `at: "@now+31d"`) next to any step, a `setup` resource included, moves the clock of the example to that time before the step runs; it keeps running from there. In a `repeat`, `at` goes on the repeated step. The `travel: <time>` step does the same on its own and binds nothing.
+`at: "2027-01-01T00:00:00Z"` (or `at: "@now+31d"`) next to a step moves the clock of the example to that time before the step runs; it keeps running from there. In a `repeat`, `at` goes on the repeated step. The `travel: <time>` step does the same on its own and binds nothing.
+
+`at` at the top of the file, or on a test (where it replaces the one of the file), moves the clock before the setup, so every setup resource is created at that time. A setup resource takes no `at` of its own: `setup` is a hash, and its order says nothing about time.
 
 ```yaml
+at: "2026-03-01T00:00:00Z"
 setup:
-  acme: { type: customer, at: "2026-03-01T00:00:00Z" }
+  acme: { type: customer }
 steps:
   - perform_billing:
     at: "2026-04-01T01:00:00Z"

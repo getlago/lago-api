@@ -9,10 +9,10 @@ kind: flow
 description: keeps the draft price after a charge update and reprices the draft on refresh
 organization:
   premium: true                # the grace period of the customer is a premium feature
+at: "2026-03-01T00:00:00Z"
 
 setup:
   billable_metric:
-    at: "2026-03-01T00:00:00Z"
     aggregation_type: sum_agg
     field_name: amount
   plan:

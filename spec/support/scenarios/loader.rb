@@ -45,8 +45,9 @@ module Scenarios
       path = base_path + (interface ? ["interfaces", interface, "steps"] : ["steps"])
       resources = setup_resources(data, test)
       prefix = [test && "test #{test + 1}", interface].compact.join(" ").presence
-      steps = setup_steps(resources, lines, invalid, api_version) +
-        flow_steps(flow, lines, path, invalid, api_version, via: settings["via"], prefix:)
+      setup = start_steps(test ? base.fetch("at", data["at"]) : data["at"], lines, base_path, invalid, api_version) +
+        setup_steps(resources, lines, invalid, api_version)
+      steps = setup + flow_steps(flow, lines, path, invalid, api_version, via: settings["via"], prefix:)
       organization = data.fetch("organization", nil) || {}
       steps = with_default_params(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
       steps.each { |step| validate_step(step, organization, invalid) }
@@ -59,7 +60,7 @@ module Scenarios
         organization:,
         api_version:,
         steps:,
-        setup_size: resources.size,
+        setup_size: setup.size,
         pins: (test && base["pins"]) || data["pins"],
         canary: data["canary"],
         activity_logs: steps.any? { |step| step["action"] == "activity_logs" },
@@ -171,6 +172,15 @@ module Scenarios
       shared.merge(own)
     end
 
+    # `at:` on the file or a test moves the clock before the setup, so that every setup resource is created
+    # at that time: a hash has no order, so the setup resources take no `at` of their own.
+    def start_steps(time, lines, base_path, invalid, api_version)
+      return [] if time.nil?
+
+      line = lines.at(*base_path, "at")
+      [build_step("travel", time, {}, line, "at", invalid, api_version)]
+    end
+
     def setup_steps(resources, lines, invalid, api_version)
       resources.map do |name, (resource, path)|
         line = lines.at(*path)
@@ -182,11 +192,15 @@ module Scenarios
         when nil then [name, nil, {}]
         when String then [resource, nil, {}]
         when Hash
-          options = resource.slice("as", "error", "organization", "at")
-          [resource.fetch("type", name), resource.except("type", "as", "error", "organization", "at"), options]
+          options = resource.slice("as", "error", "organization")
+          [resource.fetch("type", name), resource.except("type", "as", "error", "organization"), options]
         else [name, resource, {}]
         end
         invalid.call("`#{name}`: a `setup` resource is bound under its name, without `as`", line) if options.key?("as")
+        if resource.is_a?(Hash) && resource.key?("at")
+          invalid.call("`#{name}`: a `setup` resource takes no `at`: put `at` on the file or the test, " \
+            "which moves the clock before the whole setup", line)
+        end
         build_step(action, args, options.merge("as" => name), line, "setup #{name} (#{action})", invalid, api_version)
       end
     end

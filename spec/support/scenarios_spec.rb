@@ -372,6 +372,10 @@ RSpec.describe Scenarios do
       "at that is not a time" => [
         "kind: flow\ndescription: x\nsteps:\n  - get: features\n    at: 3\n", /step 1 \(get\): `at` takes a time/
       ],
+      "at on a setup resource" => [
+        "kind: flow\ndescription: x\nsetup:\n  acme: { type: customer, at: \"2026-03-01T00:00:00Z\" }\n",
+        /`acme`: a `setup` resource takes no `at`: put `at` on the file or the test/
+      ],
       "because without expect" => [
         "kind: flow\ndescription: x\nsteps:\n  - get: features\n    because: 1 + 1\n", /step 1 \(get\): `because` explains an `expect`: add one/
       ],
@@ -564,8 +568,9 @@ RSpec.describe Scenarios do
       scenario_file(<<~YAML)
         kind: flow
         description: bills
+        at: "2026-03-01T00:00:00Z"
         setup:
-          acme: { type: customer, at: "2026-03-01T00:00:00Z" }
+          acme: { type: customer }
         steps:
           - perform_billing:
             at: "@now+31d"
@@ -576,17 +581,42 @@ RSpec.describe Scenarios do
       YAML
     end
 
-    it "keeps the time of a step and the reason of its expect next to its options" do
-      expect(scenario.steps.map { it.values_at("action", "at", "because", "options") }).to eq([
-        ["customer", "2026-03-01T00:00:00Z", nil, {}],
-        ["perform_billing", "@now+31d", nil, {}],
-        ["get", nil, "100 units at 1.00 = 10_000 cents.", {"expect" => [{"fees_amount_cents" => 10000}]}]
+    it "moves the clock before the setup, and keeps the time of a step and the reason of its expect next to its options" do
+      expect(scenario.setup_size).to eq(2)
+      expect(scenario.steps.map { it.values_at("action", "args", "at", "because", "options") }).to eq([
+        ["travel", "2026-03-01T00:00:00Z", nil, nil, {}],
+        ["customer", {"external_id" => "acme", "name" => "acme", "currency" => "USD"}, nil, nil, {}],
+        ["perform_billing", nil, "@now+31d", nil, {}],
+        ["get", "invoices", nil, "100 units at 1.00 = 10_000 cents.", {"expect" => [{"fees_amount_cents" => 10000}]}]
       ])
     end
   end
 
   describe "Loader.load_all" do
     subject(:scenarios) { Scenarios::Loader.load_all(path) }
+
+    context "with an at on the file and on a test" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
+          at: "2026-03-01T00:00:00Z"
+          setup:
+            customer:
+          tests:
+            - description: starts with the file
+              steps: [{ get: invoices }]
+            - description: starts later
+              at: "2026-06-01T00:00:00Z"
+              steps: [{ get: invoices }]
+        YAML
+      end
+
+      it "moves the clock before the setup, to the time of the test when it has one" do
+        expect(scenarios.map { it.steps.first.values_at("action", "args") }).to eq([
+          ["travel", "2026-03-01T00:00:00Z"], ["travel", "2026-06-01T00:00:00Z"]
+        ])
+      end
+    end
 
     context "with tests" do
       let(:path) do
