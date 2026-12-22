@@ -61,6 +61,9 @@
 #   update_subscription_entitlements           v1             PATCH /subscriptions/:external_id/entitlements
 #   delete_subscription_entitlement            v1             DELETE /subscriptions/:external_id/entitlements/:feature_code
 #   delete_subscription_entitlement_privilege  v1             DELETE /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
+#
+# Events
+#   ingest_event                               v1             POST /events
 
 # Features
 
@@ -358,4 +361,12 @@
   method: delete
   path: /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
   response_root: entitlements
+  api_version: 1
+
+# Events
+
+- name: ingest_event
+  method: post
+  path: /events
+  root: event
   api_version: 1

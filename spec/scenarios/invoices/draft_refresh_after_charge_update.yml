@@ -31,9 +31,8 @@ setup:
 steps:
   - repeat: 2
     step:
-      post: events
+      ingest_event: { transaction_id: tx_$index, external_subscription_id: $sub.external_id, code: amount, properties: { amount: 50 } }
       at: "2026-03-05T10:00:00Z"
-      body: { event: { transaction_id: tx_$index, external_subscription_id: $sub.external_id, code: amount, properties: { amount: 50 } } }
 
   - perform_billing:
     at: "2026-04-01T01:00:00Z"
