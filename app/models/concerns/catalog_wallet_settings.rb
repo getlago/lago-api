@@ -40,4 +40,10 @@ module CatalogWalletSettings
 
     default_scope -> { kept }
   end
+
+  class_methods do
+    def ransackable_attributes(_auth_object = nil)
+      %w[name code]
+    end
+  end
 end

@@ -9,7 +9,7 @@ RSpec.describe Resolvers::PlanWalletsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {planId: plan_id, page:, limit:}
+      variables: {planId: plan_id, page:, limit:, searchTerm: search_term}
     )
   end
 
@@ -42,10 +42,11 @@ RSpec.describe Resolvers::PlanWalletsResolver do
   let(:plan_id) { catalog_plan.id }
   let(:page) { nil }
   let(:limit) { nil }
+  let(:search_term) { nil }
   let(:query) do
     <<~GQL
-      query($planId: ID!, $page: Int, $limit: Int) {
-        planWallets(planId: $planId, page: $page, limit: $limit) {
+      query($planId: ID!, $page: Int, $limit: Int, $searchTerm: String) {
+        planWallets(planId: $planId, page: $page, limit: $limit, searchTerm: $searchTerm) {
           collection {
             id code name invoiceDisplayName currency taxApplication priority
             topUpMinAmountCents topUpMaxAmountCents
@@ -152,6 +153,17 @@ RSpec.describe Resolvers::PlanWalletsResolver do
       .to eq([["ai_credits", 3, 2, 1], ["support_credits", 3, 1, 1]])
     # One query per table for the whole page, not one per wallet.
     expect(queries).to eq(tables.index_with(1))
+  end
+
+  context "with a search term" do
+    let(:search_term) { "support" }
+
+    it "returns only the wallets whose name or code contains it" do
+      response = execution["data"]["planWallets"]
+
+      expect(response["collection"].pluck("id")).to eq([older_wallet.id])
+      expect(response["metadata"]).to eq("currentPage" => 1, "totalCount" => 1)
+    end
   end
 
   context "with pagination" do

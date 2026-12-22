@@ -15,17 +15,19 @@ module Resolvers
 
     argument :limit, Integer, required: false
     argument :page, Integer, required: false
+    argument :search_term, String, required: false
 
     type Types::ContractWallets::Object.collection_type, null: false
 
-    def resolve(contract_id:, page: nil, limit: nil)
+    def resolve(contract_id:, page: nil, limit: nil, search_term: nil)
       contract = current_organization.contracts.find_by(id: contract_id)
 
       if contract
         ::ContractWalletsQuery.call(
           organization: current_organization,
           filters: {contract_id: contract.id},
-          pagination: {page:, limit:}
+          pagination: {page:, limit:},
+          search_term:
         ).contract_wallets.preload(::V2::WalletScope::SELECTORS_PRELOAD)
       else
         not_found_error(resource: "contract")

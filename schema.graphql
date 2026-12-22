@@ -14996,6 +14996,7 @@ type Query {
     contractId: ID!
     limit: Int
     page: Int
+    searchTerm: String
   ): ContractWalletCollection!
 
   """
@@ -15650,6 +15651,7 @@ type Query {
     Unique ID of the catalog plan
     """
     planId: ID!
+    searchTerm: String
   ): PlanWalletCollection!
 
   """
