@@ -10,6 +10,8 @@ RSpec.describe AmountSnapshot do
       expect(columns).to include("total_amount_cents", "currency", "status")
       expect(columns.grep(/_id\z/)).to be_empty
       expect(columns).to eq(columns.sort)
+      expect(described_class.columns(Fee::AppliedTax)).to include("tax_rate")
+      expect(described_class.columns(Fee::AppliedTax)).not_to include("tax_code")
     end
   end
 

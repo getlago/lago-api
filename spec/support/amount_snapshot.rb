@@ -9,7 +9,7 @@ module AmountSnapshot
   ].freeze
   LABEL_COLUMNS = %w[
     currency status invoice_type fee_type payment_status tax_status
-    credit_status refund_status transaction_type tax_code
+    credit_status refund_status transaction_type
   ].freeze
   NUMERIC_TYPES = %i[integer decimal float].freeze
   EXCLUDED_COLUMNS = %w[lock_version].freeze
