@@ -275,6 +275,8 @@ Activity logs are on (`Utils::ActivityLog.available?`) only in a file that has a
 - a list: the actual list has exactly these items, in this order;
 - `{ ~unordered: [...] }`: the actual list has exactly these items, in any order;
 - `{ ~exact: {...} }`: the actual hash has exactly these keys, with matching values, and so has every hash nested in it, in lists, `~unordered` and `~json` included; `{}` there is an empty hash. Matchers apply inside it at any depth (`lago_id: { ~format: uuid }`, `values: { ~unordered: [...] }`, `{ ~exact: $created }` in a list);
+- `{ ~length: n }`: a list of `n` items;
+- `{ ~length: n, ~match: expected }`: a list of `n` items, which as a whole matches `expected` (any expected value: a list, `~unordered`, `~exact`, ...). A failure shows the actual length next to the projected list;
 - `{ ~not: value }`: any value but this one;
 - `{ ~format: uuid | timestamp | timestamp_usec | date }`: a string of that format (`timestamp` is `2026-01-01T00:00:00Z`, `timestamp_usec` is `2026-01-01T00:00:00.000000Z`, `date` is `2026-01-01`);
 - `{ ~time: value }`: a time in the same second (`...Z` and `....000000Z`);
@@ -282,7 +284,7 @@ Activity logs are on (`Utils::ActivityLog.available?`) only in a file that has a
 - `{ ~json: expected }`: a string holding JSON whose parsed value matches;
 - any other value: equality (`null` included).
 
-Matchers start with `~`, so an expected key named `format` or `json` is a plain key. A hash with a `~` key must be one matcher alone: the loader refuses `~` keys that are not matchers, and a matcher next to other keys.
+Matchers start with `~`, so an expected key named `format` or `json` is a plain key. A hash with a `~` key must be one matcher alone, except `~match`, which goes with `~length`: the loader refuses `~` keys that are not matchers, and a matcher next to other keys.
 
 A reference to a whole resource in an expected value stands for its value: `$fetched: { ~exact: $created }` compares every key of both.
 

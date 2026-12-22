@@ -422,8 +422,11 @@ module Scenarios
       case value
       when Hash
         tilde_keys = value.keys.grep(/\A~/)
-        if tilde_keys.any? && !MATCHERS.include?(value.keys)
-          at.call("`#{tilde_keys.first}` must be one of #{MATCHERS.flatten.join(", ")}, alone in its hash")
+        if tilde_keys.any? && !MATCHERS.include?(value.keys.sort)
+          at.call("`#{tilde_keys.first}` must be one of #{MATCHERS.flatten.uniq.join(", ")}, alone in its hash (`~match` goes with `~length`)")
+        end
+        if value.key?("~length") && !(value["~length"].is_a?(Integer) && value["~length"] >= 0)
+          at.call("`~length` takes a number of items, 0 or more")
         end
         if value.keys == ["~format"] && !FORMATS.key?(value["~format"])
           at.call("unknown format `#{value["~format"]}`, one of #{FORMATS.keys.join(", ")}")

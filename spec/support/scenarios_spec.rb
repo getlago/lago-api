@@ -283,7 +283,15 @@ RSpec.describe Scenarios do
       ],
       "an unknown matcher" => [
         "kind: flow\ndescription: x\nsetup:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~exat: x }\n",
-        /`~exat` must be one of ~unordered, ~exact, ~not, ~format, ~time, ~decimal, ~json, alone in its hash/
+        /`~exat` must be one of ~unordered, ~exact, ~not, ~format, ~time, ~decimal, ~json, ~length, ~match, alone in its hash/
+      ],
+      "~match without ~length" => [
+        "kind: flow\ndescription: x\nsetup:\n  id: { type: value, value: [x] }\nsteps:\n  - expect:\n      $id: { ~match: [x] }\n",
+        /`~match` must be one of .*, alone in its hash \(`~match` goes with `~length`\)/
+      ],
+      "a ~length that is not a count" => [
+        "kind: flow\ndescription: x\nsetup:\n  id: { type: value, value: [x] }\nsteps:\n  - expect:\n      $id: { ~length: -1 }\n",
+        /`~length` takes a number of items, 0 or more/
       ],
       "a matcher next to other keys" => [
         "kind: flow\ndescription: x\nsetup:\n  id: { type: value, value: x }\nsteps:\n  - expect:\n      $id: { ~not: x, code: y }\n",
@@ -683,6 +691,15 @@ RSpec.describe Scenarios do
       "~time" => ["2026-01-01T00:00:00Z", {"~time" => "2026-01-01T00:00:00.000000Z"}, "2026-01-01T00:00:01Z", "2026-01-01T00:00:01Z"],
       "~decimal" => ["1550.0", {"~decimal" => 1550}, "1550.5", "1550.5"],
       "~json" => ['{"a": 1, "b": 2}', {"~json" => {"a" => 1}}, '{"a": 2}', {"a" => 2}],
+      "~length" => [[1, 2], {"~length" => 2}, [1], {"~length" => 1}],
+      "~length with ~match" => [
+        [{"a" => 1, "b" => 2}], {"~length" => 1, "~match" => [{"a" => 1}]},
+        [{"a" => 2}], {"~length" => 1, "~match" => [{"a" => 2}]}
+      ],
+      "~length with a ~match that fails on length" => [
+        [1, 2], {"~match" => {"~unordered" => [2, 1]}, "~length" => 2},
+        [2, 1, 1], {"~length" => 3, "~match" => [2, 1, 1]}
+      ],
       "a plain key named like a matcher" => [{"format" => "pdf"}, {"format" => "pdf"}, {"format" => "csv"}, {"format" => "csv"}]
     }.each do |matcher, (matching, expected, other, projected)|
       it "matches #{matcher}" do

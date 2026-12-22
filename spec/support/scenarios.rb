@@ -88,7 +88,9 @@ module Scenarios
   # Shown in a failure for an expected key the actual value does not have.
   MISSING = "<missing>"
   # The one-key hashes that are matchers, not expected hashes.
-  MATCHERS = [["~unordered"], ["~exact"], ["~not"], ["~format"], ["~time"], ["~decimal"], ["~json"]].freeze
+  # The keys of each matcher, sorted: `~length` alone or with `~match`.
+  MATCHERS = [["~unordered"], ["~exact"], ["~not"], ["~format"], ["~time"], ["~decimal"], ["~json"], ["~length"],
+    ["~length", "~match"]].freeze
   REFERENCE = /\A\$(?<name>[a-z_][a-z0-9_]*)(?:\.(?<path>[\w.]+))?\z/
   # A reference inside a request path or a `text`, e.g. `contracts/$contract.external_id/entitlements`.
   PATH_REFERENCE = /\$[a-z_][a-z0-9_]*(?:\.\w+)*/

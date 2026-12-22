@@ -405,7 +405,8 @@ module Scenarios
     def project(actual, expected)
       case expected
       when Hash
-        case expected.keys
+        case expected.keys.sort
+        when ["~length"], ["~length", "~match"] then project_length(actual, expected)
         when ["~unordered"] then project_unordered(actual, expected)
         when ["~exact"] then project_exact(actual, expected)
         when ["~not"] then (actual == expected["~not"]) ? actual : expected
@@ -449,14 +450,23 @@ module Scenarios
     def exact_hashes(value)
       case value
       when Hash
-        case value.keys
-        when ["~unordered"], ["~json"] then value.transform_values { |each_value| exact_hashes(each_value) }
+        case value.keys.sort
+        when ["~unordered"], ["~json"], ["~length", "~match"] then value.transform_values { |each_value| exact_hashes(each_value) }
         when *Scenarios::MATCHERS then value
         else {"~exact" => value}
         end
       when Array then value.map { |item| exact_hashes(item) }
       else value
       end
+    end
+
+    # A list of `~length` items, which as a whole matches `~match` when it is given.
+    def project_length(actual, expected)
+      return actual unless actual.is_a?(Array)
+
+      projected = {"~length" => actual.size}
+      projected["~match"] = project(actual, expected["~match"]) if expected.key?("~match")
+      (projected == expected) ? expected : projected
     end
 
     def project_unordered(actual, expected)
