@@ -296,6 +296,48 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
       end
     end
 
+    context "when a breakdown entry has an empty rate" do
+      let(:response_items) do
+        [
+          response_item("1", net: 100, tax: 20, breakdown: [{"type" => "indirect", "tax_type" => "VAT", "name" => "TVA", "rate" => "", "amount" => BigDecimal("20")}]),
+          response_item("2", net: 50, tax: 10),
+          response_item("3", net: 30, tax: 6)
+        ]
+      end
+
+      it "raises amount_mismatch and reports I4" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax breakdown entries must have a rate and a name") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect(Sentry).to have_received(:capture_message)
+          .with(kind_of(String), level: :warning, extra: {check: "I4", invoice_id: invoice.id, integration_id: integration.id})
+      end
+    end
+
+    context "when a tax amount is not a number" do
+      let(:response_items) do
+        [
+          response_item("1", net: 100, tax: 20, breakdown: [{"type" => "indirect", "tax_type" => "VAT", "name" => "TVA", "rate" => BigDecimal("0.2"), "amount" => "twenty"}]),
+          response_item("2", net: 50, tax: 10),
+          response_item("3", net: 30, tax: 6)
+        ]
+      end
+
+      it "raises amount_mismatch and reports I6" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa answer has an amount that is not a number") { |e| expect(e.code).to eq("amount_mismatch") }
+        expect(Sentry).to have_received(:capture_message)
+          .with(kind_of(String), level: :warning, extra: {check: "I6", invoice_id: invoice.id, integration_id: integration.id})
+      end
+    end
+
+    context "when total_net is empty" do
+      let(:result_overrides) { {"total_net" => ""} }
+
+      it "raises amount_mismatch and reports I2" do
+        expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error) { |e| expect(e.code).to eq("amount_mismatch") }
+        expect(Sentry).to have_received(:capture_message)
+          .with(kind_of(String), level: :warning, extra: {check: "I2", invoice_id: invoice.id, integration_id: integration.id})
+      end
+    end
+
     context "with a us line taxed by its state and its county" do
       let(:fee_amounts) { [10_000] }
       let(:line_tax) { "6.25" }
