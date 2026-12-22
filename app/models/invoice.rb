@@ -683,11 +683,19 @@ class Invoice < ApplicationRecord
   end
 
   def should_sync_salesforce_invoice?
-    !self_billed && finalized? && customer.integration_customers.salesforce_kind.any?
+    !self_billed && finalized? && salesforce_integration_customer.present?
   end
 
   def should_update_hubspot_invoice?
-    !self_billed && customer.integration_customers.hubspot_kind.any? { |c| c.integration.sync_invoices }
+    !self_billed && hubspot_integration_customer&.integration&.sync_invoices == true
+  end
+
+  def hubspot_integration_customer
+    crm_integration_customer(IntegrationCustomers::HubspotCustomer)
+  end
+
+  def salesforce_integration_customer
+    crm_integration_customer(IntegrationCustomers::SalesforceCustomer)
   end
 
   def document_invoice_name
@@ -745,6 +753,15 @@ class Invoice < ApplicationRecord
   end
 
   private
+
+  def crm_integration_customer(type)
+    if organization.feature_flag_enabled?(:multi_connection)
+      integration_customer = crm_connection&.integration_customer
+      integration_customer if integration_customer.is_a?(type)
+    else
+      customer.legacy_crm_customer(type)
+    end
+  end
 
   def document_url_anchor_date
     payment_due_date || issuing_date

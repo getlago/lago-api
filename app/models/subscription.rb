@@ -268,7 +268,11 @@ class Subscription < ApplicationRecord
   end
 
   def should_sync_hubspot_subscription?
-    customer.integration_customers.hubspot_kind.any? { |c| c.integration.sync_subscriptions }
+    hubspot_integration_customer&.integration&.sync_subscriptions == true
+  end
+
+  def hubspot_integration_customer
+    crm_integration_customer(IntegrationCustomers::HubspotCustomer)
   end
 
   # TODO: Apply this method in CreateInvoiceSubscriptionService
@@ -326,6 +330,17 @@ class Subscription < ApplicationRecord
 
   def last_subscription_fee
     fees.subscription.order(created_at: :desc).first
+  end
+
+  private
+
+  def crm_integration_customer(type)
+    if organization.feature_flag_disabled?(:multi_connection)
+      customer.legacy_crm_customer(type)
+    else
+      integration_customer = effective_crm_connection
+      integration_customer if integration_customer.is_a?(type)
+    end
   end
 end
 
