@@ -391,6 +391,19 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       end
     end
 
+    context "when fixed charge is added in the last second of the billing period" do
+      let(:timestamp) { Time.zone.parse("2024-03-31 23:59:59").to_i }
+      let(:fixed_charge_event) do
+        create(:fixed_charge_event, subscription:, fixed_charge:, units: 10, timestamp: Time.zone.at(timestamp))
+      end
+
+      it "bills the last day" do
+        # March 31 is 1 day out of 31: 10 * 1000 * 1 / 31 = 322.58
+        expect(result).to be_success
+        expect(result.fee.amount_cents).to eq(323)
+      end
+    end
+
     context "when the customer is not in UTC" do
       let(:customer) { create(:customer, organization:, timezone:) }
       let(:fixed_charge_event) do
@@ -419,6 +432,16 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
             # March 15 to March 31 is 17 days out of 31: 10 * 1000 * 17 / 31 = 5483.87
             expect(result).to be_success
             expect(result.fee.amount_cents).to eq(5484)
+          end
+        end
+
+        context "when fixed charge is added in the last second of the billing period" do
+          let(:timestamp) { Time.find_zone(timezone).parse("2024-03-31 23:59:59").to_i }
+
+          it "bills the last day" do
+            # March 31 is 1 day out of 31: 10 * 1000 * 1 / 31 = 322.58
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(323)
           end
         end
 

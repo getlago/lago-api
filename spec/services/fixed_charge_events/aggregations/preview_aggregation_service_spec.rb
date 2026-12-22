@@ -175,6 +175,16 @@ RSpec.describe FixedChargeEvents::Aggregations::PreviewAggregationService do
         end
       end
 
+      context "when the period starts in the last second of a day" do
+        let(:timezone) { "America/Los_Angeles" }
+        let(:fixed_charges_from_datetime) { Time.find_zone(timezone).parse("2024-03-15 23:59:59").utc }
+
+        it "counts that day" do
+          expect(result).to be_success
+          expect(result.aggregation.round(2)).to eq(54.84) # 100 units * 17 days (March 15-31) / 31
+        end
+      end
+
       context "when the customer is ahead of UTC" do
         let(:timezone) { "Asia/Tokyo" }
 
