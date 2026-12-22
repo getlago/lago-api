@@ -66,6 +66,7 @@ module PaymentRequests
       # - the invoices are not overdue
       # - the invoices have different currencies
       # - the invoices have different billing entities
+      # - the invoices are collected through different payment connections (multi_connection)
       # - the invoices are not ready for payment processing
       # - the invoices sync to different accounting connections
       # - the requested payment method is invalid
@@ -86,6 +87,11 @@ module PaymentRequests
         return result.not_allowed_failure!(code: "invoices_have_different_billing_entities")
       end
 
+      # A payment request is collected through one payment connection (PaymentRequest#payment_provider_customer).
+      if different_payment_connections?
+        return result.forbidden_failure!(code: "invoices_have_different_payment_connections")
+      end
+
       if invoices.exists?(ready_for_payment_processing: false)
         return result.not_allowed_failure!(code: "invoices_not_ready_for_payment_processing")
       end
@@ -104,6 +110,12 @@ module PaymentRequests
 
       invoices.includes(:organization, :customer, accounting_connection: :integration_customer)
         .map(&:accounting_integration_customer).uniq.size > 1
+    end
+
+    def different_payment_connections?
+      return false unless organization.feature_flag_enabled?(:multi_connection)
+
+      invoices.includes(payment_connection: :payment_provider_customer).map { it.payment_provider_customer&.id }.uniq.size > 1
     end
 
     def valid_payment_method?

@@ -3,7 +3,6 @@
 module PaymentRequests
   module Payments
     class CreateService < BaseService
-      include Customers::PaymentProviderFinder
       include Updatable
 
       Result = BaseResult[:payable, :payment, :payment_provider]
@@ -86,7 +85,7 @@ module PaymentRequests
       delegate :customer, :organization, to: :payable
 
       def provider
-        @provider ||= payable.customer.payment_provider&.to_sym
+        @provider ||= payable.payment_provider_type&.to_sym
       end
 
       def should_process_payment?
@@ -145,7 +144,7 @@ module PaymentRequests
       # The customer is still asked to pay when the provider cannot be found (payment_provider_code_missing),
       # but no payment failure webhook is sent, as no payment was attempted.
       def current_payment_provider
-        @current_payment_provider ||= payment_provider(customer)
+        @current_payment_provider ||= payable.payment_provider
       rescue BaseService::ServiceFailure
         send_requested_email
         raise
@@ -162,8 +161,7 @@ module PaymentRequests
       end
 
       def current_payment_provider_customer
-        @current_payment_provider_customer ||= customer.payment_provider_customers
-          .find_by(payment_provider_id: current_payment_provider.id)
+        @current_payment_provider_customer ||= payable.payment_provider_customer
       end
 
       def update_payable_payment_status(payment_status:)
