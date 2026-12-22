@@ -45,7 +45,7 @@ module V2
     def plan = model.catalog_plan
 
     # The contract's own kept taxes, latest linked first. Its fees fall back to its plan's without them.
-    def taxes = model.applied_taxes.listed.preload(:tax).filter_map(&:tax)
+    def taxes = model.taxes.merge(::Contract::AppliedTax.order(::CursorPagination::DEFAULT_SORT))
 
     # The selected sections, the last selected first. Their default scope leaves out a section
     # deleted while its link remains.

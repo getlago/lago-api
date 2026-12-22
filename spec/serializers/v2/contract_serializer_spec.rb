@@ -219,6 +219,12 @@ RSpec.describe V2::ContractSerializer do
     it "embeds the contract's kept taxes, the latest linked first" do
       expect(payload).to eq(flat_payload.merge(taxes: [vat, gst].map { V2::TaxSerializer.new(it).serialize }))
     end
+
+    it "reads them in one query" do
+      contract.reload
+
+      expect(capture_sql { payload }.grep(/FROM "(?:taxes|contracts_taxes)"/).size).to eq(1)
+    end
   end
 
   context "with every expansion" do

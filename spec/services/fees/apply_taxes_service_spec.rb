@@ -508,6 +508,14 @@ RSpec.describe Fees::ApplyTaxesService do
               expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
             end
 
+            it "reads the contract taxes in one query" do
+              passed_contract = Contract.find(contract.id)
+
+              queries = ActiveRecord::Base.uncached { capture_sql { described_class.call!(fee:, contract: passed_contract) } }
+
+              expect(queries.grep(/"contracts_taxes"/).size).to eq(1)
+            end
+
             it "reads the taxes the passed contract has loaded" do
               passed_contract = Contract.find(contract.id)
               passed_contract.taxes.load

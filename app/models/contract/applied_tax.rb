@@ -9,10 +9,6 @@ class Contract::AppliedTax < ApplicationRecord
   belongs_to :contract
   belongs_to :tax
   belongs_to :organization
-
-  # The links of kept taxes, in the order of the v2 lists. It selects the columns of
-  # `contracts_taxes` only, and the join adds no duplicates since a link points at a single tax.
-  scope :listed, -> { joins(:tax).merge(Tax.kept).order(::CursorPagination::DEFAULT_SORT) }
 end
 
 # == Schema Information

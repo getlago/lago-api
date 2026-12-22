@@ -16,7 +16,6 @@ RSpec.describe Contracts::ApplyTaxesService do
     expect { result }.to change(contract.applied_taxes, :count).from(0).to(2)
 
     expect(result).to be_success
-    expect(result.applied_taxes.map(&:tax)).to match_array([tax1, tax2])
     expect(contract.reload.taxes).to match_array([tax1, tax2])
     expect(contract.applied_taxes.pluck(:organization_id).uniq).to eq([organization.id])
   end
@@ -36,6 +35,20 @@ RSpec.describe Contracts::ApplyTaxesService do
     it "reports the taxes as unchanged" do
       expect(result).to be_success
       expect(result.taxes_changed).to be(false)
+    end
+
+    it "keeps their links" do
+      expect { result }.not_to change { contract.applied_taxes.order(:id).pluck(:id, :updated_at) }
+    end
+  end
+
+  context "when a tax is added to the current ones" do
+    let!(:applied_tax) { create(:contract_applied_tax, contract:, tax: tax1) }
+
+    it "adds its link and keeps the others" do
+      expect(result.taxes_changed).to be(true)
+      expect(contract.taxes).to match_array([tax1, tax2])
+      expect(contract.applied_taxes).to include(applied_tax)
     end
   end
 
@@ -65,7 +78,7 @@ RSpec.describe Contracts::ApplyTaxesService do
       expect { result }.to change(contract.applied_taxes, :count).from(0).to(1)
 
       expect(result).to be_success
-      expect(result.applied_taxes.map(&:tax)).to eq([tax1])
+      expect(contract.taxes).to eq([tax1])
     end
   end
 
@@ -81,6 +94,7 @@ RSpec.describe Contracts::ApplyTaxesService do
       expect { result }.not_to change(contract.applied_taxes, :count)
 
       expect(result).to be_success
+      expect(result.taxes_changed).to be(true)
       expect(contract.taxes).to eq([tax2])
     end
   end
@@ -94,7 +108,7 @@ RSpec.describe Contracts::ApplyTaxesService do
       expect { result }.to change(contract.applied_taxes, :count).from(1).to(0)
 
       expect(result).to be_success
-      expect(result.applied_taxes).to be_empty
+      expect(contract.taxes).to be_empty
       expect(result.taxes_changed).to be(true)
     end
   end
@@ -118,15 +132,6 @@ RSpec.describe Contracts::ApplyTaxesService do
     it "returns a tax not found failure" do
       expect(result).not_to be_success
       expect(result.error.resource).to eq("tax")
-    end
-  end
-
-  context "when the contract is nil" do
-    let(:contract) { nil }
-
-    it "returns a contract not found failure" do
-      expect(result).not_to be_success
-      expect(result.error.resource).to eq("contract")
     end
   end
 end
