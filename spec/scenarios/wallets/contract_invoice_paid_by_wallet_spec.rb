@@ -2,12 +2,13 @@
 
 require "rails_helper"
 
-# A contract's card bills September; the contract wallet pays the invoice after tax at finalization.
+# The contract wallet pays for September at finalization, at the configured tax stage.
 describe "A contract invoice paid by its contract wallet", :premium do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
   let(:wallet_path) { "/api/v2/contracts/wallet-contract/wallets/ai_credits" }
   let(:started_at) { Time.zone.parse("2026-09-01 00:00:00") }
+  let(:tax_application) { "tax_on_consumption" }
   let(:top_up_credit) { "60" }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
@@ -54,7 +55,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
     api_call do
       post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
-        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10
+        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10, tax_application:
       }})
     end
 
@@ -131,6 +132,46 @@ describe "A contract invoice paid by its contract wallet", :premium do
   context "with a grace period" do
     let(:grace_period) { 2 }
 
+    context "when the credit was taxed on purchase" do
+      let(:tax_application) { "tax_on_purchase" }
+
+      it "waits for finalization and debits against the refreshed fee" do
+        invoice = customer.invoices.sole
+        expect(invoice).to have_attributes(status: "draft", prepaid_credit_before_tax_amount_cents: 0)
+        expect(wallet_transactions("invoice_application")).to be_empty
+
+        travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+        expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 6_000,
+          prepaid_credit_amount_cents: 0, total_amount_cents: 4_000)
+        expect(invoice.fees.sole.precise_wallet_coverage_before_tax_amount_cents).to eq(6_000)
+        expect(wallet_transactions("invoice_application").size).to eq(1)
+      end
+
+      context "when a manual offset would exceed the balance after wallet payment" do
+        let(:top_up_credit) { "80" }
+        let(:invoice) { customer.invoices.sole }
+
+        it "rejects the offset during the grace period and finalizes with only the wallet payment" do
+          post_with_token(organization, "/api/v1/credit_notes", {credit_note: {
+            invoice_id: invoice.id, reason: "other", offset_amount_cents: 5_000,
+            items: [{fee_id: invoice.fees.sole.id, amount_cents: 5_000}]
+          }})
+
+          expect(response).to have_http_status(:method_not_allowed)
+          expect(json[:code]).to eq("invalid_type_or_status")
+          expect(invoice.credit_notes).to be_empty
+          expect(invoice.invoice_settlements).to be_empty
+          expect(wallet[:balance_cents]).to eq(8_000)
+
+          travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
+
+          expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 8_000,
+            total_amount_cents: 10_000 - 8_000, total_due_amount_cents: 10_000 - 8_000)
+        end
+      end
+    end
+
     it "pays nothing on the draft and pays when the grace period ends" do
       expect(customer.invoices.sole).to have_attributes(status: "draft", prepaid_credit_after_tax_amount_cents: 0, total_amount_cents: 10_000)
       expect(wallet[:balance_cents]).to eq(6_000)
@@ -164,6 +205,11 @@ describe "A contract invoice paid by its contract wallet", :premium do
         status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000 + 20_000, total_amount_cents: 0
       )
       expect(wallet[:balance_cents]).to eq(50_000 - 30_000)
+
+      payload = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[fees]}) }[:invoice]
+      expect(payload[:wallet_credit_after_tax_amount_cents]).to eq(10_000 + 20_000)
+      expect(payload[:fees].pluck(:wallet_credit_after_tax_amount_cents, :total_amount_cents, :total_after_credits_amount_cents))
+        .to match_array([[10_000, 10_000, 0], [20_000, 20_000, 0]])
     end
 
     context "when a wallet alert write holds the contract", transaction: false do

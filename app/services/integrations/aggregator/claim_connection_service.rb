@@ -6,20 +6,24 @@ module Integrations
     #       `organization_id` tag that the connect session gives to the connection. A connection without the
     #       tag, or linked to a different organization, is refused.
     #
-    #       The response of GET /connections also carries the OAuth credentials: nothing from it but the
+    #       The tags are read from the list endpoint, which returns them without the OAuth credentials and,
+    #       unlike GET /connections/:id, without refreshing the token. Still, nothing read from Nango but the
     #       tags may reach a result, a log or an error tracker, and neither may the connection id.
     class ClaimConnectionService < BaseService
       Result = BaseResult[:claimed]
 
       ORGANIZATION_TAG = "organization_id"
+      LIST_ENDPOINT_URL = "#{BaseService::BASE_URL}connections"
       REFUSED_LOG = "Nango connection claim refused"
       LOOKUP_FAILURE_LOG = "Nango connection claim failed"
 
       # backfill: tags a connection without an organization instead of refusing it, for the integrations that
       # already exist. It skips the scan of the other organizations' integrations: the rake task finds the
-      # shared connection ids itself. dry_run: reads the connection without writing the tag.
-      def initialize(integration:, backfill: false, dry_run: false)
+      # shared connection ids itself. tag_if_unowned: same tagging, but keeps that scan, so a reconnect can
+      # claim an untagged connection whose id no other organization uses. dry_run: reads without writing.
+      def initialize(integration:, backfill: false, tag_if_unowned: false, dry_run: false)
         @backfill = backfill
+        @tag_if_unowned = tag_if_unowned
         @dry_run = dry_run
 
         super(integration:)
@@ -34,11 +38,14 @@ module Integrations
         return result if integration.connection_id.blank?
         return refused("used_by_another_organization") if !backfill && used_by_another_organization?
 
-        tags = connection_tags
+        connection = fetch_connection
+        return connection_not_found if connection.nil?
+
+        tags = connection["tags"].is_a?(Hash) ? connection["tags"] : {}
         owner = tags[ORGANIZATION_TAG]
 
         if owner.blank?
-          return refused("not_tagged") unless backfill
+          return refused("not_tagged") unless backfill || tag_if_unowned
 
           tag_connection(tags) unless dry_run
           result.claimed = true
@@ -49,16 +56,7 @@ module Integrations
         result
       rescue LagoHttpClient::HttpError => e
         log_failure(e, status: e.error_code)
-
-        if e.error_code.to_i == 404
-          result.third_party_failure!(
-            third_party: "Nango",
-            error_code: "connection_not_found",
-            error_message: "Nango connection not found"
-          )
-        else
-          lookup_failed
-        end
+        (e.error_code.to_i == 404) ? connection_not_found : lookup_failed
       rescue *WRITE_ERRORS => e
         log_failure(e)
         lookup_failed
@@ -66,15 +64,11 @@ module Integrations
 
       private
 
-      attr_reader :backfill, :dry_run
+      attr_reader :backfill, :tag_if_unowned, :dry_run
 
       # A flagged QuickBooks integration must still be checked.
       def realm_id_mismatch_blocked?
         false
-      end
-
-      def http_client
-        request_http_client
       end
 
       # The connection id is encrypted, so the rows are compared in Ruby, loading only the columns the check needs.
@@ -87,11 +81,36 @@ module Integrations
           .any? { |other| other.connection_id == integration.connection_id }
       end
 
-      def connection_tags
-        response = http_client.get(headers:, params: {provider_config_key: provider_key})
-        tags = response["tags"] if response.is_a?(Hash)
+      # Reads the connection from GET /connections, which lists it without credentials and without refreshing the
+      # OAuth token, so a connection whose token is revoked or expired is still verified (and claimed) here.
+      # Returns nil when Nango has no connection of this provider for the id (the list answers 200 with an empty
+      # or non-matching set, never 404).
+      def fetch_connection
+        client = LagoHttpClient::Client.new(
+          LIST_ENDPOINT_URL, open_timeout: 5, read_timeout: 10, write_timeout: 10, max_retries: 0
+        )
+        response = client.get(headers:, params: {connectionId: integration.connection_id})
 
-        tags.is_a?(Hash) ? tags : {}
+        connection_from(response)
+      end
+
+      # The list filters on the id only and can return several connections sharing it across integrations. Nango
+      # keys a connection by id and provider config key, so only an exact provider match is this integration's
+      # connection: a result under another key belongs to another integration and its tags are not read.
+      def connection_from(response)
+        return unless response.is_a?(Hash)
+
+        Array(response["connections"]).find do |connection|
+          connection.is_a?(Hash) && connection["provider_config_key"] == provider_key
+        end
+      end
+
+      def connection_not_found
+        result.third_party_failure!(
+          third_party: "Nango",
+          error_code: "connection_not_found",
+          error_message: "Nango connection not found"
+        )
       end
 
       # PATCH replaces the whole tag object: the other tags are kept.

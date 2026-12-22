@@ -56,6 +56,46 @@ RSpec.describe DataExports::Csv::CreditNotes do
       File.unlink(file.path)
     end
 
+    context "when wallets paid before tax" do
+      let(:credit_notes) do
+        Array.new(2) do
+          invoice = create(:invoice, billing_entity:, invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 2 * 50)
+          create(:credit_note, invoice:, customer: invoice.customer)
+        end
+      end
+
+      before do
+        credit_notes.each do |note|
+          fees = create_pair(:product_fee, invoice: note.invoice, subscription: nil,
+            amount_cents: 100, precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 50)
+          fees.each { |fee| create(:credit_note_item, credit_note: note, fee:) }
+        end
+        data_export_part
+      end
+
+      it "loads all credited fees in one query for the export part" do
+        queries = capture_sql { result }
+
+        expect(queries.grep(/FROM "fees"/).size).to eq(1)
+        expect(CSV.parse(result.csv_file, nil_value: "")).to eq(expected_rows)
+      end
+    end
+
+    context "without before-tax wallet credit" do
+      before do
+        credit_notes.each do |note|
+          create(:credit_note_item, credit_note: note, fee: create(:fee, invoice: note.invoice))
+          note.reload
+        end
+        data_export_part
+      end
+
+      it "exports the same rows without loading fees" do
+        expect(capture_sql { result }.grep(/FROM "fees"/)).to be_empty
+        expect(CSV.parse(result.csv_file, nil_value: "")).to eq(expected_rows)
+      end
+    end
+
     it "adds serialized credit notes to csv" do
       credit_notes.each { |credit_note| credit_note.invoice.update!(purchase_order_number: "PO-12345") }
 

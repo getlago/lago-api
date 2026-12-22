@@ -49,13 +49,28 @@ class Organization < ApplicationRecord
     sandbox: "sandbox"
   }.freeze
 
-  # A self-serve production organization can wait for a payment method before it opens; every other one is active.
-  # The API key cache keeps the organization's attributes, so a change of status calls
-  # `ApiKeys::CacheService.expire_all_cache(organization)` in an `after_commit` block, or REST reads the old one.
+  # The API key cache keeps the organization's attributes, so a change of status expires it in an `after_commit` block,
+  # or REST reads the old one.
   ACTIVATION_STATUSES = {
     pending_payment_method: "pending_payment_method",
-    active: "active"
+    active: "active",
+    deactivated: "deactivated"
   }.freeze
+
+  # Why CS deactivated a production organization. Never shown to the organization's members or in an API error.
+  DEACTIVATION_REASONS = {
+    payment_overdue: "payment_overdue",
+    fraud: "fraud",
+    terms_violation: "terms_violation",
+    compliance: "compliance",
+    customer_request: "customer_request",
+    other: "other"
+  }.freeze
+
+  # The reasons that lock the production organization's sandbox too.
+  SANDBOX_LOCKING_DEACTIVATION_REASONS = %w[fraud terms_violation compliance].freeze
+
+  DEACTIVATION_NOTE_MAX_LENGTH = 400
 
   EVENTS_STORES = {
     clickhouse: "clickhouse",
@@ -118,10 +133,12 @@ class Organization < ApplicationRecord
   # the validations read `self_serve` and `production_organization_id`, which do not exist yet either.
   attribute :environment, :string
   attribute :activation_status, :string
+  attribute :deactivation_reason, :string
 
   enum :document_numbering, DOCUMENT_NUMBERINGS, validate: true
   enum :environment, ENVIRONMENTS, validate: true
   enum :activation_status, ACTIVATION_STATUSES, prefix: true, validate: true
+  enum :deactivation_reason, DEACTIVATION_REASONS, prefix: :deactivated_for, validate: {allow_nil: true}
 
   normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
@@ -239,6 +256,7 @@ class Organization < ApplicationRecord
   has_one :default_billing_entity, -> { active.order(created_at: :asc) }, class_name: "BillingEntity"
 
   belongs_to :production_organization, class_name: "Organization", optional: true, inverse_of: :sandbox_organization
+  belongs_to :deactivated_by_user, class_name: "User", optional: true
   # No path deletes an organization today; a future one gets an error instead of the foreign key's exception.
   has_one :sandbox_organization, class_name: "Organization", foreign_key: :production_organization_id,
     inverse_of: :production_organization, dependent: :restrict_with_error
@@ -297,10 +315,15 @@ class Organization < ApplicationRecord
   validate :validate_environment_link,
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
   validate :validate_activation_status, if: :activation_status_pending_payment_method?
+  validate :validate_deactivation
 
   before_save :track_realtime_usage_ingestion, if: :will_save_change_to_feature_flags?
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
+
+  def self.deactivation_locks_sandbox?(reason)
+    SANDBOX_LOCKING_DEACTIVATION_REASONS.include?(reason.to_s)
+  end
 
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
@@ -444,6 +467,24 @@ class Organization < ApplicationRecord
     deletion_requested_at.present?
   end
 
+  # Deactivated by CS. A sandbox never is: it is locked through its production instead, see `sandbox_locked?`.
+  def deactivated?
+    effective_activation_status == ACTIVATION_STATUSES[:deactivated]
+  end
+
+  # A sandbox whose production was deactivated for a reason that locks the sandbox too.
+  def sandbox_locked?
+    return false unless Lago::SelfServe.enabled? && sandbox?
+
+    production = production_organization
+    production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
+  end
+
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The gates switch to it in a follow-up.
+  def open?
+    !awaiting_payment_method? && !deactivated? && !sandbox_locked?
+  end
+
   private
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
@@ -499,6 +540,21 @@ class Organization < ApplicationRecord
     self.realtime_usage_serving_starts_at = nil unless ingesting && will_save_change_to_realtime_usage_serving_starts_at?
   end
 
+  # Mirrors check_organizations_on_activation_status and check_organizations_on_deactivation.
+  def validate_deactivation
+    if activation_status_deactivated?
+      errors.add(:activation_status, :invalid) unless production?
+      errors.add(:deactivation_reason, :blank) if deactivation_reason.nil?
+      errors.add(:deactivated_at, :blank) if deactivated_at.nil?
+      errors.add(:deactivation_note, :blank) if deactivated_for_other? && deactivation_note.blank?
+      if deactivation_note && deactivation_note.length > DEACTIVATION_NOTE_MAX_LENGTH
+        errors.add(:deactivation_note, :too_long, count: DEACTIVATION_NOTE_MAX_LENGTH)
+      end
+    elsif deactivation_reason || deactivation_note || deactivated_at || deactivated_by_user_id
+      errors.add(:activation_status, :invalid)
+    end
+  end
+
   def set_hmac_key
     loop do
       self.hmac_key = SecureRandom.uuid
@@ -532,6 +588,9 @@ end
 #  custom_aggregation                  :boolean          default(FALSE)
 #  customer_portal_editable_fields     :string           default(["customer_type", "document_locale", "email", "firstname", "lastname", "legal_name", "name", "address_line1", "address_line2", "city", "state", "shipping_address"]), not null, is an Array
 #  customer_portal_locked_fields       :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
+#  deactivated_at                      :datetime
+#  deactivation_note                   :text
+#  deactivation_reason                 :enum
 #  default_currency                    :string           default("USD"), not null
 #  deletion_requested_at               :datetime
 #  document_locale                     :string           default("en"), not null
@@ -567,16 +626,19 @@ end
 #  zipcode                             :string
 #  created_at                          :datetime         not null
 #  updated_at                          :datetime         not null
+#  deactivated_by_user_id              :uuid
 #  production_organization_id          :uuid
 #
 # Indexes
 #
 #  index_organizations_on_api_key                     (api_key) UNIQUE
+#  index_organizations_on_deactivated_by_user_id      (deactivated_by_user_id)
 #  index_organizations_on_hmac_key                    (hmac_key) UNIQUE
 #  index_organizations_on_production_organization_id  (production_organization_id) UNIQUE
 #  index_organizations_on_slug                        (slug) UNIQUE
 #
 # Foreign Keys
 #
+#  fk_rails_...  (deactivated_by_user_id => users.id) ON DELETE => nullify
 #  fk_rails_...  (production_organization_id => organizations.id)
 #

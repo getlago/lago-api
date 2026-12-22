@@ -93,6 +93,7 @@ ALTER TABLE IF EXISTS ONLY public.rate_card_rates DROP CONSTRAINT IF EXISTS fk_r
 ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EXISTS fk_rails_d53f825a88;
 ALTER TABLE IF EXISTS ONLY public.idempotency_records DROP CONSTRAINT IF EXISTS fk_rails_d4f02c82b2;
 ALTER TABLE IF EXISTS ONLY public.wallet_transaction_consumptions DROP CONSTRAINT IF EXISTS fk_rails_d4abfdb375;
+ALTER TABLE IF EXISTS ONLY public.organizations DROP CONSTRAINT IF EXISTS fk_rails_d49d82c62b;
 ALTER TABLE IF EXISTS ONLY public.scim_group_members DROP CONSTRAINT IF EXISTS fk_rails_d49bc2714c;
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS fk_rails_d384ec1ebf;
 ALTER TABLE IF EXISTS ONLY public.quote_versions DROP CONSTRAINT IF EXISTS fk_rails_d2d917b73a;
@@ -841,6 +842,7 @@ DROP INDEX IF EXISTS public.index_password_resets_on_token;
 DROP INDEX IF EXISTS public.index_organizations_on_slug;
 DROP INDEX IF EXISTS public.index_organizations_on_production_organization_id;
 DROP INDEX IF EXISTS public.index_organizations_on_hmac_key;
+DROP INDEX IF EXISTS public.index_organizations_on_deactivated_by_user_id;
 DROP INDEX IF EXISTS public.index_organizations_on_api_key;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_status_and_purge_at;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_requested_by_user_id;
@@ -867,6 +869,7 @@ DROP INDEX IF EXISTS public.index_lifetime_usages_on_subscription_id;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_invoiced_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_recalculate_current_usage;
 DROP INDEX IF EXISTS public.index_lifetime_usages_on_organization_id;
+DROP INDEX IF EXISTS public.index_lifetime_usages_flagged_invoiced_by_organization;
 DROP INDEX IF EXISTS public.index_item_metadata_on_value;
 DROP INDEX IF EXISTS public.index_item_metadata_on_owner_type_and_owner_id;
 DROP INDEX IF EXISTS public.index_item_metadata_on_organization_id;
@@ -1738,7 +1741,6 @@ DROP TABLE IF EXISTS public.subscriptions;
 DROP TABLE IF EXISTS public.rate_cards;
 DROP TABLE IF EXISTS public.rate_card_rates;
 DROP TABLE IF EXISTS public.products;
-DROP TABLE IF EXISTS public.invoices;
 DROP TABLE IF EXISTS public.fixed_charges;
 DROP TABLE IF EXISTS public.fees;
 DROP VIEW IF EXISTS public.exports_entitlement_features;
@@ -1752,6 +1754,7 @@ DROP TABLE IF EXISTS public.organizations;
 DROP VIEW IF EXISTS public.exports_credit_notes_taxes;
 DROP VIEW IF EXISTS public.exports_credit_notes;
 DROP TABLE IF EXISTS public.item_metadata;
+DROP TABLE IF EXISTS public.invoices;
 DROP VIEW IF EXISTS public.exports_coupons;
 DROP VIEW IF EXISTS public.exports_contracts;
 DROP VIEW IF EXISTS public.exports_contract_rate_cards_terms;
@@ -1883,6 +1886,7 @@ DROP TYPE IF EXISTS public.payment_payable_payment_status;
 DROP TYPE IF EXISTS public.payment_method_types;
 DROP TYPE IF EXISTS public.organization_environment;
 DROP TYPE IF EXISTS public.organization_deletion_request_status;
+DROP TYPE IF EXISTS public.organization_deactivation_reason;
 DROP TYPE IF EXISTS public.organization_activation_status;
 DROP TYPE IF EXISTS public.order_status;
 DROP TYPE IF EXISTS public.order_form_void_reason;
@@ -2358,7 +2362,22 @@ CREATE TYPE public.order_status AS ENUM (
 
 CREATE TYPE public.organization_activation_status AS ENUM (
     'pending_payment_method',
-    'active'
+    'active',
+    'deactivated'
+);
+
+
+--
+-- Name: organization_deactivation_reason; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.organization_deactivation_reason AS ENUM (
+    'payment_overdue',
+    'fraud',
+    'terms_violation',
+    'compliance',
+    'customer_request',
+    'other'
 );
 
 
@@ -4782,6 +4801,74 @@ CREATE VIEW public.exports_coupons AS
 
 
 --
+-- Name: invoices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invoices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    issuing_date date,
+    taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    total_amount_cents bigint DEFAULT 0 NOT NULL,
+    invoice_type integer DEFAULT 0 NOT NULL,
+    payment_status integer DEFAULT 0 NOT NULL,
+    number character varying DEFAULT ''::character varying NOT NULL,
+    sequential_id integer,
+    file character varying,
+    customer_id uuid,
+    taxes_rate double precision DEFAULT 0.0 NOT NULL,
+    status integer DEFAULT 1 NOT NULL,
+    timezone character varying DEFAULT 'UTC'::character varying NOT NULL,
+    payment_attempts integer DEFAULT 0 NOT NULL,
+    ready_for_payment_processing boolean DEFAULT true NOT NULL,
+    organization_id uuid NOT NULL,
+    version_number integer DEFAULT 4 NOT NULL,
+    currency character varying,
+    fees_amount_cents bigint DEFAULT 0 NOT NULL,
+    coupons_amount_cents bigint DEFAULT 0 NOT NULL,
+    credit_notes_amount_cents bigint DEFAULT 0 NOT NULL,
+    prepaid_credit_amount_cents bigint DEFAULT 0 NOT NULL,
+    sub_total_excluding_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    sub_total_including_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
+    payment_due_date date,
+    net_payment_term integer DEFAULT 0,
+    voided_at timestamp(6) without time zone,
+    organization_sequential_id integer DEFAULT 0 NOT NULL,
+    ready_to_be_refreshed boolean DEFAULT false NOT NULL,
+    payment_dispute_lost_at timestamp(6) without time zone DEFAULT NULL::timestamp without time zone,
+    skip_charges boolean DEFAULT false NOT NULL,
+    payment_overdue boolean DEFAULT false,
+    negative_amount_cents bigint DEFAULT 0 NOT NULL,
+    progressive_billing_credit_amount_cents bigint DEFAULT 0 NOT NULL,
+    tax_status public.tax_status,
+    total_paid_amount_cents bigint DEFAULT 0 NOT NULL,
+    self_billed boolean DEFAULT false NOT NULL,
+    applied_grace_period integer,
+    billing_entity_id uuid NOT NULL,
+    billing_entity_sequential_id integer,
+    finalized_at timestamp without time zone,
+    voided_invoice_id uuid,
+    xml_file character varying,
+    expected_finalization_date date,
+    prepaid_granted_credit_amount_cents bigint,
+    prepaid_purchased_credit_amount_cents bigint,
+    payment_method_id uuid,
+    skip_automatic_payment boolean,
+    purchase_order_number character varying,
+    payment_term jsonb,
+    payment_term_source character varying,
+    search_terms text,
+    x402_payment_token character varying,
+    x402_connection_id uuid,
+    progressive_billing_trigger public.invoice_progressive_billing_trigger,
+    prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
+    prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
+);
+
+
+--
 -- Name: item_metadata; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4833,9 +4920,12 @@ CREATE VIEW public.exports_credit_notes AS
     cn.total_amount_currency AS currency,
     cn.total_amount_cents,
     cn.taxes_amount_cents,
-    (round(((( SELECT (sum(ci.precise_amount_cents))::bigint AS sum
-           FROM public.credit_note_items ci
-          WHERE (ci.credit_note_id = cn.id)))::numeric - cn.precise_coupons_adjustment_amount_cents)))::bigint AS sub_total_excluding_taxes_amount_cents,
+        CASE
+            WHEN (i.prepaid_credit_before_tax_amount_cents > 0) THEN (cn.total_amount_cents - cn.taxes_amount_cents)
+            ELSE (round(((( SELECT (sum(ci.precise_amount_cents))::bigint AS sum
+               FROM public.credit_note_items ci
+              WHERE (ci.credit_note_id = cn.id)))::numeric - cn.precise_coupons_adjustment_amount_cents)))::bigint
+        END AS sub_total_excluding_taxes_amount_cents,
     cn.balance_amount_cents,
     cn.credit_amount_cents,
     cn.refund_amount_cents,
@@ -4854,7 +4944,8 @@ CREATE VIEW public.exports_credit_notes AS
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
           WHERE (((ed.owner_type)::text = 'CreditNote'::text) AND (ed.owner_id = cn.id))) AS error_details
-   FROM public.credit_notes cn
+   FROM (public.credit_notes cn
+     LEFT JOIN public.invoices i ON (((i.id = cn.invoice_id) AND (i.organization_id = cn.organization_id))))
   WHERE (cn.status <> 2);
 
 
@@ -4932,9 +5023,18 @@ CREATE TABLE public.organizations (
     production_organization_id uuid,
     activation_status public.organization_activation_status DEFAULT 'active'::public.organization_activation_status NOT NULL,
     deletion_requested_at timestamp(6) without time zone,
+    deactivation_reason public.organization_deactivation_reason,
+    deactivation_note text,
+    deactivated_at timestamp(6) without time zone,
+    deactivated_by_user_id uuid,
     realtime_usage_ingestion_started_at timestamp(6) without time zone,
     realtime_usage_serving_starts_at timestamp(6) without time zone,
-    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR (self_serve AND (environment = 'production'::public.organization_environment)))),
+    CONSTRAINT check_organizations_on_activation_status CHECK (((activation_status = 'active'::public.organization_activation_status) OR ((environment = 'production'::public.organization_environment) AND (self_serve OR (activation_status = 'deactivated'::public.organization_activation_status))))),
+    CONSTRAINT check_organizations_on_deactivation CHECK (
+CASE
+    WHEN (activation_status = 'deactivated'::public.organization_activation_status) THEN ((deactivation_reason IS NOT NULL) AND (deactivated_at IS NOT NULL) AND ((deactivation_reason <> 'other'::public.organization_deactivation_reason) OR (btrim(COALESCE(deactivation_note, ''::text)) <> ''::text)))
+    ELSE ((deactivation_reason IS NULL) AND (deactivation_note IS NULL) AND (deactivated_at IS NULL) AND (deactivated_by_user_id IS NULL))
+END),
     CONSTRAINT check_organizations_on_environment_link CHECK ((((environment = 'production'::public.organization_environment) AND (production_organization_id IS NULL)) OR ((environment = 'sandbox'::public.organization_environment) AND (production_organization_id IS NOT NULL)))),
     CONSTRAINT check_organizations_on_invoice_grace_period CHECK ((invoice_grace_period >= 0)),
     CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0)),
@@ -5191,74 +5291,6 @@ CREATE TABLE public.fixed_charges (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     code character varying NOT NULL
-);
-
-
---
--- Name: invoices; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.invoices (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL,
-    issuing_date date,
-    taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    total_amount_cents bigint DEFAULT 0 NOT NULL,
-    invoice_type integer DEFAULT 0 NOT NULL,
-    payment_status integer DEFAULT 0 NOT NULL,
-    number character varying DEFAULT ''::character varying NOT NULL,
-    sequential_id integer,
-    file character varying,
-    customer_id uuid,
-    taxes_rate double precision DEFAULT 0.0 NOT NULL,
-    status integer DEFAULT 1 NOT NULL,
-    timezone character varying DEFAULT 'UTC'::character varying NOT NULL,
-    payment_attempts integer DEFAULT 0 NOT NULL,
-    ready_for_payment_processing boolean DEFAULT true NOT NULL,
-    organization_id uuid NOT NULL,
-    version_number integer DEFAULT 4 NOT NULL,
-    currency character varying,
-    fees_amount_cents bigint DEFAULT 0 NOT NULL,
-    coupons_amount_cents bigint DEFAULT 0 NOT NULL,
-    credit_notes_amount_cents bigint DEFAULT 0 NOT NULL,
-    prepaid_credit_amount_cents bigint DEFAULT 0 NOT NULL,
-    sub_total_excluding_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    sub_total_including_taxes_amount_cents bigint DEFAULT 0 NOT NULL,
-    payment_due_date date,
-    net_payment_term integer DEFAULT 0,
-    voided_at timestamp(6) without time zone,
-    organization_sequential_id integer DEFAULT 0 NOT NULL,
-    ready_to_be_refreshed boolean DEFAULT false NOT NULL,
-    payment_dispute_lost_at timestamp(6) without time zone DEFAULT NULL::timestamp without time zone,
-    skip_charges boolean DEFAULT false NOT NULL,
-    payment_overdue boolean DEFAULT false,
-    negative_amount_cents bigint DEFAULT 0 NOT NULL,
-    progressive_billing_credit_amount_cents bigint DEFAULT 0 NOT NULL,
-    tax_status public.tax_status,
-    total_paid_amount_cents bigint DEFAULT 0 NOT NULL,
-    self_billed boolean DEFAULT false NOT NULL,
-    applied_grace_period integer,
-    billing_entity_id uuid NOT NULL,
-    billing_entity_sequential_id integer,
-    finalized_at timestamp without time zone,
-    voided_invoice_id uuid,
-    xml_file character varying,
-    expected_finalization_date date,
-    prepaid_granted_credit_amount_cents bigint,
-    prepaid_purchased_credit_amount_cents bigint,
-    payment_method_id uuid,
-    skip_automatic_payment boolean,
-    purchase_order_number character varying,
-    payment_term jsonb,
-    payment_term_source character varying,
-    search_terms text,
-    x402_payment_token character varying,
-    x402_connection_id uuid,
-    progressive_billing_trigger public.invoice_progressive_billing_trigger,
-    prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
-    prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
 );
 
 
@@ -5767,7 +5799,9 @@ CREATE VIEW public.exports_invoices AS
           WHERE (m.invoice_id = i.id)) AS metadata,
     ( SELECT json_agg(json_build_object('lago_id', ed.id, 'error_code', ed.error_code, 'details', ed.details)) AS json_agg
            FROM public.error_details ed
-          WHERE (ed.owner_id = i.id)) AS error_details
+          WHERE (ed.owner_id = i.id)) AS error_details,
+    i.prepaid_credit_before_tax_amount_cents AS wallet_credit_before_tax_amount_cents,
+    i.prepaid_credit_after_tax_amount_cents AS wallet_credit_after_tax_amount_cents
    FROM public.invoices i
   WHERE (i.status = ANY (ARRAY[0, 1, 2, 4, 7, 8]));
 
@@ -13601,6 +13635,13 @@ CREATE INDEX index_item_metadata_on_value ON public.item_metadata USING gin (val
 
 
 --
+-- Name: index_lifetime_usages_flagged_invoiced_by_organization; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_lifetime_usages_flagged_invoiced_by_organization ON public.lifetime_usages USING btree (organization_id, id) WHERE ((deleted_at IS NULL) AND (recalculate_invoiced_usage = true));
+
+
+--
 -- Name: index_lifetime_usages_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -13780,6 +13821,13 @@ CREATE INDEX index_organization_deletion_requests_on_status_and_purge_at ON publ
 --
 
 CREATE UNIQUE INDEX index_organizations_on_api_key ON public.organizations USING btree (api_key);
+
+
+--
+-- Name: index_organizations_on_deactivated_by_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organizations_on_deactivated_by_user_id ON public.organizations USING btree (deactivated_by_user_id);
 
 
 --
@@ -19390,6 +19438,14 @@ ALTER TABLE ONLY public.scim_group_members
 
 
 --
+-- Name: organizations fk_rails_d49d82c62b; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organizations
+    ADD CONSTRAINT fk_rails_d49d82c62b FOREIGN KEY (deactivated_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: wallet_transaction_consumptions fk_rails_d4abfdb375; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -20071,10 +20127,16 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261218101149'),
 ('20261218101148'),
 ('20261217122606'),
+('20261216173449'),
 ('20261216164422'),
+('20261216164401'),
 ('20261216164018'),
 ('20261215134531'),
 ('20261215101551'),
+('20261214130003'),
+('20261214130002'),
+('20261214130001'),
+('20261214130000'),
 ('20261211165146'),
 ('20261211165143'),
 ('20261211164549'),
@@ -20126,6 +20188,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261207113001'),
 ('20261207101201'),
 ('20261207101158'),
+('20261204133412'),
 ('20261203133810'),
 ('20261203133807'),
 ('20261203081845'),

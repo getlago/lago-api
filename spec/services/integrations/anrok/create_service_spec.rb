@@ -46,7 +46,7 @@ RSpec.describe Integrations::Anrok::CreateService do
         it "reads the Nango connection without writing its tags" do
           service_call
 
-          expect(a_request(:get, %r{api\.nango\.dev/connections/})).to have_been_made.at_least_once
+          expect(a_request(:get, %r{api\.nango\.dev/connections\?})).to have_been_made.at_least_once
           expect(a_request(:patch, %r{api\.nango\.dev/connections/})).not_to have_been_made
         end
 

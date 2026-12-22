@@ -38,6 +38,7 @@ RSpec.describe Webhooks::Contracts::UpdatedService do
           "external_customer_id" => contract.customer.external_id,
           "name" => "Updated agreement",
           "plan_code" => nil,
+          "sync_from_plan" => false,
           "status" => "active",
           "consolidate_invoice" => false,
           "purchase_order_number" => "PO-123",

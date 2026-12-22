@@ -5,6 +5,7 @@ module PaymentIntents
     queue_as "providers"
 
     retry_on ::Stripe::RateLimitError, ::Stripe::APIConnectionError, wait: :polynomially_longer, attempts: 5
+    retry_on LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout, wait: :polynomially_longer, attempts: 5
 
     def perform(invoice)
       PaymentIntents::ExpireService.call!(invoice:)

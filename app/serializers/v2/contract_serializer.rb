@@ -23,6 +23,7 @@ module V2
         external_customer_id: model.customer.external_id,
         name: model.name,
         plan_code: model.catalog_plan&.code,
+        sync_from_plan: model.sync_from_plan?,
         status: model.status,
         consolidate_invoice: model.consolidate_invoice,
         purchase_order_number: model.purchase_order_number,
