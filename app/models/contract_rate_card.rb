@@ -100,6 +100,12 @@ class ContractRateCard < ApplicationRecord
     effective_date.in_time_zone(applicable_billing_timezone)
   end
 
+  # A contract can activate before the card's first local midnight. Show its starting units until then.
+  def units_display_time
+    starts_at = effective_date_in_billing_timezone
+    contract.editable? ? starts_at : [starts_at, Time.current].max
+  end
+
   # The saved effective date identifies a rounded start without consulting the customer's current timezone.
   def starts_on_next_billing_day?(started_at)
     return false unless billing_timezone && started_at

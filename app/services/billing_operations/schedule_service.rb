@@ -4,7 +4,8 @@ module BillingOperations
   class ScheduleService < BaseService
     Result = BaseResult[:billing_operations]
 
-    def initialize(customer:, timestamp: Time.current)
+    def initialize(customer:, timestamp: Time.current, reconcile_units: true)
+      @reconcile_units = reconcile_units
       @customer = customer
       @timestamp = timestamp
       super
@@ -17,8 +18,10 @@ module BillingOperations
       scheduled_operations = []
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
+          contracts = schedulable_contracts
+          scheduled_operations.concat(reconcile_due_terms(contracts)) if reconcile_units
           ContractRateCard.due_for_billing(timestamp)
-            .where(organization_id: customer.organization_id).merge(schedulable_contracts)
+            .where(organization_id: customer.organization_id).merge(contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
             .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
             .find_in_batches do |cards|
@@ -40,7 +43,7 @@ module BillingOperations
 
     private
 
-    attr_reader :customer, :timestamp
+    attr_reader :customer, :timestamp, :reconcile_units
 
     def schedulable_contracts
       # A queued job can outlive the deletion request. Share the row lock with other
@@ -48,6 +51,25 @@ module BillingOperations
       organization = Organization.select(:id, :deletion_requested_at).lock("FOR SHARE").find(customer.organization_id)
       contracts = customer.contracts.where(organization_id: customer.organization_id)
       organization.pending_deletion? ? contracts.terminated : contracts
+    end
+
+    def reconcile_due_terms(contracts)
+      terms = ContractRateCardTerm.due_for_reconciliation(timestamp)
+        .where(organization_id: customer.organization_id).merge(contracts)
+        .preload(contract_rate_card: [:organization, {rate_card: [:rates, :product], rate_phases: :rate_override, contract: :customer}])
+      terms.filter_map { |term| reconcile_term(term) }
+    end
+
+    # Leave failed terms due for the next clock run without rolling back other cards.
+    def reconcile_term(term)
+      ApplicationRecord.transaction(requires_new: true) do
+        card = term.contract_rate_card
+        schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule if card.rate_card.rates.any?
+        ReconcileScheduledUnitsService.call!(term:, schedule:, timestamp:).operation
+      end
+    rescue BaseService::FailedResult, ActiveRecord::RecordInvalid => error
+      Rails.logger.error("Failed to reconcile scheduled units term_id=#{term.id} organization_id=#{term.organization_id} error=#{error.message}")
+      nil
     end
 
     def schedule_card(contract_rate_card, previous_operation, units_history)

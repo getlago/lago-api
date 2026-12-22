@@ -18,7 +18,8 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
       cards, metered = cards.partition { it.rate_card.product.fixed? }
     end
     preload_associations(cards)
-    changes = changes_by_card(cards)
+    start = (from == :display_time) ? cards.map(&:units_display_time).min : from
+    changes = changes_by_card(cards, from: start)
 
     result.histories = cards.to_h do |card|
       [card.id, build_history(card, changes.fetch(card.id, []))]
@@ -38,7 +39,7 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
   end
 
   def preload_billing_entities(cards)
-    customers = cards.filter_map { |card| card.contract.customer if card.terms.any? }
+    customers = cards.filter_map { |card| card.contract.customer unless card.billing_timezone }
     customers.select! { |customer| customer.timezone.blank? }
     ActiveRecord::Associations::Preloader.new(records: customers.uniq, associations: :billing_entity).call
   end
@@ -62,7 +63,7 @@ class ContractRateCardUnitsHistoryQuery < BaseQuery
     end
   end
 
-  def changes_by_card(cards)
+  def changes_by_card(cards, from:)
     ids = cards.filter_map(&:id)
     changes = BillingOperation.units_changes.where(organization:, contract_rate_card_id: ids)
     if from
