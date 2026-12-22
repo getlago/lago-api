@@ -57,6 +57,7 @@ RSpec.describe Webhooks::Contracts::PublishedService do
           "external_customer_id" => contract.customer.external_id,
           "name" => "Annual agreement",
           "plan_code" => nil,
+          "sync_from_plan" => false,
           "status" => "pending",
           "consolidate_invoice" => false,
           "purchase_order_number" => "PO-123",
