@@ -1,27 +1,30 @@
 # frozen_string_literal: true
 
+require "timecop"
+
 # Repairs the daily usages of one organization that count units twice on the last day of a period,
 # written before the fix of https://github.com/getlago/lago-api/pull/7845.
 # For a recurring charge paid in advance, the row held the units billed when they were added during
 # the period plus all the units billed on the renewal invoice.
 #
-# A row is repaired when the units of such a charge equal that sum. Its usage and usage_diff are computed
-# again from the events and updated in place: the row keeps its id and gets a new updated_at, so the data
-# exports replace it. A repaired row no longer matches, so a second run leaves it.
-# Like the other days of the period, the repaired row has no taxes, and its amount only sums the fees of
-# its subscription: each listed row shows its amount, taxes and total before and after.
+# The fees of the renewal invoice are not compared with the row: a draft is computed again until it is
+# finalized, so they can differ from the ones the row was built from. For each charge with units added
+# during the period, the usage is computed again from the events, and the row is repaired when it holds
+# more units. A repaired row holds the computed units, so a second run leaves it.
 #
-# The usage is computed with the current charges of the plan. A row whose other charges would change,
-# because the plan was edited since or has a minimum spend (only billed on invoices) for example, is
-# skipped and listed. So is a row left as it was, and a row where no usage is found anymore for the
-# charge, deleted since for example.
-# A renewal billing such a charge with no daily usage on its last day, because the customer's timezone
-# changed since for example, is listed as no_daily_usage.
+# Only the usage of these charges is replaced, and the usage_diff is computed again. The other charges and
+# the dates of the row do not change. The row keeps its id and gets a new updated_at, so the data exports
+# replace it. Like the other days of the period, the repaired row has no taxes, and its amount only sums the
+# charges of its subscription: each listed row shows its amount, taxes and total before and after.
 #
-# Invoices are not read again nor changed.
+# The usage is computed with the current charges of the plan. A row where no usage is found anymore for the
+# charge, deleted since for example, is skipped and listed. So is a row whose period is not found anymore.
+# A renewal billing such a charge with no daily usage on its last day is listed as no_daily_usage.
+#
+# Invoices are not changed.
 #
 # Usage:
-#   # 1. Preview (the rows are computed, then rolled back):
+#   # 1. Preview (the rows are computed, and nothing is written):
 #   lago exec api bundle exec rails migrations:double_counted_renewal_daily_usages \
 #     ORGANIZATION_ID=<uuid> FROM_DATE=2026-08-01
 #
@@ -47,6 +50,7 @@ class DoubleCountedRenewalDailyUsages
     puts "Double-counted renewal daily usages [#{dry_run ? "DRY RUN" : "LIVE"}]"
 
     counts = Hash.new(0)
+    seen_ids = Set.new
     renewals.find_each do |invoice_subscription|
       daily_usage = last_daily_usage(invoice_subscription)
 
@@ -58,10 +62,15 @@ class DoubleCountedRenewalDailyUsages
         next
       end
 
-      charge_ids = double_counted_charge_ids(invoice_subscription, daily_usage)
+      # A renewal invoice voided and generated again has the same last day
+      next unless seen_ids.add?(daily_usage.id)
+
+      charge_ids = added_charge_ids(invoice_subscription, daily_usage)
       next if charge_ids.empty?
 
       outcome, details = repair(daily_usage, charge_ids)
+      next if outcome.nil?
+
       counts[outcome] += 1
       puts "#{daily_usage.id} subscription=#{daily_usage.subscription_id} usage_date=#{daily_usage.usage_date} #{outcome} #{details}"
     end
@@ -88,11 +97,13 @@ class DoubleCountedRenewalDailyUsages
     Charge.with_discarded.where(organization_id:).pay_in_advance.joins(:billable_metric).where(billable_metrics: {recurring: true})
   end
 
+  # The row is dated in the timezone the customer had when it was written, which may have changed since.
+  # The period ended at midnight in that timezone: 12 hours earlier is the same day in UTC.
   def last_daily_usage(invoice_subscription)
     invoice_subscription.subscription.daily_usages.find_by(
       from_datetime: invoice_subscription.charges_from_datetime.change(usec: 0),
       to_datetime: invoice_subscription.charges_to_datetime.change(usec: 0),
-      usage_date: usage_date(invoice_subscription)
+      usage_date: [usage_date(invoice_subscription), (invoice_subscription.charges_to_datetime - 12.hours).utc.to_date]
     )
   end
 
@@ -109,62 +120,82 @@ class DoubleCountedRenewalDailyUsages
       .exists?
   end
 
-  def double_counted_charge_ids(invoice_subscription, daily_usage)
+  # Charges of the row with units billed when they were added during the period
+  def added_charge_ids(invoice_subscription, daily_usage)
     subscription = invoice_subscription.subscription
-    row_units = charges_summary(daily_usage).transform_values(&:first)
 
-    renewed_charges.where(plan_id: subscription.plan_id).ids.select do |charge_id|
-      fees = Fee.charge.where(subscription_id: subscription.id, charge_id:)
-      renewed_units = fees.where(invoice_id: invoice_subscription.invoice_id, pay_in_advance_event_transaction_id: nil).sum(:units)
-      added_units = fees
-        .where(pay_in_advance: true)
-        .where.not(pay_in_advance_event_transaction_id: nil)
-        .where("(properties->>'charges_from_datetime')::timestamptz = ?", invoice_subscription.charges_from_datetime.iso8601(3))
-        .where("(properties->>'charges_to_datetime')::timestamptz = ?", invoice_subscription.charges_to_datetime.iso8601(3))
-        .sum(:units)
-
-      renewed_units.positive? && added_units.positive? && row_units[charge_id] == renewed_units + added_units
-    end
+    Fee.charge
+      .where(subscription_id: subscription.id, charge_id: renewed_charges.where(plan_id: subscription.plan_id).select(:id))
+      .where(pay_in_advance: true)
+      .where.not(pay_in_advance_event_transaction_id: nil)
+      .where("(properties->>'charges_from_datetime')::timestamptz = ?", invoice_subscription.charges_from_datetime.iso8601(3))
+      .where("(properties->>'charges_to_datetime')::timestamptz = ?", invoice_subscription.charges_to_datetime.iso8601(3))
+      .group(:charge_id)
+      .having("SUM(units) > 0")
+      .pluck(:charge_id) & charges_summary(daily_usage).keys
   end
 
   def repair(daily_usage, charge_ids)
     before = charges_summary(daily_usage)
     before_totals = totals(daily_usage)
-    outcome = dry_run ? "to_repair" : "repaired"
-    after = nil
-    after_totals = nil
 
-    DailyUsage.transaction do
-      DailyUsages::FillHistoryService.call!(
-        subscription: daily_usage.subscription,
-        from_date: daily_usage.usage_date,
-        to_date: daily_usage.usage_date,
-        update_existing: true
-      )
-      repaired = DailyUsage.find(daily_usage.id)
-      after = charges_summary(repaired)
-      after_totals = totals(repaired)
+    usage = computed_usage(daily_usage, charge_ids)
+    return ["skipped_period_changed", nil] if usage && (Time.zone.parse(usage["to_datetime"]) - daily_usage.to_datetime).abs >= 1.day
 
-      outcome = if charge_ids.any? { !after.key?(it) }
-        "skipped_no_usage"
-      elsif before.except(*charge_ids) != after.except(*charge_ids)
-        "skipped_other_charges_changed"
-      elsif before == after
-        "skipped_unchanged"
-      else
-        outcome
-      end
-      raise ActiveRecord::Rollback if dry_run || outcome.start_with?("skipped")
+    computed_charges = usage.to_h.fetch("charges_usage", []).index_by { it["charge"]["lago_id"] }
+    return ["skipped_no_usage", "charge=#{(charge_ids - computed_charges.keys).join(",")}"] if charge_ids.any? { !computed_charges.key?(it) }
+
+    double_counted = computed_charges.select { |charge_id, charge_usage| before[charge_id].first > BigDecimal(charge_usage["units"]) }
+    return if double_counted.empty?
+
+    replace_charges(daily_usage, double_counted)
+    unless dry_run
+      daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
+      daily_usage.save!
     end
 
-    details = charge_ids.map do |charge_id|
-      units, amounts = before[charge_id].zip(after[charge_id] || [0, 0])
+    after = charges_summary(daily_usage)
+    after_totals = totals(daily_usage)
+    details = double_counted.keys.map do |charge_id|
+      units, amounts = before[charge_id].zip(after[charge_id])
       "charge=#{charge_id} units=#{units.map { |u| u.to_d.to_s("F") }.join("->")} amount_cents=#{amounts.join("->")}"
     end
     details << "row " + before_totals.keys.map { "#{it}=#{before_totals[it]}->#{after_totals[it]}" }.join(" ")
-    [outcome, details.join(" ")]
+    [dry_run ? "to_repair" : "repaired", details.join(" ")]
   rescue ActiveRecord::ActiveRecordError, BaseService::FailedResult => e
     ["error", "#{e.class}: #{e.message}"]
+  end
+
+  # Same computation as DailyUsages::FillHistoryService, for the given charges only
+  def computed_usage(daily_usage, charge_ids)
+    subscription = daily_usage.subscription
+    charge_ids = subscription.plan.charges.where(id: charge_ids).ids
+    return if charge_ids.empty?
+
+    end_of_day = daily_usage.usage_date.in_time_zone(subscription.customer.applicable_timezone).end_of_day
+    Timecop.thread_safe = true
+    usage = Timecop.freeze(end_of_day) do
+      Invoices::CustomerUsageService.call!(
+        customer: subscription.customer,
+        subscription:,
+        apply_taxes: false,
+        with_cache: false,
+        max_timestamp: end_of_day,
+        with_zero_units_filters: false,
+        usage_filters: UsageFilters.new(filter_by_charge_id: charge_ids)
+      ).usage
+    end
+    usage.fees = usage.fees.select(&:non_zero?)
+    ::V1::Customers::UsageSerializer.new(usage, includes: %i[charges_usage]).serialize.as_json
+  end
+
+  def replace_charges(daily_usage, charges)
+    usage = daily_usage.usage.deep_dup
+    usage["charges_usage"].map! { charges.fetch(it["charge"]["lago_id"], it) }
+    usage["amount_cents"] = usage["charges_usage"].sum { it["amount_cents"] }
+    usage["taxes_amount_cents"] = 0
+    usage["total_amount_cents"] = usage["amount_cents"]
+    daily_usage.usage = usage
   end
 
   def totals(daily_usage)

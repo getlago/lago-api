@@ -131,11 +131,13 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
   context "when another charge of the plan was edited since" do
     before { calls_charge.update!(properties: {amount: "2"}) }
 
-    it "skips the row" do
-      output = nil
-      expect { output = run_task }.not_to change { daily_usage.reload.attributes }
+    it "only repairs the double-counted charge" do
+      expect(run_task).to include("Summary: repaired=1")
 
-      expect(output).to include("Summary: skipped_other_charges_changed=1")
+      usage = daily_usage.reload.usage
+      expect(seats_usage(usage)).to eq([3, 2 * 2800 + 1900])
+      expect(usage["charges_usage"].find { it["charge"]["lago_id"] == calls_charge.id }["amount_cents"]).to eq(500)
+      expect(usage["amount_cents"]).to eq(2 * 2800 + 1900 + 500)
     end
   end
 
@@ -169,12 +171,54 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
   context "when the customer's timezone changed since" do
     before { customer.update!(timezone: "Asia/Tokyo") }
 
-    it "lists the renewals without a daily usage on their last day" do
-      output = nil
-      expect { output = run_task }.not_to change { DailyUsage.order(:id).map(&:attributes) }
+    it "repairs the row and keeps its dates" do
+      dates = daily_usage.attributes.slice("usage_date", "from_datetime", "to_datetime")
 
-      expect(output).to include("subscription=#{subscription.id} usage_date=2025-03-01 no_daily_usage")
-      expect(output).to include("Summary: no_daily_usage=2")
+      expect(run_task).to include("usage_date=2025-02-28 repaired", "Summary: repaired=1")
+
+      daily_usage.reload
+      expect(seats_usage(daily_usage.usage).first).to eq(3)
+      expect(daily_usage.attributes).to include(dates)
+      expect(BigDecimal(daily_usage.usage_diff["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }["units"])).to eq(0)
+    end
+  end
+
+  context "when a renewal has no daily usage on its last day" do
+    before { daily_usage.destroy! }
+
+    it "lists the renewal" do
+      expect(run_task).to include("subscription=#{subscription.id} usage_date=2025-02-28 no_daily_usage", "Summary: no_daily_usage=1")
+    end
+  end
+
+  context "when the renewal fee changed after the row was written" do
+    let(:renewal) { subscription.invoice_subscriptions.find_by!(invoicing_reason: :subscription_periodic, timestamp: Date.new(2025, 3, 1).all_day) }
+    let(:renewal_fee) { renewal.invoice.fees.charge.find_by!(charge: seats_charge) }
+
+    it "repairs the row when the fee has no units anymore" do
+      renewal_fee.update!(units: 0, amount_cents: 0)
+
+      expect(run_task).to include("units=4.0->3.0", "Summary: repaired=1")
+    end
+
+    it "repairs the row when the fee was removed with the end of the subscription" do
+      renewal_fee.destroy!
+      travel_to(DateTime.new(2025, 4, 10, 12)) { terminate_subscription(subscription) }
+
+      expect(run_task).to include("units=4.0->3.0 amount_cents=10300->7500", "Summary: repaired=1")
+    end
+  end
+
+  context "when two renewal invoices close the same period" do
+    before do
+      renewal = subscription.invoice_subscriptions.find_by!(invoicing_reason: :subscription_periodic, timestamp: Date.new(2025, 3, 1).all_day)
+      renewal.dup.update!(invoice: create(:invoice, organization:, customer:), regenerated_invoice_id: renewal.invoice_id)
+    end
+
+    it "lists the row once" do
+      env["DRY_RUN"] = "true"
+
+      expect(run_task).to include("Summary: to_repair=1")
     end
   end
 
