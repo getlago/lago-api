@@ -1082,6 +1082,16 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
         expect(result.fee.units).to eq(10)
         expect(result.fee.properties["fixed_charges_to_datetime"]).to eq("2027-07-05T03:59:59.999Z")
       end
+
+      context "when units are added in the middle of the day" do
+        let(:timestamp) { Time.find_zone("America/New_York").parse("2026-10-15 12:00").to_i }
+
+        it "prorates the delta units in the new timezone" do
+          # 263 days from 2026-10-15 to 2027-07-04 out of 365: 10 * 1000 * 263 / 365 = 7205.48
+          expect(result).to be_success
+          expect(result.fee.amount_cents).to eq(7205)
+        end
+      end
     end
 
     context "when a fee belongs to the previous fixed charge period" do

@@ -1591,8 +1591,9 @@ describe "Pay in advance fixed charge units change mid-period", :premium do
     end
   end
 
-  describe "when a prorated yearly fixed charge is billed to a customer behind UTC" do
-    let(:customer) { create(:customer, organization:, timezone: "America/Los_Angeles") }
+  describe "when a prorated yearly fixed charge is billed in a billing entity timezone behind UTC" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/Los_Angeles") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
     let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "yearly", pay_in_advance: false) }
     let(:fixed_charge) do
       create(
