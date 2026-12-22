@@ -25,7 +25,6 @@ RSpec.describe Mutations::Integrations::Fonoa::Create, :premium do
   let(:input) do
     {code: "fonoa_prod", name: "Fonoa", apiKey: "sk_fonoa_key", environment: "production", lookupEnabled: true}
   end
-  let(:tax_codes_url) { "https://codes.example.com/fonoa.csv" }
   let(:calculations_url) { "https://api.fonoa.com/tax/v2/calculations" }
   let(:check_status) { 200 }
 
@@ -33,8 +32,6 @@ RSpec.describe Mutations::Integrations::Fonoa::Create, :premium do
   let_it_be(:membership) { create_default(:membership) }
 
   before do
-    stub_const("ENV", ENV.to_h.merge("LAGO_FONOA_TAX_CODES_URL" => tax_codes_url))
-    stub_request(:get, tax_codes_url).to_return(status: 200, body: "code,label\nfs_0504020000,SaaS\n")
     stub_request(:post, calculations_url)
       .to_return(status: check_status, body: {data: {id: "calc_1", result: {items: []}}}.to_json)
   end
