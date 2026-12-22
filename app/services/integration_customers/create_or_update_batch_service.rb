@@ -3,8 +3,7 @@
 module IntegrationCustomers
   class CreateOrUpdateBatchService < ::BaseService
     SYNC_INTEGRATIONS = ["Integrations::SalesforceIntegration"].freeze
-    # Fonoa links are set up from the console until the customer APIs accept them
-    # (their validation refuses the type): a request never removes one.
+    # The dashboard customer form does not send Fonoa links yet: a request that omits one keeps it.
     UNMANAGED_TYPES = {"fonoa" => "IntegrationCustomers::FonoaCustomer"}.freeze
 
     def initialize(integration_customers:, customer:, new_customer:)
@@ -40,7 +39,8 @@ module IntegrationCustomers
     attr_reader :integration_customer_params, :customer, :new_customer, :integration_customers
 
     def create_integration_customer?
-      (new_customer && integration_customer_params[:sync_with_provider]) ||
+      (fonoa_item? && (new_customer || integration_customer.nil?)) ||
+        (new_customer && integration_customer_params[:sync_with_provider]) ||
         (new_customer && integration_customer_params[:external_customer_id]) ||
         (!new_customer && integration_customer.nil? && integration_customer_params[:sync_with_provider]) ||
         (!new_customer && integration_customer.nil? && integration_customer_params[:external_customer_id])
@@ -90,8 +90,14 @@ module IntegrationCustomers
       customer.integration_customers.where(id: not_needed_ids).where.not(type: UNMANAGED_TYPES.values).destroy_all
     end
 
+    # A Fonoa link never syncs with Fonoa, so it needs neither sync_with_provider nor an external id.
+    def fonoa_item?
+      integration_customer_params[:integration_type] == "fonoa"
+    end
+
     def skip_creating_integration_customer?
       integration_customer.nil? &&
+        !fonoa_item? &&
         integration_customer_params[:sync_with_provider].blank? &&
         integration_customer_params[:external_customer_id].blank?
     end

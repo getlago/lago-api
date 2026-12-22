@@ -17,6 +17,7 @@ module IntegrationCustomers
       "okta" => "IntegrationCustomers::OktaCustomer",
       "anrok" => "IntegrationCustomers::AnrokCustomer",
       "avalara" => "IntegrationCustomers::AvalaraCustomer",
+      "fonoa" => "IntegrationCustomers::FonoaCustomer",
       "xero" => "IntegrationCustomers::XeroCustomer",
       "quickbooks" => "IntegrationCustomers::QuickbooksCustomer",
       "hubspot" => "IntegrationCustomers::HubspotCustomer",
