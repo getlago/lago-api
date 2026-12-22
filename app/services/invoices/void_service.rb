@@ -119,7 +119,7 @@ module Invoices
         payment_intent.update!(status: :expired, expires_at: Time.current)
       end
       nil
-    rescue ::Stripe::StripeError => e
+    rescue ::Stripe::StripeError, LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout => e
       e.message
     end
 
@@ -165,6 +165,7 @@ module Invoices
     def create_requested_credit_note!
       CreditNotes::CreateService.call!(
         invoice:,
+        prorate_remaining: true,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: credit_amount,
@@ -179,6 +180,7 @@ module Invoices
 
       credit_note_to_void = CreditNotes::CreateService.call!(
         invoice:,
+        prorate_remaining: true,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: estimated_credit_note.credit_amount_cents,
@@ -215,7 +217,7 @@ module Invoices
     end
 
     def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+      CreditNotes::EstimateService.call!(invoice:, items:, prorate_remaining: true).credit_note
     end
 
     def credit_note_items_attributes(credit_note)

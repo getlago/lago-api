@@ -154,6 +154,12 @@ class Contract < ApplicationRecord
     pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
+  # Whether the contract follows its plan. Until a contract can be created from a plan without
+  # syncing it, every contract with a plan follows it.
+  def sync_from_plan?
+    catalog_plan_id.present?
+  end
+
   # The currency fees bill in: the plan's when there is one, otherwise the
   # customer's (a plan-less contract), falling back to the organization default.
   def currency
