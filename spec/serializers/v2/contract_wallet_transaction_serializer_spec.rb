@@ -87,6 +87,18 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
+  context "when the purchase invoice is still hidden" do
+    let(:invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, invoice:,
+        purchase_amount_cents: 5000, credit_amount_cents: 10_000, priority: 10, invoice_requires_successful_payment: true)
+    end
+
+    it "renders no invoice id" do
+      expect(payload).to include(lago_invoice_id: nil, status: "pending")
+    end
+  end
+
   context "when the top-up failed" do
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :failed, organization:, catalog_wallet: contract_wallet, purchase_amount_cents: 5000,

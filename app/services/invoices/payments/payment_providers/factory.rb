@@ -22,6 +22,8 @@ module Invoices
             Invoices::Payments::FlutterwaveService
           when "moneyhash"
             Invoices::Payments::MoneyhashService
+          when "whop"
+            Invoices::Payments::WhopService
           else
             raise(NotImplementedError)
           end

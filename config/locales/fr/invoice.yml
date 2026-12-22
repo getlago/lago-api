@@ -161,6 +161,7 @@ fr:
     volume:
       fee_per_unit: Frais par unité
       flat_fee_for_all_units: Frais fixes pour toutes les unités
+    wallet_credits: Crédits du portefeuille
     week: semaine
     weekly: hebdomadaire
     year: année

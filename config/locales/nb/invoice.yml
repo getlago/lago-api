@@ -161,6 +161,7 @@ nb:
     volume:
       fee_per_unit: Gebyr per enhet
       flat_fee_for_all_units: Fast avgift for alle enheter
+    wallet_credits: Lommebokkreditt
     week: uke
     weekly: Ukentlig
     year: år

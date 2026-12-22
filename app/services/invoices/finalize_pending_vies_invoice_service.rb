@@ -23,10 +23,17 @@ module Invoices
       finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
 
       ActiveRecord::Base.transaction do
+        if invoice.contract?
+          invoice.lock!
+          next unless invoice.pending? && invoice.tax_pending?
+
+          invoice.preload_contract_fee_taxes
+          Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
+        end
         invoice.issuing_date = invoice.issuing_date_on_finalization
         invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
 
-        Invoices::ComputeAmountsFromFees.call(invoice:)
+        Invoices::ComputeAmountsFromFees.call!(invoice:)
         # The purchase builder applied the contract's sections; this service only adds more.
         Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
@@ -46,6 +53,8 @@ module Invoices
 
         result.invoice = invoice
       end
+
+      return result unless result.invoice
 
       if invoice.gated?
         # A purchase finalized before its payment requests it once finalized.

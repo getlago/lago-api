@@ -418,6 +418,45 @@ RSpec.describe Api::V1::CustomersController do
       end
     end
 
+    context "when updating a customer with a payment provider code that matches no connection" do
+      let(:customer) do
+        create(
+          :customer,
+          organization:,
+          name: "Before",
+          payment_provider: "stripe",
+          payment_provider_code: stripe_provider.code
+        )
+      end
+      let(:create_params) do
+        {
+          external_id: customer.external_id,
+          name: "After",
+          billing_configuration: {
+            payment_provider: "stripe",
+            payment_provider_code: "unknown_code",
+            provider_customer_id: "cus_1"
+          }
+        }
+      end
+
+      before do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1")
+      end
+
+      it "returns a validation error and leaves the customer unchanged" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:code]).to eq("validation_errors")
+        expect(json[:error_details]).to eq({base: ["payment_provider_not_found"]})
+
+        customer.reload
+        expect(customer.name).to eq("Before")
+        expect(customer.payment_provider_code).to eq(stripe_provider.code)
+      end
+    end
+
     context "when the provider refuses a synchronous sync" do
       let(:create_params) do
         {

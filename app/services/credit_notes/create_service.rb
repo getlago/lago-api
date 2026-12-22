@@ -4,8 +4,9 @@ module CreditNotes
   class CreateService < BaseService
     Result = BaseResult[:credit_note]
 
-    def initialize(invoice:, **args)
+    def initialize(invoice:, prorate_remaining: false, **args)
       @invoice = invoice
+      @prorate_remaining = prorate_remaining
       args = args.with_indifferent_access
       @items_attr = args[:items]
       @reason = args[:reason] || :other
@@ -120,6 +121,7 @@ module CreditNotes
     private
 
     attr_accessor :invoice,
+      :prorate_remaining,
       :items_attr,
       :reason,
       :description,
@@ -156,6 +158,7 @@ module CreditNotes
     def valid_type_or_status?
       return true if automatic
       return false if invoice.credit_purchase?
+      return false if invoice.draft? && invoice.product_catalog?
       return false if invoice.status.in?(%w[pending failed])
 
       if invoice.credit?
@@ -192,14 +195,24 @@ module CreditNotes
     def create_items
       return result.validation_failure!(errors: {items: ["must_be_an_array"]}) unless items_attr.is_a?(Array)
 
+      gross = 0.to_d
       items_attr.each do |item_attr|
         amount_cents = parse_item_amount_cents(item_attr[:amount_cents])
         return result.single_validation_failure!(field: :amount_cents, error_code: "invalid_value") unless amount_cents
 
+        # A wallet void splits a single amount across fees. Keep the gross cents even for sub-cent shares.
+        rounded = if prorate_remaining && credit_note.before_tax_wallet?
+          previous = gross
+          gross += amount_cents
+          gross.round - previous.round
+        else
+          amount_cents.round
+        end
+
         item = credit_note.items.new(
           organization_id: invoice.organization_id,
           fee: invoice.fees.find_by(id: item_attr[:fee_id]),
-          amount_cents: amount_cents.round,
+          amount_cents: rounded,
           precise_amount_cents: amount_cents,
           amount_currency: invoice.currency
         )
@@ -282,6 +295,8 @@ module CreditNotes
         CreditNotes::Refunds::GocardlessCreateJob.perform_later(credit_note)
       when PaymentProviders::AdyenProvider
         CreditNotes::Refunds::AdyenCreateJob.perform_later(credit_note)
+      when PaymentProviders::WhopProvider
+        CreditNotes::Refunds::WhopCreateJob.perform_later(credit_note)
       end
     end
 
@@ -290,7 +305,9 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(
+        credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?, prorate_remaining:
+      )
       result.fail_with_error!(taxes_result.error) unless taxes_result.success?
     end
 
