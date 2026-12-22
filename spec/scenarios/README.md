@@ -26,6 +26,7 @@ A scenario stays in Ruby when it needs what the format cannot express, such as a
 | `setup` | named resources, built in order: `{ name: { type: action, attributes... } }` |
 | `steps` | ordered steps: `{ action: args, as: name, error: expected error, expect: expected result, ...options }` |
 | `interfaces` | instead of `steps`: one block of steps per interface, each run as its own example (below) |
+| `tests` | instead of `description`, `steps` and `interfaces`: several examples in one file (below) |
 | `pins` | `[BUG-PLANS-1]`: the scenario expects the correct behaviour of a known bug and runs as pending until it is fixed |
 | `canary` | `{ guards:, fails_with: }`: the scenario is built to fail, to prove that one assertion mechanism still asserts (`spec/scenarios/canaries`) |
 
@@ -45,6 +46,24 @@ interfaces:
     steps:
       - create_feature: { code: seats, name: Seats, privileges: [{ code: tier, valueType: select, config: { selectOptions: [small] } }] }
         permissions: [features:create]
+```
+
+### Tests
+
+A file with several examples that share their `organization` and `setup` has `tests`: a list of tests, each with its own `description` and `steps` or `interfaces`, and optionally `setup`, `tags` and `pins`. Each test runs as its own example on a new organization, after the `setup` of the file and then its own. A test cannot rebind a name of the file `setup`, and its `tags` add to the file ones. Failures and load errors name the test: `test 2 step 1`, `test 1 v2 step 3`.
+
+```yaml
+setup:
+  seats: { type: create_feature, code: seats, name: Seats }
+tests:
+  - description: reads a feature
+    steps:
+      - get_feature: { code: seats }
+        expect: { name: Seats }
+  - description: refuses a code in use
+    steps:
+      - create_feature: { code: seats, name: Other }
+        error: { status: 422, code: validation_errors, details: { code: [value_already_exist] } }
 ```
 
 ## Organization

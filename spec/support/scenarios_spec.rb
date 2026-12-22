@@ -332,6 +332,22 @@ RSpec.describe Scenarios do
         "kind: flow\ndescription: x\nsteps:\n  - repeat: 2\n    step: { repeat: 2, step: { travel: \"@now+1d\" } }\n",
         /step 1: a repeated step cannot repeat/
       ],
+      "tests with steps" => [
+        "kind: flow\nsteps: []\ntests: [{ description: a, steps: [] }]\n", /`steps` goes in each test of `tests`/
+      ],
+      "a test without description" => [
+        "kind: flow\ntests: [{ steps: [] }]\n", /test 1: `description` is required/
+      ],
+      "a test without steps" => [
+        "kind: flow\ntests: [{ description: a }]\n", /test 1 takes `steps` or `interfaces`/
+      ],
+      "two tests with one description" => [
+        "kind: flow\ntests: [{ description: a, steps: [] }, { description: a, steps: [] }]\n", /each test needs its own `description`: \["a"\]/
+      ],
+      "a test that rebinds a setup name" => [
+        "kind: flow\nsetup: { customer: }\ntests: [{ description: a, setup: { customer: }, steps: [] }]\n",
+        /test 1: the `setup` of the file already binds \["customer"\]/
+      ],
       "steps with interfaces" => [
         "kind: flow\ndescription: x\nsteps: []\ninterfaces: { v1: { steps: [] } }\n",
         /`steps` and `interfaces` cannot go together/
@@ -503,6 +519,45 @@ RSpec.describe Scenarios do
 
   describe "Loader.load_all" do
     subject(:scenarios) { Scenarios::Loader.load_all(path) }
+
+    context "with tests" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
+          tags: [entitlements]
+          setup:
+            customer:
+          tests:
+            - description: reads a feature
+              tags: [slow]
+              steps:
+                - get_feature: { code: seats }
+            - description: reads it on each interface
+              setup:
+                plan:
+              interfaces:
+                v2:
+                  steps:
+                    - get_feature: { code: seats }
+                graphql:
+                  steps:
+                    - get_feature: { code: seats }
+        YAML
+      end
+
+      it "gives one scenario per test and interface, each with the setup of the file and of its test" do
+        expect(scenarios.map { it.to_h.values_at(:description, :interface, :tags, :setup_size) }).to eq([
+          ["reads a feature", nil, %i[entitlements slow], 1],
+          ["reads it on each interface", "v2", %i[entitlements], 2],
+          ["reads it on each interface", "graphql", %i[entitlements], 2]
+        ])
+        expect(scenarios.map { it.steps.map { |step| step["label"] } }).to eq([
+          ["setup customer (customer)", "test 1 step 1 (get_feature)"],
+          ["setup customer (customer)", "setup plan (plan)", "test 2 v2 step 1 (get_feature)"],
+          ["setup customer (customer)", "setup plan (plan)", "test 2 graphql step 1 (get_feature)"]
+        ])
+      end
+    end
 
     context "with interfaces" do
       let(:path) do

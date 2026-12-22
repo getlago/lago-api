@@ -10,7 +10,9 @@ require "yaml"
 # and spec/support/scenarios/actions.yml names the REST and GraphQL calls.
 module Scenarios
   KINDS = %w[flow].freeze
-  TOP_LEVEL_KEYS = %w[kind description tags organization api_version setup steps interfaces pins canary].freeze
+  TOP_LEVEL_KEYS = %w[kind description tags organization api_version setup steps interfaces tests pins canary].freeze
+  # The keys of one test of `tests`: it runs with the `organization` and `setup` of the file.
+  TEST_KEYS = %w[description tags setup steps interfaces pins].freeze
   # The blocks of steps of `interfaces`: each one runs as its own example, with this api_version or `via`.
   INTERFACES = {"v1" => {"api_version" => 1}, "v2" => {"api_version" => 2}, "graphql" => {"via" => "graphql"}}.freeze
   ORGANIZATION_KEYS = %w[feature_flags premium premium_integrations webhook_endpoint self_serve sandbox].freeze
