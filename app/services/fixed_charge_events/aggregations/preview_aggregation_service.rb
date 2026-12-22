@@ -22,11 +22,11 @@ module FixedChargeEvents
       end
 
       def calculate_prorated_units
-        timezone = customer.applicable_timezone
-        from_date = from_datetime.in_time_zone(timezone).to_date
-        to_date = to_datetime.in_time_zone(timezone).to_date
-
-        billing_period_days = (to_date - from_date).to_i + 1
+        billing_period_days = Utils::Datetime.calendar_days_in_timezone(
+          from_datetime,
+          to_datetime,
+          customer.applicable_timezone
+        )
         full_period_days = charges_duration || billing_period_days
 
         return effective_units if billing_period_days >= full_period_days
