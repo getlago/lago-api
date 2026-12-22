@@ -1924,22 +1924,13 @@ RSpec.describe Invoice do
     end
 
     context "without a snapshot" do
-      it "returns nothing when the customer has no default connection" do
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
+
+      it "returns nothing, even when the customer has a default connection" do
         expect(invoice.payment_provider_customer).to be_nil
         expect(invoice.payment_provider).to be_nil
         expect(invoice.payment_provider_type).to be_nil
         expect(invoice.payment_provider_code).to be_nil
-      end
-
-      context "when the customer has a default connection" do
-        let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
-
-        it "returns the customer's default connection rather than the customer's provider" do
-          expect(invoice.payment_provider_customer).to eq(gocardless_customer)
-          expect(invoice.payment_provider).to eq(gocardless)
-          expect(invoice.payment_provider_type).to eq("gocardless")
-          expect(invoice.payment_provider_code).to eq("gocardless_eu")
-        end
       end
 
       context "when multi_connection is disabled" do

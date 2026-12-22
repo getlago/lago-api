@@ -434,8 +434,8 @@ class Customer < ApplicationRecord
     end
   end
 
-  # The provider named by payment_provider and payment_provider_code. It collects the documents that have no
-  # payment connection snapshot, which is every document of an organization without multi_connection.
+  # The provider named by payment_provider and payment_provider_code. It collects every document of an
+  # organization without multi_connection.
   def legacy_payment_provider
     lookup = PaymentProviders::FindService.call(
       organization_id:,
@@ -448,7 +448,8 @@ class Customer < ApplicationRecord
   end
 
   def legacy_payment_provider_customer
-    payment_provider_customers.find_by(payment_provider_id: legacy_payment_provider&.id)
+    provider = legacy_payment_provider
+    provider && payment_provider_customers.find_by(payment_provider_id: provider.id)
   end
 
   def payment_connection_status

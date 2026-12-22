@@ -156,11 +156,34 @@ RSpec.describe Wallets::ThresholdTopUpService do
       context "with multi_connection" do
         before { customer.organization.enable_feature_flag!(:multi_connection) }
 
-        context "when the rule falls back to the customer's only payment connection" do
+        context "when the rule falls back to the customer's default payment connection" do
+          let(:stripe_customer) do
+            create(:stripe_customer, customer:, organization: customer.organization, payment_provider: stripe_provider, provider_payment_methods:, is_default: true)
+          end
+
           before { customer.update!(payment_provider: nil, payment_provider_code: nil) }
 
           it "calls wallet transaction create job" do
             expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+        end
+
+        context "when the rule pins a connection that has no payment method" do
+          before do
+            gocardless_customer = create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization: customer.organization))
+            create(:billing_object_connection, owner: recurring_transaction_rule, category: :payment, behavior: :specific, payment_provider_customer: gocardless_customer)
+          end
+
+          it "does not call wallet transaction create job with the method of another connection" do
+            expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+
+          context "when multi_connection is disabled" do
+            before { customer.organization.disable_feature_flag!(:multi_connection) }
+
+            it "calls wallet transaction create job" do
+              expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+            end
           end
         end
 

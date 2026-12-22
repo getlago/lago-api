@@ -749,12 +749,10 @@ class Invoice < ApplicationRecord
   end
 
   def payment_provider_customer
-    if !organization.feature_flag_enabled?(:multi_connection)
-      customer.legacy_payment_provider_customer
-    elsif payment_connection
-      payment_connection.payment_provider_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      payment_connection&.payment_provider_customer
     else
-      customer.payment_connection
+      customer.legacy_payment_provider_customer
     end
   end
 

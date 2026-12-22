@@ -104,7 +104,7 @@ module CreditNotes
       end
 
       def gocardless_payment_provider
-        @gocardless_payment_provider ||= invoice.payment_provider
+        @gocardless_payment_provider ||= payment.payment_provider
       end
 
       def create_gocardless_refund
