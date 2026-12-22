@@ -4652,6 +4652,86 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#tax_integration_customer" do
+    subject(:method_call) { invoice.tax_integration_customer }
+
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, customer:, organization:) }
+
+    context "without tax connection" do
+      before { create(:netsuite_customer, customer:) }
+
+      it "returns nil" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "with multi_connection, without a snapshot" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      before { create(:anrok_customer, customer:) }
+
+      it "returns nil rather than the customer default" do
+        expect(method_call).to be_nil
+      end
+    end
+
+    context "without multi_connection" do
+      let(:anrok_customer) { create(:anrok_customer, customer:, is_default: false) }
+
+      before do
+        anrok_customer
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+      end
+
+      it "returns the customer's tax connection, ignoring the default and the snapshot" do
+        expect(method_call).to eq(anrok_customer)
+      end
+    end
+
+    context "without multi_connection, for a previewed customer" do
+      let(:customer) { build(:customer, organization:) }
+      let(:invoice) { build(:invoice, customer:, organization:) }
+      # As Invoices::PreviewContextService builds it: never saved.
+      let(:anrok_customer) do
+        customer.build_anrok_customer(integration: build(:anrok_integration, organization:))
+      end
+
+      before { anrok_customer }
+
+      it "returns the tax link it holds in memory" do
+        expect(method_call).to eq(anrok_customer)
+      end
+    end
+
+    context "with a snapshot" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:anrok_customer) { create(:anrok_customer, customer:) }
+      let(:avalara_customer) { build(:avalara_customer, customer:, is_default: false).tap { it.save!(validate: false) } }
+
+      before do
+        anrok_customer
+        create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer:)
+      end
+
+      context "when the snapshot is a connection" do
+        let(:integration_customer) { avalara_customer }
+
+        it "returns the snapshotted connection rather than the customer default" do
+          expect(method_call).to eq(avalara_customer)
+        end
+      end
+
+      context "when the snapshot skipped the tax connection" do
+        let(:integration_customer) { nil }
+
+        it "returns nil" do
+          expect(method_call).to be_nil
+        end
+      end
+    end
+  end
+
   describe "#allow_manual_payment?" do
     subject { invoice.allow_manual_payment? }
 

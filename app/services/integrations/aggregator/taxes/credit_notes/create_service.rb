@@ -45,6 +45,10 @@ module Integrations
 
           delegate :customer, to: :credit_note, allow_nil: true
 
+          def integration_customer
+            @integration_customer ||= credit_note.invoice.tax_integration_customer
+          end
+
           def payload
             Integrations::Aggregator::Taxes::CreditNotes::Payloads::Factory.new_instance(
               integration:,
