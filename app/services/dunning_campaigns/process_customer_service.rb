@@ -55,7 +55,7 @@ module DunningCampaigns
 
     def applicable_dunning_campaign_thresholds
       attempts = customer.dunning_currency_attempts
-      customer.overdue_balances.filter_map do |currency, amount_cents|
+      overdue_balances.filter_map do |currency, amount_cents|
         next if (attempts[currency] || 0) >= dunning_campaign.max_attempts
 
         dunning_campaign
@@ -63,6 +63,18 @@ module DunningCampaigns
           .where(currency:)
           .find_by("amount_cents <= ?", amount_cents)
       end
+    end
+
+    # With multi_connection, invoices collected through the manual payment connection are not dunned
+    # (see ProcessAttemptService), so they do not count toward the thresholds.
+    def overdue_balances
+      return customer.overdue_balances unless customer.organization.feature_flag_enabled?(:multi_connection)
+
+      customer.invoices.non_self_billed.payment_overdue
+        .includes(:organization, payment_connection: :payment_provider_customer)
+        .reject { it.payment_provider_customer&.manual? }
+        .group_by(&:currency)
+        .transform_values { |invoices| invoices.sum(&:total_amount_cents) }
     end
 
     def overdue_billing_entities_for(currency)

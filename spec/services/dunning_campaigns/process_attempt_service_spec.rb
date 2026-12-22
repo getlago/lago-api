@@ -181,36 +181,6 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
       end
     end
 
-    context "with multi_connection" do
-      let(:organization) { create :organization, premium_integrations: %w[auto_dunning], feature_flags: %w[multi_connection] }
-      let(:gocardless_customer) { create :gocardless_customer, customer:, is_default: false }
-      let(:manual_connection) { create(:manual_payment_provider_customer, customer:) }
-      let(:gocardless_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
-      let(:manual_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
-
-      before do
-        create(:stripe_customer, customer:)
-        create :invoice_connection, invoice: gocardless_invoice, category: :payment, payment_provider_customer: gocardless_customer
-        create :invoice_connection, invoice: manual_invoice, category: :payment, payment_provider_customer: manual_connection
-      end
-
-      it "creates one payment request per payment connection, leaving out the manual one" do
-        expect(result.payment_requests).to eq [payment_request, payment_request]
-
-        expect(PaymentRequests::CreateService).to have_received(:call).twice
-        expect(PaymentRequests::CreateService).to have_received(:call).with(
-          organization:,
-          params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]},
-          dunning_campaign:
-        )
-        expect(PaymentRequests::CreateService).to have_received(:call).with(
-          organization:,
-          params: {external_customer_id: customer.external_id, lago_invoice_ids: [gocardless_invoice.id]},
-          dunning_campaign:
-        )
-      end
-    end
-
     context "when a customer has invoices that are not ready for payment processing" do
       let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true, ready_for_payment_processing: false, total_amount_cents: 99_00 }
 
@@ -233,46 +203,135 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
         create :organization, premium_integrations: %w[auto_dunning], feature_flags: ["multi_connection"]
       end
 
-      let(:netsuite_customer) { create :netsuite_customer, customer: }
-
-      before do
-        create :invoice_connection, invoice: invoice_2, category: :accounting,
-          payment_provider_customer: nil, integration_customer: netsuite_customer
-      end
-
-      context "when the overdue invoices sync to one accounting connection" do
-        let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+      context "when the overdue invoices sync to accounting connections" do
+        let(:netsuite_customer) { create :netsuite_customer, customer: }
 
         before do
-          create :invoice_connection, invoice: invoice_5, category: :accounting,
+          create :invoice_connection, invoice: invoice_2, category: :accounting,
             payment_provider_customer: nil, integration_customer: netsuite_customer
         end
 
-        it "creates one payment request" do
-          expect(result.payment_requests).to eq [payment_request]
-          expect(PaymentRequests::CreateService).to have_received(:call).once
-          expect(PaymentRequests::CreateService).to have_received(:call) do |args|
-            expect(args[:params][:lago_invoice_ids]).to match_array([invoice_2.id, invoice_5.id])
+        context "when the overdue invoices sync to one accounting connection" do
+          let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+
+          before do
+            create :invoice_connection, invoice: invoice_5, category: :accounting,
+              payment_provider_customer: nil, integration_customer: netsuite_customer
+          end
+
+          it "creates one payment request" do
+            expect(result.payment_requests).to eq [payment_request]
+            expect(PaymentRequests::CreateService).to have_received(:call).once
+            expect(PaymentRequests::CreateService).to have_received(:call) do |args|
+              expect(args[:params][:lago_invoice_ids]).to match_array([invoice_2.id, invoice_5.id])
+            end
+          end
+        end
+
+        context "when the overdue invoices sync to different accounting connections" do
+          let(:xero_customer) { create :xero_customer, customer:, is_default: false }
+          let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+
+          before do
+            create :invoice_connection, invoice: invoice_5, category: :accounting,
+              payment_provider_customer: nil, integration_customer: xero_customer
+          end
+
+          it "creates one payment request per accounting connection" do
+            expect(result.payment_requests).to eq [payment_request, payment_request]
+
+            expect(PaymentRequests::CreateService).to have_received(:call)
+              .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]}, dunning_campaign:)
+            expect(PaymentRequests::CreateService).to have_received(:call)
+              .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_5.id]}, dunning_campaign:)
           end
         end
       end
 
-      context "when the overdue invoices sync to different accounting connections" do
-        let(:xero_customer) { create :xero_customer, customer:, is_default: false }
-        let(:invoice_5) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+      context "when the overdue invoices are collected through different payment connections" do
+        let(:gocardless_customer) { create :gocardless_customer, customer: }
+        let(:manual_connection) { create :manual_payment_provider_customer, customer: }
+        let(:gocardless_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+        let(:other_gocardless_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+        let(:manual_invoice) { create :invoice, organization:, customer:, currency:, payment_overdue: true }
+        let(:other_payment_request) { create :payment_request, organization: }
 
-        before do
-          create :invoice_connection, invoice: invoice_5, category: :accounting,
-            payment_provider_customer: nil, integration_customer: xero_customer
+        let(:other_payment_request_result) do
+          PaymentRequests::CreateService::Result.new.tap do |result|
+            result.payment_request = other_payment_request
+          end
         end
 
-        it "creates one payment request per accounting connection" do
-          expect(result.payment_requests).to eq [payment_request, payment_request]
+        before do
+          allow(PaymentRequests::CreateService)
+            .to receive(:call)
+            .and_return(payment_request_result, other_payment_request_result)
 
-          expect(PaymentRequests::CreateService).to have_received(:call)
-            .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]}, dunning_campaign:)
-          expect(PaymentRequests::CreateService).to have_received(:call)
-            .with(organization:, params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_5.id]}, dunning_campaign:)
+          [gocardless_invoice, other_gocardless_invoice].each do |invoice|
+            create :invoice_connection, invoice:, category: :payment, payment_provider_customer: gocardless_customer
+          end
+          create :invoice_connection, invoice: manual_invoice, category: :payment, payment_provider_customer: manual_connection
+        end
+
+        it "creates one payment request per payment connection, leaving out the manual one" do
+          expect(result.payment_requests).to eq [payment_request, other_payment_request]
+          expect(result.payment_request).to eq payment_request
+
+          expect(PaymentRequests::CreateService).to have_received(:call).twice
+          # invoice_2 has no payment connection: it is dunned on its own and collected by email.
+          expect(PaymentRequests::CreateService).to have_received(:call).with(
+            organization:,
+            params: {external_customer_id: customer.external_id, lago_invoice_ids: [invoice_2.id]},
+            dunning_campaign:
+          )
+          expect(PaymentRequests::CreateService).to have_received(:call).with(
+            organization:,
+            params: {
+              external_customer_id: customer.external_id,
+              lago_invoice_ids: match_array([gocardless_invoice.id, other_gocardless_invoice.id])
+            },
+            dunning_campaign:
+          )
+        end
+      end
+
+      context "when only the manual-connection invoices reach the threshold" do
+        let(:manual_connection) { create :manual_payment_provider_customer, customer: }
+        let(:manual_invoice) do
+          create :invoice, organization:, customer:, currency:, payment_overdue: true, total_amount_cents: 900_00
+        end
+
+        let(:dunning_campaign_threshold) do
+          create :dunning_campaign_threshold, dunning_campaign:, currency:, amount_cents: 500_00
+        end
+
+        before do
+          create :invoice_connection, invoice: manual_invoice, category: :payment, payment_provider_customer: manual_connection
+        end
+
+        it "does not count them toward the threshold" do
+          expect(result).to be_success
+          expect(result.payment_requests).to be_nil
+          expect(PaymentRequests::CreateService).not_to have_received(:call)
+        end
+      end
+
+      context "when every overdue invoice is collected through the manual connection" do
+        let(:manual_connection) { create :manual_payment_provider_customer, customer: }
+
+        let(:dunning_campaign_threshold) do
+          create :dunning_campaign_threshold, dunning_campaign:, currency:, amount_cents: 0
+        end
+
+        before do
+          create :invoice_connection, invoice: invoice_2, category: :payment, payment_provider_customer: manual_connection
+        end
+
+        it "creates no payment request" do
+          expect(result).to be_success
+          expect(result.payment_requests).to eq []
+          expect(result.payment_request).to be_nil
+          expect(PaymentRequests::CreateService).not_to have_received(:call)
         end
       end
     end

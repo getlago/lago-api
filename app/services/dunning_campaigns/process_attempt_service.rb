@@ -55,7 +55,13 @@ module DunningCampaigns
     end
 
     def dunning_campaign_threshold_reached?
-      overdue_invoices_in_currency.sum(:total_amount_cents) >= dunning_campaign_threshold.amount_cents
+      dunnable_amount_cents >= dunning_campaign_threshold.amount_cents
+    end
+
+    def dunnable_amount_cents
+      return overdue_invoices_in_currency.sum(:total_amount_cents) unless multi_connection?
+
+      dunnable_invoices_in_currency.sum(&:total_amount_cents)
     end
 
     def overdue_invoices_in_currency
@@ -71,18 +77,29 @@ module DunningCampaigns
       overdue_invoices_in_currency.where(billing_entity_id: billing_entity.id)
     end
 
-    # A payment request refuses invoices that sync to different accounting connections, so with multi_connection
-    # the overdue invoices get one request per connection.
-    def invoice_id_groups
-      return [overdue_invoices.order(:issuing_date, :id).pluck(:id)] unless organization.feature_flag_enabled?(:multi_connection)
-
-      overdue_invoices
+    # With multi_connection, invoices collected through the manual payment connection are not dunned, so they
+    # count neither toward the threshold nor in the payment requests.
+    def dunnable_invoices_in_currency
+      @dunnable_invoices_in_currency ||= overdue_invoices_in_currency
         .order(:issuing_date, :id)
-        .includes(:organization, :customer, accounting_connection: :integration_customer)
+        .includes(:organization, :customer, payment_connection: :payment_provider_customer, accounting_connection: :integration_customer)
+        .reject { it.payment_provider_customer&.manual? }
+    end
+
+    # A payment request refuses invoices collected through different payment connections or syncing to different
+    # accounting connections, so with multi_connection the overdue invoices get one request per pair of connections.
+    def invoice_id_groups
+      return [overdue_invoices.order(:issuing_date, :id).pluck(:id)] unless multi_connection?
+
+      dunnable_invoices_in_currency
+        .select { it.billing_entity_id == billing_entity.id }
         .group_by { [it.accounting_integration_customer, it.payment_provider_customer] }
-        .reject { |connection, _| connection&.manual? }
         .values
         .map { |invoices| invoices.map(&:id) }
+    end
+
+    def multi_connection?
+      organization.feature_flag_enabled?(:multi_connection)
     end
   end
 end

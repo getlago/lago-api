@@ -206,6 +206,33 @@ RSpec.describe DunningCampaigns::BulkProcessService do
         end
       end
 
+      context "when the threshold is only reached with a manual-connection invoice" do
+        let(:manual_connection) { create :manual_payment_provider_customer, customer: }
+
+        before do
+          invoice_1
+          create :invoice_connection, invoice: invoice_2, category: :payment, payment_provider_customer: manual_connection
+        end
+
+        context "with multi_connection" do
+          before { organization.update!(feature_flags: %w[multi_connection]) }
+
+          it "does not count it toward the threshold" do
+            expect { result && customer.reload }.not_to change(customer, :dunning_currency_attempts)
+            expect(DunningCampaigns::ProcessAttemptJob).not_to have_been_enqueued
+          end
+        end
+
+        context "without multi_connection" do
+          it "enqueues an ProcessAttemptJob with the customer and threshold" do
+            result
+            expect(DunningCampaigns::ProcessAttemptJob)
+              .to have_been_enqueued
+              .with(customer:, dunning_campaign_threshold:, billing_entity:)
+          end
+        end
+      end
+
       context "when there is no matching threshold for customer overdue balance" do
         let(:dunning_campaign_threshold) do
           create(
