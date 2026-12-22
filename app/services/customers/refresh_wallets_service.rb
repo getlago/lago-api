@@ -186,7 +186,10 @@ module Customers
     # One entry per active subscription: its current-usage invoice and the progressively
     # billed invoice subscriptions used to net already-billed amounts out of ongoing usage.
     def subscription_usages
-      @subscription_usages ||= customer.active_subscriptions.map do |subscription|
+      return @subscription_usages if defined?(@subscription_usages)
+
+      plan_charge_cache = {}
+      @subscription_usages = customer.active_subscriptions.map do |subscription|
         # The ongoing balance is an estimate, so the taxes may come from cached rates instead of
         # a provider call: every refresh would otherwise call the provider for each customer.
         usage_result = ::Invoices::CustomerUsageService.call!(
@@ -194,7 +197,8 @@ module Customers
           subscription:,
           usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER,
           use_usage_buckets: true,
-          reuse_tax_rates: true
+          reuse_tax_rates: true,
+          plan_charge_cache:
         )
 
         billed_progressive_invoice_subscriptions = ::Subscriptions::ProgressiveBilledAmount
