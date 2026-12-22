@@ -669,6 +669,10 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { -> { invoice_service.call } }
+    end
+
     it "enqueues a SendWebhookJob for the fees" do
       expect do
         invoice_service.call

@@ -199,6 +199,10 @@ RSpec.describe Invoices::CreateOneOffService do
       end.to have_enqueued_job_after_commit(SendWebhookJob)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true do
+      let(:publish_call) { -> { described_class.call(**args) } }
+    end
+
     it "produces the invoice.one_off_created activity log once the invoice is finalized" do
       result = described_class.call(**args)
 

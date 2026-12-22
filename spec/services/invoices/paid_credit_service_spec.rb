@@ -162,6 +162,10 @@ RSpec.describe Invoices::PaidCreditService do
       end.to have_enqueued_job(SendWebhookJob)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false do
+      let(:publish_call) { -> { invoice_service.call } }
+    end
+
     it "produces an activity log" do
       invoice = invoice_service.call.invoice
 

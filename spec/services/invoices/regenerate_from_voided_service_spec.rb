@@ -766,6 +766,10 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { -> { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) } }
+    end
+
     it "produces an activity log" do
       invoice = regenerate_result.invoice
 
@@ -776,6 +780,24 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect do
         regenerate_result
       end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+    end
+
+    context "with lago_premium", :premium do
+      it "enqueues GenerateDocumentsJob with email true" do
+        expect do
+          regenerate_result
+        end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: true))
+      end
+
+      context "when organization does not have right email settings" do
+        before { customer.billing_entity.update!(email_settings: []) }
+
+        it "enqueues GenerateDocumentsJob with email false" do
+          expect do
+            regenerate_result
+          end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+        end
+      end
     end
 
     it_behaves_like "syncs invoice" do

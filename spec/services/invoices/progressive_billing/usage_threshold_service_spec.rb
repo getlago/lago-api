@@ -295,6 +295,10 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
       expect { create_service.call }.to have_enqueued_job(SendWebhookJob)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { -> { create_service.call } }
+    end
+
     it "enqueue an GenerateDocumentsJob with email false" do
       expect { create_service.call }
         .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
