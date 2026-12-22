@@ -358,8 +358,20 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
           {"total_net" => BigDecimal("30.09"), "total_taxes" => [{"type" => "indirect", "tax_type" => "VAT", "amount" => BigDecimal("6.02")}]}
         end
 
+        it "keeps the line taxes" do
+          # 3 * 201 = 603 cents on the lines, 602 in the total: within one cent per line
+          expect(results.map(&:tax_amount_cents)).to eq([201, 201, 201])
+          expect(Sentry).not_to have_received(:capture_message)
+        end
+      end
+
+      context "when the tax total differs by more than one cent per line" do
+        let(:result_overrides) do
+          {"total_net" => BigDecimal("30.09"), "total_taxes" => [{"type" => "indirect", "tax_type" => "VAT", "amount" => BigDecimal("5.99")}]}
+        end
+
         it "raises amount_mismatch and reports I5" do
-          # 3 * 201 = 603 cents on the lines, 602 in the total
+          # 603 cents on the lines, 599 in the total: 4 cents for 3 lines
           expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax total does not match the line taxes")
           expect(Sentry).to have_received(:capture_message)
             .with(kind_of(String), level: :warning, extra: {check: "I5", invoice_id: invoice.id, integration_id: integration.id})

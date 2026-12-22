@@ -64,12 +64,13 @@ module Integrations
           end
         end
 
-        # The invoice tax is the sum of the line taxes, so it must match the total Fonoa reports and commits.
+        # The invoice tax is the sum of the line taxes. Fonoa rounds its total once and each line on its own,
+        # so the two can differ by up to one smallest currency unit per line, and no more.
         def check_tax_total!(results)
           total_taxes = result["total_taxes"]
           total_cents = (total_taxes.sum { |tax| decimal(tax["amount"]) || BigDecimal(0) } * subunit).round if total_taxes.is_a?(Array)
 
-          return if total_cents == results.sum(&:tax_amount_cents)
+          return if total_cents && (total_cents - results.sum(&:tax_amount_cents)).abs <= results.size
 
           refuse!("I5", "Fonoa tax total does not match the line taxes")
         end
