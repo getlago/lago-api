@@ -3,7 +3,6 @@
 module Invoices
   module Payments
     class GocardlessService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       RESULTS = {

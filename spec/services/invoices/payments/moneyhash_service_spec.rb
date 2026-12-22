@@ -77,6 +77,31 @@ RSpec.describe Invoices::Payments::MoneyhashService do
       expect(result.invoice.payment_attempts).to eq(1)
     end
 
+    context "when the invoice snapshotted another connection with multi_connection" do
+      let(:other_provider) { create(:moneyhash_provider, organization:) }
+      let(:moneyhash_customer) { create(:moneyhash_customer, customer:, payment_provider: other_provider) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: moneyhash_customer)
+      end
+
+      it "records the payment against the provider and connection of the snapshot" do
+        result = described_class.call(
+          :update_payment_status,
+          organization_id: organization.id,
+          provider_payment_id: intent_processed_json.dig("data", "intent_id"),
+          status: "SUCCESSFUL",
+          metadata: intent_processed_json.dig("data", "intent", "custom_fields")
+        ).raise_if_error!
+
+        expect(result.payment).to have_attributes(
+          payment_provider_id: other_provider.id,
+          payment_provider_customer_id: moneyhash_customer.id
+        )
+      end
+    end
+
     it "enqueues a SendWebhookJob for payment.succeeded" do
       expect do
         described_class.call(
