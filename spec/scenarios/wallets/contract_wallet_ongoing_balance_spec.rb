@@ -647,6 +647,24 @@ describe "Contract wallet ongoing balance" do
     end
   end
 
+  context "with an early-finalized automatic top-up and no payment provider", :premium do
+    before do
+      create_paid_credit_allocation(invoice_requires_successful_payment: false)
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "keeps the invoice visible and the purchased credits unspendable" do
+      invoice = customer.invoices.credit_purchase.sole
+      invoice_json = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}") }[:invoice]
+
+      expect(invoice_json).to include(status: "finalized", payment_status: "pending")
+      expect(automatic_top_ups.sole).to include(status: "pending", remaining_credit_amount_cents: 0, lago_invoice_id: invoice.id)
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
+    end
+  end
+
   context "with a paid top-up that lifts the wallet above a paid credit allocation's threshold", :premium do
     let(:top_up_invoice) { customer.invoices.credit_purchase.sole }
 
