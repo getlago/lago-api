@@ -520,6 +520,34 @@ RSpec.describe Mutations::Plans::Create, :premium do
     end
   end
 
+  context "with a null privilege value" do
+    it "refuses the input and does not call PlanEntitlementsUpdateService" do
+      allow(::Entitlement::PlanEntitlementsUpdateService).to receive(:call)
+
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            name: "Plan null value",
+            code: "plan_null_value",
+            interval: "monthly",
+            payInAdvance: false,
+            amountCents: 100,
+            amountCurrency: "USD",
+            charges: [],
+            entitlements: [{featureCode: feature.code, privileges: [{privilegeCode: privilege.code, value: nil}]}]
+          }
+        }
+      )
+
+      expect(result["errors"].first["message"]).to include("value")
+      expect(::Entitlement::PlanEntitlementsUpdateService).not_to have_received(:call)
+    end
+  end
+
   context "when entitlements is an empty array" do
     it "calls PlanEntitlementsUpdateService to remove all entitlements" do
       allow(::Entitlement::PlanEntitlementsUpdateService).to receive(:call)

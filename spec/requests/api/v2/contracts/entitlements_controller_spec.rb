@@ -703,6 +703,14 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           expect(response).to have_http_status(:success)
           expect(json).to eq(contract_entitlement: seats(value: 50, source: "contract"))
         end
+
+        it "sends one contract_entitlement.created webhook" do
+          ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+
+          expect { request }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.created", contract, {contract_entitlement: seats(value: 50, source: "contract")})
+          expect(SendWebhookJob).to have_been_enqueued.once
+        end
       end
 
       context "with a value" do

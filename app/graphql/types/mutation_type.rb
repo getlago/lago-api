@@ -370,6 +370,7 @@ module Types
     field :destroy_feature, mutation: Mutations::Entitlement::DestroyFeature
     field :update_feature, mutation: Mutations::Entitlement::UpdateFeature
 
+    field :create_contract_entitlement, mutation: Mutations::Entitlement::CreateContractEntitlement
     field :create_or_update_catalog_plan_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement
     field :create_or_update_subscription_entitlement, mutation: Mutations::Entitlement::CreateOrUpdateSubscriptionEntitlement
     field :remove_catalog_plan_entitlement, mutation: Mutations::Entitlement::RemoveCatalogPlanEntitlement
