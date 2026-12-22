@@ -62,6 +62,20 @@ RSpec.describe Invoices::UpdateService do
       end
     end
 
+    context "when a payment fails with an open checkout session" do
+      let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 0) }
+      let(:payment_intent) { create(:payment_intent, invoice:) }
+      let(:update_args) { {payment_status: "failed"} }
+
+      before { payment_intent }
+
+      it "keeps the checkout session, so the customer can try again" do
+        expect { result }.not_to have_enqueued_job(PaymentIntents::ExpireJob)
+        expect(invoice.reload).to be_payment_failed
+        expect(payment_intent.reload).to be_active
+      end
+    end
+
     context "when a partial payment lowers the amount due with an open checkout session" do
       let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 0) }
       let(:payment_intent) { create(:payment_intent, invoice:) }

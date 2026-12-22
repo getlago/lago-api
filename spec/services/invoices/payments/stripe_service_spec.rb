@@ -294,7 +294,7 @@ RSpec.describe Invoices::Payments::StripeService do
       end.to have_enqueued_job(SendWebhookJob).with("payment.succeeded", Payment)
     end
 
-    context "when the invoice has an active payment intent and the payment covers part of it" do
+    context "when the invoice has an active payment intent" do
       let(:payment) { create(:payment, payable: invoice, provider_payment_id: "ch_123456", amount_cents: 120) }
       let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
 

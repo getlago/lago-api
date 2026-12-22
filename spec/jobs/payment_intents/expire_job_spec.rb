@@ -28,6 +28,23 @@ RSpec.describe PaymentIntents::ExpireJob do
     end
   end
 
+  [
+    ::Stripe::APIConnectionError.new("unreachable"),
+    ::Stripe::APIError.new("server error"),
+    ::Stripe::RateLimitError.new("too many requests"),
+    LagoHttpClient::HttpError.new(500, "server error", "https://api.whop.com"),
+    Net::OpenTimeout.new,
+    Net::ReadTimeout.new
+  ].each do |error|
+    context "when the provider call raises #{error.class}" do
+      before { allow(PaymentIntents::ExpireService).to receive(:call!).and_raise(error) }
+
+      it "retries the job" do
+        expect { described_class.perform_now(invoice) }.to have_enqueued_job(described_class).with(invoice)
+      end
+    end
+  end
+
   context "when the customer has no payment provider and the invoice has an active payment link" do
     let(:customer) { create(:customer, payment_provider: nil) }
     let(:invoice) { create(:invoice, customer:, organization: customer.organization) }

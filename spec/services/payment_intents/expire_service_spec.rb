@@ -112,6 +112,10 @@ RSpec.describe PaymentIntents::ExpireService do
         expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_old", {}, anything)
       end
 
+      it "does not write the intent again" do
+        expect { result }.not_to change { payment_intent.reload.attributes }
+      end
+
       context "when it belongs to another invoice" do
         let(:payment_intent) { create(:payment_intent, provider_session_id: "cs_other") }
 

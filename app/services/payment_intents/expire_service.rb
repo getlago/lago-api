@@ -17,7 +17,7 @@ module PaymentIntents
 
       payment_intents.find_each do |intent|
         expire_provider_link(intent) if intent.provider_session_id.present?
-        intent.expire_now!
+        intent.expire_now! if intent.active?
       end
 
       result.payment_intents = payment_intents

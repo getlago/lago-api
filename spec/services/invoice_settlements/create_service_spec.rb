@@ -82,6 +82,17 @@ RSpec.describe InvoiceSettlements::CreateService do
             expect(payment_intent.reload).to be_expired
             expect(invoice.reload.payment_status).to eq("succeeded")
           end
+
+          it "locks the invoice before the payment intent, as a payment does" do
+            updated_tables = []
+            subscriber = lambda do |*, payload|
+              updated_tables << payload[:sql][/\AUPDATE "(invoices|payment_intents)"/, 1]
+            end
+
+            ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { service_call }
+
+            expect(updated_tables.compact).to eq(%w[invoices payment_intents])
+          end
         end
       end
 
