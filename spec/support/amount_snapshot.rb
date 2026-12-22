@@ -20,6 +20,11 @@ module AmountSnapshot
     ENV["LAGO_AMOUNT_SNAPSHOT"].presence
   end
 
+  def seed(value)
+    Kernel.srand(value)
+    Faker::Config.random = Random.new(value)
+  end
+
   def columns(model)
     numeric = model.columns.select { |c| NUMERIC_TYPES.include?(c.type) && !c.name.end_with?("_id") }.map(&:name)
     ((numeric + (LABEL_COLUMNS & model.column_names)).uniq - EXCLUDED_COLUMNS).sort
@@ -49,9 +54,14 @@ RSpec.configure do |config|
   # The seed is not known yet when support files load.
   config.before(:suite) do
     if AmountSnapshot.path
-      Kernel.srand(config.seed)
-      Faker::Config.random = Random.new(config.seed)
+      File.write(AmountSnapshot.path, "")
+      AmountSnapshot.seed(config.seed)
     end
+  end
+
+  # One random stream per example: an added example or random call does not shift the amounts of the others.
+  config.before do |example|
+    AmountSnapshot.seed(config.seed ^ Zlib.crc32(example.full_description)) if AmountSnapshot.path
   end
 
   config.after do |example|
