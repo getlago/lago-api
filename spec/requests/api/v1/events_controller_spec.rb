@@ -74,6 +74,37 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "with an organization deactivated after its api key was cached", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve) }
+      let(:actor) { create(:user) }
+
+      before do
+        allow(Events::KafkaProducerService).to receive(:call!)
+        ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+        Organizations::DeactivateService.call!(organization:, actor:, reason: "payment_overdue")
+      end
+
+      it "refuses the event without keeping it" do
+        expect { subject }.not_to change(Event, :count)
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_deactivated")
+        expect(Events::KafkaProducerService).not_to have_received(:call!)
+      end
+
+      context "when it is reactivated" do
+        before { Organizations::ReactivateService.call!(organization: organization.reload, actor:, note: "Paid") }
+
+        it "accepts the event, as reactivation clears the cache" do
+          subject
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
     it "returns a success" do
       expect { subject }.to change(Event, :count).by(1)
 

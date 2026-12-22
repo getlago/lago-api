@@ -479,7 +479,8 @@ class Organization < ApplicationRecord
     production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
   end
 
-  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The gates switch to it in a follow-up.
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to
+  # answer a code for each; the other gates switch to it in a follow-up.
   def open?
     !awaiting_payment_method? && !deactivated? && !sandbox_locked?
   end
