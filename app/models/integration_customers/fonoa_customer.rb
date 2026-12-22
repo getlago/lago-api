@@ -14,14 +14,6 @@ module IntegrationCustomers
     def fonoa_taxable?
       customer.tax_identification_number.present?
     end
-
-    private
-
-    # A customer has at most one Fonoa link, so its connection code is always the integration code:
-    # a code set by a caller is replaced on save.
-    def set_code
-      self.code = integration&.code
-    end
   end
 end
 

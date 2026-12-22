@@ -35,15 +35,11 @@ RSpec.describe IntegrationCustomers::FonoaCustomer do
   end
 
   describe "#code" do
-    subject(:fonoa_customer) { create(:fonoa_customer, integration:, code: "custom_code") }
+    subject(:fonoa_customer) { create(:fonoa_customer, integration:) }
 
     let(:integration) { create(:fonoa_integration, code: "fonoa_main") }
 
-    it "is always the integration code, whatever the caller sets" do
-      expect(fonoa_customer.reload.code).to eq("fonoa_main")
-
-      fonoa_customer.update!(code: "other_code")
-
+    it "defaults to the integration code" do
       expect(fonoa_customer.reload.code).to eq("fonoa_main")
     end
   end

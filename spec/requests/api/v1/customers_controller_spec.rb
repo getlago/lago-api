@@ -741,7 +741,7 @@ RSpec.describe Api::V1::CustomersController do
 
         before { fonoa_integration }
 
-        it "links the customer to Fonoa with the integration code and returns the link as type fonoa" do
+        it "links the customer to Fonoa with the given code and returns the link as type fonoa" do
           expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
             integration_customer_params: fonoa_params,
             integration: fonoa_integration,
@@ -767,7 +767,7 @@ RSpec.describe Api::V1::CustomersController do
                 external_customer_id: nil,
                 type: "fonoa",
                 integration_code: "fonoa_prod",
-                code: "fonoa_prod",
+                code: "my_tax",
                 is_default: true,
                 category: "tax"
               }

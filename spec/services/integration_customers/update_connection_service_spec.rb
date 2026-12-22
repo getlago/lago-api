@@ -172,9 +172,9 @@ RSpec.describe IntegrationCustomers::UpdateConnectionService do
       let(:integration_customer) { create(:fonoa_customer, integration:, customer:) }
       let(:params) { {code: "new_code", external_customer_id: "external-123"} }
 
-      it "succeeds and keeps the integration code" do
+      it "succeeds and updates the code" do
         expect(update_service.call).to be_success
-        expect(integration_customer.reload.code).to eq(integration.code)
+        expect(integration_customer.reload.code).to eq("new_code")
       end
 
       it "does not enqueue the update job" do

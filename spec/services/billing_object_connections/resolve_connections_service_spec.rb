@@ -84,7 +84,7 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           let(:customer) { create(:customer, organization:) }
           let(:params) { {connections: {tax: {code: "fonoa_main"}}} }
           let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
-          let(:fonoa_connection) { create(:fonoa_customer, customer:, integration: fonoa_integration, code: "ignored") }
+          let(:fonoa_connection) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
 
           before { fonoa_connection }
 

@@ -141,9 +141,9 @@ RSpec.describe IntegrationCustomers::CreateService do
         let(:external_customer_id) { nil }
         let(:params) { {integration_type:, integration_code:, code: "my_tax"} }
 
-        it "links the customer with the integration code" do
+        it "links the customer with the given code" do
           expect(service_call).to be_success
-          expect(service_call.integration_customer.reload.code).to eq(integration.code)
+          expect(service_call.integration_customer.reload.code).to eq("my_tax")
         end
       end
 

@@ -120,9 +120,9 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
       let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
       let(:params) { {integration_id: integration.id, code: "my_tax"} }
 
-      it "creates the Fonoa connection with the integration code" do
+      it "creates the Fonoa connection with the given code" do
         expect(result).to be_success
-        expect(result.integration_customer.reload.code).to eq("fonoa_main")
+        expect(result.integration_customer.reload.code).to eq("my_tax")
       end
     end
 
