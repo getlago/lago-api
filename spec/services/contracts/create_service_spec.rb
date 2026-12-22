@@ -365,6 +365,27 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(result.contract.reload.taxes).to eq([tax])
     end
 
+    # A new contract has billed nothing yet.
+    it "does not look for draft invoices to refresh" do
+      invoice_queries = []
+      subscriber = ->(*, payload) { invoice_queries << payload[:sql] if payload[:sql].include?('"invoices"') }
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { result }
+
+      expect(result).to be_success
+      expect(invoice_queries).to be_empty
+      expect(Contracts::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+    end
+
+    context "when the tax codes are a string" do
+      let(:params) { super().merge(tax_codes: tax.code) }
+
+      it "refuses them and creates nothing" do
+        expect { result }.not_to change(Contract, :count)
+
+        expect(result.error.messages).to eq(tax_codes: ["value_is_invalid"])
+      end
+    end
+
     context "without a plan" do
       let(:params) { super().except(:plan_code) }
 

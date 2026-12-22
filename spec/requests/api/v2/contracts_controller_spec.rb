@@ -135,6 +135,17 @@ RSpec.describe Api::V2::ContractsController do
           expect(response).to be_v2_not_found_error("tax")
         end
       end
+
+      context "when the tax codes are a string" do
+        let(:create_params) { super().merge(tax_codes: tax.code) }
+
+        it "refuses them and creates nothing" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "tax_codes", meta: {}}])
+        end
+      end
     end
 
     context "without a plan" do
@@ -877,6 +888,32 @@ RSpec.describe Api::V2::ContractsController do
 
           expect(response).to have_http_status(:success)
           expect(contract.reload.taxes).to be_empty
+        end
+      end
+
+      [
+        ["a string", "vat_20"],
+        ["a list with an object", [{code: "vat_20"}]]
+      ].each do |label, value|
+        context "when the tax codes are #{label}" do
+          let(:update_params) { {tax_codes: value} }
+
+          it "refuses them and keeps the contract's taxes" do
+            expect { subject }.not_to change { contract.reload.taxes.to_a }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "tax_codes", meta: {}}])
+          end
+        end
+      end
+
+      context "when the tax codes are null" do
+        let(:update_params) { {tax_codes: nil} }
+
+        it "keeps the contract's taxes" do
+          expect { subject }.not_to change { contract.reload.taxes.to_a }
+
+          expect(response).to have_http_status(:success)
         end
       end
     end

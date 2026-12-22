@@ -192,6 +192,7 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
         expect_invoice_taxes(tax: contract_tax, cents_per_fee: 250) # 25% of $10.
         operation.update!(invoice:, processed_at: ended_at)
         Contracts::ApplyTaxesService.call!(contract:, tax_codes: [])
+        Contracts::FlagDraftInvoicesForRefreshService.call!(contract:)
 
         expect(invoice.reload.ready_to_be_refreshed).to be(true)
         expect(Invoices::RefreshDraftService.call(invoice:)).to be_success

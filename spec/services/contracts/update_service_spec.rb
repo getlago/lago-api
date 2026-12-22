@@ -330,9 +330,56 @@ RSpec.describe Contracts::UpdateService do
 
     before { create(:contract_applied_tax, contract:, tax: old_tax) }
 
-    it "replaces the contract's taxes" do
+    it "replaces the contract's taxes and dates the contract" do
+      expect { result }.to change { contract.reload.updated_at }
+
       expect(result).to be_success
-      expect(contract.reload.taxes).to eq([tax])
+      expect(contract.taxes).to eq([tax])
+    end
+
+    it "flags the contract's draft invoices for refresh after commit" do
+      expect { result }.to have_enqueued_job_after_commit(Contracts::FlagDraftInvoicesForRefreshJob).with(contract.id)
+    end
+
+    context "when the taxes are unchanged" do
+      let(:params) { {tax_codes: [old_tax.code]} }
+
+      before { create(:catalog_wallet, organization:, customer:, contract:) }
+
+      it "neither dates the contract nor refreshes its drafts and wallets" do
+        expect { result }.not_to change { contract.reload.attributes }
+
+        expect(result).to be_success
+        expect(Contracts::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+        expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when the contract has wallets" do
+      before { create(:catalog_wallet, organization:, customer:, contract:) }
+
+      it "flags the contract and enqueues the refresh of its wallets after commit" do
+        expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract)
+
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
+    end
+
+    context "when the contract has no wallet" do
+      it "does not refresh wallets" do
+        expect(result).to be_success
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
+      end
+    end
+
+    context "when the tax codes are a string" do
+      let(:params) { {name: "Renamed", tax_codes: tax.code} }
+
+      it "refuses them and changes nothing" do
+        expect(result.error.messages).to eq(tax_codes: ["value_is_invalid"])
+        expect(contract.reload).to have_attributes(name: nil, taxes: [old_tax])
+      end
     end
 
     context "when the tax codes are empty" do
@@ -382,12 +429,18 @@ RSpec.describe Contracts::UpdateService do
         create(:product_fee, organization:, invoice:, contract:, contract_rate_card:, rate_card_rate:)
       end
 
-      it "replaces them, as an administrative field, and flags the contract's draft invoices for refresh" do
+      it "replaces them, as an administrative field" do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.updated", contract)
 
         expect(result).to be_success
         expect(contract.reload.taxes).to eq([tax])
-        expect(invoice.reload.ready_to_be_refreshed).to be(true)
+      end
+
+      # A refresh locks the invoice row before its fees reference the contract.
+      it "leaves the draft invoices to a job, writing none under the contract lock" do
+        expect { result }.to have_enqueued_job_after_commit(Contracts::FlagDraftInvoicesForRefreshJob).with(contract.id)
+
+        expect(invoice.reload.ready_to_be_refreshed).to be(false)
       end
 
       context "with a locked field" do

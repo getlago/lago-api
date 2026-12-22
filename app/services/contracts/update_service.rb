@@ -122,14 +122,17 @@ module Contracts
         contract.started_at = started_at_in_customer_timezone if params[:started_at].present?
         contract.catalog_plan = catalog_plan if params.key?(:plan_code)
       end
+      # Omitted or null keeps the taxes, and an empty list removes them.
+      taxes_changed = !params[:tax_codes].nil? && Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]).taxes_changed
+      # The taxes are part of the contract's body, so their change dates it too.
+      contract.updated_at = Time.current if taxes_changed
+
       # Read before saving: attaching invoice sections saves the contract again,
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
       lifecycle_moved = start_moved || contract.billing_anchor_date_changed?
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
-      # Omitted or null keeps the taxes, and an empty list removes them.
-      Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
 
       # Activation resets the clocks itself when moving the start makes the contract due.
       activate_now = start_moved && contract.activation_due?(at: Time.current)
@@ -156,9 +159,17 @@ module Contracts
       # edits leave activation to the clock, so a contract it cannot activate
       # stays editable.
       Contracts::ActivateService.call!(contract:) if start_moved && contract.pending?
+      refresh_taxed_amounts if taxes_changed
 
       result.contract = contract
       SendWebhookJob.perform_after_commit("contract.updated", contract)
+    end
+
+    # Draft invoices and the wallets' ongoing balances were taxed with the previous taxes. The drafts are
+    # flagged after commit: a refresh locks its invoice row before its fees reference the contract.
+    def refresh_taxed_amounts
+      Contracts::FlagDraftInvoicesForRefreshJob.perform_after_commit(contract.id)
+      CatalogWallets::RefreshJob.perform_after_commit(contract) if contract.flag_wallets_for_refresh
     end
 
     # The cards were seeded from the previous start and anchor: an inherited

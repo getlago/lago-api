@@ -21,56 +21,39 @@ RSpec.describe Contracts::ApplyTaxesService do
     expect(contract.applied_taxes.pluck(:organization_id).uniq).to eq([organization.id])
   end
 
-  context "when the contract has fees on invoices" do
-    let(:invoice) { create(:invoice, organization:, customer:, status: invoice_status) }
-    let(:invoice_status) { :draft }
-    let(:other_invoice) { create(:invoice, :draft, organization:, customer:) }
+  it "reports the taxes as changed" do
+    expect(result.taxes_changed).to be(true)
+  end
 
-    def create_contract_fee(invoice, contract)
-      contract_rate_card = create(:contract_rate_card, organization:, contract:)
-      rate_card_rate = create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
-      create(:product_fee, organization:, invoice:, contract:, contract_rate_card:, rate_card_rate:)
-    end
+  context "when the contract already has the same taxes" do
+    let(:tax_codes) { [tax2.code, tax1.code] }
 
     before do
-      create_contract_fee(invoice, contract)
-      # A draft billing another contract of the customer.
-      create_contract_fee(other_invoice, create(:contract, organization:, customer:))
-    end
-
-    it "marks its draft invoices for refresh and updates their timestamp when the taxes change" do
-      invoice.update!(updated_at: 1.day.ago)
-      previous_updated_at = invoice.updated_at
-
-      result
-
-      expect(invoice.reload.ready_to_be_refreshed).to be(true)
-      expect(invoice.updated_at).to be > previous_updated_at
-      expect(other_invoice.reload.ready_to_be_refreshed).to be(false)
-    end
-
-    it "does not mark a draft invoice when the taxes do not change" do
       create(:contract_applied_tax, contract:, tax: tax1)
       create(:contract_applied_tax, contract:, tax: tax2)
-
-      expect { result }.not_to change { invoice.reload.ready_to_be_refreshed }
     end
 
-    context "when every tax is removed" do
-      let(:tax_codes) { [] }
+    it "reports the taxes as unchanged" do
+      expect(result).to be_success
+      expect(result.taxes_changed).to be(false)
+    end
+  end
+
+  [
+    ["a string", "vat_20"],
+    ["a list with a null", [nil]],
+    ["a list with an object", [{"code" => "vat_20"}]]
+  ].each do |label, value|
+    context "when tax codes are #{label}" do
+      let(:tax_codes) { value }
 
       before { create(:contract_applied_tax, contract:, tax: tax1) }
 
-      it "marks a draft invoice for refresh" do
-        expect { result }.to change { invoice.reload.ready_to_be_refreshed }.from(false).to(true)
-      end
-    end
+      it "returns a validation failure without changing the taxes" do
+        expect { result }.not_to change { contract.applied_taxes.pluck(:tax_id) }
 
-    context "when the invoice is finalized" do
-      let(:invoice_status) { :finalized }
-
-      it "does not mark the invoice for refresh" do
-        expect { result }.not_to change { invoice.reload.ready_to_be_refreshed }
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq(tax_codes: ["value_is_invalid"])
       end
     end
   end
@@ -112,6 +95,7 @@ RSpec.describe Contracts::ApplyTaxesService do
 
       expect(result).to be_success
       expect(result.applied_taxes).to be_empty
+      expect(result.taxes_changed).to be(true)
     end
   end
 
