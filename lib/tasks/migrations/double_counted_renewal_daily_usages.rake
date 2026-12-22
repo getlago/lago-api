@@ -177,6 +177,7 @@ class DoubleCountedRenewalDailyUsages
 
   # Same computation as DailyUsages::FillHistoryService, for the given charges only
   def computed_usage(daily_usage, charge_ids)
+    # A separate copy: the timezone set below must not reach the customer loaded by renewals
     subscription = Subscription.find(daily_usage.subscription_id)
     charge_ids = subscription.plan.charges.where(id: charge_ids).ids
     return if charge_ids.empty?
