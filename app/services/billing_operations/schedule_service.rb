@@ -18,12 +18,15 @@ module BillingOperations
       Customers::LockService.call!(customer:, scope: :billing_schedule) do
         ApplicationRecord.transaction(requires_new: true) do
           ContractRateCard.due_for_billing(timestamp)
-            .where(organization_id: customer.organization_id, contracts: {organization_id: customer.organization_id, customer_id: customer.id})
+            .where(organization_id: customer.organization_id).merge(schedulable_contracts)
             .preload(rate_card: [:rates, {product: :billable_metric}], rate_phases: :rate_override, contract: :customer)
-            .preload(:latest_completed_periodic_operation, :earliest_pending_periodic_operation)
+            .preload(:organization, :latest_completed_periodic_operation, :earliest_pending_periodic_operation)
             .find_in_batches do |cards|
               previous_operations_by_card = BillingOperation.latest_periodic_by_card(cards, organization_id: customer.organization_id, through: timestamp)
-              cards.each { |card| scheduled_operations.concat(schedule_card(card, previous_operations_by_card[card.id])) }
+              from = cards.map { |card| previous_operations_by_card[card.id]&.coverage_ended_at || card.effective_date_in_billing_timezone }.min
+              histories = ContractRateCardUnitsHistoryQuery.call!(organization: customer.organization,
+                contract_rate_cards: cards, from:, billing_only: true).histories
+              cards.each { |card| scheduled_operations.concat(schedule_card(card, previous_operations_by_card[card.id], histories[card.id])) }
             end
         end
       end
@@ -39,11 +42,19 @@ module BillingOperations
 
     attr_reader :customer, :timestamp
 
-    def schedule_card(contract_rate_card, previous_operation)
+    def schedulable_contracts
+      # A queued job can outlive the deletion request. Share the row lock with other
+      # schedulers while keeping deletion from starting between this check and the writes.
+      organization = Organization.select(:id, :deletion_requested_at).lock("FOR SHARE").find(customer.organization_id)
+      contracts = customer.contracts.where(organization_id: customer.organization_id)
+      organization.pending_deletion? ? contracts.terminated : contracts
+    end
+
+    def schedule_card(contract_rate_card, previous_operation, units_history)
       schedule = ContractRateCards::ResetBillingClockService.call!(contract_rate_card:, timestamp:).schedule
       return [] unless schedule
 
-      Schedule::DueOperationsService.call!(contract_rate_card:, schedule:, timestamp:, previous_operation:).billing_operations
+      Schedule::DueOperationsService.call!(contract_rate_card:, schedule:, timestamp:, previous_operation:, units_history:).billing_operations
     end
   end
 end

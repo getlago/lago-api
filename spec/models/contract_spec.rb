@@ -523,9 +523,15 @@ RSpec.describe Contract do
     end
 
     it "ignores a pending operation that is never processed" do
-      create_operation(action_type: "reconcile_advance_coverage")
+      create_operation(action_type: "reconcile_advance_coverage", reason: :rate_change)
 
       expect(contract.billing_finished?).to be(true)
+    end
+
+    it "waits for pending termination adjustments" do
+      create_operation(action_type: "reconcile_advance_coverage", reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(false)
     end
 
     it "is false while a draft or generating invoice can still be computed again" do
