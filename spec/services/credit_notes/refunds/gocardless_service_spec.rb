@@ -8,7 +8,7 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
   let_it_be(:organization) { create_default(:organization) }
   let_it_be(:code) { "gocardless_1" }
   let_it_be(:customer) { create(:customer, payment_provider_code: code) }
-  let_it_be(:invoice) { create(:invoice, organization:, customer:) }
+  let_it_be(:invoice, refind: true) { create(:invoice, organization:, customer:) }
   let(:gocardless_payment_provider) { create(:gocardless_provider, organization:, code:) }
   let(:payment) do
     create(
@@ -71,6 +71,47 @@ RSpec.describe CreditNotes::Refunds::GocardlessService do
       expect(result.refund.provider_refund_id).to eq("re_123456")
 
       expect(result.credit_note).to be_succeeded
+    end
+
+    context "when the payment was taken through another provider than the invoice's" do
+      let(:other_provider) { create(:gocardless_provider, organization:, code: "gocardless_2") }
+      let(:other_gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: other_provider) }
+      let(:payment) do
+        create(
+          :payment,
+          payment_provider: other_provider,
+          payment_provider_customer: other_gocardless_customer,
+          amount_cents: 200,
+          amount_currency: "CHF",
+          payable_payment_status: "succeeded",
+          payable: credit_note.invoice
+        )
+      end
+
+      before { gocardless_payment_provider }
+
+      it "refunds through the provider that took the payment" do
+        gocardless_service.create
+
+        expect(GoCardlessPro::Client).to have_received(:new)
+          .with(access_token: other_provider.access_token, environment: other_provider.environment)
+      end
+
+      context "with multi_connection and a snapshot of another connection" do
+        before do
+          # The payment created above already loaded the invoice's organization.
+          invoice.organization.enable_feature_flag!(:multi_connection)
+          stripe_customer = create(:stripe_customer, customer:, payment_provider: create(:stripe_provider, organization:))
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: stripe_customer)
+        end
+
+        it "refunds through the provider that took the payment" do
+          gocardless_service.create
+
+          expect(GoCardlessPro::Client).to have_received(:new)
+            .with(access_token: other_provider.access_token, environment: other_provider.environment)
+        end
+      end
     end
 
     it "call SegmentTrackJob" do

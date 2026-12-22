@@ -748,6 +748,38 @@ class Invoice < ApplicationRecord
     MANUALLY_PAYABLE_INVOICE_STATUS.include?(status.to_sym)
   end
 
+  def payment_provider_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      payment_connection&.payment_provider_customer
+    else
+      customer.legacy_payment_provider_customer
+    end
+  end
+
+  def payment_provider
+    if organization.feature_flag_enabled?(:multi_connection)
+      payment_provider_customer&.payment_provider
+    else
+      customer.legacy_payment_provider
+    end
+  end
+
+  def payment_provider_type
+    if organization.feature_flag_enabled?(:multi_connection)
+      payment_provider&.payment_type
+    else
+      customer.payment_provider
+    end
+  end
+
+  def payment_provider_code
+    if organization.feature_flag_enabled?(:multi_connection)
+      payment_provider&.code
+    else
+      customer.payment_provider_code
+    end
+  end
+
   def x402_payment_eligible?
     x402_payment_refusal.nil?
   end

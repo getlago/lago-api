@@ -434,6 +434,24 @@ class Customer < ApplicationRecord
     end
   end
 
+  # The provider named by payment_provider and payment_provider_code. It collects every document of an
+  # organization without multi_connection.
+  def legacy_payment_provider
+    lookup = PaymentProviders::FindService.call(
+      organization_id:,
+      code: payment_provider_code,
+      payment_provider_type: payment_provider
+    )
+    return if lookup.error&.code == "payment_provider_not_found"
+
+    lookup.raise_if_error!.payment_provider
+  end
+
+  def legacy_payment_provider_customer
+    provider = legacy_payment_provider
+    provider && payment_provider_customers.find_by(payment_provider_id: provider.id)
+  end
+
   def payment_connection_status
     connection = payment_connection
 

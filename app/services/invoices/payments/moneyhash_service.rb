@@ -3,7 +3,6 @@
 module Invoices
   module Payments
     class MoneyhashService < BaseService
-      include Customers::PaymentProviderFinder
       include TypedResults
 
       PROVIDER_NAME = "Moneyhash"
@@ -107,7 +106,7 @@ module Invoices
           payable: invoice,
           customer:,
           payment_provider_id: moneyhash_payment_provider.id,
-          payment_provider_customer_id: customer.moneyhash_customer.id,
+          payment_provider_customer_id: moneyhash_customer.id,
           amount_cents: amount_cents || invoice.total_amount_cents,
           amount_currency: invoice.currency&.upcase,
           provider_payment_id:
@@ -118,7 +117,7 @@ module Invoices
         return false if invoice.payment_succeeded? || invoice.voided?
         return false if moneyhash_payment_provider.blank?
 
-        customer&.moneyhash_customer&.provider_customer_id
+        moneyhash_customer&.provider_customer_id
       end
 
       def client
@@ -133,7 +132,11 @@ module Invoices
       end
 
       def moneyhash_payment_provider
-        @moneyhash_payment_provider ||= payment_provider(customer)
+        @moneyhash_payment_provider ||= invoice.payment_provider
+      end
+
+      def moneyhash_customer
+        @moneyhash_customer ||= invoice.payment_provider_customer
       end
 
       def payment_url_params(payment_intent)
@@ -141,8 +144,8 @@ module Invoices
           amount: Money.from_cents(invoice.total_due_amount_cents, invoice.currency).to_f,
           amount_currency: invoice.currency.upcase,
           flow_id: moneyhash_payment_provider.flow_id,
-          billing_data: invoice.customer.moneyhash_customer.mh_billing_data,
-          customer: invoice.customer.moneyhash_customer.provider_customer_id,
+          billing_data: moneyhash_customer.mh_billing_data,
+          customer: moneyhash_customer.provider_customer_id,
           webhook_url: moneyhash_payment_provider.webhook_end_point,
           merchant_initiated: false,
           expires_after_seconds: (payment_intent.expires_at - Time.current).to_i,
@@ -160,7 +163,7 @@ module Invoices
           }
         }
 
-        params[:custom_fields].merge!(customer.moneyhash_customer.mh_custom_fields)
+        params[:custom_fields].merge!(moneyhash_customer.mh_custom_fields)
 
         # Include subscription data for subscription invoices
         if invoice.invoice_type == "subscription"
@@ -171,7 +174,7 @@ module Invoices
         end
 
         # Tokenize card if the customer doesn't have a saved one
-        if customer.moneyhash_customer.provider_customer_id.blank?
+        if moneyhash_customer.provider_customer_id.blank?
           params.merge!(
             tokenize_card: true,
             payment_type: "UNSCHEDULED",

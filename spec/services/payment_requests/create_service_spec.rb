@@ -121,6 +121,88 @@ RSpec.describe PaymentRequests::CreateService, :premium do
       end
     end
 
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:first_invoice) do
+        create(:invoice, customer:, organization:, payment_overdue: true, total_amount_cents: 200, total_paid_amount_cents: 100)
+      end
+      let(:second_invoice) do
+        create(:invoice, customer:, organization:, payment_overdue: true, total_amount_cents: 500, total_paid_amount_cents: 200)
+      end
+      let(:stripe_customer) { create(:stripe_customer, customer:) }
+      let(:gocardless_customer) { create(:gocardless_customer, customer:) }
+
+      context "when the invoices are collected through different payment connections" do
+        before do
+          create(:invoice_connection, invoice: first_invoice, category: :payment, payment_provider_customer: stripe_customer)
+          create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+        end
+
+        it "returns a forbidden failure" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("invoices_have_different_payment_connections")
+        end
+
+        context "when multi_connection is disabled" do
+          let(:organization) { create(:organization) }
+
+          it "creates the payment request" do
+            expect(create_service.call).to be_success
+          end
+        end
+      end
+
+      context "when the invoices are collected through the same payment connection" do
+        before do
+          create(:invoice_connection, invoice: first_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+          create(:invoice_connection, invoice: second_invoice, category: :payment, payment_provider_customer: gocardless_customer)
+        end
+
+        it "creates the payment request" do
+          expect(create_service.call).to be_success
+        end
+
+        context "with a payment method of that connection" do
+          let(:payment_method) { create(:payment_method, customer:, payment_provider_customer: gocardless_customer) }
+
+          before { params[:payment_method] = {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+          it "creates the payment request" do
+            result = create_service.call
+
+            expect(result).to be_success
+            expect(result.payment_method).to eq(payment_method)
+          end
+        end
+
+        context "with a payment method of another connection" do
+          let(:payment_method) { create(:payment_method, customer:, payment_provider_customer: stripe_customer) }
+
+          before { params[:payment_method] = {payment_method_type: "provider", payment_method_id: payment_method.id} }
+
+          it "returns a validation failure" do
+            result = create_service.call
+
+            expect(result).not_to be_success
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+          end
+
+          context "when multi_connection is disabled" do
+            let(:organization) { create(:organization) }
+
+            it "creates the payment request" do
+              expect(create_service.call).to be_success
+            end
+          end
+        end
+      end
+    end
+
     context "when invoices are not ready for payment processing" do
       before { first_invoice.update!(ready_for_payment_processing: false) }
 
