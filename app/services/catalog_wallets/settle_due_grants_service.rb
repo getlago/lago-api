@@ -81,7 +81,7 @@ module CatalogWallets
         remaining_credit_amount_cents: 0
       )
 
-      CatalogWallets::Ledger::SettleService.call!(wallet_transaction:).wallet_transaction
+      CatalogWallets::Ledger::SettleService.call!(wallet_transaction:, new_entry: true).wallet_transaction
     end
   end
 end

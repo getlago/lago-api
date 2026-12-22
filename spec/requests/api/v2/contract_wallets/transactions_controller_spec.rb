@@ -17,7 +17,8 @@ describe Api::V2::ContractWallets::TransactionsController do
   let(:wallet_code) { contract_wallet.code }
   let(:keys) do
     %i[
-      lago_id external_id lago_wallet_id wallet_code lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
+      lago_id external_id lago_wallet_id wallet_code lago_contract_id external_contract_id contract_code external_customer_id
+      lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
       direction status reason allocation_type currency purchase_amount_cents invoice_requires_successful_payment credit_amount_cents
       credit_amount remaining_credit_amount_cents remaining_credit_amount priority settled_at failed_at created_at updated_at
     ]
@@ -360,6 +361,10 @@ describe Api::V2::ContractWallets::TransactionsController do
         external_id: "top-up-42",
         lago_wallet_id: contract_wallet.id,
         wallet_code: "ai_credits",
+        lago_contract_id: contract.id,
+        external_contract_id: "acme-pro",
+        contract_code: contract.code,
+        external_customer_id: "acme",
         lago_invoice_id: nil,
         purchase_order_number: nil,
         lago_credit_allocation_id: nil,

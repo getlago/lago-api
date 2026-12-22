@@ -106,6 +106,8 @@ class SendWebhookJob < ApplicationJob
     "contract_entitlement.created" => Webhooks::ContractEntitlements::CreatedService,
     "contract_entitlement.updated" => Webhooks::ContractEntitlements::UpdatedService,
     "contract_entitlement.deleted" => Webhooks::ContractEntitlements::DeletedService,
+    "contract_wallet_transaction.created" => Webhooks::ContractWalletTransactions::CreatedService,
+    "contract_wallet_transaction.updated" => Webhooks::ContractWalletTransactions::UpdatedService,
     "contract.created" => Webhooks::Contracts::CreatedService,
     "contract.updated" => Webhooks::Contracts::UpdatedService,
     "contract.published" => Webhooks::Contracts::PublishedService,

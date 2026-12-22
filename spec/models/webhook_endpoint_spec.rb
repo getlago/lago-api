@@ -321,6 +321,7 @@ RSpec.describe WebhookEndpoint do
           "plan_entitlement" => Webhooks::PlanEntitlements,
           "contract_rate_card" => Webhooks::ContractRateCards,
           "contract_entitlement" => Webhooks::ContractEntitlements,
+          "contract_wallet_transaction" => Webhooks::ContractWalletTransactions,
           "contract" => Webhooks::Contracts
         }
 

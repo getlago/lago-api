@@ -86,11 +86,16 @@ describe CatalogWallets::Ledger::SettleService do
 
     before { loaded_transaction }
 
-    it "takes the customer lock without loading the customer" do
-      statements = capture_sql { result }
+    context "when the endpoint only listens for creations" do
+      before { organization.webhook_endpoints.sole.update!(event_types: ["contract_wallet_transaction.created"]) }
 
-      expect(result).to be_success
-      expect(statements).not_to include(a_string_matching(/FROM "customers"/))
+      it "takes the customer lock without loading the customer" do
+        statements = capture_sql { result }
+
+        expect(result).to be_success
+        expect(statements).not_to include(a_string_matching(/FROM "customers"/))
+        expect(SendWebhookJob).not_to have_been_enqueued
+      end
     end
 
     it "flags the contract and enqueues its refresh after commit" do

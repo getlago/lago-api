@@ -32,9 +32,10 @@ module CatalogWallets
             wallet_transaction = create_wallet_transaction(eligibility.credit_allocation)
 
             if wallet_transaction.purchase_amount_cents.zero?
-              CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+              CatalogWallets::Ledger::SettleService.call!(wallet_transaction:, new_entry: true)
             else
               Invoices::CreateCreditPurchaseService.call!(wallet_transaction:)
+              TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.created", wallet_transaction)
             end
 
             result.wallet_transaction = wallet_transaction.reload

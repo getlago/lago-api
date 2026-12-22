@@ -76,9 +76,10 @@ module ContractWallets
           replace_metadata!(wallet_transaction, metadata) unless metadata.nil?
 
           if free?
-            CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+            CatalogWallets::Ledger::SettleService.call!(wallet_transaction:, new_entry: true)
           else
             Invoices::CreateCreditPurchaseService.call!(wallet_transaction:)
+            CatalogWallets::TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.created", wallet_transaction)
           end
 
           result.wallet_transaction = wallet_transaction.reload

@@ -14,6 +14,7 @@ RSpec.describe Resolvers::EventTypesResolver do
       plan_entitlement.created plan_entitlement.updated plan_entitlement.deleted
       contract_rate_card.created contract_rate_card.updated contract_rate_card.deleted
       contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
+      contract_wallet_transaction.created contract_wallet_transaction.updated
       contract.created contract.updated contract.published contract.started contract.terminated contract.canceled
     ]
   end
@@ -53,8 +54,20 @@ RSpec.describe Resolvers::EventTypesResolver do
     expect(event_types_response.map { |event_type| event_type["name"] } & product_catalog_event_types).to be_empty
   end
 
-  context "when product catalog is enabled" do
+  context "when only product catalog is enabled" do
     let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+    it "hides contract wallet transactions" do
+      result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
+
+      expect(result["data"]["eventTypes"].pluck("name")).to match_array(
+        WebhookEndpoint::WEBHOOK_EVENT_TYPES - %w[contract_wallet_transaction.created contract_wallet_transaction.updated]
+      )
+    end
+  end
+
+  context "when product catalog and catalog wallets are enabled" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
 
     it "includes product catalog event types without requiring a premium license" do
       result = execute_graphql(
@@ -69,7 +82,7 @@ RSpec.describe Resolvers::EventTypesResolver do
       expect(event_types_response & product_catalog_event_types).to match_array(product_catalog_event_types)
     end
 
-    it "groups plan rate card events under plans and contract events under contracts" do
+    it "groups plan, contract and wallet events by resource" do
       result = execute_graphql(
         current_user: user,
         current_organization: organization,
@@ -89,8 +102,11 @@ RSpec.describe Resolvers::EventTypesResolver do
         contract_entitlement.created contract_entitlement.updated contract_entitlement.deleted
       ]
 
+      wallet_events = %w[contract_wallet_transaction.created contract_wallet_transaction.updated]
+
       expect(categories_by_name.slice(*plan_events)).to eq(plan_events.index_with("PLANS"))
       expect(categories_by_name.slice(*contract_events)).to eq(contract_events.index_with("CONTRACTS"))
+      expect(categories_by_name.slice(*wallet_events)).to eq(wallet_events.index_with("WALLETS_AND_CREDITS"))
     end
   end
 

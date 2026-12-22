@@ -36,6 +36,19 @@ describe CatalogWallets::Ledger::DebitService do
     end
   end
 
+  shared_examples "an outbound transaction webhook" do
+    it "only reports the outbound entry, once for all consumptions" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_wallet_transaction.created", an_instance_of(CatalogWalletTransaction), anything)
+      expect(SendWebhookJob).to have_been_enqueued.once
+      perform_enqueued_jobs(only: SendWebhookJob)
+
+      expect(organization.webhooks.sole.object_id).to eq(result.wallet_transaction.id)
+    end
+  end
+
+  it_behaves_like "an outbound transaction webhook"
+
   it "writes one outbound entry for the total" do
     freeze_time do
       expect(result).to be_success
@@ -126,9 +139,11 @@ describe CatalogWallets::Ledger::DebitService do
   end
 
   context "with a void" do
-    let(:reason) { "void" }
-    let(:invoice) { nil }
     let(:consumptions) { [{inbound_transaction: newer_entry, credit_amount_cents: 4_000}] }
+    let(:invoice) { nil }
+    let(:reason) { "void" }
+
+    it_behaves_like "an outbound transaction webhook"
 
     it "takes the credit out of the entry" do
       expect(result).to be_success
@@ -177,6 +192,10 @@ describe CatalogWallets::Ledger::DebitService do
         end
 
         before { first_void }
+
+        it "does not send another creation event" do
+          expect { result }.not_to have_enqueued_job(SendWebhookJob)
+        end
 
         it "returns the first void and writes nothing" do
           expect { result }.not_to change {
@@ -275,6 +294,10 @@ describe CatalogWallets::Ledger::DebitService do
     end
 
     before { first_debit }
+
+    it "does not send another creation event" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+    end
 
     it "returns the first debit and writes nothing" do
       expect { result }.not_to change {

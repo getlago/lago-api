@@ -57,6 +57,7 @@ module CatalogWallets
             entries[id].update!(remaining_credit_amount_cents: entries[id].remaining_credit_amount_cents - amount_cents)
           end
           move_balance(wallet, by: -debits.values.sum)
+          TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.created", result.wallet_transaction)
         end
 
         result
