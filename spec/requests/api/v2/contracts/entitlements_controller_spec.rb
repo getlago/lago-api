@@ -1467,7 +1467,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(response).to be_v2_not_found_error("privilege")
-          expect(Utils::ActivityLog).to have_produced.once
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
         end
       end
 
@@ -1787,7 +1787,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to be_v2_not_found_error("entitlement_value")
-        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
 

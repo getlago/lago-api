@@ -120,7 +120,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       it "logs nothing" do
         expect { result }.not_to change(Entitlement::EntitlementValue, :count)
 
-        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
 

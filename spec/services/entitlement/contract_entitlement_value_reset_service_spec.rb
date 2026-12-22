@@ -130,7 +130,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
           expect(result.error.resource).to eq("entitlement_value")
           # The first reset only.
           expect(sent_webhooks.size).to eq(1)
-          expect(Utils::ActivityLog).to have_produced.once
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
         end
       end
 
