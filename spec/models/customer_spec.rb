@@ -28,6 +28,8 @@ RSpec.describe Customer do
 
   it { is_expected.to have_one(:netsuite_customer) }
   it { is_expected.to have_one(:anrok_customer) }
+  it { is_expected.to have_one(:avalara_customer) }
+  it { is_expected.to have_one(:fonoa_customer) }
   it { is_expected.to have_one(:xero_customer) }
   it { is_expected.to have_one(:quickbooks_customer) }
   it { is_expected.to have_one(:hubspot_customer) }
@@ -1640,6 +1642,16 @@ RSpec.describe Customer do
 
       it "returns avalara customer" do
         expect(customer.tax_customer).to eq(avalara_customer)
+      end
+    end
+
+    context "with fonoa attached" do
+      let(:fonoa_customer) { create(:fonoa_customer, customer:) }
+
+      before { fonoa_customer }
+
+      it "returns fonoa customer" do
+        expect(customer.tax_customer).to eq(fonoa_customer)
       end
     end
 

@@ -120,6 +120,7 @@ class Organization < ApplicationRecord
     revenue_recognition
     agent_storefront
     scim
+    fonoa
   ].freeze
 
   SECURITY_LOGS_RETENTION_DAYS = 90
