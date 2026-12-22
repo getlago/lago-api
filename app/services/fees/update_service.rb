@@ -2,6 +2,8 @@
 
 module Fees
   class UpdateService < BaseService
+    include BillingScheduleLock
+
     Result = BaseResult[:fee]
 
     def initialize(fee:, params:)
@@ -15,52 +17,46 @@ module Fees
       return result.not_found_failure!(resource: "fee") if fee.nil?
 
       if params.key?(:payment_status)
-        # Once a fee is attached to an invoice, the payment status is irrelevant, it must be the same as the invoice
-        return result.not_allowed_failure!(code: "invoiced_fee") if fee.invoice_id
-
-        unless valid_payment_status?(params[:payment_status])
-          return result.single_validation_failure!(
-            field: :payment_status,
-            error_code: "value_is_invalid",
-            meta: {allowed_values: Fee::PAYMENT_STATUS.map(&:to_s)}
-          )
-        end
-
-        update_payment_status(params[:payment_status])
+        with_billing_schedule_lock { update_payment_status(params[:payment_status].to_s) }
+      else
+        fee.save!
       end
 
-      fee.save!
-
-      result.fee = fee
+      result.fee = fee if result.success?
       result
+    rescue BaseService::FailedResult => error
+      result.fail_with_error!(error)
     end
 
     private
 
     attr_reader :fee, :params
 
-    # A JSON body can carry any scalar here (1, true), not only a string
-    def valid_payment_status?(payment_status)
-      Fee::PAYMENT_STATUS.map(&:to_s).include?(payment_status.to_s)
+    def update_payment_status(payment_status)
+      return result.not_allowed_failure!(code: "invoiced_fee") if fee.invoice_id
+
+      unless Fee.payment_statuses.key?(payment_status)
+        return result.single_validation_failure!(
+          field: :payment_status,
+          error_code: "value_is_invalid",
+          meta: {allowed_values: Fee.payment_statuses.keys}
+        )
+      end
+
+      repeated_success = payment_status == "succeeded" && recorded_advance_payment?
+      fee.payment_status = payment_status
+      fee.succeeded_at = fee.payment_succeeded? ? Time.current : nil unless repeated_success
+      fee.failed_at = fee.payment_failed? ? Time.current : nil
+      fee.refunded_at = fee.payment_refunded? ? Time.current : nil
+      fee.save!
+
+      if fee.organization.product_catalog_enabled? && contract_advance? && fee.payment_succeeded? && !repeated_success
+        BillingOperations::ScheduleLatePaymentService.call!(fee:)
+      end
     end
 
-    def update_payment_status(payment_status)
-      fee.payment_status = payment_status
-
-      # NOTE: A fee can go from pending to failed to pending to succeeded.
-      #       We only want the timestamp associated with the current status to be set.
-      fee.succeeded_at = nil
-      fee.failed_at = nil
-      fee.refunded_at = nil
-
-      case payment_status.to_sym
-      when :succeeded
-        fee.succeeded_at = Time.current
-      when :failed
-        fee.failed_at = Time.current
-      when :refunded
-        fee.refunded_at = Time.current
-      end
+    def recorded_advance_payment?
+      contract_advance? && fee.payment_succeeded? && fee.succeeded_at.present?
     end
   end
 end

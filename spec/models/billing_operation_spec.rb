@@ -200,10 +200,15 @@ RSpec.describe BillingOperation do
         create(:billing_operation, organization:, contract_rate_card: card, action_type: "close_fixed_arrears",
           billing_at: timestamp + 1.day, coverage_started_at: started_at, coverage_ended_at: ended_at)
       end
+      let(:future_reconciliation) do
+        create(:billing_operation, organization:, contract_rate_card: card, action_type: "reconcile_advance_coverage",
+          reason: :rate_change, billing_at: timestamp + 1.day, coverage_started_at: started_at, coverage_ended_at: ended_at)
+      end
 
       before do
         renewal
         future
+        future_reconciliation
         create(:billing_operation, organization:, contract_rate_card: card, billing_at: started_at,
           coverage_started_at: started_at, coverage_ended_at: effective_end)
         create(:billing_operation, organization:, contract_rate_card: card, action_type: "close_fixed_arrears",
@@ -221,14 +226,14 @@ RSpec.describe BillingOperation do
       end
 
       it "selects future pending work except late payments, and due renewals extending beyond coverage end on this card only" do
-        expect(operations).to match_array([future, renewal])
+        expect(operations).to match_array([future, future_reconciliation, renewal])
       end
 
       context "when the card is discarded" do
         let(:deleted_at) { timestamp }
 
         it "selects only future pending work" do
-          expect(operations).to eq([future])
+          expect(operations).to match_array([future, future_reconciliation])
         end
       end
 
@@ -236,7 +241,7 @@ RSpec.describe BillingOperation do
         let(:effective_end) { Time.utc(2026, 1, 10) }
 
         it "uses the earlier coverage end" do
-          expect(operations).to match_array([future, renewal])
+          expect(operations).to match_array([future, future_reconciliation, renewal])
         end
       end
     end
