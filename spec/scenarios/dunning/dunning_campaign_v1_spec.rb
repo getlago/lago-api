@@ -252,4 +252,61 @@ describe "Dunning Campaign v1", :premium do
       expect(ActionMailer::Base.deliveries.count).to eq(4) # Nothing new
     end
   end
+
+  context "with multi_connection" do
+    let(:organization) do
+      create(:organization, name: "JC AI", premium_integrations: %w[auto_dunning], feature_flags: %w[multi_connection])
+    end
+
+    let(:manual_connection) { create(:manual_payment_provider_customer, customer:) }
+
+    def create_overdue_invoice(total_amount_cents, payment_provider_customer: nil)
+      invoice = create(:invoice, organization:, customer:, currency: "EUR",
+        payment_overdue: true, total_amount_cents:, ready_for_payment_processing: true)
+      if payment_provider_customer
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer:)
+      end
+      invoice
+    end
+
+    it "requests a payment per payment connection and leaves out the manual connection" do
+      stripe_invoice = other_stripe_invoice = unconnected_invoice = manual_invoice = nil
+
+      travel_to(DateTime.new(2025, 1, 1, 10)) do
+        stripe_invoice = create_overdue_invoice(70_00, payment_provider_customer: stripe_customer)
+        other_stripe_invoice = create_overdue_invoice(30_00, payment_provider_customer: stripe_customer)
+        unconnected_invoice = create_overdue_invoice(60_00)
+        manual_invoice = create_overdue_invoice(500_00, payment_provider_customer: manual_connection)
+      end
+
+      travel_to(DateTime.new(2025, 1, 3, 10)) do
+        perform_dunning
+
+        requests = customer.payment_requests.reload.map do |request|
+          {invoice_ids: request.invoices.map(&:id).sort, amount_cents: request.amount_cents}
+        end
+        expect(requests).to contain_exactly(
+          {invoice_ids: [stripe_invoice.id, other_stripe_invoice.id].sort, amount_cents: 100_00},
+          {invoice_ids: [unconnected_invoice.id], amount_cents: 60_00}
+        )
+        expect(customer.payment_requests.flat_map(&:invoices)).not_to include(manual_invoice)
+        expect(customer.reload.dunning_currency_attempts).to eq("EUR" => 1)
+      end
+    end
+
+    it "does not count the manual connection toward the threshold" do
+      travel_to(DateTime.new(2025, 1, 1, 10)) do
+        create_overdue_invoice(100_00, payment_provider_customer: stripe_customer)
+        create_overdue_invoice(500_00, payment_provider_customer: manual_connection)
+      end
+
+      travel_to(DateTime.new(2025, 1, 3, 10)) do
+        perform_dunning
+
+        expect(customer.payment_requests.count).to eq(0)
+        expect(customer.reload.dunning_currency_attempts).to eq({})
+        expect(webhooks_sent.map { it["webhook_type"] }).not_to include("dunning_campaign.finished")
+      end
+    end
+  end
 end
