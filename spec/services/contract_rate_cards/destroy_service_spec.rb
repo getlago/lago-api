@@ -115,7 +115,7 @@ RSpec.describe ContractRateCards::DestroyService do
       expect(result.error.messages).to eq(rate_card: ["attached_to_credit_allocations"])
       expect(contract_rate_card.reload).not_to be_discarded
       expect(phase.reload).not_to be_discarded
-      expect(activity_log_calls).to be_empty
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "when the caller turns the check off" do
