@@ -8,7 +8,6 @@ module Integrations
 
         # Fonoa spells the status this way.
         COMMITTED_STATUS = "commited"
-        COMMIT_FAILED = "commit_failed"
 
         def initialize(invoice:)
           @invoice = invoice
@@ -34,38 +33,20 @@ module Integrations
           return unless invoice.reload.finalized?
 
           current = client.get_calculation(calculation_id)
-          return record_failure(current) unless current.success?
-          return clear_failure if committed?(current)
+          return result.fail_with_error!(current.error) unless current.success?
+          return if committed?(current)
 
           committed = client.commit(calculation_id, timestamp: Time.current.utc)
-          return record_failure(committed) unless committed.success?
+          return result.fail_with_error!(committed.error) unless committed.success?
 
           current = client.get_calculation(calculation_id)
-          return record_failure(current) unless current.success?
+          return result.fail_with_error!(current.error) unless current.success?
 
-          if committed?(current)
-            clear_failure
-          else
-            raise CommitPendingError, "Fonoa still answers calculated for the invoice calculation"
-          end
+          raise CommitPendingError, "Fonoa still answers calculated for the invoice calculation" unless committed?(current)
         end
 
         def committed?(client_result)
           client_result.calculation.dig("data", "status") == COMMITTED_STATUS
-        end
-
-        def clear_failure
-          invoice.error_details.tax_error
-            .where("details ->> 'tax_error' = ?", COMMIT_FAILED)
-            .update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-        end
-
-        def record_failure(client_result)
-          RecordCommitFailureService.call!(
-            invoice:,
-            message: client_result.error.error_message,
-            error_code: client_result.error.try(:error_code)
-          )
         end
 
         def integration_resource

@@ -21,10 +21,6 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
     create(:integration_resource, integration:, organization:, syncable: invoice, resource_type: :invoice, external_id: calculation_id)
   end
 
-  def commit_failed_errors
-    invoice.error_details.tax_error.select { it.details["tax_error"] == "commit_failed" }
-  end
-
   context "when Fonoa already committed the calculation" do
     before do
       stub_request(:get, calculation_url).to_return(status: 200, body: calculation_body("commited"))
@@ -33,15 +29,6 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
     it "does not send a commit" do
       expect(result).to be_success
       expect(WebMock).not_to have_requested(:post, "#{calculation_url}/commit")
-    end
-
-    it "clears a commit_failed tax error and keeps the others" do
-      create(:error_detail, owner: invoice, organization:, error_code: :tax_error, details: {tax_error: "commit_failed"})
-      other = create(:error_detail, owner: invoice, organization:, error_code: :tax_error, details: {tax_error: "validation"})
-
-      result
-
-      expect(invoice.error_details.tax_error.to_a).to eq([other])
     end
   end
 
@@ -62,15 +49,6 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
           .with { |req| JSON.parse(req.body)["timestamp"] == Time.current.utc.strftime("%Y-%m-%dT%H:%M:%S%:z") }.once
         expect(WebMock).to have_requested(:get, calculation_url).twice
       end
-    end
-
-    it "clears a commit_failed tax error and keeps the others" do
-      create(:error_detail, owner: invoice, organization:, error_code: :tax_error, details: {tax_error: "commit_failed"})
-      other = create(:error_detail, owner: invoice, organization:, error_code: :tax_error, details: {tax_error: "validation"})
-
-      result
-
-      expect(invoice.error_details.tax_error.to_a).to eq([other])
     end
 
     it "commits the calculation under the invoice lock" do
@@ -109,11 +87,11 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
   context "when the calculation is not found" do
     before { stub_request(:get, calculation_url).to_return(status: 404, body: "") }
 
-    it "records a commit_failed tax error" do
-      expect(result).to be_success
-      expect(commit_failed_errors.map(&:details)).to eq([
-        {"tax_error" => "commit_failed", "tax_error_message" => "Fonoa has no calculation with this id"}
-      ])
+    it "fails with the Fonoa error and records nothing on the invoice" do
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_message).to eq("Fonoa has no calculation with this id")
+      expect(invoice.error_details).to be_empty
       expect(WebMock).not_to have_requested(:post, "#{calculation_url}/commit")
     end
   end
@@ -127,11 +105,9 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
       stub_request(:post, "#{calculation_url}/commit").to_return(status: 202, body: "")
     end
 
-    it "records a commit_failed tax error" do
-      expect(result).to be_success
-      expect(commit_failed_errors.map(&:details)).to eq([
-        {"tax_error" => "commit_failed", "tax_error_message" => "Fonoa has no calculation with this id"}
-      ])
+    it "fails with the Fonoa error" do
+      expect(result).to be_failure
+      expect(result.error.error_message).to eq("Fonoa has no calculation with this id")
       expect(WebMock).to have_requested(:get, calculation_url).twice
     end
   end
@@ -142,22 +118,15 @@ RSpec.describe Integrations::Fonoa::Taxes::CommitService do
       stub_request(:post, "#{calculation_url}/commit").to_return(status: 401, body: "")
     end
 
-    it "records a commit_failed tax error" do
-      expect(result).to be_success
-      expect(commit_failed_errors.size).to eq(1)
-      expect(commit_failed_errors.first.details["tax_error_message"]).to eq("Fonoa refused the API key")
+    it "fails with the Fonoa error, records nothing and sends no webhook" do
+      expect(result).to be_failure
+      expect(result.error).to have_attributes(error_code: "invalid_api_key", error_message: "Fonoa refused the API key")
+      expect(invoice.error_details).to be_empty
+      expect(SendWebhookJob).not_to have_been_enqueued
     end
 
-    it "sends the provider error webhook" do
-      result
-
-      expect(SendWebhookJob).to have_been_enqueued.with(
-        "customer.tax_provider_error",
-        customer,
-        provider: "fonoa",
-        provider_code: integration.code,
-        provider_error: {message: "Fonoa refused the API key", error_code: "invalid_api_key"}
-      )
+    it "raises with call!" do
+      expect { described_class.call!(invoice:) }.to raise_error(BaseService::FailedResult)
     end
   end
 

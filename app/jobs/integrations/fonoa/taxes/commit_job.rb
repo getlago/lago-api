@@ -8,11 +8,10 @@ module Integrations
 
         unique :until_executed, on_conflict: :log
 
-        # Once the retries run out, the invoice stays finalized and carries the error, and the error is raised again
-        # so the job reaches the dead set and the error tracker. The uniqueness lock is released here because
-        # until_executed only releases it after a run that did not raise.
+        # Once the retries run out, the error is raised again so the job reaches the dead set, where it is retried
+        # by hand. The uniqueness lock is released here because until_executed only releases it after a run that did
+        # not raise.
         GIVE_UP = ->(job, error) do
-          RecordCommitFailureService.call!(invoice: job.arguments.first, message: error.message)
           job.lock_strategy.unlock(resource: job.lock_key)
           raise error
         end
