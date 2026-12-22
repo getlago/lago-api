@@ -312,7 +312,7 @@ RSpec.describe Api::V2::InvoicesController do
         let(:serialized_wallet_credits) do
           [{
             lago_wallet_id: wallet.id,
-            contract_wallet_code: "api_credits",
+            wallet_code: "api_credits",
             tax_application: "tax_on_consumption",
             free_credit_amount: "12.50",
             purchased_credit_amount: "20.25",
