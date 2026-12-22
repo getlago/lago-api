@@ -31,8 +31,7 @@ steps:
   - perform_billing:
     at: "2026-04-01T01:00:00Z"
 
-  - get: invoices
-    params: { external_customer_id: $customer.external_id }
+  - get_invoices: { external_customer_id: $customer.external_id }
     math: |
       2 events of 50 = 100 units, at 1.00 = 10_000 cents.
       The plan is free, so the total is the charge fee.
@@ -43,12 +42,11 @@ steps:
         fees_amount_cents: 10000
         total_amount_cents: 10000
 
-  - put: plans/$plan.code/charges/amount
+  - update_plan_charge: { plan_code: $plan.code, code: amount, charge_model: standard, properties: { amount: "2" } }
     at: "2026-04-02T10:00:00Z"
-    body: { charge: { charge_model: standard, properties: { amount: "2" } } }
     expect: { properties: { amount: "2" } }
 
-  - get: invoices/$get.0.lago_id
+  - get_invoice: { lago_id: $get_invoices.0.lago_id }
     as: draft
     math: |
       The charge update leaves the fees of the draft as they were:
@@ -62,7 +60,7 @@ steps:
           - { amount_cents: 0, item: { type: subscription } }
           - { amount_cents: 10000, units: { ~decimal: 100 }, item: { type: charge, code: $billable_metric.code } }
 
-  - put: invoices/$draft.lago_id/refresh
+  - refresh_invoice: { lago_id: $draft.lago_id }
     at: "2026-04-02T11:00:00Z"
     math: |
       The refresh rebuilds the fees from the charge as it is now:

@@ -62,8 +62,18 @@
 #   delete_subscription_entitlement            v1             DELETE /subscriptions/:external_id/entitlements/:feature_code
 #   delete_subscription_entitlement_privilege  v1             DELETE /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
 #
+# Plan charges
+#   update_plan_charge                         v1             PUT /plans/:plan_code/charges/:code
+#
 # Events
 #   ingest_event                               v1             POST /events
+#
+# Invoices
+#   get_invoices                               v1             GET /invoices
+#   get_invoice                                v1             GET /invoices/:lago_id
+#   refresh_invoice                            v1             PUT /invoices/:lago_id/refresh
+#   finalize_invoice                           v1             PUT /invoices/:lago_id/finalize
+#   void_invoice                               v1             POST /invoices/:lago_id/void
 
 # Features
 
@@ -363,10 +373,50 @@
   response_root: entitlements
   api_version: 1
 
+# Plan charges
+
+- name: update_plan_charge
+  method: put
+  path: /plans/:plan_code/charges/:code
+  root: charge
+  api_version: 1
+
 # Events
 
 - name: ingest_event
   method: post
   path: /events
   root: event
+  api_version: 1
+
+# Invoices
+
+- name: get_invoices
+  method: get
+  path: /invoices
+  response_root: invoices
+  api_version: 1
+
+- name: get_invoice
+  method: get
+  path: /invoices/:lago_id
+  response_root: invoice
+  api_version: 1
+
+- name: refresh_invoice
+  method: put
+  path: /invoices/:lago_id/refresh
+  response_root: invoice
+  api_version: 1
+
+- name: finalize_invoice
+  method: put
+  path: /invoices/:lago_id/finalize
+  response_root: invoice
+  api_version: 1
+
+- name: void_invoice
+  method: post
+  path: /invoices/:lago_id/void
+  response_root: invoice
   api_version: 1
