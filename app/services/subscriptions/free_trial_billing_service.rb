@@ -11,7 +11,12 @@ module Subscriptions
     end
 
     def call
+      paused_organization_ids = Organization.billing_paused.ids.to_set
+
       ending_trial_subscriptions.each do |subscription|
+        # Picked up again once the organization is reactivated: the query takes every trial ended until now.
+        next if paused_organization_ids.include?(subscription.organization_id)
+
         if !subscription.was_billed_since_trial_end &&
             !already_billed_on_day_one?(subscription)
 

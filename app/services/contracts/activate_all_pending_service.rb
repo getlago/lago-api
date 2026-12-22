@@ -16,6 +16,7 @@ module Contracts
         .joins(:customer)
         .where(customers: {deleted_at: nil})
         .where.not(organization_id: Organization.pending_deletion.select(:id))
+        .where.not(organization_id: Organization.billing_paused.select(:id))
         .find_each { |contract| Contracts::ActivateJob.perform_later(contract) }
 
       result

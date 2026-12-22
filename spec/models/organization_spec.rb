@@ -723,6 +723,34 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".billing_paused" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+    let(:fraud_production) { create(:organization, :deactivated, deactivation_reason: "fraud") }
+    let(:fraud_sandbox) { create(:organization, :sandbox, production_organization: fraud_production) }
+    let(:overdue_sandbox) { create(:organization, :sandbox, production_organization: deactivated) }
+
+    before do
+      active
+      overdue_sandbox
+      fraud_sandbox
+    end
+
+    it "returns the deactivated organizations and the sandboxes their reason locks" do
+      expect(described_class.billing_paused).to match_array([deactivated, fraud_production, fraud_sandbox])
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "returns no organization" do
+        expect(described_class.billing_paused).to be_empty
+      end
+    end
+  end
+
   describe "realtime usage ingestion dates" do
     let(:organization) { create(:organization, feature_flags:) }
     let(:feature_flags) { [] }
@@ -1385,6 +1413,41 @@ RSpec.describe Organization do
       it "keeps everything open" do
         expect(production.open?).to be(true)
         expect(sandbox.open?).to be(true)
+      end
+    end
+  end
+
+  describe "#billing_paused?" do
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :deactivated, deactivation_reason: reason) }
+    let(:sandbox) { create(:organization, :sandbox, production_organization: production) }
+    let(:reason) { "fraud" }
+
+    it "is true for a deactivated production organization and for its sandbox when the reason locks it" do
+      expect(production.billing_paused?).to be(true)
+      expect(sandbox.billing_paused?).to be(true)
+    end
+
+    it "is false for an active organization" do
+      expect(build(:organization).billing_paused?).to be(false)
+    end
+
+    context "with a reason that leaves the sandbox open" do
+      let(:reason) { "payment_overdue" }
+
+      it "pauses production only" do
+        expect(production.billing_paused?).to be(true)
+        expect(sandbox.billing_paused?).to be(false)
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false" do
+        expect(production.billing_paused?).to be(false)
+        expect(sandbox.billing_paused?).to be(false)
       end
     end
   end

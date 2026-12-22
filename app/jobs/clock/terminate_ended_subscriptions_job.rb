@@ -17,6 +17,7 @@ module Clock
       Subscription
         .joins(customer: :billing_entity)
         .active
+        .where.not(organization_id: Organization.billing_paused.select(:id))
         .where(ending_at: (now - ENDING_AT_PREFILTER)..(now + ENDING_AT_PREFILTER))
         .where(
           "DATE(subscriptions.ending_at#{Utils::Timezone.at_time_zone_sql}) = " \

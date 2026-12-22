@@ -30,6 +30,34 @@ RSpec.describe Subscriptions::ActivateAllPendingService, clickhouse: true do
         .with(an_instance_of(Subscription), "subscription.started").exactly(3).times
     end
 
+    context "with a pending subscription of a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_subscription) do
+        create(
+          :subscription,
+          :pending,
+          customer: create(:customer, organization: paused_organization),
+          plan: create(:plan, organization: paused_organization),
+          subscription_at: timestamp
+        )
+      end
+      let(:live_subscription) { create(:subscription, :pending, subscription_at: timestamp) }
+
+      before do
+        paused_subscription
+        live_subscription
+      end
+
+      it "activates the subscriptions of the other organizations only" do
+        activate_service.call
+
+        expect(paused_subscription.reload).to be_pending
+        expect(live_subscription.reload).to be_active
+      end
+    end
+
     context "with a pending subscription of an organization pending deletion" do
       let(:closed_organization) { create(:organization, deletion_requested_at: Time.current) }
       let(:closed_subscription) do

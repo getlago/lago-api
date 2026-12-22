@@ -424,6 +424,25 @@ RSpec.describe Subscriptions::OrganizationBillingService do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+      let(:billing_at) { DateTime.parse("01 Jul 2022 12:00") }
+
+      it "does not enqueue a job" do
+        expect { billing_service.call }.not_to have_enqueued_job
+      end
+
+      context "with self-serve disabled" do
+        let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+        it "enqueues the billing" do
+          expect { billing_service.call }.to have_enqueued_job(BillSubscriptionJob)
+        end
+      end
+    end
+
     context "when subscription was already automatically billed today" do
       let(:invoice_subscription) do
         create(

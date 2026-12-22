@@ -15,6 +15,7 @@ module Contracts
       Contract.due_for_termination(timestamp)
         .joins(:customer)
         .where(customers: {deleted_at: nil})
+        .where.not(organization_id: Organization.billing_paused.select(:id))
         .find_each { |contract| Contracts::TerminateJob.perform_later(contract) }
 
       result
