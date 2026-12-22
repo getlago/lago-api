@@ -14,7 +14,7 @@ RSpec.describe BillingObjectConnections::BuildForResourceService do
 
   before_all do
     create(:gocardless_customer, customer:, code: "gocardless_us")
-    create(:xero_customer, customer:, code: "xero_us")
+    create(:xero_customer, customer:, code: "xero_us", is_default: false)
   end
 
   describe "#call" do

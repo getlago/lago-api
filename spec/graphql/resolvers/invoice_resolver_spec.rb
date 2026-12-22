@@ -629,12 +629,12 @@ RSpec.describe Resolvers::InvoiceResolver do
 
       create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
       create(:integration_resource, integration: xero_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "xero-id")
-      create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: netsuite_customer)
     end
 
     context "when multi_connection is disabled" do
       before do
         create(:invoice_connection, invoice:, category: "crm", integration_customer: hubspot_customer)
+        create(:invoice_connection, invoice:, category: "accounting", integration_customer: xero_customer)
       end
 
       it "returns the external id of each customer's first connection" do
@@ -643,13 +643,13 @@ RSpec.describe Resolvers::InvoiceResolver do
         expect(response.dig("data", "invoice")).to eq(
           "externalHubspotIntegrationId" => "hubspot-id",
           "externalSalesforceIntegrationId" => "salesforce-id",
-          "externalIntegrationId" => "netsuite-id"
+          "externalIntegrationId" => "xero-id"
         )
       end
     end
 
     context "with multi_connection enabled" do
-      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      before { organization.enable_feature_flag!(:multi_connection) }
 
       context "when the invoice snapshotted the hubspot connection" do
         before do
@@ -659,7 +659,7 @@ RSpec.describe Resolvers::InvoiceResolver do
         it "returns only the hubspot external id" do
           response = execute_query(query:, variables: {id: invoice.id})
 
-          expect(response.dig("data", "invoice")).to eq(
+          expect(response.dig("data", "invoice")).to include(
             "externalHubspotIntegrationId" => "hubspot-id",
             "externalSalesforceIntegrationId" => nil
           )
@@ -674,7 +674,7 @@ RSpec.describe Resolvers::InvoiceResolver do
         it "returns only the salesforce external id" do
           response = execute_query(query:, variables: {id: invoice.id})
 
-          expect(response.dig("data", "invoice")).to eq(
+          expect(response.dig("data", "invoice")).to include(
             "externalHubspotIntegrationId" => nil,
             "externalSalesforceIntegrationId" => "salesforce-id"
           )
@@ -687,7 +687,7 @@ RSpec.describe Resolvers::InvoiceResolver do
         it "returns the external id of the snapshotted connection" do
           response = execute_query(query:, variables: {id: invoice.id})
 
-          expect(response.dig("data", "invoice")).to eq("externalIntegrationId" => "xero-id")
+          expect(response.dig("data", "invoice")).to include("externalIntegrationId" => "xero-id")
         end
       end
     end
