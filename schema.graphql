@@ -2313,8 +2313,7 @@ type Contract {
   createdAt: ISO8601DateTime!
 
   """
-  The currency fees bill in: the plan's when there is one, otherwise the
-  customer's, falling back to the organization default
+  The currency fees bill in, set at creation: the plan's when there is one, otherwise the requested one or the customer's
   """
   currency: CurrencyEnum!
   customer: Customer!
@@ -4361,6 +4360,7 @@ input CreateContractInput {
   clientMutationId: String
   code: String!
   consolidateInvoice: Boolean
+  currency: CurrencyEnum
   endedAt: ISO8601DateTime
   externalCustomerId: String!
   externalId: String
@@ -18981,6 +18981,7 @@ input UpdateContractInput {
   """
   clientMutationId: String
   consolidateInvoice: Boolean
+  currency: CurrencyEnum
   endedAt: ISO8601DateTime
   id: ID!
   invoiceCustomSection: InvoiceCustomSectionsReferenceInput

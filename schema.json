@@ -12528,7 +12528,7 @@
             },
             {
               "name": "currency",
-              "description": "The currency fees bill in: the plan's when there is one, otherwise the customer's, falling back to the organization default",
+              "description": "The currency fees bill in, set at creation: the plan's when there is one, otherwise the requested one or the customer's",
               "args": [],
               "type": {
                 "kind": "NON_NULL",
@@ -19436,6 +19436,18 @@
               "type": {
                 "kind": "SCALAR",
                 "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "currency",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "CurrencyEnum",
                 "ofType": null
               },
               "defaultValue": null,
@@ -99922,6 +99934,18 @@
               "type": {
                 "kind": "SCALAR",
                 "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "currency",
+              "description": null,
+              "type": {
+                "kind": "ENUM",
+                "name": "CurrencyEnum",
                 "ofType": null
               },
               "defaultValue": null,

@@ -33,7 +33,7 @@ RSpec.describe Mutations::Contracts::Create do
     <<-GQL
       mutation($input: CreateContractInput!) {
         createContract(input: $input) {
-          id externalId code status
+          id externalId code status currency
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
@@ -112,6 +112,34 @@ RSpec.describe Mutations::Contracts::Create do
 
       expect(result_data["plan"]).to be_nil
       expect(result_data["appliedRateCards"]).to be_empty
+    end
+  end
+
+  context "with a currency" do
+    let(:input) { super().merge(currency: "USD") }
+
+    it "refuses it when it differs from the plan's" do
+      expect { execution }.not_to change(Contract, :count)
+      expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
+    end
+
+    context "without a plan" do
+      let(:input) { super().except(:planCode) }
+
+      it "creates the contract in that currency" do
+        expect(execution["data"]["createContract"]["currency"]).to eq("USD")
+      end
+    end
+  end
+
+  context "without a currency nor a plan" do
+    let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
+    let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
+    let(:input) { super().except(:planCode) }
+
+    it "uses the billing entity's default currency, and gives it to the customer" do
+      expect(execution["data"]["createContract"]["currency"]).to eq("GBP")
+      expect(customer.reload.currency).to eq("GBP")
     end
   end
 

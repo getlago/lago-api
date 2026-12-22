@@ -35,8 +35,7 @@ module ContractRateCards
       rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
       return result.not_found_failure!(resource: "rate_card") unless rate_card
 
-      # Fees bill in the card currency and the invoice in the contract's
-      # currency (its plan's, or the customer's for a plan-less contract); a
+      # Fees bill in the card currency and the invoice in the contract's; a
       # mismatch must fail at configuration time, not on the first invoice.
       if rate_card.currency != contract.currency
         return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")

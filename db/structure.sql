@@ -3890,7 +3890,8 @@ CREATE TABLE public.contracts (
     payment_method_type public.contract_payment_method_type DEFAULT 'provider'::public.contract_payment_method_type NOT NULL,
     skip_invoice_custom_sections boolean DEFAULT false NOT NULL,
     code character varying,
-    awaiting_wallet_refresh boolean DEFAULT false NOT NULL
+    awaiting_wallet_refresh boolean DEFAULT false NOT NULL,
+    currency character varying
 );
 
 
@@ -20236,6 +20237,8 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261222161258'),
+('20261222161254'),
 ('20261221175203'),
 ('20261218101149'),
 ('20261218101148'),

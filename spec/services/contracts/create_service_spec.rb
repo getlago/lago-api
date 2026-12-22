@@ -472,6 +472,152 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  describe "currency" do
+    let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
+    let(:stored_currency) { result.contract.reload.read_attribute(:currency) }
+
+    context "with a plan" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+
+      it "stores the plan's currency and leaves the customer's" do
+        expect(stored_currency).to eq("USD")
+        expect(customer.reload.currency).to eq("EUR")
+      end
+
+      ["USD", nil].each do |currency|
+        context "with #{currency.inspect} as the currency" do
+          let(:params) { super().merge(currency:) }
+
+          it "stores the plan's currency" do
+            expect(stored_currency).to eq("USD")
+          end
+        end
+      end
+
+      ["EUR", "XXX"].each do |currency|
+        context "with #{currency} as the currency" do
+          let(:params) { super().merge(currency:) }
+
+          it "refuses it and creates nothing" do
+            expect { result }.not_to change(Contract, :count)
+            expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+          end
+        end
+      end
+
+      context "when the customer has no currency" do
+        let(:customer) { create(:customer, organization:, currency: nil) }
+
+        it "stores nothing on the customer" do
+          expect(stored_currency).to eq("USD")
+          expect(customer.reload.currency).to be_nil
+        end
+      end
+
+      context "when the plan's currency changed since it was loaded" do
+        let(:params) { super().merge(currency: "USD") }
+
+        before do
+          allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **args, &block|
+            catalog_plan.update!(currency: "CAD")
+            original.call(**args, &block)
+          end
+        end
+
+        it "checks the currency against the locked plan" do
+          expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+        end
+      end
+    end
+
+    context "without a plan" do
+      let(:params) { super().except(:plan_code) }
+
+      it "stores the customer's currency" do
+        expect(stored_currency).to eq("EUR")
+      end
+
+      context "with a currency" do
+        let(:params) { super().merge(currency: "USD") }
+
+        it "stores it and leaves the customer's" do
+          expect(stored_currency).to eq("USD")
+          expect(customer.reload.currency).to eq("EUR")
+        end
+
+        context "when the customer has no currency" do
+          let(:customer) { create(:customer, organization:, currency: nil) }
+
+          it "stores nothing on the customer" do
+            expect(stored_currency).to eq("USD")
+            expect(customer.reload.currency).to be_nil
+          end
+        end
+      end
+
+      ["XXX", "usd", "", false].each do |currency|
+        context "with #{currency.inspect} as the currency" do
+          let(:params) { super().merge(currency:) }
+
+          it "refuses it and creates nothing" do
+            expect { result }.not_to change(Contract, :count)
+            expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+          end
+        end
+      end
+
+      context "when the customer has no currency" do
+        let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
+
+        it "stores the default currency of the customer's billing entity on the contract and the customer" do
+          expect(stored_currency).to eq("GBP")
+          expect(customer.reload.currency).to eq("GBP")
+        end
+
+        context "with a null currency" do
+          let(:params) { super().merge(currency: nil) }
+
+          it "reads it as omitted" do
+            expect(stored_currency).to eq("GBP")
+          end
+        end
+
+        context "with its own billing entity" do
+          let(:other_entity) { create(:billing_entity, organization:, default_currency: "CAD") }
+          let(:params) { super().merge(billing_entity_id: other_entity.id) }
+
+          it "stores the default currency of the contract's billing entity" do
+            expect(stored_currency).to eq("CAD")
+            expect(customer.reload.currency).to eq("CAD")
+          end
+        end
+
+        context "when the contract is refused" do
+          let(:params) { super().merge(tax_codes: ["unknown"]) }
+
+          it "leaves the customer without a currency" do
+            expect(result).to be_failure
+            expect(customer.reload.currency).to be_nil
+          end
+        end
+
+        context "when the customer got a currency since it was loaded" do
+          before do
+            allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **args, &block|
+              customer.update!(currency: "USD")
+              original.call(**args, &block)
+            end
+          end
+
+          it "stores that currency and keeps it on the customer" do
+            expect(stored_currency).to eq("USD")
+            expect(customer.reload.currency).to eq("USD")
+          end
+        end
+      end
+    end
+  end
+
   context "when the contract starts in the future" do
     let(:params) { super().merge(started_at: 1.month.from_now.iso8601) }
 
