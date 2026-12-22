@@ -163,7 +163,7 @@ RSpec.describe Invoices::PaidCreditService do
     end
 
     it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false do
-      let(:publish_call) { -> { invoice_service.call } }
+      let(:publish_call) { invoice_service.call }
     end
 
     it "produces an activity log" do

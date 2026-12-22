@@ -767,7 +767,7 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
     end
 
     it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
-      let(:publish_call) { -> { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) } }
+      let(:publish_call) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) }
     end
 
     it "produces an activity log" do

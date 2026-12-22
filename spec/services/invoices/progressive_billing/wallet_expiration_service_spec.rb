@@ -57,7 +57,7 @@ RSpec.describe Invoices::ProgressiveBilling::WalletExpirationService, transactio
   end
 
   it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
-    let(:publish_call) { -> { described_class.call(wallet:, subscription:, timestamp:) } }
+    let(:publish_call) { described_class.call(wallet:, subscription:, timestamp:) }
   end
 
   it "creates only one invoice per wallet and subscription" do
