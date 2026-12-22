@@ -586,7 +586,6 @@ end
 #  clickhouse_events_store             :boolean          default(FALSE), not null
 #  country                             :string
 #  custom_aggregation                  :boolean          default(FALSE)
-#  customer_portal_editable_fields     :string           default(["customer_type", "document_locale", "email", "firstname", "lastname", "legal_name", "name", "address_line1", "address_line2", "city", "state", "shipping_address"]), not null, is an Array
 #  customer_portal_locked_fields       :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
 #  deactivated_at                      :datetime
 #  deactivation_note                   :text
