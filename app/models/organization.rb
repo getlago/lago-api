@@ -281,6 +281,8 @@ class Organization < ApplicationRecord
       none
     end
   }
+  # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
+  scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|

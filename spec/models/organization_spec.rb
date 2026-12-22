@@ -751,6 +751,28 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".closed_to_new_billing" do
+    include_context "with self-serve enabled"
+
+    let(:pending_deletion) { create(:organization, deletion_requested_at: Time.current) }
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+
+    before { active }
+
+    it "returns the organizations pending deletion and the paused ones" do
+      expect(described_class.closed_to_new_billing).to match_array([pending_deletion, deactivated])
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "returns the organizations pending deletion only" do
+        expect(described_class.closed_to_new_billing).to eq([pending_deletion])
+      end
+    end
+  end
+
   describe "realtime usage ingestion dates" do
     let(:organization) { create(:organization, feature_flags:) }
     let(:feature_flags) { [] }
