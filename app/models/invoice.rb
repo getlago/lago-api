@@ -74,6 +74,8 @@ class Invoice < ApplicationRecord
   monetize :coupons_amount_cents,
     :credit_notes_amount_cents,
     :fees_amount_cents,
+    :prepaid_credit_before_tax_amount_cents,
+    :prepaid_credit_after_tax_amount_cents,
     :prepaid_credit_amount_cents,
     :progressive_billing_credit_amount_cents,
     :sub_total_excluding_taxes_amount_cents,
@@ -286,6 +288,17 @@ class Invoice < ApplicationRecord
     applied_taxes.any?(&:provider_tax?)
   end
 
+  def preload_contract_fee_taxes
+    customer.taxes.load
+    ActiveRecord::Associations::Preloader.new(
+      records: fees.to_a,
+      associations: [
+        :applied_taxes, :contract_rate_card,
+        {rate_card_rate: {rate_card: :taxes}, contract: {catalog_plan: :taxes}, billing_entity: :taxes}
+      ]
+    ).call
+  end
+
   def booked_tax_by_fee
     # Native credit notes tax the credited amount at its rate and never read the per-row split.
     if provider_taxes?
@@ -452,6 +465,9 @@ class Invoice < ApplicationRecord
   def available_to_credit_amount_cents
     if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
       0
+    elsif prepaid_credit_before_tax_amount_cents.positive?
+      # Wallet credits round each fee cumulatively. Prorating the remaining fees again loses cents.
+      remaining_invoice_amount_cents
     else
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
     end

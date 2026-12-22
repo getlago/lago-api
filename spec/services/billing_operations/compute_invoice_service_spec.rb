@@ -192,6 +192,121 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
       create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: credit, settled_at: started_at)
     end
 
+    context "with credit taxed on purchase" do
+      let(:wallet) do
+        create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: credit, tax_application: "tax_on_purchase")
+      end
+
+      before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax) }
+
+      it "books the plan's tax only on the remaining four dollars" do
+        expect(result.invoice.reload).to have_attributes(
+          prepaid_credit_before_tax_amount_cents: 600, prepaid_credit_after_tax_amount_cents: 0, prepaid_credit_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 400, taxes_amount_cents: 80, total_amount_cents: 480
+        )
+        expect(invoice.fees.sole).to have_attributes(precise_wallet_coverage_before_tax_amount_cents: 600,
+          taxes_amount_cents: 80, taxes_precise_amount_cents: 80)
+        expect(invoice.fees.sole.applied_taxes.sole.amount_cents).to eq(80)
+        expect(invoice.applied_taxes.sole).to have_attributes(fees_amount_cents: 400, amount_cents: 80)
+        expect(wallet.reload.balance_cents).to be_zero
+      end
+
+      context "with a second wallet paying after tax" do
+        let(:second) { create(:catalog_wallet, organization:, customer:, contract:, currency: "USD", balance_cents: 900, priority: 1) }
+
+        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: second, credit_amount_cents: 900) }
+
+        it "pays only the remainder and its tax, regardless of wallet priority" do
+          expect(result.invoice.reload).to have_attributes(
+            prepaid_credit_before_tax_amount_cents: 600, prepaid_credit_after_tax_amount_cents: 480,
+            prepaid_credit_amount_cents: 0, total_amount_cents: 0, payment_status: "succeeded"
+          )
+          expect(invoice.fees.sole).to have_attributes(precise_wallet_coverage_before_tax_amount_cents: 600,
+            precise_wallet_coverage_after_tax_amount_cents: 480)
+          expect(second.reload.balance_cents).to eq(900 - 480)
+        end
+
+        context "with a credit note" do
+          before do
+            create(:credit_note, customer:, invoice: create(:invoice, customer:, currency: "USD"), balance_amount_cents: 300,
+              balance_amount_currency: "USD", total_amount_currency: "USD", credit_amount_currency: "USD")
+          end
+
+          it "uses the credit note between stages" do
+            expect(result.invoice.reload).to have_attributes(credit_notes_amount_cents: 300,
+              prepaid_credit_before_tax_amount_cents: 600, prepaid_credit_after_tax_amount_cents: 480 - 300, total_amount_cents: 0)
+          end
+        end
+
+        context "when the first wallet covers everything" do
+          let(:credit) { 1_500 }
+
+          it "charges no tax and leaves the second wallet untouched" do
+            expect(result.invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 1_000,
+              prepaid_credit_after_tax_amount_cents: 0, taxes_amount_cents: 0, total_amount_cents: 0)
+            expect(second.transactions.outbound).to be_empty
+            expect(wallet.reload.balance_cents).to eq(500)
+          end
+        end
+      end
+
+      context "when computing a draft with before-tax credit" do
+        let(:context) { :draft }
+
+        it "taxes the full fee and makes no ledger entry" do
+          expect(result.invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 0,
+            taxes_amount_cents: 200, total_amount_cents: 1_200)
+          expect(invoice.fees.sole.precise_wallet_coverage_before_tax_amount_cents).to be_zero
+          expect(wallet.transactions.outbound).to be_empty
+        end
+      end
+
+      context "with a tax provider" do
+        before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+        it "defers partial coverage without debiting" do
+          expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+          expect(invoice.reload).to have_attributes(tax_status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+          expect(wallet.transactions.outbound).to be_empty
+        end
+
+        context "when the entire fee was taxed on purchase" do
+          let(:credit) { 1_500 }
+
+          it "clears a failed draft tax status without requesting taxes again" do
+            invoice.update!(tax_status: :failed)
+
+            expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+            expect(invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 1_000,
+              taxes_amount_cents: 0, total_amount_cents: 0, payment_status: "succeeded", tax_status: "succeeded")
+            expect(wallet.reload.balance_cents).to eq(500)
+          end
+
+          context "when refreshing a draft" do
+            let(:context) { :draft }
+
+            it "requests taxes without spending the available credit" do
+              expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
+              expect(invoice.reload).to have_attributes(status: "draft", tax_status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+              expect(wallet.transactions.outbound).to be_empty
+            end
+          end
+        end
+      end
+
+      context "when waiting for VIES" do
+        let(:billing_entity) { create(:billing_entity, organization:, eu_tax_management: true) }
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: "UTC") }
+
+        before { create(:pending_vies_check, customer:) }
+
+        it "waits for the check before spending" do
+          expect(result.invoice.reload).to have_attributes(tax_status: "pending", prepaid_credit_before_tax_amount_cents: 0)
+          expect(wallet.transactions.outbound).to be_empty
+        end
+      end
+    end
+
     it "pays the finalized invoice from the wallet, after tax" do
       expect(result.invoice).to have_attributes(
         prepaid_credit_after_tax_amount_cents: 600,

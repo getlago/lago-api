@@ -111,6 +111,59 @@ RSpec.describe ContractsQuery do
     end
   end
 
+  context "when filtering by sync_from_plan" do
+    context "when true" do
+      let(:filters) { {sync_from_plan: true} }
+
+      it "returns only contracts that follow a plan" do
+        expect(result.contracts).to contain_exactly(contract)
+      end
+    end
+
+    context "when false" do
+      let(:filters) { {sync_from_plan: false} }
+
+      it "returns only contracts that follow no plan" do
+        expect(result.contracts).to contain_exactly(other_contract)
+      end
+    end
+
+    context "when false as a query string value" do
+      let(:filters) { {sync_from_plan: "false"} }
+
+      it "returns only contracts that follow no plan" do
+        expect(result.contracts).to contain_exactly(other_contract)
+      end
+    end
+
+    context "when blank" do
+      let(:filters) { {sync_from_plan: ""} }
+
+      it "does not filter" do
+        expect(result.contracts).to contain_exactly(contract, other_contract)
+      end
+    end
+
+    context "when combined with another filter" do
+      let(:filters) { {sync_from_plan: false, external_customer_id: customer.external_id} }
+      let!(:standalone_contract) { create(:contract, organization:, customer:) }
+
+      it "applies both filters" do
+        expect(result.contracts).to contain_exactly(standalone_contract)
+      end
+    end
+
+    context "when invalid" do
+      let(:filters) { {sync_from_plan: "bogus"} }
+
+      it "fails with a validation error on the filter" do
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseQuery::FiltersFailure)
+        expect(result.error.messages).to eq(sync_from_plan: ["must be boolean"])
+      end
+    end
+  end
+
   context "when searching" do
     let(:search_term) { "acme" }
 

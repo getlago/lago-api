@@ -107,13 +107,17 @@ RSpec.describe ::V1::FeeSerializer do
       create(
         :charge_fee,
         charge:,
+        amount_cents: 5_000,
+        taxes_amount_cents: 600,
         precise_coupons_amount_cents: 2000,
         progressive_billing_credit_amount_cents: 1500
       )
     end
 
     it "serializes the progressive billing credit apart from the coupons amount" do
+      expect(result["fee"]).not_to include("wallet_credit_before_tax_amount_cents", "wallet_credit_after_tax_amount_cents", "total_after_credits_amount_cents")
       expect(result["fee"]).to include(
+        "total_amount_cents" => 5_000 + 600,
         "precise_coupons_amount_cents" => "2000.0",
         "progressive_billing_credit_amount_cents" => 1500
       )
@@ -324,6 +328,12 @@ RSpec.describe ::V1::FeeSerializer do
       create(
         :fee,
         fee_type: "product",
+        amount_cents: 379,
+        precise_amount_cents: 379,
+        precise_coupons_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 100,
+        taxes_amount_cents: 36,
+        precise_wallet_coverage_after_tax_amount_cents: 50,
         invoice:,
         invoiceable: product,
         product_filter:,
@@ -339,6 +349,11 @@ RSpec.describe ::V1::FeeSerializer do
 
     it "serializes the product and its filter" do
       expect(result["fee"]).to include(
+        "wallet_credit_before_tax_amount_cents" => 100,
+        "wallet_credit_after_tax_amount_cents" => 50,
+        "total_amount_cents" => 379 + 36,
+        "total_after_credits_amount_cents" => 379 - 100 - 100 + 36 - 50,
+        "sub_total_excluding_taxes_amount_cents" => 379 - 100 - 100,
         "lago_subscription_id" => nil,
         "external_subscription_id" => nil
       )

@@ -51,6 +51,26 @@ RSpec.describe Mutations::Invoices::Update do
     expect(result_data["metadata"][0]["key"]).to eq("test-key")
   end
 
+  context "when the invoice is a credit purchase hidden until its payment" do
+    let(:invoice) { create(:invoice, :credit_purchase, :open, organization:) }
+
+    it "returns a not found error without settling it" do
+      result = nil
+      expect do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {id: invoice.id, paymentStatus: "succeeded"}}
+        )
+      end.not_to change { invoice.reload.attributes }
+
+      expect_graphql_error(result:, message: "Resource not found")
+      expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+    end
+  end
+
   context "when invoice does not exists" do
     it "returns an error" do
       result = execute_graphql(

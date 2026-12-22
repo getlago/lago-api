@@ -19,7 +19,7 @@ module V2
     def webhook_includes = model.credit_purchase? ? [:fees, *super] : super
 
     def serialize
-      {
+      payload = {
         lago_id: model.id,
         number: model.number,
         invoice_type:,
@@ -45,6 +45,11 @@ module V2
         pdf_url: model.file_url,
         xml_url: model.xml_url
       }
+      if model.contract?
+        payload[:wallet_credit_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
+        payload[:wallet_credit_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
+      end
+      payload
     end
 
     private
