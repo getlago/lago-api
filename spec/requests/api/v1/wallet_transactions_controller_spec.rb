@@ -540,7 +540,7 @@ RSpec.describe Api::V1::WalletTransactionsController do
 
     context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
       let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
-      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us") }
 
       before do
         organization.enable_feature_flag!(:multi_connection)
@@ -791,7 +791,7 @@ RSpec.describe Api::V1::WalletTransactionsController do
 
     context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
       let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
-      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us") }
 
       let(:consumption1) do
         create(:wallet_transaction_consumption,
@@ -965,7 +965,7 @@ RSpec.describe Api::V1::WalletTransactionsController do
       end
 
       let(:stripe_connection) { create(:stripe_customer, customer:, organization:, code: "stripe_us", is_default: true) }
-      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us", is_default: true) }
+      let(:anrok_connection) { create(:anrok_customer, customer:, organization:, code: "anrok_us") }
 
       before do
         organization.enable_feature_flag!(:multi_connection)

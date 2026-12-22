@@ -142,6 +142,30 @@ describe Invoices::CloseCreditPurchaseService do
       )
     end
 
+    context "when the invoice was taxed by another connection than the customer's default" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:avalara_integration) { create(:avalara_integration, organization:) }
+      # Only one tax link passes validation until several are allowed per customer.
+      let(:avalara_customer) do
+        build(:avalara_customer, integration: avalara_integration, customer:, is_default: false).tap { it.save!(validate: false) }
+      end
+
+      before { create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: avalara_customer) }
+
+      it "names the invoice's tax connection" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once).with(
+          "customer.tax_provider_error",
+          customer,
+          provider: "avalara",
+          provider_code: avalara_integration.code,
+          provider_error: {
+            message: "Taxes could not be computed for this credit purchase.",
+            error_code: "tax_provider_unavailable"
+          }
+        )
+      end
+    end
+
     context "without a tax integration" do
       let(:integration_customer) { nil }
 

@@ -148,8 +148,8 @@ class Customer < ApplicationRecord
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
   has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
   has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
-  has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
-  has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
+  has_one :anrok_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::AnrokCustomer"
+  has_one :avalara_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::AvalaraCustomer"
   has_one :netsuite_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :xero_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::XeroCustomer"
   has_one :quickbooks_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::QuickbooksCustomer"
@@ -420,10 +420,6 @@ class Customer < ApplicationRecord
     update!(awaiting_wallet_refresh: true)
   end
 
-  def tax_customer
-    anrok_customer || avalara_customer
-  end
-
   def payment_connection(code = nil)
     return payment_provider_customers.by_code(code).first if code.present?
 
@@ -475,6 +471,10 @@ class Customer < ApplicationRecord
 
   def legacy_accounting_customer
     integration_customers.accounting_kind.order(:created_at, :id).first
+  end
+
+  def legacy_tax_customer
+    anrok_customer || avalara_customer
   end
 
   def address_changed?

@@ -730,6 +730,14 @@ class Invoice < ApplicationRecord
     I18n.t("invoice.document_name")
   end
 
+  def tax_integration_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      tax_connection&.integration_customer
+    else
+      customer.legacy_tax_customer
+    end
+  end
+
   def should_apply_provider_tax?
     should_finalize_invoice = Invoices::TransitionToFinalStatusService.new(invoice: self).should_finalize_invoice?
 

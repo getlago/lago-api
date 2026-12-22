@@ -311,7 +311,7 @@ module Contracts
     end
 
     def tax_provider
-      customer.tax_customer.integration.provider_key
+      customer.legacy_tax_customer.integration.provider_key
     end
   end
 end

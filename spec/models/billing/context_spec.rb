@@ -92,6 +92,62 @@ RSpec.describe Billing::Context do
     end
   end
 
+  describe "#tax_integration_customer" do
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:) }
+    let(:anrok_customer) { create(:anrok_customer, customer:) }
+
+    before { anrok_customer }
+
+    context "with a subscription" do
+      subject(:context) { described_class.from(subscription:) }
+
+      let(:subscription) { create(:subscription, customer:, organization:) }
+
+      it "returns the customer's tax connection" do
+        expect(context.tax_integration_customer).to eq(anrok_customer)
+      end
+
+      context "when the subscription skips the tax connection" do
+        before { create(:billing_object_connection, owner: subscription, category: :tax, behavior: :skip) }
+
+        it "returns nil" do
+          expect(context.tax_integration_customer).to be_nil
+        end
+
+        context "without multi_connection" do
+          let(:organization) { create(:organization) }
+
+          it "returns the customer's tax connection" do
+            expect(context.tax_integration_customer).to eq(anrok_customer)
+          end
+
+          context "with a previewed customer" do
+            let(:customer) { build(:customer, organization:) }
+            let(:subscription) { build(:subscription, customer:, organization:) }
+            let(:anrok_customer) { build(:anrok_customer, customer:) }
+
+            before { customer.integration_customers = [anrok_customer] }
+
+            it "returns the tax link it holds in memory" do
+              expect(context.tax_integration_customer).to eq(anrok_customer)
+            end
+          end
+        end
+      end
+    end
+
+    context "with a contract" do
+      subject(:context) { described_class.from(contract:) }
+
+      let(:contract) { create(:contract, customer:, organization: customer.organization) }
+
+      it "returns the customer's tax connection" do
+        expect(context.tax_integration_customer).to eq(anrok_customer)
+      end
+    end
+  end
+
   describe "#last_billed_charges_to_datetime" do
     subject(:context) { described_class.from(subscription:) }
 
