@@ -109,7 +109,11 @@ module Fees
 
     def build_delta_fee(delta_units, boundaries)
       proration_coefficient = if fixed_charge.prorated?
-        days = (boundaries.fixed_charges_to_datetime.to_date - Time.zone.at(timestamp).to_date + 1)
+        days = Utils::Datetime.date_diff_with_timezone(
+          Time.zone.at(timestamp),
+          boundaries.fixed_charges_to_datetime,
+          subscription.customer.applicable_timezone
+        )
         days / boundaries.fixed_charges_duration.to_f
       else
         1

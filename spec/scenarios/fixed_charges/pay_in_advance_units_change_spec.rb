@@ -1590,4 +1590,63 @@ describe "Pay in advance fixed charge units change mid-period", :premium do
       expect(invoices.last.fees_amount_cents).to eq(7_233)
     end
   end
+
+  describe "when a prorated yearly fixed charge is billed to a customer behind UTC" do
+    let(:customer) { create(:customer, organization:, timezone: "America/Los_Angeles") }
+    let(:plan) { create(:plan, organization:, amount_cents: 0, interval: "yearly", pay_in_advance: false) }
+    let(:fixed_charge) do
+      create(
+        :fixed_charge,
+        plan:,
+        add_on:,
+        units: 10,
+        properties: {amount: "10"},
+        prorated: true,
+        pay_in_advance: true
+      )
+    end
+    let(:subscription_date) { Time.find_zone("America/Los_Angeles").parse("2026-12-14 00:02") }
+    let(:subscription) { customer.subscriptions.first }
+
+    before do
+      fixed_charge
+
+      travel_to subscription_date do
+        create_subscription(
+          {
+            external_customer_id: customer.external_id,
+            external_id: "sub_#{customer.external_id}",
+            plan_code: plan.code,
+            billing_time: "anniversary"
+          }
+        )
+        perform_all_enqueued_jobs
+      end
+    end
+
+    it "bills the full price for the first year and the remaining days for added units" do
+      first_fee = subscription.invoices.sole.fees.fixed_charge.sole
+      expect(first_fee).to have_attributes(units: 10, amount_cents: 10_000)
+
+      travel_to Time.find_zone("America/Los_Angeles").parse("2027-03-01 12:00") do
+        update_plan(
+          plan,
+          {
+            fixed_charges: [{
+              id: fixed_charge.id,
+              units: 20,
+              apply_units_immediately: true,
+              properties: {amount: "10"}
+            }]
+          }
+        )
+        perform_all_enqueued_jobs
+      end
+
+      # 10 added units for the 288 days from 2027-03-01 to 2027-12-13 out of 365:
+      # 10 * 1_000 * 288 / 365 = 7_890.41
+      delta_fee = subscription.reload.invoices.order(:created_at).last.fees.fixed_charge.sole
+      expect(delta_fee).to have_attributes(units: 10, amount_cents: 7_890)
+    end
+  end
 end
