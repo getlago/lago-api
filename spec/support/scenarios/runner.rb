@@ -53,11 +53,11 @@ module Scenarios
       expectations.each { |reference, expected| expect_match(reference, dereference(reference), expected) }
     end
 
-    def expect_match(label, actual, expected, math: nil)
+    def expect_match(label, actual, expected, because: nil)
       expected = plain(expected)
       projected = project(plain(actual), expected)
       expect(projected).to eq(expected), lambda {
-        explanation = math ? "\nMath:\n#{math.gsub(/^/, "  ")}" : ""
+        explanation = because ? "\nBecause:\n#{because.gsub(/^/, "  ")}" : ""
         "#{label} does not match.#{explanation}\nExpected: #{expected.inspect}\nActual:   #{projected.inspect}"
       }
     end
@@ -166,7 +166,7 @@ module Scenarios
           # A run of a repeat with `as`: its result takes its place in the list bound under that name.
           (@scenario_bindings[step["collect"].first] ||= [])[step["collect"].last] = result if step["collect"]
         end
-        expect_match("The result of #{step["label"]}", result, resolve_references(expected), math: step["math"]) if inline
+        expect_match("The result of #{step["label"]}", result, resolve_references(expected), because: step["because"]) if inline
       end
     rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised with the YAML line on top
       raise with_frame(e, frame)

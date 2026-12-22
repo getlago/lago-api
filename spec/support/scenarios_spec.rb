@@ -372,8 +372,8 @@ RSpec.describe Scenarios do
       "at that is not a time" => [
         "kind: flow\ndescription: x\nsteps:\n  - get: features\n    at: 3\n", /step 1 \(get\): `at` takes a time/
       ],
-      "math without expect" => [
-        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    math: 1 + 1\n", /step 1 \(get\): `math` explains an `expect`: add one/
+      "because without expect" => [
+        "kind: flow\ndescription: x\nsteps:\n  - get: features\n    because: 1 + 1\n", /step 1 \(get\): `because` explains an `expect`: add one/
       ],
       "perform_billing with an argument" => [
         "kind: flow\ndescription: x\nsteps:\n  - perform_billing: now\n", /step 1 \(perform_billing\): `perform_billing` takes no argument/
@@ -557,7 +557,7 @@ RSpec.describe Scenarios do
     end
   end
 
-  describe "Loader.load with at and math" do
+  describe "Loader.load with at and because" do
     subject(:scenario) { Scenarios::Loader.load(path) }
 
     let(:path) do
@@ -570,14 +570,14 @@ RSpec.describe Scenarios do
           - perform_billing:
             at: "@now+31d"
           - get: invoices
-            math: |
+            because: |
               100 units at 1.00 = 10_000 cents.
             expect: [{ fees_amount_cents: 10000 }]
       YAML
     end
 
-    it "keeps the time of a step and the math of its expect next to its options" do
-      expect(scenario.steps.map { it.values_at("action", "at", "math", "options") }).to eq([
+    it "keeps the time of a step and the reason of its expect next to its options" do
+      expect(scenario.steps.map { it.values_at("action", "at", "because", "options") }).to eq([
         ["customer", "2026-03-01T00:00:00Z", nil, {}],
         ["perform_billing", "@now+31d", nil, {}],
         ["get", nil, "100 units at 1.00 = 10_000 cents.", {"expect" => [{"fees_amount_cents" => 10000}]}]

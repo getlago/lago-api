@@ -32,7 +32,7 @@ steps:
     at: "2026-04-01T01:00:00Z"
 
   - get_invoices:
-    math: |
+    because: |
       2 events of 50 = 100 units, at 1.00 = 10_000 cents.
       The plan is free, so the total is the charge fee.
       The grace period of 5 days keeps the invoice as a draft.
@@ -47,8 +47,8 @@ steps:
     expect: { properties: { amount: "2" } }
 
   - get_invoice: { lago_id: $get_invoices.0.lago_id }
-    as: draft
-    math: |
+    as: invoice
+    because: |
       The charge update leaves the fees of the draft as they were:
       100 units at 1.00 = 10_000 cents.
     expect:
@@ -60,9 +60,9 @@ steps:
           - { amount_cents: 0, item: { type: subscription } }
           - { amount_cents: 10000, units: { ~decimal: 100 }, item: { type: charge, code: $billable_metric.code } }
 
-  - refresh_invoice: { lago_id: $draft.lago_id }
+  - refresh_invoice:
     at: "2026-04-02T11:00:00Z"
-    math: |
+    because: |
       The refresh rebuilds the fees from the charge as it is now:
       100 units at 2.00 = 20_000 cents. The invoice stays a draft.
     expect:

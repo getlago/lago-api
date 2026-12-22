@@ -267,19 +267,19 @@ module Scenarios
 
     def build_step(action, args, options, line, label, invalid, api_version)
       time, options = timed(action, options, line, label, invalid)
-      math, options = explained(options, line, label, invalid)
+      because, options = explained(options, line, label, invalid)
       step = untimed_step(action, args, options, line, label, invalid, api_version)
       step = step.merge("at" => time) if time
-      math ? step.merge("math" => math) : step
+      because ? step.merge("because" => because) : step
     end
 
-    # `math:` next to `expect` explains how the expected numbers come out; a failed `expect` prints it.
+    # `because:` next to `expect` explains how the expected values come out; a failed `expect` prints it.
     def explained(options, line, label, invalid)
-      return [nil, options] unless options.key?("math")
+      return [nil, options] unless options.key?("because")
 
-      invalid.call("#{label}: `math` takes a text", line) unless options["math"].is_a?(String)
-      invalid.call("#{label}: `math` explains an `expect`: add one", line) unless options.key?("expect")
-      [options["math"].strip, options.except("math")]
+      invalid.call("#{label}: `because` takes a text", line) unless options["because"].is_a?(String)
+      invalid.call("#{label}: `because` explains an `expect`: add one", line) unless options.key?("expect")
+      [options["because"].strip, options.except("because")]
     end
 
     # `at: "2026-04-01T01:00:00Z"` (or `@now+1d`) on a step moves the clock there before it runs, as a

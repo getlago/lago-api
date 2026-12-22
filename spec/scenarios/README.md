@@ -302,11 +302,11 @@ A REST, `graphql`, action, `webhooks` or `activity_logs` step takes `expect: exp
     $contract: { status: active }
 ```
 
-`math:` next to `expect` explains how the expected numbers come out. A failed `expect` prints it above the expected and actual values, so the reader of the failure sees the computation without opening the file. The comment at the top of the file says what the scenario checks and which code decides it; the numbers go in `math`.
+`because:` next to `expect` explains how the expected values come out: the computation of an amount, or the rule behind a status. A failed `expect` prints it above the expected and actual values, so the reader of the failure sees the reason without opening the file. The comment at the top of the file says what the scenario checks and which code decides it; the reason of each expected value goes in `because`.
 
 ```yaml
 - put: invoices/$draft.lago_id/refresh
-  math: |
+  because: |
     The refresh rebuilds the fees from the charge as it is now:
     100 units at 2.00 = 20_000 cents.
   expect: { fees_amount_cents: 20000 }

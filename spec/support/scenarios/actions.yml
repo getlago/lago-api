@@ -120,14 +120,20 @@
   path: /features/:code
   response_root: feature
   api_version: 1
+  default_params:
+    code: $feature.code
 
 - name: get_feature
   method: get
   path: /features/:code
   response_root: feature
   api_version: 2
+  default_params:
+    code: $feature.code
 
 - name: get_feature
+  default_params:
+    code: $feature.code
   graphql: |
     query($code: String!) {
       feature(code: $code) {
@@ -141,60 +147,80 @@
   path: /features/:code
   root: feature
   api_version: 1
+  default_params:
+    code: $feature.code
 
 - name: update_feature
   method: put
   path: /features/:code
   root: feature
   api_version: 2
+  default_params:
+    code: $feature.code
 
 - name: delete_feature
   method: delete
   path: /features/:code
   response_root: feature
   api_version: 1
+  default_params:
+    code: $feature.code
 
 - name: delete_feature
   method: delete
   path: /features/:code
   response_root: feature
   api_version: 2
+  default_params:
+    code: $feature.code
 
 - name: create_feature_privilege
   method: post
   path: /features/:feature_code/privileges
   root: privilege
   api_version: 2
+  default_params:
+    feature_code: $feature.code
 
 - name: get_feature_privileges
   method: get
   path: /features/:feature_code/privileges
   response_root: privileges
   api_version: 2
+  default_params:
+    feature_code: $feature.code
 
 - name: get_feature_privilege
   method: get
   path: /features/:feature_code/privileges/:code
   response_root: privilege
   api_version: 2
+  default_params:
+    feature_code: $feature.code
 
 - name: update_feature_privilege
   method: put
   path: /features/:feature_code/privileges/:code
   root: privilege
   api_version: 2
+  default_params:
+    feature_code: $feature.code
 
 - name: delete_feature_privilege
   method: delete
   path: /features/:feature_code/privileges/:code
   response_root: feature
   api_version: 1
+  default_params:
+    feature_code: $feature.code
 
 - name: delete_feature_privilege
   method: delete
   path: /features/:feature_code/privileges/:code
   response_root: privilege
   api_version: 2
+  default_params:
+    feature_code: $feature.code
 
 
 # Plan entitlements: v1 grants several features under `entitlements`.
@@ -204,6 +230,8 @@
   path: /plans/:code/entitlements
   root: entitlements
   api_version: 1
+  default_params:
+    code: $plan.code
 
 - name: grant_plan_entitlement
   method: post
@@ -211,66 +239,95 @@
   root: entitlement
   response_root: plan_entitlement
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
 
 - name: update_plan_entitlements
   method: patch
   path: /plans/:code/entitlements
   root: entitlements
   api_version: 1
+  default_params:
+    code: $plan.code
 
 - name: get_plan_entitlements
   method: get
   path: /plans/:code/entitlements
   response_root: entitlements
   api_version: 1
+  default_params:
+    code: $plan.code
 
 - name: get_plan_entitlements
   method: get
   path: /plans/:code/entitlements
   response_root: plan_entitlements
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
 
 - name: get_plan_entitlement
   method: get
   path: /plans/:code/entitlements/:feature_code
   response_root: entitlement
   api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
 
 - name: get_plan_entitlement
   method: get
   path: /plans/:code/entitlements/:feature_code
   response_root: plan_entitlement
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
 
 - name: update_plan_entitlement_value
   method: put
   path: /plans/:code/entitlements/:feature_code/values/:privilege_code
   response_root: plan_entitlement
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
 
 - name: delete_plan_entitlement
   method: delete
   path: /plans/:code/entitlements/:feature_code
   response_root: entitlement
   api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
 
 - name: delete_plan_entitlement
   method: delete
   path: /plans/:code/entitlements/:feature_code
   response_root: plan_entitlement
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
 
 - name: delete_plan_entitlement_value
   method: delete
   path: /plans/:code/entitlements/:feature_code/values/:privilege_code
   response_root: plan_entitlement
   api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
 
 - name: delete_plan_entitlement_privilege
   method: delete
   path: /plans/:code/entitlements/:feature_code/privileges/:privilege_code
   response_root: entitlement
   api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
 
 
 # Contracts and their entitlements
@@ -280,24 +337,33 @@
   path: /contracts
   root: contract
   api_version: 2
+  default_params:
+    external_customer_id: $customer.external_id
+    plan_code: $catalog_plan.code
 
 - name: update_contract
   method: put
   path: /contracts/:external_id
   root: contract
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
 
 - name: get_contract
   method: get
   path: /contracts/:external_id
   response_root: contract
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
 
 - name: delete_contract
   method: delete
   path: /contracts/:external_id
   response_root: contract
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
 
 - name: grant_contract_entitlement
   method: post
@@ -305,14 +371,20 @@
   root: entitlement
   response_root: contract_entitlement
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
 
 - name: get_contract_entitlements
   method: get
   path: /contracts/:external_id/entitlements
   response_root: contract_entitlements
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
 
 - name: get_contract_entitlements
+  default_params:
+    contractId: $contract.lago_id
   graphql: |
     query($contractId: ID!) {
       contractEntitlements(contractId: $contractId) { collection { code privileges { code value } } }
@@ -323,26 +395,40 @@
   path: /contracts/:external_id/entitlements/:feature_code
   response_root: contract_entitlement
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
 
 - name: update_contract_entitlement_value
   method: put
   path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
   response_root: contract_entitlement
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
 
 - name: delete_contract_entitlement
   method: delete
   path: /contracts/:external_id/entitlements/:feature_code
   response_root: contract_entitlement
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
 
 - name: delete_contract_entitlement_value
   method: delete
   path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
   response_root: contract_entitlement
   api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
 
 - name: update_contract_entitlement
+  default_params:
+    contractId: $contract.lago_id
   graphql: |
     mutation($contractId: ID!, $entitlement: EntitlementInput!) {
       updateContractEntitlement(input: {contractId: $contractId, entitlement: $entitlement}) {
@@ -358,24 +444,34 @@
   path: /subscriptions/:external_id/entitlements
   response_root: entitlements
   api_version: 1
+  default_params:
+    external_id: $subscription.external_id
 
 - name: update_subscription_entitlements
   method: patch
   path: /subscriptions/:external_id/entitlements
   root: entitlements
   api_version: 1
+  default_params:
+    external_id: $subscription.external_id
 
 - name: delete_subscription_entitlement
   method: delete
   path: /subscriptions/:external_id/entitlements/:feature_code
   response_root: entitlements
   api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+    feature_code: $feature.code
 
 - name: delete_subscription_entitlement_privilege
   method: delete
   path: /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
   response_root: entitlements
   api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+    feature_code: $feature.code
 
 # Plan charges
 
@@ -412,21 +508,29 @@
   path: /invoices/:lago_id
   response_root: invoice
   api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
 
 - name: refresh_invoice
   method: put
   path: /invoices/:lago_id/refresh
   response_root: invoice
   api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
 
 - name: finalize_invoice
   method: put
   path: /invoices/:lago_id/finalize
   response_root: invoice
   api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
 
 - name: void_invoice
   method: post
   path: /invoices/:lago_id/void
   response_root: invoice
   api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
