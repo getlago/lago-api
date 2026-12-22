@@ -1171,7 +1171,6 @@ RSpec.describe Contracts::UpdateService do
     end
 
     before do
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       contract
     end
 

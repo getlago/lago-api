@@ -130,8 +130,8 @@ describe ContractWallets::CreateService do
     it "logs the wallet creation only" do
       result
 
-      expect(Utils::ActivityLog).to have_received(:produce).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(result.contract_wallet, "contract_wallet.created", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced.once
+      expect(Utils::ActivityLog).to have_produced("contract_wallet.created").with(result.contract_wallet).after_commit
     end
 
     it "enqueues no job" do
@@ -164,7 +164,7 @@ describe ContractWallets::CreateService do
 
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].credit_amount": ["value_is_invalid"]})
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
 
       context "when the caller holds a transaction" do
@@ -208,7 +208,7 @@ describe ContractWallets::CreateService do
 
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].trigger": ["value_already_exist"]})
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

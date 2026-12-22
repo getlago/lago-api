@@ -15,8 +15,6 @@ describe CatalogWalletCreditAllocations::DestroyService do
   end
   let(:deleted_at) { nil }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the credit allocation" do
     expect(result).to be_success
     expect(result.credit_allocation).to eq(credit_allocation)
@@ -28,8 +26,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
   it "logs the deletion" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce)
-      .with(credit_allocation, "contract_wallet_credit_allocation.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet_credit_allocation.deleted").with(credit_allocation).after_commit
   end
 
   it "locks the contract, the wallet and the credit allocation" do
@@ -103,7 +100,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
       expect(result).to be_failure
       expect(result.error).to be_a(BaseService::NotFoundFailure)
       expect(result.error.error_code).to eq("credit_allocation_not_found")
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 
@@ -116,7 +113,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
         expect(result.error.code).to eq("contract_not_live")
         expect(credit_allocation.reload).to be_kept
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
   end
@@ -171,8 +168,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
     it "logs the deletion" do
       result
 
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(credit_allocation, "plan_wallet_credit_allocation.deleted", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("plan_wallet_credit_allocation.deleted").with(credit_allocation).after_commit
     end
 
     it "locks the plan wallet and the credit allocation" do
@@ -224,7 +220,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
         expect(result).to be_failure
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.error_code).to eq("credit_allocation_not_found")
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -236,7 +232,7 @@ describe CatalogWalletCreditAllocations::DestroyService do
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.error_code).to eq("plan_wallet_not_found")
         expect(credit_allocation.reload).to be_kept
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

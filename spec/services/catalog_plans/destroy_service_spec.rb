@@ -53,7 +53,7 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
         expect(plan_wallet.reload).to be_discarded
         expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
         expect(plan_rate_card.reload).to be_discarded
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(an_instance_of(PlanWalletCreditAllocation), any_args)
+        expect(Utils::ActivityLog).not_to have_produced.with(an_instance_of(PlanWalletCreditAllocation))
       end
 
       it "destroys the wallets before the rate cards" do

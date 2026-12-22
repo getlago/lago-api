@@ -44,7 +44,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
     def expect_no_write_and_no_event
       expect(sent_webhooks).to be_empty
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "when the contract is nil" do
@@ -108,14 +108,13 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           .with("contract_entitlement.updated", contract, {contract_entitlement: after_render})
 
         expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: after_render,
           changes: {"values" => [before_render[:values], after_render[:values]]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated")
+        expect(Utils::ActivityLog).not_to have_produced("contract.updated")
       end
 
       context "when the value is already removed" do
@@ -133,7 +132,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect(removal_rows).to eq([[nil, privilege.id]])
           # The first removal only.
           expect(sent_webhooks.size).to eq(1)
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
 
@@ -159,8 +158,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
             activity_object: after_render,
             changes: {"values" => [before_render[:values], after_render[:values]]}
           ).once
@@ -215,8 +213,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         expect(removal_rows).to be_empty
         expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
         expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: after_render,
           changes: {"values" => [[{privilege_code: "max", value: 20, plan_value: nil, source: "contract"}], []]}
         ).once
@@ -601,7 +598,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         expect(results.reject(&:success?).map { it.error.resource }).to eq(["privilege"])
         expect(Entitlement::SubscriptionFeatureRemoval.where(contract_id: contract.id, entitlement_privilege_id: privilege.id).count).to eq(1)
         expect(sent_webhooks.map(&:first)).to eq(["contract_entitlement.updated"])
-        expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract_entitlement.updated", any_args).once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
   end
