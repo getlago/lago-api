@@ -22,7 +22,8 @@ module Integrations
       def call
         calculation = Client.new(integration:).calculate(payload)
 
-        if calculation.success?
+        # A 400 comes after Fonoa accepted the key: it refuses the sample line, which the account may not support.
+        if calculation.success? || calculation.error.error_code == "validation"
           result
         elsif calculation.error.error_code == "invalid_api_key"
           result.single_validation_failure!(field: :api_key, error_code: "invalid_api_key")

@@ -60,15 +60,12 @@ RSpec.describe Integrations::Fonoa::ConnectionCheckService do
     end
   end
 
-  context "when Fonoa refuses the request" do
+  context "when Fonoa accepts the key but refuses the sample line" do
     let(:status) { 400 }
     let(:body) { {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json }
 
-    it "returns the failure of the client" do
-      expect(result).not_to be_success
-      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
-      expect(result.error.error_code).to eq("validation")
-      expect(result.error.error_message).to eq("customer.country: Invalid value")
+    it "passes the check" do
+      expect(result).to be_success
     end
   end
 
