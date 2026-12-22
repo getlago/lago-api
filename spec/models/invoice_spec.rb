@@ -2359,9 +2359,14 @@ RSpec.describe Invoice do
 
         context "when the purchase carries taxes" do
           let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, taxes_amount_cents: 1_600) }
+          let(:credit_invoice) { build(:invoice, customer:, organization:, billing_entity:, invoice_type: :credit) }
 
-          it "returns the tax invoice name" do
-            expect(invoice.document_invoice_name).to eq("Tax invoice")
+          it "matches the translated credit invoice name in every supported locale" do
+            I18n.available_locales.each do |locale|
+              I18n.with_locale(locale) do
+                expect(invoice.document_invoice_name).to eq(credit_invoice.document_invoice_name)
+              end
+            end
           end
         end
       end

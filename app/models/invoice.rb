@@ -692,13 +692,9 @@ class Invoice < ApplicationRecord
 
   def document_invoice_name
     return I18n.t("invoice.self_billed.document_name") if self_billed?
+    return I18n.t("invoice.prepaid_credit_invoice") if credit? || credit_purchase?
 
-    tax_invoice_country = TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
-    if credit? || (credit_purchase? && !(tax_invoice_country && taxes_amount_cents.positive?))
-      return I18n.t("invoice.prepaid_credit_invoice")
-    end
-
-    if tax_invoice_country
+    if TAX_INVOICE_LABEL_COUNTRIES.include?(billing_entity.country)
       return I18n.t("invoice.paid_tax_invoice") if paid_advance_charges?
       return I18n.t("invoice.document_tax_name")
     end
