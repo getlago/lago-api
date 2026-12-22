@@ -124,7 +124,7 @@ class Subscription < ApplicationRecord
   end
 
   def mark_as_active!(timestamp = Time.current)
-    self.started_at ||= timestamp
+    mark_as_started(timestamp)
     self.activated_at ||= timestamp
     self.lifetime_usage ||= previous_subscription&.lifetime_usage || build_lifetime_usage(organization:)
     self.lifetime_usage.recalculate_invoiced_usage = true
@@ -142,7 +142,7 @@ class Subscription < ApplicationRecord
   end
 
   def mark_as_incomplete!(timestamp = Time.current)
-    self.started_at ||= timestamp
+    mark_as_started(timestamp)
     incomplete!
   end
 
@@ -327,6 +327,17 @@ class Subscription < ApplicationRecord
   def last_subscription_fee
     fees.subscription.order(created_at: :desc).first
   end
+
+  private
+
+  # The usage pipeline ties events to a subscription only once started_at is written, which can
+  # be long after started_at itself: the write time bounds the events its usage buckets may miss.
+  def mark_as_started(timestamp)
+    return if started_at
+
+    self.started_at = timestamp
+    self.usage_dimensions_changed_at = Time.current
+  end
 end
 
 # == Schema Information
@@ -357,6 +368,7 @@ end
 #  subscription_at              :datetime
 #  terminated_at                :datetime
 #  trial_ended_at               :datetime
+#  usage_dimensions_changed_at  :datetime
 #  created_at                   :datetime         not null
 #  updated_at                   :datetime         not null
 #  billing_entity_id            :uuid
