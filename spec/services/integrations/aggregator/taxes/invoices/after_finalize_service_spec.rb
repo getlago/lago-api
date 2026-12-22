@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Invoices::ProviderTaxes::AfterFinalizeService do
+RSpec.describe Integrations::Aggregator::Taxes::Invoices::AfterFinalizeService do
   subject(:result) { described_class.call(invoice:) }
 
   let(:organization) { create(:organization) }
