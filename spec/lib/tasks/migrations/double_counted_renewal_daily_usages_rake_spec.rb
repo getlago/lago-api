@@ -14,13 +14,18 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
   let(:external_ids) { ["sub_seats"] }
   let(:subscription) { organization.subscriptions.find_by!(external_id: "sub_seats") }
   let(:daily_usage) { last_daily_usage(subscription) }
-  let(:midnight) { 0 } # UTC hour at which a day starts for the customer
+  let(:midnight) { 0 } # UTC hour at which a day starts for the customer, negative when it is on the day before
+  let(:last_day_seats) { [] }
   let(:env) { {"ORGANIZATION_ID" => organization.id, "FROM_DATE" => "2025-02-15", "DRY_RUN" => "false"} }
 
   def send_usage(code, properties)
     external_ids.each do |external_subscription_id|
       create_event({code:, transaction_id: SecureRandom.uuid, external_subscription_id:, properties:})
     end
+  end
+
+  def start_of_day(month, day)
+    DateTime.new(2025, month, day, 0, 10) + midnight.hours
   end
 
   def last_daily_usage(subscription)
@@ -80,14 +85,15 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
     end
 
     travel_to(DateTime.new(2025, 1, 1, 12)) { %w[a b].each { send_usage("seats", {seat_id: it, operation_type: "add"}) } }
-    travel_to(DateTime.new(2025, 2, 1, midnight, 10)) { perform_billing }
+    travel_to(start_of_day(2, 1)) { perform_billing }
     travel_to(DateTime.new(2025, 2, 10, 12)) do
       send_usage("seats", {seat_id: "c", operation_type: "add"})
       send_usage("calls", {count: 5})
     end
-    travel_to(DateTime.new(2025, 2, 28, midnight, 10)) { perform_usage_update }
-    travel_to(DateTime.new(2025, 3, 1, midnight, 10)) { perform_billing }
-    travel_to(DateTime.new(2025, 4, 1, midnight, 10)) { perform_billing }
+    travel_to(start_of_day(2, 28)) { perform_usage_update }
+    travel_to(DateTime.new(2025, 2, 28, 20)) { last_day_seats.each { send_usage("seats", {seat_id: it, operation_type: "add"}) } }
+    travel_to(start_of_day(3, 1)) { perform_billing }
+    travel_to(start_of_day(4, 1)) { perform_billing }
     travel_back
 
     organization.subscriptions.each { double_count(last_daily_usage(it)) }
@@ -180,6 +186,49 @@ RSpec.describe "migrations:double_counted_renewal_daily_usages", :premium, :time
       expect(seats_usage(daily_usage.usage).first).to eq(3)
       expect(daily_usage.attributes).to include(dates)
       expect(BigDecimal(daily_usage.usage_diff["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }["units"])).to eq(0)
+    end
+  end
+
+  context "when seats were added after the last day ended in the new timezone" do
+    let(:last_day_seats) { ["d"] }
+
+    before do
+      # 2 seats added + 4 seats renewed
+      daily_usage.usage["charges_usage"].find { it["charge"]["lago_id"] == seats_charge.id }["units"] = "6.0"
+      daily_usage.save!
+      customer.update!(timezone: "Asia/Tokyo")
+    end
+
+    it "keeps these seats" do
+      expect(run_task).to include("units=6.0->4.0", "Summary: repaired=1")
+      expect(customer.reload.timezone).to eq("Asia/Tokyo")
+    end
+  end
+
+  context "when the dates of the period are not found anymore" do
+    let(:customer) { create(:customer, organization:, timezone: "Asia/Kolkata") }
+    let(:midnight) { -5.5 }
+
+    before { customer.update!(timezone: "UTC") }
+
+    it "skips the row" do
+      output = nil
+      expect { output = run_task }.not_to change { daily_usage.reload.attributes }
+
+      expect(output).to include("Summary: skipped_period_changed=1")
+    end
+  end
+
+  context "when the customer is 13 hours ahead of UTC" do
+    let(:customer) { create(:customer, organization:, timezone: "Pacific/Auckland") }
+    let(:midnight) { -13 }
+
+    it "repairs the last day and leaves the day before" do
+      day_before = subscription.daily_usages.find_by!(usage_date: Date.new(2025, 2, 27))
+
+      expect { expect(run_task).to include("usage_date=2025-02-28 repaired", "Summary: repaired=1") }
+        .not_to change { day_before.reload.attributes }
+      expect(seats_usage(daily_usage.reload.usage).first).to eq(3)
     end
   end
 
