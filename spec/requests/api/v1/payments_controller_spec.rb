@@ -69,19 +69,21 @@ RSpec.describe Api::V1::PaymentsController do
 
     context "when invoice is a credit purchase", :premium do
       let(:invoice) do
-        create(:invoice, :credit_purchase, organization:, customer:, status: :open, total_amount_cents: 1000, tax_status:)
+        create(:invoice, :credit_purchase, organization:, customer:, status: :finalized, total_amount_cents: 1000)
       end
-      let(:tax_status) { "succeeded" }
 
-      context "when its taxes are pending" do
-        let(:tax_status) { "pending" }
+      context "when the invoice is hidden until its payment" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, organization:, customer:, status: :open, total_amount_cents: 1000)
+        end
         let(:params) { {invoice_id: invoice.id, amount_cents: 1000, reference: "ref1"} }
 
-        it "returns a forbidden error" do
-          subject
+        it "returns a not found error without recording a payment" do
+          expect { subject }.not_to change { invoice.reload.attributes }
 
-          expect(response).to have_http_status(:forbidden)
-          expect(json[:code]).to eq("invoice_taxes_pending")
+          expect(response).to have_http_status(:not_found)
+          expect(json[:code]).to eq("invoice_not_found")
+          expect(invoice.payments).to be_empty
         end
       end
 
