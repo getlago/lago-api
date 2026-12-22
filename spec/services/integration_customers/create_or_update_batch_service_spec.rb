@@ -193,6 +193,43 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
       end
     end
 
+    context "when creating a Fonoa link" do
+      let(:fonoa_integration) { create(:fonoa_integration, organization:) }
+      let(:integration_customers) { [{integration_type: "fonoa", integration_code:}] }
+      let(:integration_code) { fonoa_integration.code }
+      let(:new_customer) { true }
+
+      before { IntegrationCustomers::BaseCustomer.destroy_all }
+
+      it "calls create job" do
+        expect { service_call }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+          integration_customer_params: integration_customers.first,
+          integration: fonoa_integration,
+          customer:
+        )
+      end
+
+      context "when the existing customer has no Fonoa link" do
+        let(:new_customer) { false }
+
+        it "calls create job" do
+          expect { service_call }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            customer:
+          )
+        end
+      end
+
+      context "when no Fonoa integration has the code" do
+        let(:integration_code) { "unknown" }
+
+        it "does not call create job" do
+          expect { service_call }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+        end
+      end
+    end
+
     context "when updating integration customer" do
       let(:integration_customer) { create(:netsuite_customer, customer:, integration:) }
       let(:integration_code) { integration.code }
