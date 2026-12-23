@@ -29,6 +29,7 @@ module Invoices
 
           CatalogWallets::Ledger::ReopenService.call!(wallet_transaction:)
           reopen_invoice
+          release_failed_tax_job_lock
           Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
           result.invoice = invoice
         end
@@ -48,6 +49,12 @@ module Invoices
       invoice.issuing_date = invoice.issuing_date_on_finalization
       invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
       invoice.update!(status: :open, tax_status: :pending)
+    end
+
+    # The failed tax job commits the failure before it releases its uniqueness lock, which would drop the retry's job.
+    def release_failed_tax_job_lock
+      job = Invoices::ProviderTaxes::PullTaxesAndApplyJob.new(invoice:)
+      job.lock_strategy.unlock(resource: job.lock_key)
     end
 
     # The wallet keeps one pending automatic top-up at a time (index_catalog_wallet_transactions_one_pending_ongoing_balance).

@@ -86,6 +86,26 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     end
   end
 
+  context "when the failed tax job has not released its uniqueness lock yet" do
+    around do |example|
+      ActiveJob::Uniqueness.reset_manager!
+      example.run
+      Invoices::ProviderTaxes::PullTaxesAndApplyJob.unlock!
+      ActiveJob::Uniqueness.test_mode!
+    end
+
+    before do
+      Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:)
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+    end
+
+    it "queues the tax job of the retry" do
+      expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
+
+      expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+    end
+  end
+
   context "when a second retry runs on a copy loaded before the first" do
     let(:stale_invoice) { Invoice.find(invoice.id) }
 

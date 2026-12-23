@@ -1787,6 +1787,39 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(wallet_transaction.reload).to be_pending
         end
 
+        context "when the customer's day changes" do
+          let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/Los_Angeles") }
+          let(:retried_on) { Date.new(2026, 12, 4) }
+
+          # 23:59:59 on December 4 in Los Angeles.
+          around { |example| travel_to(Time.utc(2026, 12, 5, 7, 59, 59)) { example.run } }
+
+          before { invoice.update!(issuing_date: retried_on, payment_due_date: retried_on + 30.days, net_payment_term: 30) }
+
+          it "keeps the day sent to the provider when midnight falls before its answer" do
+            stub_nango_action(lambda { |_request|
+              travel 2.seconds
+              {status: 200, body:}
+            })
+            perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { described_class.call!(invoice:) }
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-04", "tax_date" => "2026-12-04")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 4), payment_due_date: Date.new(2027, 1, 3) # Dec 4 + net 30
+            )
+          end
+
+          it "taxes and dates the purchase on the job's day when midnight falls before the job" do
+            travel 2.seconds
+            perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { described_class.call!(invoice:) }
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-05", "tax_date" => "2026-12-05")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 5), payment_due_date: Date.new(2027, 1, 4) # Dec 5 + net 30
+            )
+          end
+        end
+
         it "finalizes the purchase in a job once the taxes commit" do
           expect { pull_taxes_service.call }
             .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
