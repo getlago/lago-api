@@ -473,6 +473,23 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
                 expect(fixed_charge_fee.amount_cents).to eq(54_839)
               end
             end
+
+            context "when the customer is not in UTC" do
+              let(:customer) { build(:customer, organization:, billing_entity:, timezone: "America/Los_Angeles") }
+              let(:timestamp) { Time.find_zone("America/Los_Angeles").parse("2024-03-15 12:00") }
+
+              it "prorates on the days of the customer timezone" do
+                travel_to(timestamp) do
+                  result = preview_service.call
+
+                  expect(result).to be_success
+
+                  # March 15 to March 31 is 17 days out of 31: 100 * 1000 * 17 / 31 = 54838.7
+                  fixed_charge_fee = result.invoice.fees.find { |f| f.fee_type == "fixed_charge" }
+                  expect(fixed_charge_fee.amount_cents).to eq(54_839)
+                end
+              end
+            end
           end
         end
 

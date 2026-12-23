@@ -68,7 +68,8 @@ module ApiKeys
       # this keeps one key across a deploy.
       api_key_attributes = column_attributes(cache_json["api_key"], ApiKey)
       organization_attributes = column_attributes(cache_json["organization"], Organization)
-      unless api_key_attributes && organization_attributes
+      organization = Organization.instantiate(organization_attributes) if organization_attributes
+      unless api_key_attributes && organization && restore_sandbox_lock(organization, cache_json)
         Rails.cache.delete(cache_key)
         return
       end
@@ -76,7 +77,20 @@ module ApiKeys
       api_key = ApiKey.instantiate(api_key_attributes)
 
       # Avoid returning an expired API key
-      [api_key, Organization.instantiate(organization_attributes)] unless api_key.expired?
+      [api_key, organization] unless api_key.expired?
+    end
+
+    # Whether a sandbox is locked depends on its production organization, so the answer is cached with the key.
+    # False when the entry of a sandbox lacks it (written by a previous release, or with self-serve off).
+    def restore_sandbox_lock(organization, cache_json)
+      return true unless caches_sandbox_lock?(organization)
+
+      organization.cached_sandbox_lock = cache_json["sandbox_locked"]
+      !organization.cached_sandbox_lock.nil?
+    end
+
+    def caches_sandbox_lock?(organization)
+      Lago::SelfServe.enabled? && organization.sandbox?
     end
 
     # The cached attributes of the model's columns, or nil when the entry is not an object or misses a column.
@@ -98,12 +112,13 @@ module ApiKeys
 
       # A request can read the key from the database just before it is revoked or updated. Writing only when
       # the cache is empty keeps that stale copy from replacing the marker left by `expire_cache`.
+      organization = api_key.organization
+      entry = {organization: organization.attributes, api_key: api_key.attributes}
+      entry[:sandbox_locked] = organization.sandbox_locked? if caches_sandbox_lock?(organization)
+
       Rails.cache.write(
         cache_key,
-        {
-          organization: api_key.organization.attributes,
-          api_key: api_key.attributes
-        }.to_json,
+        entry.to_json,
         expires_in: expiration,
         unless_exist: true
       )
