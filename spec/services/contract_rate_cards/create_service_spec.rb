@@ -260,6 +260,18 @@ RSpec.describe ContractRateCards::CreateService do
     end
   end
 
+  context "when the contract's currency changed since it was loaded" do
+    let(:contract) { create(:contract, :pending, organization:, customer:, currency: "EUR") }
+
+    before { Contract.find(contract.id).update!(currency: "USD") }
+
+    it "compares the card with the current currency" do
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+      expect(contract.applied_rate_cards.reload).to be_empty
+    end
+  end
+
   context "when the card currency does not match the contract currency" do
     let(:rate_card) { create(:rate_card, organization:, currency: "USD") }
 
