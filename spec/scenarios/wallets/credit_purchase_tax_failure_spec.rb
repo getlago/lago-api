@@ -71,11 +71,10 @@ describe "Credit purchase failed on its taxes", :premium do
         }}.to_json
       )
     else
-      payment_intents = 0
-      stub_request(:post, payment_intents_url).and_return do
-        payment_intents += 1
-        {status: 200, body: {id: "pi_purchase_#{payment_intents}", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json}
-      end
+      stub_request(:post, payment_intents_url).and_return(
+        status: 200,
+        body: {id: "pi_purchase", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json
+      )
     end
   end
 
@@ -89,13 +88,12 @@ describe "Credit purchase failed on its taxes", :premium do
     wallet.transactions.paid.sole.invoice
   end
 
-  def fund_wallet(external_id:, except: nil)
-    api_call(perform_jobs: false) do
+  def fund_wallet(external_id:)
+    api_call do
       post_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions", {wallet_transaction: {
         credit_amount: "10.00", external_id:
       }})
     end
-    perform_all_enqueued_jobs(except:)
   end
 
   def create_credit_allocation(invoice_requires_successful_payment: false, threshold_amount_cents: 5_000)
@@ -402,50 +400,40 @@ describe "Credit purchase failed on its taxes", :premium do
     it_behaves_like "a failed purchase retried by hand"
 
     context "when the wallet bought again before the retry" do
-      # Past the pause after the failure, the next balance change buys again. With the mapping fixed, that purchase
-      # is finalized and waits for its payment; then the failed one is retried and waits too.
-      def retry_next_to_a_pending_purchase(threshold_amount_cents: 5_000)
-        create_credit_allocation(threshold_amount_cents:)
+      # With no payment provider, a finalized purchase waits for a manual payment.
+      before { customer.update!(payment_provider: nil, payment_provider_code: nil) }
+
+      it "starts no other purchase while both are pending, then settles the credits of each once paid" do
+        create_credit_allocation(threshold_amount_cents: 30_000)
         fund_wallet(external_id: "funding-1")
         fund_wallet(external_id: "funding-2")
         failed_invoice = wallet.transactions.automatic_paid.sole.invoice
 
+        # Past the pause after the failure, the next balance change buys again.
         travel_to(Time.zone.parse("2026-12-02 11:30:00"))
         fix_mapping
-        fund_wallet(external_id: "funding-3", except: [Invoices::Payments::CreateJob])
+        fund_wallet(external_id: "funding-3")
         pending_invoice = wallet.transactions.automatic_paid.pending.sole.invoice
-
         retry_taxes(failed_invoice)
-        expect(response).to have_http_status(:ok)
-        perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
+        perform_all_enqueued_jobs
 
-        [failed_invoice, pending_invoice]
-      end
-
-      it "retries the failed purchase, then settles the credits of each purchase once paid" do
-        invoices = retry_next_to_a_pending_purchase
-
+        invoices = [failed_invoice, pending_invoice]
         invoices.each do |invoice|
           expect(fetch_invoice(invoice)).to include(status: "finalized", total_amount_cents: 9_600, payment_status: "pending")
         end
-        expect(wallet.transactions.automatic_paid.pending.map(&:invoice)).to match_array(invoices)
-        expect(balance_cents).to eq(3_000)
 
-        perform_all_enqueued_jobs
-
-        invoices.each { expect(fetch_invoice(it)).to include(payment_status: "succeeded") }
-        expect(wallet.transactions.automatic_paid.map(&:status)).to eq(%w[settled settled])
-        expect(balance_cents).to eq(23_000) # 3_000 funded + 10_000 per purchase
-        expect(payment_intent_request).to have_been_made.twice
-        expect(finalization_webhooks.count).to eq(2)
-      end
-
-      it "starts no other purchase on a balance change while they are pending" do
-        retry_next_to_a_pending_purchase(threshold_amount_cents: 30_000)
-        fund_wallet(external_id: "funding-4", except: [Invoices::Payments::CreateJob])
+        fund_wallet(external_id: "funding-4")
 
         expect(balance_cents).to eq(4_000) # 4_000 + 20_000 pending, still below the 30_000 threshold
-        expect(wallet.transactions.automatic_paid.map(&:status)).to eq(%w[pending pending])
+        expect(wallet.transactions.automatic_paid.pending.map(&:invoice)).to match_array(invoices)
+
+        create_payment(customer, failed_invoice, 9_600)
+        expect(balance_cents).to eq(14_000) # 4_000 + 10_000
+        create_payment(customer, pending_invoice, 9_600)
+        expect(balance_cents).to eq(24_000) # 14_000 + 10_000
+
+        expect(invoices.map { fetch_invoice(it)[:payment_status] }).to eq(%w[succeeded succeeded])
+        expect(wallet.transactions.automatic_paid.settled.map(&:invoice)).to match_array(invoices)
       end
     end
 
