@@ -36,6 +36,7 @@ module Invoices
           invoice.tax_status = :pending if %i[provider vies].include?(tax_source)
           invoice.open!
           wallet_transaction.update!(invoice:)
+          CatalogWallets::TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.created", wallet_transaction)
 
           # A purchase waiting for VIES is picked up by Customers::ViesCheckJob once the check ends.
           case tax_source

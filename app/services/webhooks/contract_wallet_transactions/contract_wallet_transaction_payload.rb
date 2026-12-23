@@ -3,12 +3,6 @@
 module Webhooks
   module ContractWalletTransactions
     module ContractWalletTransactionPayload
-      def call
-        return unless current_organization.catalog_wallets_enabled?
-
-        super
-      end
-
       private
 
       def object_serializer

@@ -28,6 +28,16 @@ describe CatalogWallets::Ledger::SettleService do
     end
   end
 
+  it "reports settlement of an existing entry after commit" do
+    expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+      .with("contract_wallet_transaction.updated", wallet_transaction, anything)
+  end
+
+  it "reports creation when a new entry settles immediately" do
+    expect { described_class.call(wallet_transaction:, new_entry: true) }.to have_enqueued_job_after_commit(SendWebhookJob)
+      .with("contract_wallet_transaction.created", wallet_transaction, anything)
+  end
+
   it "raises the balance by the entry's credit" do
     expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000)
   end
@@ -138,6 +148,10 @@ describe CatalogWallets::Ledger::SettleService do
   context "when the entry is already settled" do
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000, settled_at: 2.days.ago)
+    end
+
+    it "skips the webhook on a repeated settlement" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
     end
 
     it "changes nothing" do

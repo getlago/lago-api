@@ -155,8 +155,8 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
-  context "when it is outbound" do
-    let(:invoice) { create(:invoice, organization:, customer:) }
+  context "when it is outbound and the invoice is still generating" do
+    let(:invoice) { create(:invoice, organization:, customer:, status: :generating) }
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: contract_wallet, invoice:,
         credit_amount_cents: 2500, settled_at: Time.zone.parse("2026-09-30 08:30:00"))

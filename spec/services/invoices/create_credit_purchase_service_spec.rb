@@ -24,6 +24,17 @@ describe Invoices::CreateCreditPurchaseService do
   end
   let(:tax) { create(:tax, organization:, rate: 20) }
 
+  context "when the organization subscribes to wallet transactions" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+    it "reports the entry once when linking its invoice" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_wallet_transaction.created", wallet_transaction, anything)
+
+      expect { described_class.call(wallet_transaction:) }.not_to have_enqueued_job(SendWebhookJob)
+    end
+  end
+
   shared_examples "an untaxed hidden purchase" do
     it "builds the invoice open with no tax" do
       expect { result }.not_to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob)
