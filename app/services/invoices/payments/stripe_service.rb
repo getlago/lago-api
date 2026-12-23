@@ -88,6 +88,11 @@ module Invoices
         result
       rescue ::Stripe::CardError, ::Stripe::InvalidRequestError, ::Stripe::AuthenticationError, Stripe::PermissionError => e
         result.third_party_failure!(third_party: PROVIDER_NAME, error_code: e.code, error_message: e.message)
+      rescue ::Stripe::APIError => e
+        # A concurrent request is using the idempotency key. Retried, this one gets the same session.
+        raise unless e.http_status == 409
+
+        result.lock_acquisition_failure!(message: e.message, error: e)
       end
 
       # NOTE: Expires the hosted Stripe Checkout open Session so it can no longer be paid.

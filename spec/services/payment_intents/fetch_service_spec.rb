@@ -242,8 +242,10 @@ RSpec.describe PaymentIntents::FetchService do
             allow(invoice).to receive(:lock!).and_raise(ActiveRecord::LockWaitTimeout)
           end
 
-          it "asks for a retry" do
+          it "asks for a retry without saving the link" do
             expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+            expect(PaymentIntent.where(invoice:).pluck(:status, :payment_url)).to eq([["active", nil]])
+            expect(PaymentIntents::ExpireJob).not_to have_been_enqueued
           end
         end
       end
@@ -261,16 +263,28 @@ RSpec.describe PaymentIntents::FetchService do
         ])
       end
 
+      it "limits the wait to expire an outdated link" do
+        create(:payment_intent, :awaiting_expiration, invoice:)
+        statements = []
+        record = ->(*, payload) { statements << payload[:sql] if payload[:sql].match?(/lock_timeout|UPDATE "payment_intents"/) }
+
+        ActiveSupport::Notifications.subscribed(record, "sql.active_record") { described_class.call(invoice:) }
+
+        expect(statements.first(2)).to match(["SET LOCAL lock_timeout = '3s'", a_string_starting_with('UPDATE "payment_intents"')])
+      end
+
       context "when a concurrent request saves its link first" do
         let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 0) }
         let(:first_session_id) { "cs_first" }
         let(:second_session_id) { "cs_second" }
         let(:generate_payment_url_result) { Invoices::Payments::WhopService::RESULTS.fetch(:generate_payment_url).new }
+        let(:change_after_first_link) { nil }
         let(:unused_intent) { PaymentIntent.find_by(provider_session_id: "cs_second") }
 
         before do
           allow(payment_provider_service).to receive(:call!) do |_, _, payment_intent|
             PaymentIntent.find(payment_intent.id).update!(payment_url: "https://example.com/first", provider_session_id: first_session_id)
+            change_after_first_link&.call
             generate_payment_url_result.tap do |r|
               r.payment_url = "https://example.com/second"
               r.provider_session_id = second_session_id
@@ -287,27 +301,53 @@ RSpec.describe PaymentIntents::FetchService do
           expect(unused_intent).to be_expired
         end
 
-        context "when the first link is outdated too" do
+        context "when this request read the amount due before the first one did" do
           before do
             invoice
             Invoice.find(invoice.id).update!(total_paid_amount_cents: 400)
+          end
+
+          it "returns the first link, which has the right amount" do
+            expect(result.payment_intent).to have_attributes(status: "active", provider_session_id: "cs_first")
+            expect(unused_intent).to be_expired
+          end
+        end
+
+        context "when the amount due changes after the first link is saved" do
+          let(:change_after_first_link) do
+            -> { Invoices::UpdateService.call!(invoice: Invoice.find(invoice.id), params: {total_paid_amount_cents: 400}) }
           end
 
           it "closes both links and asks for a retry" do
             expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
             expect(PaymentIntent.where(invoice:).pluck(:status, :provider_session_id))
               .to contain_exactly(["expired", "cs_first"], ["expired", "cs_second"])
-            expect(PaymentIntents::ExpireJob).to have_been_enqueued.twice
+            %w[cs_first cs_second].each do |provider_session_id|
+              expect(PaymentIntents::ExpireJob).to have_been_enqueued
+                .with(invoice, having_attributes(provider_session_id:)).at_least(:once)
+            end
+          end
+        end
+
+        context "when the provider returns the same session to both" do
+          let(:second_session_id) { "cs_first" }
+
+          it "returns that link and keeps it open" do
+            expect(result.payment_intent).to have_attributes(status: "active", provider_session_id: "cs_first")
+            expect(PaymentIntent.where(invoice:).count).to eq(1)
+            expect(PaymentIntents::ExpireJob).not_to have_been_enqueued
           end
         end
 
         context "when another transaction holds the invoice for too long" do
           before { allow(invoice).to receive(:lock!).and_raise(ActiveRecord::LockWaitTimeout) }
 
-          it "asks for a retry and keeps the first link" do
+          it "asks for a retry, keeps the first link and closes the second" do
             expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
-            expect(PaymentIntent.where(invoice:).pluck(:status, :provider_session_id)).to eq([["active", "cs_first"]])
-            expect(PaymentIntents::ExpireJob).not_to have_been_enqueued
+            expect(PaymentIntent.where(invoice:).pluck(:status, :provider_session_id))
+              .to contain_exactly(["active", "cs_first"], ["expired", "cs_second"])
+            expect(PaymentIntents::ExpireJob).to have_been_enqueued.once
+              .with(invoice, having_attributes(provider_session_id: "cs_second"))
           end
         end
 

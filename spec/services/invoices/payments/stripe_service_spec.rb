@@ -63,6 +63,24 @@ RSpec.describe Invoices::Payments::StripeService do
       )
     end
 
+    context "when Stripe is still creating the session of a concurrent request" do
+      before { allow(::Stripe::Checkout::Session).to receive(:create).and_raise(::Stripe::APIError.new("key in use", http_status: 409)) }
+
+      it "asks for a retry" do
+        result = described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+      end
+    end
+
+    context "when Stripe has a server error" do
+      before { allow(::Stripe::Checkout::Session).to receive(:create).and_raise(::Stripe::APIError.new("down", http_status: 500)) }
+
+      it "raises the error" do
+        expect { described_class.call(:generate_payment_url, invoice, payment_intent) }.to raise_error(::Stripe::APIError)
+      end
+    end
+
     context "when the invoice is in a currency Stripe reads in hundredths" do
       let(:invoice) do
         create(

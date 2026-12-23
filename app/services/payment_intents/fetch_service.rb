@@ -12,7 +12,8 @@ module PaymentIntents
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
 
-      PaymentIntent.awaiting_expiration.find_by(invoice:)&.expired!
+      outdated_intent = PaymentIntent.awaiting_expiration.find_by(invoice:)
+      with_short_lock_wait { outdated_intent.expired! } if outdated_intent
       payment_intent = PaymentIntent.non_expired.find_or_create_by!(invoice:, organization: invoice.organization)
 
       if payment_intent.payment_url.blank?
@@ -55,8 +56,10 @@ module PaymentIntents
       with_short_lock_wait do
         invoice.lock!
         payment_intent.lock!
+        # A link saved by a concurrent request had the right amount, and any change since then expired it.
+        right_amount = payment_intent.payment_url.present? || invoice.total_due_amount_cents == amount_cents
         record_link(payment_intent, link)
-        next true if payment_intent.active? && payable? && invoice.total_due_amount_cents == amount_cents
+        next true if payment_intent.active? && payable? && right_amount
 
         expire_and_close(payment_intent)
         false
@@ -82,10 +85,9 @@ module PaymentIntents
     def expire_unchecked_link(payment_intent, link)
       with_short_lock_wait do
         payment_intent.lock!
-        next if payment_intent.payment_url.present?
-
+        saved_by_concurrent_request = payment_intent.payment_url.present?
         record_link(payment_intent, link)
-        expire_and_close(payment_intent)
+        expire_and_close(payment_intent) unless saved_by_concurrent_request
       end
     end
 

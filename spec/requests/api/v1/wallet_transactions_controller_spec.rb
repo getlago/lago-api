@@ -651,6 +651,25 @@ RSpec.describe Api::V1::WalletTransactionsController do
         end
       end
 
+      context "when the invoice is closed while its link is being created" do
+        let(:invoice) { create(:invoice, customer:, organization:, status: :open) }
+
+        before do
+          allow(::Stripe::Checkout::Session).to receive(:create) do
+            Invoice.find(invoice.id).closed!
+            {"url" => generated_payment_url, "id" => "cs_late"}
+          end
+        end
+
+        it "asks for a retry and expires the link" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:code]).to eq("lock_acquisition_failed")
+          expect(PaymentIntent.find_by(provider_session_id: "cs_late")).to be_expired
+        end
+      end
+
       context "when the invoice is still generating" do
         let(:invoice) { create(:invoice, customer:, organization:, status: :generating) }
 

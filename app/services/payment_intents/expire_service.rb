@@ -16,8 +16,12 @@ module PaymentIntents
       payment_intents = payment_intent ? payment_intents.where(id: payment_intent.id) : payment_intents.active
 
       payment_intents.find_each do |intent|
-        expire_provider_link(intent) if intent.provider_session_id.present?
-        intent.expire_now! if intent.active?
+        closed_session_id = intent.provider_session_id
+        expire_provider_link(intent) if closed_session_id.present?
+        intent.with_lock { intent.expire_now! if intent.active? }
+
+        # The link was saved after the intent was read.
+        PaymentIntents::ExpireJob.perform_after_commit(invoice, intent) if intent.provider_session_id != closed_session_id
       end
 
       result.payment_intents = payment_intents
