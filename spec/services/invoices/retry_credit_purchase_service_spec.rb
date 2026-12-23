@@ -30,7 +30,10 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     )
   end
 
+  let(:tax_customer) { create(:anrok_customer, customer:, integration: create(:anrok_integration, organization:)) }
+
   before do
+    tax_customer
     wallet_transaction
     create(:error_detail, owner: invoice, organization:, error_code: "tax_error")
   end
@@ -70,6 +73,19 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     )
   end
 
+  context "when the customer's day is not the UTC day" do
+    let(:customer) { create(:customer, organization:, timezone: "America/Los_Angeles") }
+
+    it "dates the invoice on the customer's retry day" do
+      travel_to(Time.zone.parse("2026-12-05 03:00:00")) { result }
+
+      expect(invoice.reload).to have_attributes(
+        issuing_date: Date.new(2026, 12, 4),
+        payment_due_date: Date.new(2027, 1, 3)
+      )
+    end
+  end
+
   context "when a second retry runs on a copy loaded before the first" do
     let(:stale_invoice) { Invoice.find(invoice.id) }
 
@@ -95,6 +111,23 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     it_behaves_like "a refused retry", BaseService::MethodNotAllowedFailure, "invalid_status"
   end
 
+  context "when the entry is pending" do
+    let(:wallet_transaction) do
+      create(
+        :catalog_wallet_transaction,
+        :pending,
+        organization:,
+        catalog_wallet: wallet,
+        invoice:,
+        invoice_requires_successful_payment: false,
+        purchase_amount_cents: 8_000,
+        credit_amount_cents: 10_000
+      )
+    end
+
+    it_behaves_like "a refused retry", BaseService::MethodNotAllowedFailure, "invalid_status"
+  end
+
   context "when the contract is terminated" do
     let(:contract) { create(:contract, :terminated, organization:, customer:) }
 
@@ -111,6 +144,12 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     before { wallet.discard! }
 
     it_behaves_like "a refused retry", BaseService::NotFoundFailure, "contract_wallet_not_found"
+  end
+
+  context "when the customer is no longer linked to a tax provider" do
+    before { IntegrationCustomers::DestroyService.call!(integration_customer: tax_customer) }
+
+    it_behaves_like "a refused retry", BaseService::ForbiddenFailure, "tax_provider_not_linked"
   end
 
   context "when the purchase is an automatic top-up" do

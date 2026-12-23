@@ -126,7 +126,10 @@ RSpec.describe Invoices::RetryService do
         )
       end
 
-      before { wallet_transaction }
+      before do
+        create(:anrok_customer, customer:, integration: create(:anrok_integration, organization:))
+        wallet_transaction
+      end
 
       it "reopens it hidden with its entry pending, rather than as a pending invoice" do
         result = described_class.call(invoice: purchase)

@@ -6,8 +6,7 @@ module Clock
 
     def perform
       Invoice
-        .failed
-        .where.not(invoice_type: :credit_purchase)
+        .retryable_in_batch
         .joins(:error_details)
         .where("error_details.details ? 'tax_error_message'")
         .where("error_details.details ->> 'tax_error_message' ILIKE ?", "%API limit%").find_each do |i|

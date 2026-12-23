@@ -38,8 +38,7 @@ module Invoices
     attr_reader :organization
 
     def invoices
-      # A failed credit purchase is retried by hand only.
-      @invoices ||= organization.invoices.where(status: :failed).where.not(invoice_type: :credit_purchase)
+      @invoices ||= organization.invoices.retryable_in_batch
     end
   end
 end

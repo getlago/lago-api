@@ -24,6 +24,7 @@ module Invoices
           next result.forbidden_failure!(code: "contract_not_active") unless wallet.contract.open_for_wallet_credit?
           next result.not_found_failure!(resource: "contract_wallet") if wallet.discarded?
           next result.forbidden_failure!(code: "wallet_terminated") if wallet.terminated_at?
+          next result.forbidden_failure!(code: "tax_provider_not_linked") unless invoice.customer.tax_customer
           next result.forbidden_failure!(code: "automatic_top_up_pending") if automatic_top_up_pending?(wallet_transaction)
 
           CatalogWallets::Ledger::ReopenService.call!(wallet_transaction:)
