@@ -146,7 +146,7 @@ module Contracts
       end
       # Omitted or null keeps the taxes, and an empty list removes them.
       tax_codes = params[:tax_codes]
-      tax_codes = catalog_plan&.taxes&.pluck(:code) || [] if tax_codes.nil? && copies_replaced
+      tax_codes = plan_tax_codes if tax_codes.nil? && copies_replaced
       taxes_changed = !tax_codes.nil? && Contracts::ApplyTaxesService.call!(contract:, tax_codes:).taxes_changed
       # The taxes are part of the contract's body, so their change dates it too.
       contract.updated_at = Time.current if taxes_changed

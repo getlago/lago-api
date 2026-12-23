@@ -154,11 +154,12 @@ module Contracts
       requested_sync_from_plan != false
     end
 
-    # A contract that doesn't follow its plan takes a copy of its taxes, unless the request has its own.
     def tax_codes
-      return params[:tax_codes] if !params[:tax_codes].nil? || catalog_plan.nil? || sync_from_plan?
-
-      @tax_codes ||= catalog_plan.taxes.pluck(:code)
+      if !params[:tax_codes].nil? || catalog_plan.nil? || sync_from_plan?
+        params[:tax_codes]
+      else
+        plan_tax_codes
+      end
     end
 
     # The customer's currency is only a default, for a contract without a plan nor a requested currency.
