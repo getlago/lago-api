@@ -53,7 +53,7 @@ module PaymentRequests
         )
         update_invoices_payment_status(
           payment_status: payable_payment_status,
-          payment_refused: mh_status == "FAILED",
+          payment_refused: payment.provider_refused?(provider_status: mh_status, payable_status: payable_payment_status),
           processing: payment.status == "pending"
         )
         result.payment = payment
@@ -76,7 +76,11 @@ module PaymentRequests
         processing = status == "pending"
         payment_status = moneyhash_payment_provider.payable_payment_status(status)
         update_payable_payment_status(payment_status:, processing:)
-        update_invoices_payment_status(payment_status:, payment_refused: status == "FAILED", processing:)
+        update_invoices_payment_status(
+          payment_status:,
+          payment_refused: payment.provider_refused?(provider_status: status, payable_status: payment_status),
+          processing:
+        )
 
         PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_later if result.payable.payment_failed?
         result

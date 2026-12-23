@@ -640,7 +640,10 @@ RSpec.describe PaymentRequests::Payments::CreateService do
           expect { create_service.call }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(credit_purchase, :failed)
 
           expect(credit_purchase.reload).to be_payment_failed
+          expect(credit_purchase).to be_credit_purchase_payment_refused
           expect(invoice_2.reload).to be_payment_pending
+          expect(invoice_2).not_to be_credit_purchase_payment_refused
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.payment_status_updated", any_args)
         end
 
         context "when the provider credentials are invalid" do

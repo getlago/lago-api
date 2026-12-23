@@ -27,6 +27,7 @@ RSpec.shared_examples "a failed contract wallet payment" do |refused:|
       perform_enqueued_jobs(only: SendWebhookJob)
 
       expect(invoice.reload).to be_payment_failed
+      expect(invoice.credit_purchase_payment_refused?).to eq(refused)
       expect(entry.reload).to be_failed
       expected = ["contract_wallet_transaction.updated"]
       expected << "contract_wallet_transaction.payment_failure" if refused
@@ -64,5 +65,35 @@ RSpec.shared_examples "a failed contract wallet payment" do |refused:|
     let(:payable) { create(:payment_request, organization:, customer:, amount_cents: 5000, amount_currency: "USD", invoices: [invoice]) }
 
     include_examples "a failed top-up"
+  end
+end
+
+RSpec.shared_examples "a failed payment request with a credit purchase" do |refused:|
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+  let(:customer) { create(:customer, organization:, currency: "USD") }
+  let(:invoice_1) do
+    create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 200, currency: "USD",
+      status: :finalized, payment_status: :pending)
+  end
+  let(:wallet) { create(:catalog_wallet, organization:, customer:, currency: "USD") }
+  let(:entry) do
+    create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, invoice: invoice_1,
+      invoice_requires_successful_payment: false, purchase_amount_cents: 200)
+  end
+
+  before { entry }
+
+  it "distinguishes refusals from other failures" do
+    expect(result).to be_success
+    expect(invoice_1.reload.credit_purchase_payment_refused?).to eq(refused)
+    expect(invoice_2.reload).not_to be_credit_purchase_payment_refused
+
+    perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+    perform_enqueued_jobs(only: SendWebhookJob)
+
+    expect(entry.reload).to be_failed
+    expected = ["contract_wallet_transaction.updated"]
+    expected << "contract_wallet_transaction.payment_failure" if refused
+    expect(organization.webhooks.where(object_id: entry.id).pluck(:webhook_type)).to match_array(expected)
   end
 end

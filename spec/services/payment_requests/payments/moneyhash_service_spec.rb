@@ -58,6 +58,20 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
       allow(LagoHttpClient::Client).to receive(:new).with(endpoint).and_return(lago_client)
     end
 
+    {"FAILED" => true, "TIME_EXPIRED" => false}.each do |status, refused|
+      context "when MoneyHash returns #{status} on creation" do
+        let(:result) { described_class.call(:create, payable) }
+
+        before do
+          payment_response_json["data"]["status"] = status
+          allow(lago_client).to receive(:post_with_response).and_return(response)
+          allow(response).to receive(:body).and_return(payment_response_json.to_json)
+        end
+
+        it_behaves_like "a failed payment request with a credit purchase", refused:
+      end
+    end
+
     context "when moneyhash customer is missing provider customer id" do
       before { moneyhash_customer.update!(provider_customer_id: nil) }
 

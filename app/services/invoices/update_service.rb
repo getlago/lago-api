@@ -108,7 +108,7 @@ module Invoices
       if params.key?(:payment_status)
         handle_prepaid_credits(params[:payment_status])
         handle_payment_gated_activation(params[:payment_status])
-        handle_credit_purchase_payment(old_payment_status)
+        handle_credit_purchase_payment
         update_fees_payment_status
         expire_open_checkout_urls(old_payment_status)
         cancel_open_provider_payment(old_payment_status)
@@ -176,11 +176,11 @@ module Invoices
         .perform_after_commit(subscription, invoice, payment_status.to_sym)
     end
 
-    def handle_credit_purchase_payment(old_payment_status)
+    def handle_credit_purchase_payment
       return unless invoice.credit_purchase?
       return unless invoice.open? || invoice.closed? || invoice.finalized?
-      return if invoice.payment_failed? && old_payment_status == invoice.payment_status
 
+      # A retry can recover a lost job. The purchase lock protects the transition and its webhooks.
       if invoice.payment_succeeded? || invoice.payment_failed?
         Invoices::ResolveCreditPurchasePaymentJob.perform_after_commit(invoice, invoice.payment_status.to_sym)
       end

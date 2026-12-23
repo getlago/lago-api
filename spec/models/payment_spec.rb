@@ -44,7 +44,9 @@ RSpec.describe Payment do
   end
 
   describe "#provider_refused?" do
-    subject(:payment) { build(:payment, status:, provider_payment_id:, payable_payment_status:) }
+    subject(:payment) { build(:payment, payment_provider: build(provider), status:, provider_payment_id:, payable_payment_status:) }
+
+    let(:provider) { :stripe_provider }
 
     let(:status) { "failed" }
     let(:payable_payment_status) { "failed" }
@@ -55,29 +57,34 @@ RSpec.describe Payment do
       expect(payment.provider_refused?(provider_status: "TIME_EXPIRED")).to be(false)
     end
 
-    %w[failed FAILED Refused CaptureFailed requires_payment_method customer_approval_denied blocked uncollectible requires_action].each do |status|
-      context "when the provider reports #{status} and the payment fails" do
-        let(:status) { status }
+    {
+      stripe_provider: [%w[requires_payment_method], %w[canceled requires_action failed]],
+      whop_provider: [%w[failed blocked uncollectible requires_action], %w[canceled void]],
+      adyen_provider: [%w[Refused CaptureFailed failed], %w[Cancelled Expired Error]],
+      gocardless_provider: [%w[failed customer_approval_denied], %w[cancelled charged_back]],
+      moneyhash_provider: [%w[FAILED], %w[TIME_EXPIRED]],
+      flutterwave_provider: [%w[failed], %w[cancelled]],
+      cashfree_provider: [[], %w[EXPIRED CANCELLED]]
+    }.each do |factory, (refusals, other_failures)|
+      context "with a #{factory}" do
+        let(:provider) { factory }
 
-        it { is_expected.to be_provider_refused }
-      end
-    end
-
-    %w[canceled Cancelled Expired charged_back Error].each do |status|
-      context "when the provider reports #{status}" do
-        let(:status) { status }
-
-        it { is_expected.not_to be_provider_refused }
+        it "only reports refusals for this provider" do
+          refusals.each { |status| expect(payment.provider_refused?(provider_status: status)).to be(true) }
+          other_failures.each { |status| expect(payment.provider_refused?(provider_status: status)).to be(false) }
+        end
       end
     end
 
     context "when the provider did not create a charge" do
       let(:provider_payment_id) { nil }
+      let(:status) { "requires_payment_method" }
 
       it { is_expected.not_to be_provider_refused }
     end
 
     context "when authentication is still pending" do
+      let(:provider) { :whop_provider }
       let(:status) { "requires_action" }
       let(:payable_payment_status) { "processing" }
 

@@ -146,13 +146,14 @@ module PaymentRequests
         payment_status = result.payment.payable_payment_status
         update_payable_payment_status(payment_status:)
 
-        # Payment requests do not schedule a 3DS retry. Resolve the credits even if no Stripe callback follows.
+        # Regular invoices wait for the callback. A card error has no scheduled retry here, so resolve
+        # pending credits even if the callback never arrives.
         if payable.payment_failed? && failure.original_error.is_a?(::Stripe::CardError)
           update_invoices_payment_status(
             payable.invoices.credit_purchase,
             payment_status:,
             payment_refused: true,
-            webhook_notification: true
+            webhook_notification: false
           )
         end
 

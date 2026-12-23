@@ -8,6 +8,7 @@ module PaymentProviders
     PROCESSING_STATUSES = %w[PENDING PENDING_AUTHENTICATION UNPROCESSED].freeze
     SUCCESS_STATUSES = %w[SUCCESSFUL PROCESSED].freeze
     FAILED_STATUSES = %w[FAILED TIME_EXPIRED].freeze
+    REFUSAL_STATUSES = %w[FAILED].freeze
 
     # MoneyHash payment status -> Lago payable_payment_status mapping
     PAYABLE_PAYMENT_STATUS_MAP = {

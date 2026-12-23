@@ -8,11 +8,6 @@ class Payment < ApplicationRecord
 
   PAYMENT_TYPES = {provider: "provider", manual: "manual", x402: "x402"}.freeze
 
-  # Cancellations, expired links and chargebacks can also mark the invoice as failed.
-  REFUSAL_STATUSES = %w[
-    failed FAILED Refused CaptureFailed requires_payment_method customer_approval_denied blocked uncollectible requires_action
-  ].freeze
-
   attribute :payment_type, :string
 
   enum :payment_type, PAYMENT_TYPES, default: :provider, prefix: :payment_type
@@ -98,8 +93,10 @@ class Payment < ApplicationRecord
     payment_provider&.payment_type
   end
 
-  def provider_refused?(provider_status: status)
-    payment_type_provider? && failed? && provider_payment_id.present? && REFUSAL_STATUSES.include?(provider_status)
+  def provider_refused?(provider_status: status, payable_status: payable_payment_status)
+    return false unless payment_type_provider? && provider_payment_id.present? && payable_status.to_s == "failed"
+
+    payment_provider&.refused_status?(provider_status) == true
   end
 
   def gated_subscription_activation?

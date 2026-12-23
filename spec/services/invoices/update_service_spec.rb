@@ -406,7 +406,7 @@ RSpec.describe Invoices::UpdateService do
         it "preserves a refusal when a stale manual update repeats the failure" do
           described_class.call!(invoice: Invoice.find(invoice.id), params: update_args, provider_update: true, payment_refused: true)
 
-          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+          expect(result).to be_success
           expect(invoice.reload).to be_credit_purchase_payment_refused
         end
 
