@@ -43,6 +43,32 @@ RSpec.describe Events::PayInAdvanceService do
         .with(metered_item: have_attributes(charge:, event: have_attributes(id: event.id)))
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "does not enqueue a job for a charge without an invoice" do
+        expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+      end
+
+      context "when the charge is invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: true) }
+
+        it "does not enqueue a job to create the invoice" do
+          expect { in_advance_service.call }.not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+        end
+      end
+
+      context "with self-serve disabled" do
+        let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+        it "enqueues the job" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+        end
+      end
+    end
+
     context "when the product catalog is enabled after resolving legacy charges" do
       let(:resolved_items) { Events::PayInAdvanceMeteredItemsResolver.call!(event:) }
 
