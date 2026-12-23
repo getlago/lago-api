@@ -232,6 +232,77 @@ RSpec.describe Types::Customers::Object do
     end
   end
 
+  describe "providerCustomer" do
+    let(:required_permission) { "customers:view" }
+    let(:membership) { create(:membership) }
+    let(:organization) { membership.organization }
+    let(:customer) { create(:customer, organization:) }
+    let(:stripe_provider) { create(:stripe_provider, organization:) }
+
+    let(:query) do
+      <<~GQL
+        query($customerId: ID!) {
+          customer(id: $customerId) {
+            providerCustomer {
+              id
+              paymentMethods { collection { id } }
+            }
+          }
+        }
+      GQL
+    end
+
+    def execute
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: [required_permission, "payment_methods:view"],
+        query:,
+        variables: {customerId: customer.id}
+      ).dig("data", "customer", "providerCustomer")
+    end
+
+    context "with multi_connection" do
+      before { organization.update!(feature_flags: ["multi_connection"]) }
+
+      context "when the customer has a default connection but no payment_provider" do
+        let(:default_connection) do
+          create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true)
+        end
+        let!(:payment_method) do
+          create(:payment_method, customer:, payment_provider_customer: default_connection, payment_provider: stripe_provider)
+        end
+
+        before do
+          create(:stripe_customer, customer:, payment_provider: create(:stripe_provider, organization:), is_default: false)
+        end
+
+        it "returns the default connection with its payment methods" do
+          data = execute
+
+          expect(data["id"]).to eq(default_connection.id)
+          expect(data["paymentMethods"]["collection"].map { |m| m["id"] }).to eq([payment_method.id])
+        end
+      end
+
+      context "when the customer has no default connection" do
+        it "returns nil" do
+          expect(execute).to be_nil
+        end
+      end
+    end
+
+    context "without multi_connection" do
+      let!(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_provider) }
+
+      before { customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
+
+      it "returns the connection of the customer's payment provider" do
+        expect(execute["id"]).to eq(stripe_customer.id)
+      end
+    end
+  end
+
   describe "paymentProviderCustomers list" do
     let(:required_permission) { "customers:view" }
     let(:membership) { create(:membership) }

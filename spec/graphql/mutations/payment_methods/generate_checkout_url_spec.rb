@@ -18,7 +18,7 @@ RSpec.describe Mutations::PaymentMethods::GenerateCheckoutUrl do
     GQL
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:membership) { create_default(:membership) }
 
   before do
@@ -55,6 +55,47 @@ RSpec.describe Mutations::PaymentMethods::GenerateCheckoutUrl do
       data = result["data"]["generateCheckoutUrl"]
 
       expect(data["checkoutUrl"]).to eq("https://example.com")
+    end
+  end
+
+  context "with multi_connection" do
+    let(:other_stripe_provider) { create(:stripe_provider, organization:) }
+    let(:connection) { create(:stripe_customer, customer:, payment_provider: other_stripe_provider, is_default: false) }
+
+    before { organization.enable_feature_flag!(:multi_connection) }
+
+    def execute(input)
+      execute_graphql(
+        current_organization: organization,
+        current_user: user,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id}.merge(input)}
+      )
+    end
+
+    it "generates the checkout url with the requested connection's provider" do
+      result = execute(paymentProviderCustomerId: connection.id)
+
+      expect(result["data"]["generateCheckoutUrl"]["checkoutUrl"]).to eq("https://example.com")
+      expect(::Stripe::Checkout::Session).to have_received(:create)
+        .with(anything, {api_key: other_stripe_provider.secret_key})
+    end
+
+    it "returns a validation error when no connection is requested" do
+      result = execute({})
+
+      expect_unprocessable_entity(result, details: {base: ["no_linked_payment_provider"]})
+      expect(::Stripe::Checkout::Session).not_to have_received(:create)
+    end
+
+    it "returns a validation error for a connection of another customer" do
+      other_connection = create(:stripe_customer, customer: create(:customer, organization:), payment_provider: stripe_provider)
+
+      result = execute(paymentProviderCustomerId: other_connection.id)
+
+      expect_unprocessable_entity(result, details: {base: ["no_linked_payment_provider"]})
+      expect(::Stripe::Checkout::Session).not_to have_received(:create)
     end
   end
 
