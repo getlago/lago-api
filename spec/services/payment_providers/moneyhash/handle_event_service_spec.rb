@@ -11,6 +11,31 @@ RSpec.describe PaymentProviders::Moneyhash::HandleEventService do
 
   let_it_be(:customer) { create(:customer, organization:) }
 
+  context "when paying for a contract wallet top-up" do
+    let(:provider) { moneyhash_provider }
+
+    context "when the payment link expires" do
+      let(:event_json) do
+        payload = JSON.parse(File.read(Rails.root.join("spec/fixtures/moneyhash/intent.time_expired.json")))
+        payload["data"]["intent_id"] = payment.provider_payment_id
+        payload["data"]["intent"]["custom_fields"] = metadata
+        payload
+      end
+
+      it_behaves_like "a failed contract wallet payment", refused: false
+    end
+
+    context "when MoneyHash declines the payment" do
+      let(:event_json) do
+        payload = JSON.parse(File.read(Rails.root.join("spec/fixtures/moneyhash/transaction.purchase.failed.json")))
+        payload["intent"].merge!("id" => payment.provider_payment_id, "custom_fields" => metadata)
+        payload
+      end
+
+      it_behaves_like "a failed contract wallet payment", refused: true
+    end
+  end
+
   # Intent
   # handle event - intent.processed <-
   # handle event - intent.time_expired <-

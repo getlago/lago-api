@@ -4,10 +4,11 @@ module Invoices
   class UpdateService < BaseService
     Result = BaseResult[:invoice]
 
-    def initialize(invoice:, params:, webhook_notification: false, payment_refused: false)
+    def initialize(invoice:, params:, webhook_notification: false, provider_update: false, payment_refused: false)
       @invoice = invoice
       @params = params
       @webhook_notification = webhook_notification
+      @provider_update = provider_update
       @payment_refused = payment_refused
 
       super
@@ -45,16 +46,17 @@ module Invoices
 
     private
 
-    attr_reader :invoice, :params, :webhook_notification, :payment_refused
+    attr_reader :invoice, :params, :webhook_notification, :provider_update, :payment_refused
 
     def update_credit_purchase
-      if payment_refused && invoice.payment_succeeded?
+      # Another payment can settle the invoice after the provider handler reads it but before this lock.
+      status = params[:payment_status].to_s
+      if provider_update && invoice.payment_succeeded? && status != "succeeded"
         result.invoice = invoice
         return result
       end
 
       # A queued job resolves the current failure, even if a different attempt enqueued it.
-      status = params[:payment_status].to_s
       if invoice.payment_status != status
         invoice.credit_purchase_payment_refused = status == "failed" && payment_refused
       end

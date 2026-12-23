@@ -201,6 +201,7 @@ module PaymentRequests
           next if invoice.payment_succeeded? && payment_status.to_sym != :succeeded
 
           Invoices::UpdateService.call!(
+            provider_update: true,
             payment_refused:,
             invoice:,
             params: {

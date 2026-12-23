@@ -404,7 +404,7 @@ RSpec.describe Invoices::UpdateService do
         let(:update_args) { {payment_status: "failed"} }
 
         it "preserves a refusal when a stale manual update repeats the failure" do
-          described_class.call!(invoice: Invoice.find(invoice.id), params: update_args, payment_refused: true)
+          described_class.call!(invoice: Invoice.find(invoice.id), params: update_args, provider_update: true, payment_refused: true)
 
           expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
           expect(invoice.reload).to be_credit_purchase_payment_refused
@@ -413,19 +413,40 @@ RSpec.describe Invoices::UpdateService do
         it "does not replace a manual failure with a stale provider refusal" do
           described_class.call!(invoice: Invoice.find(invoice.id), params: update_args)
 
-          described_class.call!(invoice:, params: update_args, payment_refused: true)
+          described_class.call!(invoice:, params: update_args, provider_update: true, payment_refused: true)
 
           expect(invoice.reload).not_to be_credit_purchase_payment_refused
         end
 
-        it "ignores a refusal if a concurrent payment has already succeeded" do
-          described_class.call!(invoice: Invoice.find(invoice.id), params: {payment_status: :succeeded})
+        context "when another payment has already succeeded" do
+          before { described_class.call!(invoice: Invoice.find(invoice.id), params: {payment_status: :succeeded}) }
 
-          expect do
-            described_class.call!(invoice:, params: update_args, payment_refused: true)
-          end.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
-          expect(invoice.reload).to be_payment_succeeded
-          expect(invoice).not_to be_credit_purchase_payment_refused
+          it "ignores a provider refusal" do
+            expect do
+              described_class.call!(invoice:, params: update_args, provider_update: true, payment_refused: true)
+            end.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+            expect(invoice.reload).to be_payment_succeeded
+            expect(invoice).not_to be_credit_purchase_payment_refused
+          end
+
+          it "ignores a pending provider update" do
+            expect do
+              described_class.call!(invoice:, params: {payment_status: :pending}, provider_update: true)
+            end.not_to have_enqueued_job
+            expect(invoice.reload).to be_payment_succeeded
+          end
+
+          it "still accepts a manual payment status change" do
+            expect { result }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+            expect(invoice.reload).to be_payment_failed
+            expect(invoice).not_to be_credit_purchase_payment_refused
+          end
+
+          it "still records the amount paid by a successful provider update" do
+            described_class.call!(invoice:, params: {payment_status: :succeeded, total_paid_amount_cents: 100}, provider_update: true)
+
+            expect(invoice.reload.total_paid_amount_cents).to eq(100)
+          end
         end
 
         it "enqueues ResolveCreditPurchasePaymentJob" do

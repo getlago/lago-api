@@ -269,6 +269,7 @@ module Invoices
         end
 
         Invoices::UpdateService.call!(
+          provider_update: true,
           invoice:,
           params:,
           payment_refused:,

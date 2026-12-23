@@ -98,8 +98,8 @@ class Payment < ApplicationRecord
     payment_provider&.payment_type
   end
 
-  def provider_refused?
-    payment_type_provider? && failed? && provider_payment_id.present? && REFUSAL_STATUSES.include?(status)
+  def provider_refused?(provider_status: status)
+    payment_type_provider? && failed? && provider_payment_id.present? && REFUSAL_STATUSES.include?(provider_status)
   end
 
   def gated_subscription_activation?

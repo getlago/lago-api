@@ -52,6 +52,7 @@ module Invoices
         unless authentication_retry_pending?(payment, status)
           update_invoice_payment_status(
             payment_status: payable_payment_status,
+            payment_refused: payment.provider_refused?(provider_status: stripe_payment.status),
             processing: status == "processing"
           )
         end
@@ -195,7 +196,7 @@ module Invoices
         "#{organization.name} - Invoice #{invoice.number}"
       end
 
-      def update_invoice_payment_status(payment_status:, deliver_webhook: true, processing: false)
+      def update_invoice_payment_status(payment_status:, payment_refused:, deliver_webhook: true, processing: false)
         params = {
           payment_status:,
           # NOTE: A proper `processing` payment status should be introduced for invoices
@@ -208,7 +209,8 @@ module Invoices
         end
 
         Invoices::UpdateService.call!(
-          payment_refused: result.payment.provider_refused?,
+          provider_update: true,
+          payment_refused:,
           invoice: invoice.presence || @result.invoice,
           params:,
           webhook_notification: deliver_webhook

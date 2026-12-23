@@ -53,6 +53,7 @@ module PaymentRequests
         )
         update_invoices_payment_status(
           payment_status: payable_payment_status,
+          payment_refused: mh_status == "FAILED",
           processing: payment.status == "pending"
         )
         result.payment = payment
@@ -75,7 +76,7 @@ module PaymentRequests
         processing = status == "pending"
         payment_status = moneyhash_payment_provider.payable_payment_status(status)
         update_payable_payment_status(payment_status:, processing:)
-        update_invoices_payment_status(payment_status:, processing:)
+        update_invoices_payment_status(payment_status:, payment_refused: status == "FAILED", processing:)
 
         PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_later if result.payable.payment_failed?
         result
@@ -196,12 +197,13 @@ module PaymentRequests
         ).raise_if_error!
       end
 
-      def update_invoices_payment_status(payment_status:, deliver_webhook: true, processing: false)
+      def update_invoices_payment_status(payment_status:, payment_refused:, deliver_webhook: true, processing: false)
         result.payable.invoices.each do |invoice|
           next if invoice.payment_succeeded? && payment_status.to_sym != :succeeded
 
           Invoices::UpdateService.call(
-            payment_refused: payment_status == "failed",
+            provider_update: true,
+            payment_refused:,
             invoice: invoice,
             params: {
               payment_status:,

@@ -49,6 +49,12 @@ RSpec.describe Payment do
     let(:status) { "failed" }
     let(:payable_payment_status) { "failed" }
 
+    it "uses the provider status when the stored status only says the payment failed" do
+      expect(payment.provider_refused?(provider_status: "requires_payment_method")).to be(true)
+      expect(payment.provider_refused?(provider_status: "canceled")).to be(false)
+      expect(payment.provider_refused?(provider_status: "TIME_EXPIRED")).to be(false)
+    end
+
     %w[failed FAILED Refused CaptureFailed requires_payment_method customer_approval_denied blocked uncollectible requires_action].each do |status|
       context "when the provider reports #{status} and the payment fails" do
         let(:status) { status }
