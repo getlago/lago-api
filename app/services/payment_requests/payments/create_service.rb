@@ -59,9 +59,15 @@ module PaymentRequests
         payment_result = create_provider_payment(payment)
         return result unless payment_result
 
-        update_payable_payment_status(payment_status: payment_result.payment.payable_payment_status)
-        update_invoices_payment_status(payment_status: payment_result.payment.payable_payment_status)
-        update_invoices_paid_amount_cents(payment_status: payment_result.payment.payable_payment_status)
+        payment_status = payment_result.payment.payable_payment_status
+        update_payable_payment_status(payment_status:)
+        update_invoices_payment_status(
+          payable.invoices,
+          payment_status:,
+          payment_refused: payment.provider_refused?,
+          webhook_notification: payment_status.to_sym == :succeeded
+        )
+        update_invoices_paid_amount_cents(payment_status:)
 
         PaymentReceipts::CreateJob.perform_later(payment) if payment.payable.organization.issue_receipts_enabled?
 
@@ -136,7 +142,19 @@ module PaymentRequests
         send_requested_email
         result.payment = failure.result.payment
         deliver_error_webhook(failure.result)
-        update_payable_payment_status(payment_status: failure.result.payment.payable_payment_status)
+
+        payment_status = result.payment.payable_payment_status
+        update_payable_payment_status(payment_status:)
+
+        # Payment requests do not schedule a 3DS retry. Resolve the credits even if no Stripe callback follows.
+        if payable.payment_failed? && failure.original_error.is_a?(::Stripe::CardError)
+          update_invoices_payment_status(
+            payable.invoices.credit_purchase,
+            payment_status:,
+            payment_refused: true,
+            webhook_notification: true
+          )
+        end
 
         # Some errors should be investigated and need to be raised
         raise failure if failure.result.reraise
@@ -178,19 +196,19 @@ module PaymentRequests
         )
       end
 
-      def update_invoices_payment_status(payment_status:)
-        payable.invoices.each do |invoice|
+      def update_invoices_payment_status(invoices, payment_status:, payment_refused:, webhook_notification:)
+        invoices.each do |invoice|
           next if invoice.payment_succeeded? && payment_status.to_sym != :succeeded
 
           Invoices::UpdateService.call!(
-            payment_refused: result.payment.provider_refused?,
+            payment_refused:,
             invoice:,
             params: {
               # NOTE: A proper `processing` payment status should be introduced for invoices
               payment_status: (payment_status.to_s == "processing") ? :pending : payment_status,
               ready_for_payment_processing: payment_status.to_sym == :failed
             },
-            webhook_notification: payment_status.to_sym == :succeeded
+            webhook_notification:
           )
         end
       end

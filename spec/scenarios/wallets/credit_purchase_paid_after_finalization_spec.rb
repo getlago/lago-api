@@ -42,12 +42,16 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
     end
   end
 
-  def stub_stripe_charge(status)
+  def stub_stripe_payment_method
     setup_stripe_for(customer:)
     stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/customers/[^/]+\z})
       .and_return(status: 200, body: get_stripe_fixtures("customer_retrieve_response.json"))
     stub_request(:get, %r{\Ahttps://api\.stripe\.com/v1/(customers/[^/]+/)?payment_methods/[^/]+\z})
       .and_return(status: 200, body: get_stripe_fixtures("retrieve_payment_method_response.json"))
+  end
+
+  def stub_stripe_charge(status)
+    stub_stripe_payment_method
     stub_request(:post, "https://api.stripe.com/v1/payment_intents")
       .and_return(status: 200, body: {id: "pi_charge", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json)
   end
@@ -232,17 +236,91 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   context "when a payment request collects the overdue invoice" do
     before do
       purchase_credits
-      stub_stripe_charge("succeeded")
       travel_to(paid_at)
       perform_overdue_balance_update
+    end
+
+    def request_payment
       api_call do
         post_with_token(organization, "/api/v1/payment_requests", {payment_request: {
           external_customer_id: "acme", lago_invoice_ids: [invoice.id]
         }})
+      end[:payment_request]
+    end
+
+    context "when the charge succeeds" do
+      before do
+        stub_stripe_charge("succeeded")
+        request_payment
+      end
+
+      it_behaves_like "a purchase settled by its payment"
+    end
+
+    context "when Stripe is waiting for the customer to authenticate" do
+      before do
+        stub_stripe_payment_method
+        stub_request(:post, "https://api.stripe.com/v1/payment_intents").and_return(
+          status: 200, body: get_stripe_fixtures("payment_intent_requires_action_response.json", version: "2025-04-30.basil")
+        )
+      end
+
+      it "keeps the credits pending while the payment requires action" do
+        request_payment
+
+        expect(fetch_invoice).to include(payment_status: "pending")
+        expect(fetch_transaction).to include(status: "pending")
+        expect(webhooks_sent.pluck(:webhook_type)).to include("payment.requires_action")
+        expect(webhooks_sent.pluck(:webhook_type)).not_to include("contract_wallet_transaction.payment_failure")
       end
     end
 
-    it_behaves_like "a purchase settled by its payment"
+    context "when Stripe returns a card error immediately" do
+      let(:decline_fixture) { "payment_intent_card_declined_response.json" }
+
+      before do
+        stub_stripe_payment_method
+        decline = get_stripe_fixtures(decline_fixture, version: "2025-04-30.basil") do |body|
+          body[:error][:payment_intent][:id] = "pi_charge"
+        end
+        stub_request(:post, "https://api.stripe.com/v1/payment_intents").and_return(status: 402, body: decline)
+      end
+
+      shared_examples "a declined payment request" do
+        it "reports the refusal once, before the Stripe callback" do
+          payment_request = request_payment
+
+          expect(a_request(:post, "https://api.stripe.com/v1/payment_intents")).to have_been_made.once
+          expect(fetch_invoice).to include(status: "finalized", payment_status: "failed")
+          expect(fetch_transaction).to include(status: "failed")
+          expect(webhooks_sent.pluck(:webhook_type)).to include(
+            "payment_request.payment_failure", "invoice.payment_status_updated", "contract_wallet_transaction.updated"
+          )
+          failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
+          expect(failure[:contract_wallet_transaction]).to include("lago_id" => wallet_transaction.id, "lago_invoice_id" => invoice.id)
+
+          receive_stripe_event(
+            "payment_intent.payment_failed", "requires_payment_method",
+            metadata: {lago_payable_type: "PaymentRequest", lago_payable_id: payment_request[:lago_id]}
+          )
+
+          webhook_types = webhooks_sent.pluck(:webhook_type)
+          expect(webhook_types.count("invoice.payment_status_updated")).to eq(1)
+          expect(webhook_types.count("contract_wallet_transaction.payment_failure")).to eq(1)
+          expect(webhook_types.count("contract_wallet_transaction.updated")).to eq(1)
+        end
+      end
+
+      it_behaves_like "a declined payment request"
+
+      context "when authentication is required and the provider supports 3DS" do
+        let(:decline_fixture) { "payment_intent_authentication_required_response.json" }
+
+        before { customer.stripe_customer.payment_provider.update!(supports_3ds: true) }
+
+        it_behaves_like "a declined payment request"
+      end
+    end
   end
 
   context "when the payment status of the invoice is updated" do
