@@ -52,8 +52,8 @@ RSpec.describe V2::InvoiceSerializer do
       "taxes_amount_cents" => 180,
       "sub_total_including_taxes_amount_cents" => 1_080,
       "credit_notes_amount_cents" => 0,
-      "wallet_credit_before_tax_amount_cents" => 100,
-      "wallet_credit_after_tax_amount_cents" => 200,
+      "wallet_credits_before_tax_amount_cents" => 100,
+      "wallet_credits_after_tax_amount_cents" => 200,
       "total_amount_cents" => 880,
       "total_offsetted_credit_note_amount_cents" => 0,
       "total_paid_amount_cents" => 80,
@@ -238,12 +238,13 @@ RSpec.describe V2::InvoiceSerializer do
         "unit_amount_cents" => 80,
         "precise_unit_amount_cents" => "80.0",
         "amount_cents" => 8_000,
-        "wallet_credit_before_tax_amount_cents" => 0,
-        "wallet_credit_after_tax_amount_cents" => 0,
+        "wallet_credits_before_tax_amount_cents" => 0,
+        "wallet_credits_after_tax_amount_cents" => 0,
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
+        "sub_total_including_taxes_amount_cents" => 8_000 + 1_600,
+        "credit_notes_amount_cents" => 0,
         "total_amount_cents" => 9_600,
-        "total_after_credits_amount_cents" => 8_000 + 1_600,
         "amount_details" => {},
         "pricing_unit_details" => nil,
         "payment_status" => "pending",
@@ -352,6 +353,7 @@ RSpec.describe V2::InvoiceSerializer do
       )
       expect(result["fees"].first).not_to have_key("lago_subscription_id")
       expect(result["fees"].first).not_to have_key("applied_taxes")
+      expect(result["fees"].flat_map(&:keys)).not_to include("total_after_credits_amount_cents")
     end
 
     context "with the contracts only" do

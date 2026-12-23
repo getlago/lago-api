@@ -46,8 +46,8 @@ module V2
         xml_url: model.xml_url
       }
       if model.contract?
-        payload[:wallet_credit_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
-        payload[:wallet_credit_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
+        payload[:wallet_credits_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
+        payload[:wallet_credits_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
       end
       payload
     end
