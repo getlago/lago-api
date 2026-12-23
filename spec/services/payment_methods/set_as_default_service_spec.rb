@@ -43,6 +43,51 @@ RSpec.describe PaymentMethods::SetAsDefaultService do
         expect { default_service.call }.to change { payment_method2.reload.updated_at }
       end
 
+      context "when the customer's payment methods belong to several connections" do
+        let(:payment_provider_customer) { create(:stripe_customer, customer:, organization:) }
+        let(:other_payment_provider_customer) { create(:stripe_customer, customer:, organization:) }
+        let(:payment_method) { create(:payment_method, payment_provider_customer:, is_default: false) }
+        let(:payment_method2) { create(:payment_method, payment_provider_customer:, provider_method_id: "ext_456", is_default: true) }
+        let(:payment_method3) { create(:payment_method, payment_provider_customer: other_payment_provider_customer, is_default: true) }
+
+        it "keeps a single default for the customer" do
+          default_service.call
+
+          expect(payment_method.reload.is_default).to eq(true)
+          expect(payment_method2.reload.is_default).to eq(false)
+          expect(payment_method3.reload.is_default).to eq(false)
+        end
+
+        context "with multi_connection" do
+          let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+          it "sets the default within the payment method's connection only" do
+            default_service.call
+
+            expect(payment_method.reload.is_default).to eq(true)
+            expect(payment_method2.reload.is_default).to eq(false)
+            expect(payment_method3.reload.is_default).to eq(true)
+          end
+
+          it "does not touch the payment methods of other connections" do
+            expect { default_service.call }.not_to change { payment_method3.reload.updated_at }
+          end
+
+          context "when the payment method has no connection" do
+            let(:payment_method) { create(:payment_method, payment_provider_customer: nil, customer:, organization:, is_default: false) }
+            let(:payment_method2) { create(:payment_method, payment_provider_customer: nil, customer:, organization:, is_default: true) }
+
+            it "sets the default among the payment methods without a connection" do
+              default_service.call
+
+              expect(payment_method.reload.is_default).to eq(true)
+              expect(payment_method2.reload.is_default).to eq(false)
+              expect(payment_method3.reload.is_default).to eq(true)
+            end
+          end
+        end
+      end
+
       context "when the advisory lock cannot be acquired" do
         before do
           allow(Customers::LockService).to receive(:call)
