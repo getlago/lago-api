@@ -45,7 +45,9 @@ module V2
 
     def currency = wallet.currency
 
-    # The id of a hidden invoice would only lead to a 404.
-    def lago_invoice_id = model.invoice&.visible? ? model.invoice_id : nil
+    # A debit is recorded while the invoice is still generating. Purchase invoices can stay hidden.
+    def lago_invoice_id
+      model.invoice_id if model.invoice_application? || model.invoice&.visible?
+    end
   end
 end
