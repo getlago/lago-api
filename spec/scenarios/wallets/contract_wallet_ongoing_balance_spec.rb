@@ -43,6 +43,7 @@ describe "Contract wallet ongoing balance" do
   let(:customer) { organization.customers.find_by!(external_id: "cw-customer") }
   let(:contract) { organization.contracts.find_by!(external_id: "cw-contract") }
   let(:wallet) { contract.wallets.sole }
+  let(:wallet_attributes) { {} }
   let(:customer_params) { {external_id: "cw-customer", email: "cw@example.com", timezone: "UTC", currency: "USD"} }
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:february) { Time.zone.parse("2027-02-01") }
@@ -69,7 +70,7 @@ describe "Contract wallet ongoing balance" do
     create_rate_card("cw-card")
     create_plan_with_card("cw-plan", "cw-card")
     create_contract("cw-contract", "cw-plan")
-    create_contract_wallet("cw-contract")
+    create_contract_wallet("cw-contract", **wallet_attributes)
   end
 
   def create_rate_card(code)
@@ -647,20 +648,83 @@ describe "Contract wallet ongoing balance" do
     end
   end
 
-  context "with an early-finalized automatic top-up and no payment provider", :premium do
+  context "with a paid automatic top-up and no payment provider", :premium do
+    let(:invoice_requires_successful_payment) { true }
+
     before do
-      create_paid_credit_allocation(invoice_requires_successful_payment: false)
+      create_paid_credit_allocation(invoice_requires_successful_payment:)
       fund_wallet(january + 1.hour, "100")
       create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
       run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
     end
 
-    it "keeps the invoice visible and the purchased credits unspendable" do
+    it "keeps one pending allocation with a hidden invoice and no spendable purchased credits" do
       invoice = customer.invoices.credit_purchase.sole
-      invoice_json = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}") }[:invoice]
+      expect(invoice).to have_attributes(status: "open", payment_status: "pending", total_amount_cents: 4_500)
+      expect(invoice.payments).to be_empty
+      get_with_token(organization, "/api/v2/invoices/#{invoice.id}")
+      expect(response).to have_http_status(:not_found)
+      expect(automatic_top_ups.sole).to include(
+        status: "pending", invoice_requires_successful_payment: true, remaining_credit_amount_cents: 0, lago_invoice_id: nil
+      )
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
 
-      expect(invoice_json).to include(status: "finalized", payment_status: "pending")
-      expect(automatic_top_ups.sole).to include(status: "pending", remaining_credit_amount_cents: 0, lago_invoice_id: invoice.id)
+      create_usage("cw-contract", Time.zone.parse("2027-01-12 12:00:00"), 50)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-12 12:05:00"))
+
+      # Still below the 5_000 threshold even after counting the 6_000 pending credits.
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: -3_000) # 10_000 - 13_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending])
+      expect(customer.invoices.credit_purchase.sole).to eq(invoice)
+    end
+
+    context "when the invoice can finalize before payment" do
+      let(:invoice_requires_successful_payment) { false }
+
+      it "keeps the invoice visible and the purchased credits unspendable" do
+        invoice = customer.invoices.credit_purchase.sole
+        invoice_json = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}") }[:invoice]
+
+        expect(invoice_json).to include(status: "finalized", payment_status: "pending")
+        expect(automatic_top_ups.sole).to include(status: "pending", remaining_credit_amount_cents: 0, lago_invoice_id: invoice.id)
+        expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
+      end
+    end
+  end
+
+  context "with a tax-on-purchase automatic top-up, Anrok, and no payment provider", :premium do
+    let(:wallet_attributes) { {tax_application: "tax_on_purchase"} }
+    let(:tax_integration) { create(:anrok_integration, organization:) }
+
+    before do
+      create(:anrok_customer, integration: tax_integration, customer:)
+      create(
+        :anrok_collection_mapping,
+        integration: tax_integration,
+        organization:,
+        mapping_type: :prepaid_credit,
+        settings: {external_id: "prepaid-credit"}
+      )
+      stub_nango_action(anrok_draft_taxes_answer(rate: 0.1))
+      create_paid_credit_allocation
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "applies Anrok taxes without exposing the invoice or releasing the purchased credits" do
+      invoice = customer.invoices.credit_purchase.sole
+      expect(invoice).to have_attributes(
+        status: "open", payment_status: "pending", tax_status: "succeeded",
+        taxes_amount_cents: 450, total_amount_cents: 4_950 # 4_500 + 10% Anrok tax
+      )
+      expect(invoice.payments).to be_empty
+
+      get_with_token(organization, "/api/v2/invoices/#{invoice.id}")
+      expect(response).to have_http_status(:not_found)
+      expect(automatic_top_ups.sole).to include(
+        status: "pending", invoice_requires_successful_payment: true, remaining_credit_amount_cents: 0, lago_invoice_id: nil
+      )
       expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
     end
   end
