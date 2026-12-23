@@ -98,7 +98,7 @@ module PaymentProviderCustomers
     end
 
     def adyen_payment_provider
-      @adyen_payment_provider ||= payment_provider(customer)
+      @adyen_payment_provider ||= connection_payment_provider(adyen_customer)
     end
 
     def client

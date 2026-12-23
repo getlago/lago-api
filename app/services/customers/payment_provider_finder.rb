@@ -20,6 +20,14 @@ module Customers
         payment_provider_result.payment_provider
       end
 
+      def connection_payment_provider(provider_customer)
+        if provider_customer.organization.feature_flag_enabled?(:multi_connection)
+          provider_customer.payment_provider
+        else
+          payment_provider(provider_customer.customer)
+        end
+      end
+
       def payment_provider_customer(payment)
         return nil unless payment
 

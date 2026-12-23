@@ -155,6 +155,26 @@ RSpec.describe PaymentProviderCustomers::AdyenService do
         expect(success_redirect_url).to eq(PaymentProviders::AdyenProvider::SUCCESS_REDIRECT_URL)
       end
     end
+
+    context "when the connection's provider is not the customer's payment provider" do
+      let(:customer_adyen_provider) { create(:adyen_provider, organization:, success_redirect_url: "https://example.com/customer") }
+      let(:customer) do
+        create(:customer, organization:, payment_provider: "adyen", payment_provider_code: customer_adyen_provider.code)
+      end
+      let(:adyen_customer) { create(:adyen_customer, customer:, payment_provider: adyen_provider) }
+
+      it "returns the success redirect url of the customer's payment provider" do
+        expect(success_redirect_url).to eq("https://example.com/customer")
+      end
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "returns the success redirect url of the connection's provider" do
+          expect(success_redirect_url).to eq(adyen_provider.success_redirect_url)
+        end
+      end
+    end
   end
 
   describe ".call(:generate_checkout_url)" do
