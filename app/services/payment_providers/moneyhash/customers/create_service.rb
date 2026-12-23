@@ -16,7 +16,10 @@ module PaymentProviders
         end
 
         def call
-          provider_customer = PaymentProviderCustomers::MoneyhashCustomer.find_by(customer_id: customer.id)
+          provider_customer = PaymentProviderCustomers::MoneyhashCustomer.find_by(
+            customer: customer.id,
+            payment_provider_id:
+          )
           provider_customer ||= PaymentProviderCustomers::MoneyhashCustomer.new(
             customer_id: customer.id,
             payment_provider_id:,
