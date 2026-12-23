@@ -39,6 +39,8 @@ module PaymentIntents
       raise unless violated_unique_index(e) == "index_payment_intents_on_invoice_id_and_status"
 
       result.lock_acquisition_failure!(message: e.message, error: e)
+    rescue ActiveRecord::LockWaitTimeout => e
+      result.lock_acquisition_failure!(message: e.message, error: e)
     rescue BaseService::FailedResult => e
       e.result
     end
@@ -50,16 +52,57 @@ module PaymentIntents
     # The invoice can be paid, credited or voided until the provider answers. Its lock waits for a change
     # not committed yet: an offset only references the invoice, and that also conflicts with FOR UPDATE.
     def save_link(payment_intent, link, amount_cents)
-      ApplicationRecord.transaction do
+      with_short_lock_wait do
         invoice.lock!
         payment_intent.lock!
-        # Only Stripe and Whop return a session id, which expire_payment_url closes later.
-        payment_intent.update!(payment_url: link.payment_url, provider_session_id: link.try(:provider_session_id))
-        next true if payment_intent.active? && !invoice.payment_succeeded? && invoice.total_due_amount_cents == amount_cents
+        record_link(payment_intent, link)
+        next true if payment_intent.active? && payable? && invoice.total_due_amount_cents == amount_cents
 
-        payment_intent.expire_now!
-        PaymentIntents::ExpireJob.perform_after_commit(invoice, payment_intent)
+        expire_and_close(payment_intent)
         false
+      end
+    rescue ActiveRecord::LockWaitTimeout
+      expire_unchecked_link(payment_intent, link)
+      false
+    end
+
+    # A concurrent request may have returned its link already, so that one is kept and this one closed.
+    def record_link(payment_intent, link)
+      # Only Stripe and Whop return a session id, which expire_payment_url closes later.
+      session_id = link.try(:provider_session_id)
+      attributes = {payment_url: link.payment_url, provider_session_id: session_id}
+
+      if payment_intent.payment_url.blank?
+        payment_intent.update!(attributes)
+      elsif session_id && session_id != payment_intent.provider_session_id
+        expire_and_close(PaymentIntent.new(invoice:, organization: invoice.organization, **attributes))
+      end
+    end
+
+    def expire_unchecked_link(payment_intent, link)
+      with_short_lock_wait do
+        payment_intent.lock!
+        next if payment_intent.payment_url.present?
+
+        record_link(payment_intent, link)
+        expire_and_close(payment_intent)
+      end
+    end
+
+    def expire_and_close(payment_intent)
+      payment_intent.expire_now!
+      PaymentIntents::ExpireJob.perform_after_commit(invoice, payment_intent)
+    end
+
+    def payable?
+      invoice.allow_manual_payment? && !invoice.payment_succeeded?
+    end
+
+    # A billing transaction can hold the invoice for longer than an API request should wait.
+    def with_short_lock_wait
+      ApplicationRecord.transaction do
+        ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '3s'")
+        yield
       end
     end
   end

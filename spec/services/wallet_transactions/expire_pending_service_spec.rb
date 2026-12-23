@@ -411,6 +411,19 @@ RSpec.describe WalletTransactions::ExpirePendingService do
     end
   end
 
+  context "when a payment link is created while the invoice is being closed" do
+    let(:payment_intent) { create(:payment_intent, invoice:, organization:, provider_session_id: "cs_late") }
+
+    before { allow(PaymentIntents::ExpireService).to receive(:call!) { payment_intent } }
+
+    it "expires it and enqueues a job to close it" do
+      expect { result }.to have_enqueued_job(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+
+      expect(invoice.reload).to be_closed
+      expect(payment_intent.reload).to be_expired
+    end
+  end
+
   context "when a payment starts while the invoice is being closed" do
     before do
       allow(PaymentIntents::ExpireService).to receive(:call!) do

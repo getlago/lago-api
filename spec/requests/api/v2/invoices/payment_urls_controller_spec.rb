@@ -115,6 +115,35 @@ RSpec.describe Api::V2::Invoices::PaymentUrlsController do
       end
     end
 
+    context "when the invoice is a credit purchase waiting for its payment" do
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :credit_purchase, status: :open) }
+
+      it "returns a not found error without creating a link" do
+        subject
+
+        expect(response).to be_v2_not_found_error("invoice")
+        expect(::Stripe::Checkout::Session).not_to have_received(:create)
+      end
+    end
+
+    context "when the invoice is partly paid while its link is being created" do
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, total_amount_cents: 1_000) }
+
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:create) do
+          Invoices::UpdateService.call!(invoice: Invoice.find(invoice.id), params: {total_paid_amount_cents: 400})
+          {"url" => "https://example.com", "id" => "cs_late"}
+        end
+      end
+
+      it "asks for a retry" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "concurrency_conflict", field: "base", meta: {}}])
+      end
+    end
+
     context "when the invoice is a legacy one" do
       let(:invoice_id) { legacy_invoice.id }
 
