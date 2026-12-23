@@ -8369,6 +8369,7 @@ enum EventTypeEnum {
   contract_updated
   contract_wallet_created
   contract_wallet_transaction_created
+  contract_wallet_transaction_payment_failure
   contract_wallet_transaction_updated
   contract_wallet_updated
   coupon_created

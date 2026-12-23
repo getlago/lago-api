@@ -1004,6 +1004,7 @@ end
 #  applied_grace_period                    :integer
 #  coupons_amount_cents                    :bigint           default(0), not null
 #  credit_notes_amount_cents               :bigint           default(0), not null
+#  credit_purchase_payment_refused         :boolean          default(FALSE), not null
 #  currency                                :string
 #  expected_finalization_date              :date
 #  fees_amount_cents                       :bigint           default(0), not null

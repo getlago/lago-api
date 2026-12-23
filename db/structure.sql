@@ -4896,6 +4896,7 @@ CREATE TABLE public.invoices (
     progressive_billing_trigger public.invoice_progressive_billing_trigger,
     prepaid_credit_before_tax_amount_cents bigint DEFAULT 0 NOT NULL,
     prepaid_credit_after_tax_amount_cents bigint DEFAULT 0 NOT NULL,
+    credit_purchase_payment_refused boolean DEFAULT false NOT NULL,
     CONSTRAINT check_organizations_on_net_payment_term CHECK ((net_payment_term >= 0))
 );
 
@@ -20237,6 +20238,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261223144100'),
 ('20261222161258'),
 ('20261222161254'),
 ('20261221175203'),

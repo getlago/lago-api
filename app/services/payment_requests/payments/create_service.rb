@@ -183,6 +183,7 @@ module PaymentRequests
           next if invoice.payment_succeeded? && payment_status.to_sym != :succeeded
 
           Invoices::UpdateService.call!(
+            payment_refused: result.payment.provider_refused?,
             invoice:,
             params: {
               # NOTE: A proper `processing` payment status should be introduced for invoices

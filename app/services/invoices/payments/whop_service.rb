@@ -157,7 +157,7 @@ module Invoices
           params[:total_paid_amount_cents] = invoice.payments.where(payable_payment_status: :succeeded).sum(:amount_cents)
         end
 
-        Invoices::UpdateService.call!(invoice:, params:, webhook_notification: true)
+        Invoices::UpdateService.call!(invoice:, params:, payment_refused: result.payment.provider_refused?, webhook_notification: true)
       end
 
       def deliver_mismatch(error_code, whop_payment_id, amount_cents, currency)

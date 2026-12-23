@@ -43,6 +43,42 @@ RSpec.describe Payment do
       .validating(allowing_nil: true)
   end
 
+  describe "#provider_refused?" do
+    subject(:payment) { build(:payment, status:, provider_payment_id:, payable_payment_status:) }
+
+    let(:status) { "failed" }
+    let(:payable_payment_status) { "failed" }
+
+    %w[failed FAILED Refused CaptureFailed requires_payment_method customer_approval_denied blocked uncollectible requires_action].each do |status|
+      context "when the provider reports #{status} and the payment fails" do
+        let(:status) { status }
+
+        it { is_expected.to be_provider_refused }
+      end
+    end
+
+    %w[canceled Cancelled Expired charged_back Error].each do |status|
+      context "when the provider reports #{status}" do
+        let(:status) { status }
+
+        it { is_expected.not_to be_provider_refused }
+      end
+    end
+
+    context "when the provider did not create a charge" do
+      let(:provider_payment_id) { nil }
+
+      it { is_expected.not_to be_provider_refused }
+    end
+
+    context "when authentication is still pending" do
+      let(:status) { "requires_action" }
+      let(:payable_payment_status) { "processing" }
+
+      it { is_expected.not_to be_provider_refused }
+    end
+  end
+
   describe "constants" do
     it "defines the payment types" do
       expect(described_class::PAYMENT_TYPES).to eq(provider: "provider", manual: "manual", x402: "x402")

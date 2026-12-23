@@ -53,12 +53,12 @@ module Invoices
           params[:total_paid_amount_cents] = total_paid_amount_cents
         end
 
-        update_invoice_result = Invoices::UpdateService.call(
+        Invoices::UpdateService.call!(
+          payment_refused: result.payment.provider_refused?,
           invoice: result.invoice,
           params:,
           webhook_notification: deliver_webhook
         )
-        update_invoice_result.raise_if_error!
       end
 
       def deliver_webhook

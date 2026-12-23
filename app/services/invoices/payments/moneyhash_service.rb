@@ -74,7 +74,8 @@ module Invoices
       end
 
       def update_invoice_payment_status(payment_status:, deliver_webhook: true, processing: false)
-        result = Invoices::UpdateService.call(
+        Invoices::UpdateService.call!(
+          payment_refused: result.payment.provider_refused?,
           invoice: invoice.presence || @result.invoice,
           params: {
             payment_status:,
@@ -82,7 +83,6 @@ module Invoices
           },
           webhook_notification: deliver_webhook
         )
-        result.raise_if_error!
       end
 
       def deliver_webhook

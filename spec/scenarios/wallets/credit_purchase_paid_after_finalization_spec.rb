@@ -13,6 +13,7 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   let(:paid_at) { Time.zone.parse("2026-12-05 10:00:00") }
 
   let(:wallet_transaction) { wallet.transactions.sole }
+  let(:invoice_requires_successful_payment) { false }
   let(:invoice) { wallet_transaction.invoice }
 
   around do |example|
@@ -36,7 +37,7 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
   def purchase_credits
     api_call do
       post_with_token(organization, "/api/v2/contracts/acme-pro/wallets/credits/transactions", {wallet_transaction: {
-        credit_amount: "100.00", purchase_amount_cents: 8_000, invoice_requires_successful_payment: false, external_id: "top-up-1"
+        credit_amount: "100.00", purchase_amount_cents: 8_000, invoice_requires_successful_payment:, external_id: "top-up-1"
       }})
     end
   end
@@ -51,7 +52,7 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
       .and_return(status: 200, body: {id: "pi_charge", object: "payment_intent", status:, amount: 9_600, currency: "eur"}.to_json)
   end
 
-  def receive_stripe_event(type, status, payment_intent_id: "pi_charge", metadata: {})
+  def receive_stripe_event(type, status, payment_intent_id: "pi_charge", metadata: {}, perform_jobs: true)
     PaymentProviders::Stripe::HandleEventService.call!(
       organization:,
       event_json: {
@@ -62,7 +63,13 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
         }}
       }.to_json
     )
-    perform_all_enqueued_jobs
+    perform_all_enqueued_jobs if perform_jobs
+  end
+
+  def set_payment_status(status)
+    api_call(perform_jobs: false) do
+      put_with_token(organization, "/api/v2/invoices/#{invoice.id}", {invoice: {payment_status: status}})
+    end
   end
 
   def fetch_invoice
@@ -109,6 +116,41 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
         before { receive_stripe_event("payment_intent.payment_failed", "requires_payment_method") }
 
         it_behaves_like "a purchase settled by its payment"
+
+        it "does not report a payment failure" do
+          expect(webhooks_sent.pluck(:webhook_type)).not_to include("contract_wallet_transaction.payment_failure")
+        end
+      end
+    end
+
+    context "when the payment status changes before the purchase job runs" do
+      it "keeps the refusal when a manual update repeats the failed status" do
+        receive_stripe_event("payment_intent.payment_failed", "requires_payment_method", perform_jobs: false)
+        set_payment_status("failed")
+
+        expect(enqueued_jobs(only: [Invoices::ResolveCreditPurchasePaymentJob]).size).to eq(1)
+        perform_all_enqueued_jobs
+        expect(webhooks_sent.pluck(:webhook_type).count("contract_wallet_transaction.payment_failure")).to eq(1)
+      end
+
+      it "reports the current refusal even when a manual failure was queued first" do
+        set_payment_status("failed")
+        set_payment_status("pending")
+        receive_stripe_event("payment_intent.payment_failed", "requires_payment_method", perform_jobs: false)
+        perform_all_enqueued_jobs
+
+        expect(fetch_transaction).to include(status: "failed")
+        expect(webhooks_sent.pluck(:webhook_type).count("contract_wallet_transaction.payment_failure")).to eq(1)
+      end
+
+      it "ignores an earlier refusal when the current failure is manual" do
+        receive_stripe_event("payment_intent.payment_failed", "requires_payment_method", perform_jobs: false)
+        set_payment_status("pending")
+        set_payment_status("failed")
+        perform_all_enqueued_jobs
+
+        expect(fetch_transaction).to include(status: "failed")
+        expect(webhooks_sent.pluck(:webhook_type)).not_to include("contract_wallet_transaction.payment_failure")
       end
     end
 
@@ -121,10 +163,40 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
         expect(fetch_invoice).to include(status: "finalized", number: "ACM-8924-001-001", payment_status: "failed")
       end
 
+      it "reports the failure with the visible invoice ID once across duplicate callbacks" do
+        receive_stripe_event("payment_intent.payment_failed", "requires_payment_method")
+
+        failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
+        expect(failure[:contract_wallet_transaction]).to include("lago_id" => wallet_transaction.id, "status" => "failed", "lago_invoice_id" => invoice.id)
+      end
+
+      context "when the purchase waits for payment before finalization" do
+        let(:invoice_requires_successful_payment) { true }
+
+        it "reports the failure without the hidden invoice ID" do
+          failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
+          expect(failure[:contract_wallet_transaction]).to include("lago_id" => wallet_transaction.id, "status" => "failed", "lago_invoice_id" => nil)
+        end
+      end
+
       context "when the invoice is paid later" do
         before { create_payment(customer, invoice, 9_600) }
 
         it_behaves_like "a purchase settled by its payment"
+      end
+    end
+  end
+
+  %w[v1 v2].each do |version|
+    context "when an API #{version} request marks the invoice as failed" do
+      before { purchase_credits }
+
+      it "reports the entry update without a provider refusal" do
+        api_call { put_with_token(organization, "/api/#{version}/invoices/#{invoice.id}", {invoice: {payment_status: "failed"}}) }
+
+        expect(fetch_transaction).to include(status: "failed")
+        expect(webhooks_sent.pluck(:webhook_type)).to include("contract_wallet_transaction.updated")
+        expect(webhooks_sent.pluck(:webhook_type)).not_to include("contract_wallet_transaction.payment_failure")
       end
     end
   end
