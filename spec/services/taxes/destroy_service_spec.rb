@@ -242,6 +242,76 @@ RSpec.describe Taxes::DestroyService do
       tax
     end
 
+    it "waits for the tax before locking a template" do
+      edit = tax.with_lock("FOR NO KEY UPDATE") do
+        start_before_commit { PlanWallets::UpdateService.call!(plan_wallet: template, params:) }.tap do
+          expect(PlanWallet.where(id: template.id).lock("FOR UPDATE NOWAIT").pluck(:id)).to eq([template.id])
+        end
+      end
+
+      expect(Timeout.timeout(10) { edit.value }).to be_success
+    end
+
+    it "waits for the tax before locking a contract wallet" do
+      edit = tax.with_lock("FOR NO KEY UPDATE") do
+        start_before_commit { ContractWallets::UpdateService.call!(contract_wallet: wallet, params:) }.tap do
+          expect(CatalogWallet.where(id: wallet.id).lock("FOR UPDATE NOWAIT").pluck(:id)).to eq([wallet.id])
+        end
+      end
+
+      expect(Timeout.timeout(10) { edit.value }).to be_success
+    end
+
+    context "when the plan is deleted" do
+      let(:plan) { create(:catalog_plan, organization:) }
+      let(:ids) { Array.new(2) { SecureRandom.uuid }.sort }
+      let(:template) { create(:plan_wallet, organization:, catalog_plan: plan, id: ids.last) }
+      let(:lower_template) { create(:plan_wallet, organization:, catalog_plan: plan, id: ids.first) }
+
+      before do
+        [template, lower_template].each do |plan_wallet|
+          create(:catalog_wallet_applied_tax, :plan_level, plan_wallet:, organization:, tax:)
+        end
+      end
+
+      it "waits for the lower ID before locking the template created first" do
+        deletion = lower_template.with_lock do
+          start_before_commit { CatalogPlans::DestroyService.call!(catalog_plan: plan) }.tap do
+            template.lock!("FOR UPDATE NOWAIT")
+            destroy_service.call!
+          end
+        end
+
+        expect(Timeout.timeout(10) { deletion.value }).to be_success
+        expect(plan.reload).to be_discarded
+        expect(tax.reload).to be_discarded
+      end
+    end
+
+    context "when a pending contract changes plans" do
+      let(:contract) { create(:contract, :pending, organization:, catalog_plan: create(:catalog_plan, organization:)) }
+      let(:wallet) { create(:catalog_wallet, organization:, contract:, customer: contract.customer) }
+      let(:params) { {plan_code: template.catalog_plan.code} }
+
+      before do
+        create(:catalog_wallet_applied_tax, :plan_level, plan_wallet: template, organization:, tax:)
+        create(:catalog_wallet_applied_tax, catalog_wallet: wallet, organization:, tax:)
+      end
+
+      it "waits for the replacement template before discarding the old wallet" do
+        edit = template.with_lock do
+          start_before_commit { Contracts::UpdateService.call!(contract:, params:) }.tap do
+            wallet.lock!("FOR UPDATE NOWAIT")
+            destroy_service.call!
+          end
+        end
+
+        expect(Timeout.timeout(10) { edit.value }).to be_success
+        expect(wallet.reload).to be_discarded
+        expect(contract.wallets.reload.sole.applied_taxes).to be_empty
+      end
+    end
+
     it "reports removal from both wallets when the assignments commit first" do
       deletion = ApplicationRecord.transaction do
         PlanWallets::UpdateService.call!(plan_wallet: template, params:)

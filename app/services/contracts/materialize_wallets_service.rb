@@ -15,8 +15,9 @@ module Contracts
       purchase_amount_cents priority invoice_requires_successful_payment
     ].freeze
 
-    def initialize(contract:)
+    def initialize(contract:, locked_template_ids: nil)
       @contract = contract
+      @locked_template_ids = locked_template_ids
       super
     end
 
@@ -27,7 +28,8 @@ module Contracts
       ActiveRecord::Base.transaction do
         # Every write to a template, its scope, taxes, rules, metadata and alerts included, locks the template's row first:
         # the copy waits for it, so it never mixes two versions of a template.
-        templates = contract.catalog_plan.wallets.lock("FOR SHARE")
+        templates = contract.catalog_plan.wallets
+        templates = locked_template_ids ? templates.where(id: locked_template_ids) : templates.lock("FOR SHARE")
         templates.includes(:selectors, :credit_allocations, :metadata, applied_taxes: :tax, alerts: :thresholds).find_each do |plan_wallet|
           wallets << copy(plan_wallet)
         end
@@ -40,7 +42,7 @@ module Contracts
 
     private
 
-    attr_reader :contract
+    attr_reader :contract, :locked_template_ids
 
     delegate :organization, to: :contract
 

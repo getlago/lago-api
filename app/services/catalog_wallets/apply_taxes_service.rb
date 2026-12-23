@@ -4,9 +4,10 @@ module CatalogWallets
   class ApplyTaxesService < BaseService
     Result = BaseResult[:applied_taxes, :taxes_changed]
 
-    def initialize(wallet:, tax_codes:)
+    def initialize(wallet:, tax_codes:, locked_taxes: nil)
       @wallet = wallet
       @tax_codes = tax_codes.uniq
+      @locked_taxes = locked_taxes
       super
     end
 
@@ -14,10 +15,10 @@ module CatalogWallets
       return result.not_found_failure!(resource: "wallet") unless wallet
 
       ActiveRecord::Base.transaction do
-        taxes_by_code = wallet.organization.taxes.where(code: tax_codes).order(:id).lock("FOR SHARE").index_by(&:code)
+        taxes_by_code = locked_taxes || wallet.lock_taxes_by_code(tax_codes)
         return result.not_found_failure!(resource: "tax") if (tax_codes - taxes_by_code.keys).present?
 
-        wallet.lock!
+        wallet.lock! unless locked_taxes
         requested_tax_ids = taxes_by_code.values.map(&:id)
 
         removed = wallet.applied_taxes.where.not(tax_id: requested_tax_ids).destroy_all
@@ -40,6 +41,6 @@ module CatalogWallets
 
     private
 
-    attr_reader :wallet, :tax_codes
+    attr_reader :wallet, :tax_codes, :locked_taxes
   end
 end
