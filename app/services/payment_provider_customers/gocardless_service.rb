@@ -63,7 +63,7 @@ module PaymentProviderCustomers
     end
 
     def gocardless_payment_provider
-      @gocardless_payment_provider ||= payment_provider(customer)
+      @gocardless_payment_provider ||= connection_payment_provider(gocardless_customer)
     end
 
     def client

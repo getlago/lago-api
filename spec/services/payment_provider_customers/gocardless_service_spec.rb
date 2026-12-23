@@ -155,5 +155,25 @@ RSpec.describe PaymentProviderCustomers::GocardlessService do
         expect(success_redirect_url).to eq(PaymentProviders::GocardlessProvider::SUCCESS_REDIRECT_URL)
       end
     end
+
+    context "when the connection's provider is not the customer's payment provider" do
+      let(:customer_gocardless_provider) { create(:gocardless_provider, organization:, success_redirect_url: "https://example.com/customer") }
+      let(:customer) do
+        create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: customer_gocardless_provider.code)
+      end
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless_provider) }
+
+      it "returns the success redirect url of the customer's payment provider" do
+        expect(success_redirect_url).to eq("https://example.com/customer")
+      end
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "returns the success redirect url of the connection's provider" do
+          expect(success_redirect_url).to eq(gocardless_provider.success_redirect_url)
+        end
+      end
+    end
   end
 end

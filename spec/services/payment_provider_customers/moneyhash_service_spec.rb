@@ -399,4 +399,35 @@ RSpec.describe PaymentProviderCustomers::MoneyhashService do
       end
     end
   end
+
+  describe "#headers" do
+    subject(:api_key_header) do
+      service = described_class.new
+      service.instance_variable_set(:@moneyhash_customer, moneyhash_customer)
+      service.__send__(:headers)["x-Api-Key"]
+    end
+
+    it "sends the API key of the payment provider" do
+      expect(api_key_header).to eq(moneyhash_provider.api_key)
+    end
+
+    context "when the connection's provider is not the customer's payment provider" do
+      let(:customer_moneyhash_provider) { create(:moneyhash_provider, organization:) }
+      let(:customer) do
+        create(:customer, organization:, payment_provider: "moneyhash", payment_provider_code: customer_moneyhash_provider.code)
+      end
+
+      it "sends the API key of the customer's payment provider" do
+        expect(api_key_header).to eq(customer_moneyhash_provider.api_key)
+      end
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "sends the API key of the connection's provider" do
+          expect(api_key_header).to eq(moneyhash_provider.api_key)
+        end
+      end
+    end
+  end
 end
