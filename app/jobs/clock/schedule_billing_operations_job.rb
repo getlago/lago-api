@@ -13,15 +13,15 @@ module Clock
 
     def due_customer_ids
       timestamp = Time.current
-      due_cards = ContractRateCard.due_for_billing(timestamp)
+      # A deactivated organization bills no contract until it is reactivated.
+      due_cards = ContractRateCard.due_for_billing(timestamp).without_paused_billing
         .where.not(contracts: {customer_id: closing_customer_ids})
-        .where.not(contracts: {customer_id: paused_customer_ids})
         .distinct.order("contracts.customer_id").pluck("contracts.customer_id")
-      due_terms = ContractRateCardTerm.due_for_reconciliation(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
-        .where.not(contracts: {customer_id: paused_customer_ids})
+      due_terms = ContractRateCardTerm.due_for_reconciliation(timestamp).without_paused_billing
+        .where.not(contracts: {customer_id: closing_customer_ids})
         .distinct.pluck("contracts.customer_id")
-      due_operations = Customer.with_due_billing_operations(timestamp).where.not(id: closing_customer_ids)
-        .where.not(id: paused_customer_ids).order(:id).ids
+      due_operations = Customer.with_due_billing_operations(timestamp).without_paused_billing
+        .where.not(id: closing_customer_ids).order(:id).ids
       (due_terms | due_cards | due_operations).sort
     end
 
@@ -29,11 +29,6 @@ module Clock
     # cursor: billed now, a new advance cycle would be invoiced to a closed organization.
     def closing_customer_ids
       Contract.active.where(organization_id: Organization.pending_deletion.select(:id)).select(:customer_id)
-    end
-
-    # A deactivated organization bills no contract until it is reactivated.
-    def paused_customer_ids
-      Customer.where(organization_id: Organization.billing_paused.select(:id)).select(:id)
     end
   end
 end

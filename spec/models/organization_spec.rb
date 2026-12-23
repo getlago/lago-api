@@ -751,6 +751,19 @@ RSpec.describe Organization do
     end
   end
 
+  describe ".without_paused_billing" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+
+    before { deactivated }
+
+    it "leaves out the paused organizations" do
+      expect(described_class.without_paused_billing).to eq([active])
+    end
+  end
+
   describe ".closed_to_new_billing" do
     include_context "with self-serve enabled"
 

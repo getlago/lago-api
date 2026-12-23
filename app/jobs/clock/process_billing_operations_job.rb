@@ -12,8 +12,7 @@ module Clock
 
     def due_customer_ids
       # A deactivated organization bills no contract until it is reactivated.
-      Customer.with_due_billing_operations(Time.current)
-        .where.not(organization_id: Organization.billing_paused.select(:id)).order(:id).ids
+      Customer.with_due_billing_operations(Time.current).without_paused_billing.order(:id).ids
     end
   end
 end

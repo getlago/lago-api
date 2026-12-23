@@ -8,7 +8,7 @@ module Clock
 
     def perform
       ids = ErrorDetail.invoice_generation_error.where(owner_type: "Invoice").pluck(:owner_id)
-      Invoice.subscription.generating.where.not(id: ids).where.not(organization_id: Organization.billing_paused.select(:id)).where("created_at < ?", THRESHOLD.call).find_each do |invoice|
+      Invoice.subscription.generating.without_paused_billing.where.not(id: ids).where("created_at < ?", THRESHOLD.call).find_each do |invoice|
         next unless invoice.invoice_subscriptions.any?
         invoicing_reasons = invoice.invoice_subscriptions.pluck(:invoicing_reason).uniq.compact
         invoicing_reason = (invoicing_reasons.size == 1) ? invoicing_reasons.first : :upgrading

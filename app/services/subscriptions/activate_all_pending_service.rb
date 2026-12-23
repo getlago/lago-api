@@ -15,7 +15,7 @@ module Subscriptions
         .joins(customer: :billing_entity)
         .pending
         .where(previous_subscription: nil)
-        .where.not(organization_id: Organization.closed_to_new_billing.select(:id))
+        .open_to_new_billing
         .where(
           "DATE(subscriptions.subscription_at#{at_time_zone}) <= " \
           "DATE(?#{at_time_zone})",

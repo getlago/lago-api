@@ -6,7 +6,7 @@ module Clock
 
     def perform
       # A deactivated organization skips its billing days: they are not billed after reactivation either.
-      Organization.where.not(id: Organization.billing_paused.select(:id)).find_each do |organization|
+      Organization.without_paused_billing.find_each do |organization|
         Subscriptions::OrganizationBillingJob.perform_later(organization:)
       end
     end

@@ -281,6 +281,7 @@ class Organization < ApplicationRecord
       none
     end
   }
+  scope :without_paused_billing, -> { where.not(id: billing_paused.select(:id)) }
   # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
   scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }

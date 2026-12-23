@@ -5,6 +5,7 @@
 # plan-less shape is native (plan_id is nullable). Legacy billing keeps its
 # own `subscriptions` table; the two engines never share rows.
 class Contract < ApplicationRecord
+  include BillingPausable
   include BillingPeriodDateDiff
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
