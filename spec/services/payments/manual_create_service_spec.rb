@@ -3,23 +3,23 @@
 require "rails_helper"
 
 RSpec.describe Payments::ManualCreateService do
-  subject(:service) { described_class.new(organization:, params:) }
-
-  let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 10000, status: :finalized) }
-  let(:params) { {invoice_id:, amount_cents:, reference: "ref1", paid_at:} }
-  let(:paid_at) { 1.year.ago.iso8601 }
-  let(:amount_cents) { 10000 }
-  let(:invoice_id) { invoice.id }
-
-  let_it_be(:organization, refind: true) { create_default(:organization) }
-
-  before_all do
-    create_default(:billing_entity)
-  end
-
-  let_it_be(:customer) { create(:customer, organization:) }
-
   describe "#call" do
+    subject(:service) { described_class.new(organization:, params:) }
+
+    let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 10000, status: :finalized) }
+    let(:params) { {invoice_id:, amount_cents:, reference: "ref1", paid_at:} }
+    let(:paid_at) { 1.year.ago.iso8601 }
+    let(:amount_cents) { 10000 }
+    let(:invoice_id) { invoice.id }
+
+    let_it_be(:organization, refind: true) { create_default(:organization) }
+
+    before_all do
+      create_default(:billing_entity)
+    end
+
+    let_it_be(:customer) { create(:customer, organization:) }
+
     context "when organization is not premium" do
       it "returns forbidden failure" do
         result = service.call
@@ -546,6 +546,201 @@ RSpec.describe Payments::ManualCreateService do
           end
         end
       end
+    end
+  end
+
+  describe "#call with concurrent payments", :premium, transaction: false do
+    subject(:second_payment) { submit_overlapping_payments }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) do
+      create(:invoice, organization:, customer:, invoice_type:, status: :finalized, total_amount_cents: 10_000)
+    end
+    let(:first_amount_cents) { 10_000 }
+    let(:second_amount_cents) { 10_000 }
+
+    shared_examples "an invoice receiving two full payments" do
+      it "records one payment and rejects the second" do
+        expect_second_payment_to_be_refused(payment_status: "succeeded")
+      end
+    end
+
+    shared_examples "an invoice that allows partial payments" do
+      include_examples "an invoice receiving two full payments"
+
+      context "when both partial payments together cover the full balance" do
+        let(:first_amount_cents) { 4_000 }
+        let(:second_amount_cents) { 6_000 }
+
+        it "records both payments and marks the invoice as paid" do
+          expect(second_payment).to be_success
+          expect(invoice.payments.order(:reference).pluck(:reference, :amount_cents, :payable_payment_status))
+            .to eq([["first", 4_000, "succeeded"], ["second", 6_000, "succeeded"]])
+          expect(invoice.reload).to have_attributes(
+            payment_status: "succeeded",
+            total_paid_amount_cents: 4_000 + 6_000,
+            total_due_amount_cents: 0
+          )
+        end
+      end
+
+      context "when both partial payments together exceed the balance" do
+        let(:first_amount_cents) { 6_000 }
+        let(:second_amount_cents) { 5_000 }
+
+        it "rejects the second payment and leaves the balance partially paid" do
+          expect_second_payment_to_be_refused(payment_status: "pending")
+        end
+      end
+    end
+
+    shared_examples "an invoice that requires full payment" do
+      subject(:outcomes) do
+        invoice_id = invoice.id
+        organization_id = organization.id
+        # Neither attempt writes, so synchronize their start rather than waiting for a database update.
+        barrier = Concurrent::CyclicBarrier.new(2)
+        threads = [[4_000, "first"], [6_000, "second"]].map do |amount_cents, reference|
+          Thread.new do
+            ApplicationRecord.with_connection do
+              concurrent_organization = Organization.find(organization_id)
+              raise "Partial payments did not start together" unless barrier.wait(5)
+
+              described_class.call(organization: concurrent_organization, params: {invoice_id:, amount_cents:, reference:})
+            end
+          end
+        end
+
+        threads.map do |thread|
+          raise "Partial payment did not finish" unless thread.join(5)
+
+          thread.value
+        end
+      ensure
+        threads&.each { |thread| thread.kill.join(1) if thread.alive? }
+      end
+
+      it "rejects each partial payment even if their sum covers the balance" do
+        expect(outcomes).to all(have_attributes(success?: false, error: amount_validation_failure("invalid_amount")))
+        expect(invoice.payments).to be_empty
+        expect(invoice.reload).to have_attributes(
+          payment_status: "pending",
+          total_paid_amount_cents: 0,
+          total_due_amount_cents: 10_000
+        )
+      end
+    end
+
+    context "when the invoice is for a subscription" do
+      let(:invoice_type) { :subscription }
+
+      it_behaves_like "an invoice that allows partial payments"
+    end
+
+    context "when the invoice is for a contract" do
+      let(:invoice_type) { :contract }
+
+      it_behaves_like "an invoice that allows partial payments"
+    end
+
+    context "when the invoice is for v1 prepaid credit" do
+      let(:invoice_type) { :credit }
+
+      it_behaves_like "an invoice receiving two full payments"
+      it_behaves_like "an invoice that requires full payment"
+    end
+
+    context "when the invoice is for a finalized credit purchase" do
+      let(:invoice_type) { :credit_purchase }
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
+      let(:wallet_transaction) do
+        create(
+          :catalog_wallet_transaction,
+          :pending,
+          organization:,
+          catalog_wallet: wallet,
+          invoice:,
+          invoice_requires_successful_payment: false,
+          purchase_amount_cents: 10_000,
+          credit_amount_cents: 10_000
+        )
+      end
+
+      before { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 10_000) }
+
+      it_behaves_like "an invoice that requires full payment"
+
+      it "records one payment and credits the wallet once" do
+        expect_second_payment_to_be_refused(payment_status: "succeeded")
+        expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :succeeded).once
+
+        perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+
+        expect(wallet_transaction.reload).to be_settled
+        expect(wallet.reload.balance_cents).to eq(5_000 + 10_000)
+      end
+    end
+
+    def submit_overlapping_payments
+      invoice_id = invoice.id
+      organization_id = organization.id
+      second_params = {invoice_id:, amount_cents: second_amount_cents, reference: "second"}
+      ready = Queue.new
+      waiter = nil
+
+      ApplicationRecord.with_connection do |connection|
+        connection.transaction do
+          described_class.call!(organization:, params: {invoice_id:, amount_cents: first_amount_cents, reference: "first"})
+          waiter = Thread.new do
+            ApplicationRecord.with_connection do |second_connection|
+              second_connection.transaction do
+                ready << second_connection.select_value("SELECT pg_backend_pid()")
+                described_class.call(organization: Organization.find(organization_id), params: second_params)
+              end
+            end
+          end
+          pid = ready.pop(timeout: 5) || raise("Second payment did not start")
+
+          # Without the fix, the second call waits at the update, after validating against the stale balance.
+          wait_for_second_payment_to_block(connection, pid)
+        end
+      end
+
+      raise "Second payment did not finish after the first committed" unless waiter.join(5)
+
+      waiter.value
+    ensure
+      waiter.kill.join(1) if waiter&.alive?
+    end
+
+    def wait_for_second_payment_to_block(connection, pid)
+      sql = "SELECT pg_backend_pid() = ANY(pg_blocking_pids(#{connection.quote(pid)}))"
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+
+      ApplicationRecord.uncached do
+        until connection.select_value(sql)
+          raise "Second payment did not wait for the first transaction" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+          sleep(0.01)
+        end
+      end
+    end
+
+    def expect_second_payment_to_be_refused(payment_status:)
+      expect(second_payment).not_to be_success
+      expect(second_payment.error).to amount_validation_failure("value_is_out_of_range")
+      expect(invoice.payments.pluck(:reference, :amount_cents, :payable_payment_status))
+        .to eq([["first", first_amount_cents, "succeeded"]])
+      expect(invoice.reload).to have_attributes(
+        payment_status:,
+        total_paid_amount_cents: first_amount_cents,
+        total_due_amount_cents: 10_000 - first_amount_cents
+      )
+    end
+
+    def amount_validation_failure(code)
+      be_a(BaseService::ValidationFailure).and have_attributes(messages: {amount_cents: [code]})
     end
   end
 end
