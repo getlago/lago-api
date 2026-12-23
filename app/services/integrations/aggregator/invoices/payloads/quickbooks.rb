@@ -22,10 +22,9 @@ module Integrations
             check_invoice!
 
             {
-              "customerRef" => {"value" => integration_customer.external_customer_id},
-              "txnDate" => txn_date,
+              **document_reference,
               "dueDate" => due_date,
-              "docNumber" => invoice.number,
+              "customerMemo" => {"value" => "Invoice #{invoice.number}"},
               "currencyRef" => {"value" => invoice.currency},
               "privateNote" => private_note,
               "requestId" => invoice.id,
@@ -47,6 +46,16 @@ module Integrations
                 "totalTax" => money(invoice.taxes_amount_cents)
               }
             }
+          end
+
+          # The fields the invoice is looked up by. QuickBooks caps DocNumber at 21 characters: a longer number is left
+          # out, so QuickBooks numbers the invoice, and the customer memo carries the Lago number on every invoice.
+          def document_reference
+            {
+              "customerRef" => {"value" => integration_customer.external_customer_id},
+              "txnDate" => txn_date,
+              "docNumber" => (invoice.number unless document_number_too_long?(invoice.number))
+            }.compact
           end
 
           # Marks a QuickBooks invoice as the one of this Lago invoice.
@@ -84,11 +93,10 @@ module Integrations
 
           private
 
-          # Refuses the invoice before anything is sent, in this order: currency, number, mappings,
-          # tax code, then amounts.
+          # Refuses the invoice before anything is sent, in this order: currency, mappings, tax code,
+          # then amounts.
           def check_invoice!
             raise failure("unsupported_currency") unless supported_currency?(currency)
-            raise failure("document_number_too_long") if document_number_too_long?(invoice.number)
 
             built_lines = lines
             tax_code_error = tax_mapping.tax_code_error

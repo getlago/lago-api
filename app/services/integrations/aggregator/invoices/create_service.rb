@@ -112,7 +112,9 @@ module Integrations
         end
 
         # An invoice already holding the number is looked up first: the one marked with the Lago note is linked,
-        # any other is a conflict. Otherwise quickbooks-create-invoice creates the invoice with its tax in one call.
+        # any other is a conflict. An invoice sent without its number is looked up by the Lago note among the
+        # customer's invoices of that date. Otherwise quickbooks-create-invoice creates the invoice with its tax in
+        # one call.
         def sync_to_quickbooks
           return link_voided_quickbooks_invoice if invoice.voided?
 
@@ -165,18 +167,21 @@ module Integrations
           end
         end
 
-        # Returns the QuickBooks invoice marked with the note of this Lago invoice, nil when no invoice holds the
-        # number. Any other invoice holding the number is a conflict.
+        # Returns the QuickBooks invoice marked with the note of this Lago invoice, nil when there is none. Any other
+        # invoice holding the number is a conflict.
         def find_quickbooks_invoice
           throttle!(:quickbooks)
 
-          records = quickbooks_query_records(quickbooks_invoice_query)
+          reference = payload.document_reference
+          records = quickbooks_query_records(
+            "SELECT Id, PrivateNote FROM Invoice WHERE #{quickbooks_document_filter(reference)}"
+          )
           return non_retryable_failure("invoice_lookup_failed", "QuickBooks invoice lookup failed") unless records
 
           records = records.grep(Hash)
           own = records.find { |record| record["PrivateNote"] == payload.private_note }
           return own if own
-          return if records.empty?
+          return if records.empty? || !reference["docNumber"]
 
           non_retryable_failure("number_conflict", "Another QuickBooks invoice already holds the number #{invoice.number}")
         end
@@ -198,10 +203,6 @@ module Integrations
 
             return non_retryable_failure("credit_application_id_missing", "QuickBooks returned no credit application id")
           end
-        end
-
-        def quickbooks_invoice_query
-          "SELECT Id, PrivateNote FROM Invoice WHERE DocNumber = #{quickbooks_quote(invoice.number)}"
         end
 
         def create_quickbooks_invoice(body)

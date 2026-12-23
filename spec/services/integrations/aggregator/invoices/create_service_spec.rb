@@ -841,6 +841,7 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
               "txnDate" => invoice.issuing_date.iso8601,
               "dueDate" => invoice.payment_due_date.iso8601,
               "docNumber" => "LAGO-202611-0001",
+              "customerMemo" => {"value" => "Invoice LAGO-202611-0001"},
               "currencyRef" => {"value" => "USD"},
               "privateNote" => "Lago Invoice: #{invoice.id}",
               "requestId" => invoice.id,
@@ -1225,6 +1226,44 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
         end
       end
 
+      context "with an invoice number longer than QuickBooks takes" do
+        let(:number) { "LAGO-202611-0000000001" }
+        let(:query) do
+          "SELECT Id, PrivateNote FROM Invoice WHERE CustomerRef = '#{integration_customer.external_customer_id}' " \
+            "AND TxnDate = '#{invoice.issuing_date.iso8601}'"
+        end
+        let(:records) { [{"Id" => "98", "PrivateNote" => "Lago Invoice: another"}] }
+
+        it "looks it up by its note among the customer's invoices of the day and creates it without the number" do
+          expect { service_call }.to change(IntegrationResource, :count).by(1)
+
+          expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "quickbooks-create-invoice", input: hash_excluding("docNumber")), headers).once
+        end
+
+        context "when the QuickBooks invoice of this Lago invoice exists" do
+          let(:records) { [{"Id" => "98", "PrivateNote" => "Lago Invoice: another"}, {"Id" => "145", "PrivateNote" => "Lago Invoice: #{invoice.id}"}] }
+
+          it "links it without creating anything" do
+            expect { service_call }.to change(IntegrationResource, :count).by(1)
+
+            expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+            expect(lago_client).not_to have_received(:post_with_response).with(hash_including(action_name: "quickbooks-create-invoice"), anything)
+          end
+
+          context "when the Lago invoice was voided before the retry" do
+            before { invoice.update!(status: :voided) }
+
+            it "finds it by its note, links it and voids it" do
+              expect { service_call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+              expect(lago_client).to have_received(:post_with_response).with(query_request, headers).once
+              expect(IntegrationResource.find_by(syncable_id: invoice.id).external_id).to eq("145")
+            end
+          end
+        end
+      end
+
       context "when the number holds a quote and a backslash" do
         let(:number) { "LAGO-O'B\\1" }
         let(:query) do
@@ -1292,12 +1331,6 @@ RSpec.describe Integrations::Aggregator::Invoices::CreateService do
           let(:currency) { "KWD" }
 
           it_behaves_like "a refused QuickBooks invoice", "unsupported_currency"
-        end
-
-        context "with a 22-character number" do
-          let(:number) { "LAGO-202611-0000000001" }
-
-          it_behaves_like "a refused QuickBooks invoice", "document_number_too_long"
         end
 
         context "without a tax mapping" do
