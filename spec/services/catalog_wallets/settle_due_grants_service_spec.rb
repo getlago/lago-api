@@ -74,6 +74,20 @@ describe CatalogWallets::SettleDueGrantsService do
     expect(updates.map { it.payload.dig("contract_wallet", "balance_cents") }).to match_array([10_000, 20_000, 30_000, 40_000])
   end
 
+  [[], ["contract_wallet.updated"], ["contract_wallet_transaction.created"], nil].each do |events|
+    context "with endpoint event types #{events.inspect}" do
+      before { organization.webhook_endpoints.sole.update!(event_types: events) }
+
+      it "checks each subscription once across all four grants" do
+        statements = capture_sql { result }
+
+        expect(result.wallet_transactions.size).to eq(4)
+        expect(statements.grep(/FROM "webhook_endpoints"/).size).to eq(2)
+        expect(SendWebhookJob).to have_been_enqueued.exactly(4 * (events&.size || 2)).times
+      end
+    end
+  end
+
   it "persists the granted entries" do
     result
 

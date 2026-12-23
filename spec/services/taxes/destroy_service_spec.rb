@@ -37,12 +37,26 @@ RSpec.describe Taxes::DestroyService do
         create(:catalog_wallet_applied_tax, organization:, tax: other_tax, catalog_wallet: wallets.first)
       end
 
+      it "dates only kept wallets even without subscribers" do
+        organization.webhook_endpoints.sole.update!(event_types: [])
+
+        travel 2.seconds do
+          expect { destroy_service.call }.to change { wallets.first.reload.updated_at }
+            .and not_change { discarded.reload.updated_at }
+            .and not_have_enqueued_job(SendWebhookJob)
+        end
+      end
+
       it "reports the remaining taxes once per kept contract wallet" do
+        travel 2.seconds
         expect { destroy_service.call }.to have_enqueued_job_after_commit(SendWebhookJob)
           .with("contract_wallet.updated", anything, anything).twice
         expect { described_class.call!(tax:) }.not_to have_enqueued_job(SendWebhookJob)
         perform_enqueued_jobs(only: SendWebhookJob)
 
+        expect(CatalogWalletAppliedTax.where(organization:, tax_id: tax.id)).to be_empty
+        expect(wallets.first.reload.taxes).to contain_exactly(other_tax)
+        expect(organization.webhooks.map { it.payload.dig("contract_wallet", "updated_at") }).to all(eq(Time.current.iso8601))
         expect(organization.webhooks.map { |hook| [hook.object_id, hook.payload.dig("contract_wallet", "taxes").pluck("code")] })
           .to match_array([[wallets.first.id, [other_tax.code]], [wallets.last.id, []]])
       end

@@ -53,17 +53,18 @@ module Taxes
     attr_reader :tax
 
     def remove_wallet_taxes
-      if CatalogWallets::Webhooks.subscribed?(tax.organization, "contract_wallet.updated")
-        # Lock both the wallet and the link so a concurrent removal cannot report the same edit twice.
-        CatalogWallet.where(organization: tax.organization).joins(:applied_taxes)
-          .where(catalog_wallet_applied_taxes: {tax_id: tax.id})
-          .lock("FOR NO KEY UPDATE").find_in_batches do |wallets|
-            tax.catalog_wallet_applied_taxes.where(catalog_wallet: wallets).delete_all
-            CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", *wallets)
-          end
-      end
+      # Lock both the wallet and the link so a concurrent removal cannot report the same edit twice.
+      CatalogWallet.where(organization: tax.organization).joins(:applied_taxes)
+        .where(catalog_wallet_applied_taxes: {tax_id: tax.id})
+        .lock("FOR NO KEY UPDATE").find_in_batches do |wallets|
+          tax.catalog_wallet_applied_taxes.where(catalog_wallet: wallets).delete_all
+          now = Time.current
+          CatalogWallet.where(organization: tax.organization, id: wallets).touch_all(time: now)
+          wallets.each { it.updated_at = now }
+          CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", *wallets)
+        end
 
-      # Also remove links on templates, discarded wallets and wallets without subscribers.
+      # Also remove links on templates and discarded wallets.
       tax.catalog_wallet_applied_taxes.delete_all
     end
 

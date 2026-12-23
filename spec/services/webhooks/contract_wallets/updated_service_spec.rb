@@ -68,6 +68,18 @@ RSpec.describe Webhooks::ContractWallets::UpdatedService do
     expect(endpoint.webhooks.sole.payload.dig("contract_wallet", "balance_cents")).to eq(10_000)
   end
 
+  it "reports the settled balance alongside the last ongoing balance refresh" do
+    synced_at = 1.hour.ago.change(usec: 0)
+    wallet.update!(ongoing_balance_cents: -300, last_ongoing_balance_sync_at: synced_at)
+
+    ContractWallets::TopUpService.call!(contract_wallet: wallet, params: {external_id: "free-1", credit_amount: "10"})
+    perform_enqueued_jobs(only: SendWebhookJob)
+
+    expect(endpoint.webhooks.sole.payload.fetch("contract_wallet")).to include(
+      "balance_cents" => 1000, "ongoing_balance_cents" => -300, "last_ongoing_balance_sync_at" => synced_at.iso8601
+    )
+  end
+
   it "discards the event if the outer transaction rolls back" do
     expect do
       ApplicationRecord.transaction(requires_new: true) do

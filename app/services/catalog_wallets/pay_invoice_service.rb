@@ -94,7 +94,9 @@ module CatalogWallets
 
       wallets = contract_wallets.where(id: spends.map { it.wallet.id })
       if before_tax
-        wallets = wallets.or(contract_wallets.not_terminated.where(tax_application: :tax_on_consumption))
+        spendable = CatalogWalletTransaction.where(organization_id: invoice.organization_id).spendable
+        after_tax = contract_wallets.not_terminated.where(tax_application: :tax_on_consumption)
+        wallets = wallets.or(after_tax.where(id: spendable.select(:catalog_wallet_id)))
       end
 
       wallets.order(:id).lock("FOR NO KEY UPDATE").pluck(:id)

@@ -53,6 +53,26 @@ RSpec.describe CatalogWallets::PayInvoiceService, transaction: false do
 
   context "when the first wallet pays before tax" do
     let(:first_stage) { "tax_on_purchase" }
+    let(:empty_wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application: "tax_on_consumption") }
+    let(:exhausted_wallet) { create(:catalog_wallet, organization:, customer:, contract:, tax_application: "tax_on_consumption") }
+
+    it "locks only after-tax wallets with spendable entries" do
+      empty_wallet
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: exhausted_wallet, remaining_credit_amount_cents: 0)
+
+      ApplicationRecord.transaction do
+        described_class.call!(invoice:, tax_application: first_stage)
+        available = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            contract.wallets.lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          end
+        end.value
+
+        expect(available).to contain_exactly(empty_wallet.id, exhausted_wallet.id)
+      end
+
+      expect(Timeout.timeout(10) { deletion.value }).to be_success
+    end
 
     include_examples "a payment during tax deletion"
   end
