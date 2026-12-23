@@ -104,5 +104,82 @@ RSpec.describe Customers::GenerateCheckoutUrlService do
         expect(result).not_to be_success
       end
     end
+
+    context "when a connection is requested without multi_connection" do
+      subject(:result) { described_class.call(customer:, payment_provider_customer:) }
+
+      let(:payment_provider_customer) do
+        create(:stripe_customer, customer:, payment_provider: create(:stripe_provider, organization:), is_default: false)
+      end
+      let!(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true) }
+
+      before do
+        customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+
+        allow(PaymentProviderCustomers::StripeService).to receive(:call)
+          .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "http://foo.bar" })
+      end
+
+      it "generates the checkout url for the connection of the customer's payment provider" do
+        expect(result.checkout_url).to eq("http://foo.bar")
+        expect(PaymentProviderCustomers::StripeService).to have_received(:call)
+          .with(:generate_checkout_url, stripe_customer, send_webhook: false)
+      end
+    end
+
+    context "with multi_connection" do
+      subject(:result) { described_class.call(customer:, payment_provider_customer:) }
+
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:other_stripe_provider) { create(:stripe_provider, organization:) }
+      let(:payment_provider_customer) do
+        create(:stripe_customer, customer:, payment_provider: other_stripe_provider, is_default: false)
+      end
+
+      before do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true)
+
+        allow(PaymentProviderCustomers::StripeService).to receive(:call)
+          .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "http://foo.bar" })
+      end
+
+      it "generates the checkout url for the requested connection" do
+        expect(result.checkout_url).to eq("http://foo.bar")
+        expect(PaymentProviderCustomers::StripeService).to have_received(:call)
+          .with(:generate_checkout_url, payment_provider_customer, send_webhook: false)
+      end
+
+      context "when no connection is requested" do
+        let(:payment_provider_customer) { nil }
+
+        it "returns a validation failure instead of using the default connection" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(base: ["no_linked_payment_provider"])
+          expect(PaymentProviderCustomers::StripeService).not_to have_received(:call)
+        end
+      end
+
+      context "when the requested connection is manual" do
+        let(:payment_provider_customer) { create(:manual_payment_provider_customer, customer:, is_default: false) }
+
+        it "returns a validation failure" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(base: ["no_linked_payment_provider"])
+          expect(PaymentProviderCustomers::StripeService).not_to have_received(:call)
+        end
+      end
+
+      context "when the requested connection belongs to another customer" do
+        let(:payment_provider_customer) do
+          create(:stripe_customer, customer: create(:customer, organization:), payment_provider: other_stripe_provider)
+        end
+
+        it "returns a not found failure" do
+          expect(result).not_to be_success
+          expect(result.error.error_code).to eq("payment_provider_customer_not_found")
+          expect(PaymentProviderCustomers::StripeService).not_to have_received(:call)
+        end
+      end
+    end
   end
 end

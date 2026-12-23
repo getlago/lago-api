@@ -4,9 +4,9 @@ module Customers
   class GenerateCheckoutUrlService < BaseService
     Result = BaseResult
 
-    def initialize(customer:)
+    def initialize(customer:, payment_provider_customer: nil)
       @customer = customer
-      @provider_customer = customer&.provider_customer
+      @payment_provider_customer = payment_provider_customer
 
       super
     end
@@ -14,10 +14,12 @@ module Customers
     def call
       return result.not_found_failure!(resource: "customer") if customer.blank?
 
+      if payment_provider_customer && payment_provider_customer.customer_id != customer.id
+        return result.not_found_failure!(resource: "payment_provider_customer")
+      end
+
       if provider_customer.blank?
-        return result.single_validation_failure!(
-          error_code: "no_linked_payment_provider"
-        )
+        return result.single_validation_failure!(error_code: "no_linked_payment_provider")
       end
 
       PaymentProviderCustomers::Factory.for(provider_customer)
@@ -34,6 +36,15 @@ module Customers
 
     private
 
-    attr_reader :customer, :provider_customer
+    attr_reader :customer, :payment_provider_customer
+
+    def provider_customer
+      @provider_customer ||=
+        if customer.organization.feature_flag_enabled?(:multi_connection)
+          payment_provider_customer unless payment_provider_customer&.manual?
+        else
+          customer.provider_customer
+        end
+    end
   end
 end

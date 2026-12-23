@@ -175,6 +175,8 @@ module Types
       end
 
       def provider_customer # rubocop:disable GraphQL/ResolverMethodLength
+        return object.payment_connection if object.organization.feature_flag_enabled?(:multi_connection)
+
         case object&.payment_provider&.to_sym
         when :stripe
           object.stripe_customer

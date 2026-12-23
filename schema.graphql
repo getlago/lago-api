@@ -9006,6 +9006,11 @@ input GenerateCheckoutUrlInput {
   """
   clientMutationId: String
   customerId: ID!
+
+  """
+  Payment connection to set the payment method up with.
+  """
+  paymentProviderCustomerId: ID
 }
 
 """
