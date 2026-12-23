@@ -49,7 +49,8 @@ module Integrations
           end
 
           # The fields the invoice is looked up by. QuickBooks caps DocNumber at 21 characters: a longer number is left
-          # out, so QuickBooks numbers the invoice, and the customer memo carries the Lago number on every invoice.
+          # out. QuickBooks then numbers the invoice, or leaves the number empty when the company uses custom transaction
+          # numbers. The customer memo carries the Lago number on every invoice.
           def document_reference
             {
               "customerRef" => {"value" => integration_customer.external_customer_id},
