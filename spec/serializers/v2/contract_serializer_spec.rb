@@ -39,6 +39,7 @@ RSpec.describe V2::ContractSerializer do
       name: "Annual deal",
       plan_code: "enterprise",
       sync_from_plan: true,
+      currency: "EUR",
       status: "terminated",
       consolidate_invoice: false,
       purchase_order_number: "PO-42",

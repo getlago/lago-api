@@ -9,7 +9,7 @@ RSpec.describe Api::V2::ContractsController do
   # A contract is never deleted, so it renders no deleted_at.
   let(:flat_keys) do
     %i[
-      lago_id external_id code lago_customer_id external_customer_id name plan_code sync_from_plan status
+      lago_id external_id code lago_customer_id external_customer_id name plan_code sync_from_plan currency status
       consolidate_invoice purchase_order_number billing_anchor_date effective_billing_anchor_date started_at
       ended_at terminated_at canceled_at skip_invoice_custom_sections created_at updated_at
     ]
@@ -157,6 +157,56 @@ RSpec.describe Api::V2::ContractsController do
         expect(response).to have_http_status(:success)
         expect(json[:contract]).to include(plan_code: nil, sync_from_plan: false)
         expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+      end
+    end
+
+    context "with a currency on a plan-less contract" do
+      let(:create_params) { super().except(:plan_code).merge(currency: "USD") }
+
+      it "creates the contract in that currency, which its rate cards must have" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract]).to include(plan_code: nil, currency: "USD")
+        expect(customer.reload.currency).to eq("EUR")
+      end
+
+      ["XXX", ["USD"], {code: "USD"}].each do |currency|
+        context "with #{currency.inspect} as the currency" do
+          let(:create_params) { super().merge(currency:) }
+
+          it "refuses it rather than using the customer's" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+          end
+        end
+      end
+    end
+
+    context "without a currency nor a plan" do
+      let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
+      let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
+      let(:create_params) { super().except(:plan_code) }
+
+      it "uses the billing entity's default currency, and gives it to the customer" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract][:currency]).to eq("GBP")
+        expect(customer.reload.currency).to eq("GBP")
+      end
+    end
+
+    context "with another currency than the plan's" do
+      let(:create_params) { super().merge(currency: "USD") }
+
+      it "refuses it and creates nothing" do
+        expect { subject }.not_to change(Contract, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
       end
     end
 
@@ -439,6 +489,7 @@ RSpec.describe Api::V2::ContractsController do
           name: nil,
           plan_code: catalog_plan.code,
           sync_from_plan: true,
+          currency: "EUR",
           status: "active",
           consolidate_invoice: true,
           purchase_order_number: nil,
@@ -956,6 +1007,81 @@ RSpec.describe Api::V2::ContractsController do
           expect(json[:contract]).to include(plan_code: other_plan.code, status: "draft")
           expect(contract.reload.applied_rate_cards.map(&:rate_card)).to eq([rate_card])
         end
+      end
+    end
+
+    context "with a currency" do
+      let(:update_params) { super().merge(currency: "USD") }
+
+      it "refuses another one without updating the contract" do
+        expect { subject }.not_to change { contract.reload.attributes }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+      end
+
+      context "when it is the current one" do
+        let(:update_params) { super().merge(currency: "EUR") }
+
+        it "updates the contract" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(name: "Renamed", currency: "EUR")
+        end
+      end
+
+      context "when it is not a scalar" do
+        let(:update_params) { super().merge(currency: ["USD"]) }
+
+        it "refuses it rather than ignoring it" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+        end
+      end
+
+      context "with a new plan" do
+        let(:other_plan) { create(:catalog_plan, organization:, currency: "USD") }
+        let(:update_params) { super().merge(plan_code: other_plan.code) }
+
+        it "accepts the new plan's currency" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: other_plan.code, currency: "USD")
+        end
+
+        context "when it is the previous plan's" do
+          let(:update_params) { super().merge(currency: "EUR") }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
+          end
+        end
+      end
+    end
+
+    context "when the customer's currency changes" do
+      let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+      it "keeps the contract's currency, which its rate cards must still have" do
+        contract
+        put_with_token(organization, "/api/v2/customers/#{customer.external_id}", {customer: {currency: "USD"}})
+        expect(customer.reload.currency).to eq("USD")
+
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
+        expect(json[:contract][:currency]).to eq("EUR")
+
+        %w[EUR USD].each { create(:rate_card, organization:, currency: it, code: "card_#{it}") }
+        post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards", {applied_rate_card: {rate_card_code: "card_EUR"}})
+        expect(response).to have_http_status(:success)
+        post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards", {applied_rate_card: {rate_card_code: "card_USD"}})
+        expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
       end
     end
 

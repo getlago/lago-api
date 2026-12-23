@@ -26,7 +26,7 @@ RSpec.describe Mutations::Contracts::Update do
     <<-GQL
       mutation($input: UpdateContractInput!) {
         updateContract(input: $input) {
-          id externalId name
+          id externalId name currency
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
@@ -54,6 +54,41 @@ RSpec.describe Mutations::Contracts::Update do
     it "returns the existing concurrency error without changing the contract" do
       expect { execution }.not_to change { contract.reload.attributes }
       expect(execution["errors"].sole["extensions"]["code"]).to eq("lock_acquisition_failed")
+    end
+  end
+
+  context "with a currency" do
+    let(:input) { super().merge(currency: "USD") }
+
+    it "refuses another one without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {currency: ["value_is_invalid"]})
+    end
+
+    context "when it is the current one" do
+      let(:input) { super().merge(currency: "EUR") }
+
+      it "updates the contract" do
+        expect(execution["data"]["updateContract"]).to include("name" => "Renamed", "currency" => "EUR")
+      end
+    end
+
+    context "with a new plan" do
+      let(:other_plan) { create(:catalog_plan, organization:, currency: "USD") }
+      let(:input) { super().merge(planCode: other_plan.code) }
+
+      it "accepts the new plan's currency" do
+        expect(execution["data"]["updateContract"]).to include("plan" => {"id" => other_plan.id}, "currency" => "USD")
+      end
+
+      context "when it is the previous plan's" do
+        let(:input) { super().merge(currency: "EUR") }
+
+        it "refuses it without updating the contract" do
+          expect { execution }.not_to change { contract.reload.attributes }
+          expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
+        end
+      end
     end
   end
 
