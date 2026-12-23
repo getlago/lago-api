@@ -472,15 +472,21 @@ class Organization < ApplicationRecord
     effective_activation_status == ACTIVATION_STATUSES[:deactivated]
   end
 
+  # The answer of `sandbox_locked?` kept in the API key cache. Set only by `ApiKeys::CacheService` on the copy it
+  # returns, so the REST gate does not read the production organization from the database on each request.
+  attr_accessor :cached_sandbox_lock
+
   # A sandbox whose production was deactivated for a reason that locks the sandbox too.
   def sandbox_locked?
     return false unless Lago::SelfServe.enabled? && sandbox?
+    return cached_sandbox_lock unless cached_sandbox_lock.nil?
 
     production = production_organization
     production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
   end
 
-  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The gates switch to it in a follow-up.
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to
+  # answer a code for each; the other gates switch to it in a follow-up.
   def open?
     !awaiting_payment_method? && !deactivated? && !sandbox_locked?
   end
