@@ -508,9 +508,23 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       context "when the customer has no currency" do
         let(:customer) { create(:customer, organization:, currency: nil) }
 
-        it "stores nothing on the customer" do
+        it "gives the plan's currency to the customer" do
           expect(stored_currency).to eq("USD")
-          expect(customer.reload.currency).to be_nil
+          expect(customer.reload.currency).to eq("USD")
+        end
+
+        context "when the customer got a currency since it was loaded" do
+          before do
+            allow(Customers::LockService).to receive(:call!).and_wrap_original do |original, **args, &block|
+              Customer.find(customer.id).update!(currency: "CAD")
+              original.call(**args, &block)
+            end
+          end
+
+          it "keeps that currency on the customer" do
+            expect(stored_currency).to eq("USD")
+            expect(customer.reload.currency).to eq("CAD")
+          end
         end
       end
 
@@ -548,9 +562,9 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         context "when the customer has no currency" do
           let(:customer) { create(:customer, organization:, currency: nil) }
 
-          it "stores nothing on the customer" do
+          it "gives it to the customer" do
             expect(stored_currency).to eq("USD")
-            expect(customer.reload.currency).to be_nil
+            expect(customer.reload.currency).to eq("USD")
           end
         end
       end

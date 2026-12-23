@@ -237,7 +237,7 @@ module Contracts
 
     # An unknown plan counts too, so that it is answered rather than the currency.
     def new_plan_requested?
-      contract.editable? && params[:plan_code].present? && catalog_plan != contract.catalog_plan
+      contract.editable? && params[:plan_code].present? && (catalog_plan.nil? || catalog_plan != contract.catalog_plan)
     end
 
     # The contract keeps its plan even once discarded, so a resend of the

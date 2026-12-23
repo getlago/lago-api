@@ -150,6 +150,25 @@ RSpec.describe Contracts::UpdateService do
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.resource).to eq("plan")
       end
+
+      context "when the contract has no plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, currency: "USD") }
+
+        it "answers that the plan is not found, not that the currency is invalid" do
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("plan")
+        end
+      end
+    end
+
+    context "when the current plan is sent with another currency" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
+      let(:params) { {name: "Renamed", plan_code: catalog_plan.code, currency: "EUR"} }
+
+      it "refuses it without changing the contract" do
+        expect { result }.not_to change { contract.reload.attributes }
+        expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+      end
     end
 
     context "when the new plan's currency changes before it is locked" do

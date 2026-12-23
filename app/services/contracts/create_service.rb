@@ -93,10 +93,12 @@ module Contracts
             status: draft? ? :draft : :pending
           )
           apply_settings(contract)
+          # Another request may have set the customer's currency since it was loaded.
+          customer.lock!("FOR NO KEY UPDATE") if customer.currency.nil?
           contract.currency = currency_for(contract)
           contract.save!
-          # A customer without a currency takes the one of its billing entity, now that a contract bills in it.
-          Customers::UpdateCurrencyService.call!(customer:, currency: contract.currency) if uses_customer_currency?
+          # As for subscriptions, a customer without a currency takes its first contract's. Another one keeps its own.
+          Customers::UpdateCurrencyService.call!(customer:, currency: contract.currency)
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
           Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
 
@@ -141,17 +143,11 @@ module Contracts
       @catalog_plan ||= organization.catalog_plans.find_by(code: params[:plan_code])
     end
 
-    # The customer's currency is only a default: a plan or the request set another one without changing it.
-    def uses_customer_currency?
-      catalog_plan.nil? && params[:currency].nil?
-    end
-
+    # The customer's currency is only a default, for a contract without a plan nor a requested currency.
     def currency_for(contract)
       return catalog_plan.currency if catalog_plan
-      return params[:currency] unless uses_customer_currency?
+      return params[:currency] unless params[:currency].nil?
 
-      # Another request may have set it since the customer was loaded.
-      customer.lock!("FOR NO KEY UPDATE") if customer.currency.nil?
       customer.currency || contract.applicable_billing_entity.default_currency
     end
 
