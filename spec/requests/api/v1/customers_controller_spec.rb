@@ -1088,7 +1088,7 @@ RSpec.describe Api::V1::CustomersController do
     let(:params) { {} }
     let(:organization) { create(:organization) }
 
-    before { create_pair(:customer, organization:) }
+    before { create_pair(:customer, organization:, country: "DE", state: "Bavaria", zipcode: "80331") }
 
     include_examples "requires API permission", "customer", "read"
 
