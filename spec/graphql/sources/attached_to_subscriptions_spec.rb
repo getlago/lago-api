@@ -26,6 +26,20 @@ RSpec.describe Sources::AttachedToSubscriptions do
       expect(result).to eq([true, true, false])
     end
 
+    context "when the plan's contracts don't follow it" do
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+
+      before do
+        catalog_plan = create(:catalog_plan, organization:)
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
+        create(:contract, organization:, catalog_plan:, sync_from_plan: false)
+      end
+
+      it "doesn't flag the plan's cards, as the contracts' own cards bill them" do
+        expect(source.fetch([rate_card.id])).to eq([false])
+      end
+    end
+
     context "when the only contracts are canceled" do
       let(:canceled_plan) { create(:catalog_plan, organization:) }
       let(:direct) { create(:rate_card, organization:, product:) }

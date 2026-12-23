@@ -3891,7 +3891,8 @@ CREATE TABLE public.contracts (
     skip_invoice_custom_sections boolean DEFAULT false NOT NULL,
     code character varying,
     awaiting_wallet_refresh boolean DEFAULT false NOT NULL,
-    currency character varying
+    currency character varying,
+    sync_from_plan boolean
 );
 
 
@@ -20237,6 +20238,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261223170512'),
 ('20261222161258'),
 ('20261222161254'),
 ('20261221175203'),

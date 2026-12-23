@@ -43,6 +43,16 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       expect(plan_entitlement.values.reload.map(&:value)).to contain_exactly("50", "true")
     end
 
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+      it "stores the value as the contract's own, and takes nothing from the plan" do
+        expect(result).to be_success
+        expect(effective_values("seats")).to eq("max" => 60)
+        expect(result.entitlements.sole.privileges.sole.plan_value).to be_nil
+      end
+    end
+
     it "returns every entitlement of the contract" do
       max = result.entitlements.sole.privileges.find { it.code == "max" }
 

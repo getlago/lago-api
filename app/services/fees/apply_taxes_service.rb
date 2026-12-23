@@ -102,12 +102,12 @@ module Fees
       end
     end
 
-    # A contract's own taxes come before its plan's, whether it follows the plan or not.
+    # A contract's own taxes come before its plan's, which only a contract that follows its plan takes.
     def catalog_fallback_taxes(contract)
       contract_taxes = contract&.taxes.to_a
       return contract_taxes if contract_taxes.any?
 
-      catalog_plan = plan || contract&.catalog_plan
+      catalog_plan = plan || contract&.synced_plan
       return catalog_plan.taxes if catalog_plan&.taxes&.any?
 
       if customer.taxes.any?

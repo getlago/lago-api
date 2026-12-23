@@ -101,6 +101,7 @@ module Api
           :code,
           :name,
           :plan_code,
+          :sync_from_plan,
           :currency,
           :status,
           :billing_anchor_date,
@@ -121,6 +122,7 @@ module Api
         permitted = params.require(:contract).permit(
           :name,
           :plan_code,
+          :sync_from_plan,
           :currency,
           :status,
           :billing_anchor_date,
@@ -134,11 +136,11 @@ module Api
         keep_tax_codes(keep_scalars(permitted))
       end
 
-      # permit drops a non-scalar status or currency, which the services would then read as omitted (a
-      # contract that bills instead of a draft, or in the customer's currency, an ignored update): keep
-      # them so they are refused.
+      # permit drops a non-scalar status, currency or sync_from_plan, which the services would then read as
+      # omitted (a contract that bills instead of a draft, in the customer's currency, or that follows its
+      # plan, an ignored update): keep them so they are refused.
       def keep_scalars(permitted)
-        %i[status currency].each do |field|
+        %i[status currency sync_from_plan].each do |field|
           next if !params[:contract].key?(field) || permitted.key?(field)
 
           permitted[field] = params[:contract][field].to_s

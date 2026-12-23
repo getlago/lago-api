@@ -2,7 +2,8 @@
 
 module Contracts
   # Edits a contract's authoring fields. A pending contract is fully editable,
-  # and changing its plan re-materialises its rate cards and wallets onto the contract.
+  # and changing its plan re-materialises its rate cards and wallets onto the contract,
+  # with its entitlements and taxes when the contract doesn't follow its plan.
   # Moving a pending contract's start or anchor re-seeds its cards' lifecycle,
   # and a start moved to today or earlier activates it. Once active, its
   # pricing and schedule are signed: only the administrative fields in
@@ -83,6 +84,11 @@ module Contracts
         return result.not_found_failure!(resource: "plan")
       end
 
+      # Not editable: only the value the contract ends up with is accepted, which a plan change decides.
+      if params.key?(:sync_from_plan) && requested_sync_from_plan != resulting_sync_from_plan?
+        return result.single_validation_failure!(field: :sync_from_plan, error_code: "value_is_invalid")
+      end
+
       if (failure = settings_references_failure)
         return failure
       end
@@ -111,9 +117,10 @@ module Contracts
       end
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
-      # Waits for a deletion of the new plan, which locks it FOR UPDATE. A change of its code or
-      # currency waits for this contract. Other contracts and plan edits do not.
-      lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if plan_changed && catalog_plan
+      # A contract that doesn't follow its plan holds copies of all it had, which the new plan's replace.
+      copies_replaced = plan_changed && contract.catalog_plan.present? && !contract.sync_from_plan?
+      sync_from_plan = resulting_sync_from_plan?
+      lock_plan_for_contract!(synced: sync_from_plan) if plan_changed && catalog_plan
 
       if params.key?(:currency) && new_plan_requested? && params[:currency] != catalog_plan.currency
         return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
@@ -135,9 +142,12 @@ module Contracts
         # new plan's wallets are copied, as they must have the contract's currency.
         contract.currency = catalog_plan&.currency || contract.currency if plan_changed
         contract.catalog_plan = catalog_plan if params.key?(:plan_code)
+        contract.sync_from_plan = (sync_from_plan if catalog_plan) if plan_changed
       end
       # Omitted or null keeps the taxes, and an empty list removes them.
-      taxes_changed = !params[:tax_codes].nil? && Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]).taxes_changed
+      tax_codes = params[:tax_codes]
+      tax_codes = catalog_plan&.taxes&.pluck(:code) || [] if tax_codes.nil? && copies_replaced
+      taxes_changed = !tax_codes.nil? && Contracts::ApplyTaxesService.call!(contract:, tax_codes:).taxes_changed
       # The taxes are part of the contract's body, so their change dates it too.
       contract.updated_at = Time.current if taxes_changed
 
@@ -163,6 +173,10 @@ module Contracts
         Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           Contracts::MaterializeWalletsService.call!(contract:)
+        end
+        if copies_replaced
+          discard_entitlements
+          Contracts::MaterializeEntitlementsService.call!(contract:)
         end
       elsif lifecycle_moved
         start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved
@@ -213,6 +227,14 @@ module Contracts
       end
     end
 
+    # update_all skips callbacks, so it sets updated_at itself.
+    def discard_entitlements
+      deleted_at = Time.current
+      Entitlement::EntitlementValue.where(entitlement: contract.entitlements)
+        .update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
+      contract.entitlements.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
+    end
+
     def locked_field_changed?
       (params.keys.map(&:to_sym) - EDITABLE_WHILE_ACTIVE).any? { |field| changes?(field) }
     end
@@ -227,12 +249,19 @@ module Contracts
       when :billing_anchor_date
         # A blank stored anchor falls back to the start date, which a form shows.
         [contract.billing_anchor_date, contract.effective_billing_anchor_date].exclude?(params[:billing_anchor_date]&.to_date)
-      when :status, :currency
+      when :status, :currency, :sync_from_plan
         # Reached only with the current value: update_contract refuses another one.
         false
       else
         true
       end
+    end
+
+    # A contract without a plan follows the one it gets, and a contract with a plan keeps its choice for another one.
+    def resulting_sync_from_plan?
+      return contract.sync_from_plan? unless contract.editable? && params.key?(:plan_code)
+
+      catalog_plan.present? && (contract.catalog_plan.nil? || contract.sync_from_plan?)
     end
 
     # An unknown plan counts too, so that it is answered rather than the currency.

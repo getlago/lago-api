@@ -280,6 +280,163 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  describe "sync_from_plan" do
+    let(:params) { {name: "Renamed", sync_from_plan:} }
+
+    %i[draft pending active].each do |status|
+      context "when the contract is #{status}" do
+        {true => false, false => true}.each do |current, other|
+          context "when it is #{current}" do
+            let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, sync_from_plan: current) }
+
+            context "with the current value, as a client resends the contract it read" do
+              let(:sync_from_plan) { current }
+
+              it "updates the contract and keeps it" do
+                expect(result).to be_success
+                expect(contract.reload).to have_attributes(name: "Renamed", sync_from_plan: current)
+              end
+            end
+
+            [other, nil, "maybe"].each do |value|
+              context "with #{value.inspect}" do
+                let(:sync_from_plan) { value }
+
+                it "refuses it and leaves the contract" do
+                  expect { result }.not_to change { contract.reload.attributes }
+                  expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    context "when the contract was created by a version older than the column" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, sync_from_plan: nil) }
+      let(:sync_from_plan) { true }
+
+      it "reads it as following its plan" do
+        expect(result).to be_success
+      end
+    end
+
+    context "when changing the plan" do
+      let(:other_plan) { create(:catalog_plan, organization:) }
+      let(:params) { {plan_code: other_plan.code} }
+      let(:old_tax) { create(:tax, organization:) }
+      let(:new_tax) { create(:tax, organization:) }
+      let(:new_feature) { create(:feature, organization:) }
+      let(:old_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: create(:feature, organization:)) }
+      let(:old_value) { create(:entitlement_value, organization:, entitlement: old_entitlement, privilege: create(:privilege, organization:, feature: old_entitlement.feature)) }
+
+      before do
+        create(:contract_applied_tax, organization:, contract:, tax: old_tax)
+        old_value
+        create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan: other_plan, tax: new_tax)
+        create(:entitlement, :catalog_plan, organization:, catalog_plan: other_plan, feature: new_feature)
+      end
+
+      context "when the contract follows its plan" do
+        it "follows the new one, and keeps its own taxes and entitlements" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(synced_plan: other_plan, sync_from_plan: true, taxes: [old_tax], entitlements: [old_entitlement])
+        end
+      end
+
+      context "when the contract doesn't follow its plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+        it "replaces its copies with the new plan's, and still follows none" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+          expect(contract.entitlements.sole.feature).to eq(new_feature)
+          expect(Entitlement::EntitlementValue.with_discarded.find(old_value.id)).to be_discarded
+        end
+
+        context "with tax codes" do
+          let(:params) { super().merge(tax_codes: [old_tax.code]) }
+
+          it "gives the contract those taxes instead of the new plan's" do
+            expect(result).to be_success
+            expect(contract.reload.taxes).to eq([old_tax])
+          end
+        end
+
+        context "when the plan is removed" do
+          let(:params) { {plan_code: nil} }
+
+          it "leaves it none of its copies" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan: nil, sync_from_plan: nil, taxes: [], entitlements: [])
+          end
+        end
+
+        context "when the current plan is resent" do
+          let(:params) { {plan_code: catalog_plan.code, sync_from_plan: false} }
+
+          it "keeps its copies" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(taxes: [old_tax], entitlements: [old_entitlement])
+          end
+
+          it "keeps them once the plan is deleted" do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan.id))
+
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan:, taxes: [old_tax], entitlements: [old_entitlement])
+          end
+        end
+      end
+
+      context "when the contract had no plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:) }
+
+        it "follows the plan, and keeps its own taxes and entitlements" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(synced_plan: other_plan, sync_from_plan: true, taxes: [old_tax], entitlements: [old_entitlement])
+        end
+
+        context "with true" do
+          let(:params) { super().merge(sync_from_plan: true) }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(contract.reload.synced_plan).to eq(other_plan)
+          end
+        end
+
+        context "with false" do
+          let(:params) { super().merge(sync_from_plan: false) }
+
+          it "refuses it, as the contract would follow the plan" do
+            expect { result }.not_to change { contract.reload.attributes }
+            expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+          end
+        end
+      end
+
+      context "when the plan is removed with true" do
+        let(:params) { {plan_code: nil, sync_from_plan: true} }
+
+        it "refuses it, as there is nothing left to follow" do
+          expect { result }.not_to change { contract.reload.attributes }
+          expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+        end
+      end
+
+      context "when the plan is unknown" do
+        let(:params) { {plan_code: "unknown", sync_from_plan: false} }
+
+        it "answers for the plan" do
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("plan")
+        end
+      end
+    end
+  end
+
   context "when no serialized fields change" do
     let(:params) { {} }
 

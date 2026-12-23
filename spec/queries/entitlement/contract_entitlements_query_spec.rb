@@ -47,6 +47,16 @@ RSpec.describe Entitlement::ContractEntitlementsQuery do
     end
   end
 
+  context "with a contract that doesn't follow its catalog plan" do
+    let(:contract) { create(:contract, organization:, customer: create(:customer, organization:), catalog_plan:, sync_from_plan: false) }
+
+    before { [seats_plan_row, storage_contract_row] }
+
+    it "returns only the contract rows" do
+      expect(result.entitlements).to eq([storage_contract_row])
+    end
+  end
+
   context "with a contract without a catalog plan" do
     let(:catalog_plan) { nil }
 

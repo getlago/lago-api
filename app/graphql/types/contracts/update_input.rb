@@ -11,6 +11,8 @@ module Types
       argument :name, String, required: false
       # Optional: a plan-less contract prices through directly attached cards.
       argument :plan_code, String, required: false
+      # Not editable: only the current value is accepted, or true when the contract gets its first plan.
+      argument :sync_from_plan, Boolean, required: false
       # Not editable: only the current currency, or the new plan's when the plan changes, is accepted.
       argument :currency, Types::CurrencyEnum, required: false
 

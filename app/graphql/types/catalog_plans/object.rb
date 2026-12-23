@@ -23,8 +23,8 @@ module Types
       field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
 
       field :applied_rate_cards_count, Integer, null: false, description: "Number of rate cards priced on the plan"
-      # Any contract but a canceled one freezes the plan's pricing; the UI disables
-      # editing and deletion off this flag.
+      # Any contract but a canceled one freezes the plan's code; the UI disables
+      # editing and deletion off this flag, though only a contract that follows the plan refuses them.
       field :attached_to_contracts, Boolean, null: false
       field :contracts_count, Integer, null: false, description: "Number of contracts on the plan"
       field :taxes, [Types::Taxes::Object], null: false

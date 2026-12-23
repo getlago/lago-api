@@ -154,6 +154,52 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
     end
   end
 
+  context "when a contract was created from the plan without following it" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization:) }
+    let(:tax) { create(:tax, organization:) }
+    let(:feature) { create(:feature, organization:) }
+    let(:contract) do
+      Contracts::CreateService.call!(
+        organization:,
+        params: {
+          external_customer_id: customer.external_id, external_id: "copy", code: "initial",
+          plan_code: catalog_plan.code, sync_from_plan: false
+        }
+      ).contract
+    end
+
+    before do
+      allow(Utils::ActivityLog).to receive(:produce_after_commit)
+      phase
+      create(:plan_wallet, organization:, catalog_plan:)
+      create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax:)
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+      contract
+    end
+
+    it "deletes the plan and leaves the contract, its copies and its plan code" do
+      expect { result }.not_to change { contract.reload.attributes }
+
+      expect(result).to be_success
+      expect(catalog_plan.reload).to be_discarded
+      expect(contract.catalog_plan.code).to eq(catalog_plan.code)
+      expect(contract.applied_rate_cards.sole.rate_phases.sole.rate_override).to be_kept
+      expect(contract.wallets.sole).to be_kept
+      expect(contract.taxes).to eq([tax])
+      expect(Entitlement::SubscriptionEntitlement.for_contract(contract).map(&:code)).to eq([feature.code])
+    end
+
+    context "when another contract follows it" do
+      before { create(:contract, organization:, customer:, catalog_plan:) }
+
+      it "refuses the deletion" do
+        expect(result.error.messages).to eq(plan: ["plan_locked"])
+        expect(catalog_plan.reload).not_to be_discarded
+      end
+    end
+  end
+
   context "when the plan is discarded after it is loaded" do
     let(:entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:) }
     let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:) }
