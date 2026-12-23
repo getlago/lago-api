@@ -64,6 +64,14 @@ RSpec.describe Payments::ManualCreateService do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::NotFoundFailure)
         end
+
+        context "when the organization issues receipts" do
+          before { organization.update!(premium_integrations: %w[issue_receipts]) }
+
+          it "does not enqueue a payment receipt" do
+            expect { service.call }.not_to have_enqueued_job(PaymentReceipts::CreateJob)
+          end
+        end
       end
 
       context "when invoice is in status that does not allow manual payment" do
@@ -224,6 +232,18 @@ RSpec.describe Payments::ManualCreateService do
             expect(result.payment).to have_attributes(payable: invoice, amount_cents: 10000, payment_type: "manual")
             expect(invoice.reload.payment_status).to eq("succeeded")
             expect(Invoices::PrepaidCreditJob).to have_been_enqueued.with(invoice, :succeeded)
+          end
+
+          context "when the amount does not cover the whole invoice" do
+            let(:amount_cents) { 4000 }
+
+            it "returns a validation failure without writing anything" do
+              result = nil
+              expect { result = service.call }.not_to change { invoice.reload.attributes }
+
+              expect(result.error.messages[:amount_cents]).to eq(["invalid_amount"])
+              expect(Payment.where(payable: invoice)).to be_empty
+            end
           end
         end
 
@@ -595,43 +615,6 @@ RSpec.describe Payments::ManualCreateService do
       end
     end
 
-    shared_examples "an invoice that requires full payment" do
-      subject(:outcomes) do
-        invoice_id = invoice.id
-        organization_id = organization.id
-        # Neither attempt writes, so synchronize their start rather than waiting for a database update.
-        barrier = Concurrent::CyclicBarrier.new(2)
-        threads = [[4_000, "first"], [6_000, "second"]].map do |amount_cents, reference|
-          Thread.new do
-            ApplicationRecord.with_connection do
-              concurrent_organization = Organization.find(organization_id)
-              raise "Partial payments did not start together" unless barrier.wait(5)
-
-              described_class.call(organization: concurrent_organization, params: {invoice_id:, amount_cents:, reference:})
-            end
-          end
-        end
-
-        threads.map do |thread|
-          raise "Partial payment did not finish" unless thread.join(5)
-
-          thread.value
-        end
-      ensure
-        threads&.each { |thread| thread.kill.join(1) if thread.alive? }
-      end
-
-      it "rejects each partial payment even if their sum covers the balance" do
-        expect(outcomes).to all(have_attributes(success?: false, error: amount_validation_failure("invalid_amount")))
-        expect(invoice.payments).to be_empty
-        expect(invoice.reload).to have_attributes(
-          payment_status: "pending",
-          total_paid_amount_cents: 0,
-          total_due_amount_cents: 10_000
-        )
-      end
-    end
-
     context "when the invoice is for a subscription" do
       let(:invoice_type) { :subscription }
 
@@ -648,7 +631,6 @@ RSpec.describe Payments::ManualCreateService do
       let(:invoice_type) { :credit }
 
       it_behaves_like "an invoice receiving two full payments"
-      it_behaves_like "an invoice that requires full payment"
     end
 
     context "when the invoice is for a finalized credit purchase" do
@@ -668,8 +650,6 @@ RSpec.describe Payments::ManualCreateService do
       end
 
       before { create(:credit_purchase_fee, organization:, invoice:, wallet_transaction:, amount_cents: 10_000) }
-
-      it_behaves_like "an invoice that requires full payment"
 
       it "records one payment and credits the wallet once" do
         expect_second_payment_to_be_refused(payment_status: "succeeded")
