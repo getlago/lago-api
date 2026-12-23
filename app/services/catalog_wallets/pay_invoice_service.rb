@@ -32,7 +32,8 @@ module CatalogWallets
       # Before tax the invoice has no total yet. SpendingRules caps the payment at the fees' subtotals.
       return result if tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_consumption] && !invoice.total_amount_cents.positive?
       return result if fee_inputs.empty?
-      return result unless contract_wallets?
+      # A retry must find a previous debit even if the wallet has since been deleted.
+      return result unless contract_wallets.with_discarded.where(tax_application:).exists?
 
       ActiveRecord::Base.transaction do
         # Other invoices take the credit-note lock before paying after tax. Keep that order
@@ -59,15 +60,12 @@ module CatalogWallets
       @fee_inputs ||= invoice.fees.map { SpendingRules::FeeInput.from_invoiced_fee(it) }
     end
 
-    # Checked before the lock, as v1 does, since most contract customers have none. A terminated or deleted wallet
-    # counts, so a retry still finds what it paid.
-    def contract_wallets?
-      CatalogWallet.with_discarded.where(
+    def contract_wallets
+      @contract_wallets ||= CatalogWallet.where(
         organization_id: invoice.organization_id,
         customer_id: invoice.customer_id,
-        contract_id: fee_inputs.filter_map { it.fee.contract_id },
-        tax_application:
-      ).exists?
+        contract_id: fee_inputs.filter_map { it.fee.contract_id }
+      )
     end
 
     # A retried finalization finds its first debits, since the entries they spent have nothing left to pick again.
@@ -84,7 +82,22 @@ module CatalogWallets
         return []
       end
 
+      lock_wallets_for_payment(spends) if spends.any?
       spends.map { debit(it) }
+    end
+
+    # Tax deletion locks wallets by ID. Both payment stages share a transaction, so the first
+    # must also lock wallets that could pay the remainder after tax.
+    def lock_wallets_for_payment(spends)
+      before_tax = tax_application == CatalogWalletSettings::TAX_APPLICATIONS[:tax_on_purchase]
+      return if spends.one? && !before_tax
+
+      wallets = contract_wallets.where(id: spends.map { it.wallet.id })
+      if before_tax
+        wallets = wallets.or(contract_wallets.not_terminated.where(tax_application: :tax_on_consumption))
+      end
+
+      wallets.order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
     end
 
     def debit(wallet_spend)
