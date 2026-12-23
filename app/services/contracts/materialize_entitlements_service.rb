@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 module Contracts
-  # Copies the plan's entitlements onto a contract that doesn't follow it. A contract that does reads them
-  # through its plan. As for the rate cards and wallets, the copies send no event of their own. The caller
-  # holds the plan FOR SHARE, so that no entitlement write on the plan lands in the middle of the copy.
+  # Replaces the entitlements of a contract that doesn't follow its plan with copies of its plan's, or with
+  # none without a plan. A contract that follows its plan reads them through it. As for the rate cards and
+  # wallets, the copies send no event of their own. The caller holds the plan FOR SHARE, so that no
+  # entitlement write on the plan lands in the middle of the copy.
   class MaterializeEntitlementsService < BaseService
     Result = BaseResult
 
@@ -13,10 +14,12 @@ module Contracts
     end
 
     def call
-      return result if contract.catalog_plan.nil? || contract.sync_from_plan?
+      return result if contract.sync_from_plan?
 
       ActiveRecord::Base.transaction do
-        entitlements = plan_entitlements.where(entitlement_feature_id: lock_features).preload(values: :privilege).to_a
+        feature_ids = lock_features
+        discard_entitlements
+        entitlements = plan_entitlements.where(entitlement_feature_id: feature_ids).preload(values: :privilege).to_a
         copy(entitlements) if entitlements.any?
       end
 
@@ -30,13 +33,23 @@ module Contracts
     delegate :organization, to: :contract
 
     def plan_entitlements
-      contract.catalog_plan.entitlements
+      Entitlement::Entitlement.where(organization:, catalog_plan_id: contract.catalog_plan_id).where.not(catalog_plan_id: nil)
     end
 
-    # A delete of a feature or privilege holds the feature FOR UPDATE and discards its entitlements: the copy
-    # waits for it, then reads what it left. In the order of OwnerLockConcern: the plan, then its features by id.
+    # A delete of a feature or privilege holds the feature FOR UPDATE, then discards its entitlements: this
+    # waits for it before touching any of them, or the two would deadlock, then reads what it left.
+    # In the order of OwnerLockConcern: the plan, then its features by id.
     def lock_features
-      organization.features.where(id: plan_entitlements.select(:entitlement_feature_id)).order(:id).lock("FOR SHARE").pluck(:id)
+      entitlements = plan_entitlements.or(contract.entitlements)
+      organization.features.where(id: entitlements.select(:entitlement_feature_id)).order(:id).lock("FOR SHARE").pluck(:id)
+    end
+
+    # update_all skips callbacks, so it sets updated_at itself.
+    def discard_entitlements
+      deleted_at = Time.current
+      Entitlement::EntitlementValue.where(entitlement: contract.entitlements)
+        .update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
+      contract.entitlements.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
     end
 
     def copy(entitlements)

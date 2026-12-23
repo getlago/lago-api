@@ -174,10 +174,7 @@ module Contracts
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           Contracts::MaterializeWalletsService.call!(contract:)
         end
-        if copies_replaced
-          discard_entitlements
-          Contracts::MaterializeEntitlementsService.call!(contract:)
-        end
+        Contracts::MaterializeEntitlementsService.call!(contract:) if copies_replaced
       elsif lifecycle_moved
         start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved
         reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
@@ -225,14 +222,6 @@ module Contracts
         wallet.credit_allocations.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
         wallet.discard!
       end
-    end
-
-    # update_all skips callbacks, so it sets updated_at itself.
-    def discard_entitlements
-      deleted_at = Time.current
-      Entitlement::EntitlementValue.where(entitlement: contract.entitlements)
-        .update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
-      contract.entitlements.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
     end
 
     def locked_field_changed?

@@ -61,21 +61,40 @@ RSpec.describe Contracts::MaterializeEntitlementsService do
     end
   end
 
-  context "when the contract follows its plan" do
-    let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:) }
+  context "when the contract already has entitlements" do
+    let(:entitlement) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+    let(:value) { create(:entitlement_value, organization:, entitlement:, privilege: max, value: "3") }
+    let(:other_contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:other_entitlement) { create(:entitlement, :contract, organization:, contract: other_contract, feature: seats) }
 
-    it "copies nothing, as the contract reads them through its plan" do
+    before { [value, other_entitlement] }
+
+    it "replaces them with the plan's, and leaves the other contracts" do
       expect(result).to be_success
-      expect(contract.entitlements).to be_empty
+      expect(contract.entitlements.map(&:feature)).to match_array([seats, sso])
+      expect(contract.entitlements.find_by(feature: seats).values.sole.value).to eq("10")
+      expect(entitlement.reload).to be_discarded
+      expect(Entitlement::EntitlementValue.with_discarded.find(value.id)).to be_discarded
+      expect(other_contract.entitlements).to eq([other_entitlement])
     end
-  end
 
-  context "when the contract has no plan" do
-    let(:contract) { create(:contract, :draft, organization:, customer:) }
+    context "when the contract has no plan" do
+      let(:contract) { create(:contract, :draft, organization:, customer:) }
 
-    it "does nothing" do
-      expect(result).to be_success
-      expect(contract.entitlements).to be_empty
+      it "leaves it none" do
+        expect(result).to be_success
+        expect(contract.entitlements).to be_empty
+        expect(Entitlement::EntitlementValue.with_discarded.find(value.id)).to be_discarded
+      end
+    end
+
+    context "when the contract follows its plan" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:) }
+
+      it "leaves its overrides, as it reads the others through its plan" do
+        expect(result).to be_success
+        expect(contract.entitlements).to eq([entitlement])
+      end
     end
   end
 end

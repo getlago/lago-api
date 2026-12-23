@@ -343,6 +343,10 @@ RSpec.describe Contracts::UpdateService do
           expect(result).to be_success
           expect(contract.reload).to have_attributes(synced_plan: other_plan, sync_from_plan: true, taxes: [old_tax], entitlements: [old_entitlement])
         end
+
+        it "locks the new plan FOR KEY SHARE, so that its edits don't wait" do
+          expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR KEY SHARE\z/))
+        end
       end
 
       context "when the contract doesn't follow its plan" do
@@ -362,6 +366,10 @@ RSpec.describe Contracts::UpdateService do
             expect(result).to be_success
             expect(contract.reload.taxes).to eq([old_tax])
           end
+        end
+
+        it "locks the new plan FOR SHARE, as its taxes and entitlements must not change during the copy" do
+          expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR SHARE\z/))
         end
 
         context "when the plan is removed" do
@@ -1563,6 +1571,52 @@ RSpec.describe Contracts::UpdateService do
       expect(result.error).to be_a(BaseService::NotFoundFailure)
       expect(result.error.resource).to eq("plan")
       expect(contract.reload.catalog_plan).to eq(catalog_plan)
+    end
+  end
+
+  context "when a feature copied from the plan is deleted during a plan change", transaction: false do
+    let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:other_plan) { create(:catalog_plan, organization:) }
+    let(:feature) { create(:feature, organization:) }
+    let(:params) { {plan_code: other_plan.code} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    before do
+      allow(Utils::ActivityLog).to receive(:produce).and_call_original
+      create(:entitlement, :contract, organization:, contract:, feature:)
+      create(:entitlement, :catalog_plan, organization:, catalog_plan: other_plan, feature:)
+    end
+
+    after { release << true }
+
+    # Holds the feature as its deletion does, then deletes it once the plan change waits.
+    def hold_feature_deletion(feature_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            held_feature = Entitlement::Feature.lock.find(feature_id)
+            locked << true
+            release.pop
+            Entitlement::FeatureDestroyService.call!(feature: held_feature)
+          end
+        end
+      end
+    end
+
+    it "waits for the deletion without a deadlock, and leaves the feature out" do
+      holder = hold_feature_deletion(feature.id)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      updater.join
+      expect(result).to be_success
+      expect(contract.reload.catalog_plan).to eq(other_plan)
+      expect(contract.entitlements).to be_empty
     end
   end
 
