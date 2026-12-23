@@ -12,7 +12,6 @@ module V2
     expandable :credit_allocations, serializer: ::V2::CatalogWalletCreditAllocationSerializer
 
     PRELOADS = [:contract, :customer, SELECTORS_PRELOAD].freeze
-    WEBHOOK_PRELOADS = [*PRELOADS, :metadata, {applied_taxes: :tax}].freeze
 
     def serialize
       {
@@ -39,14 +38,7 @@ module V2
 
     private
 
-    # The kept taxes, latest linked first.
-    def taxes
-      if model.applied_taxes.loaded?
-        model.applied_taxes.sort_by { [it.created_at, it.id] }.reverse.filter_map(&:tax)
-      else
-        model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
-      end
-    end
+    def taxes = WalletTaxes.for(model)
 
     def credit_allocations = ::V2::CatalogWalletCreditAllocationSerializer.listed(model.credit_allocations)
   end

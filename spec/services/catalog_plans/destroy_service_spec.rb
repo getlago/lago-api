@@ -31,6 +31,7 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
   end
 
   context "when the plan has wallet templates" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
     let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
     let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:) }
 
@@ -43,8 +44,13 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       expect(Utils::ActivityLog).not_to have_received(:produce).with(plan_wallet, "plan_wallet.deleted", anything)
     end
 
+    it "sends only the plan deletion webhook" do
+      perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+      expect(organization.webhooks.pluck(:webhook_type)).to eq(["plan.deleted"])
+    end
+
     context "when a credit allocation names the slice of a plan rate card" do
-      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:credit_allocation) do
         create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
       end

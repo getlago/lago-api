@@ -576,6 +576,27 @@ subscription_usage_threshold_reached:
   description: A usage threshold has been reached by a subscription
   category: Subscriptions and Fees
   deprecated: false
+plan_wallet_created:
+  name: plan_wallet.created
+  description: A wallet template has been added to a plan
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
+plan_wallet_updated:
+  name: plan_wallet.updated
+  description: A plan wallet template has been updated
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
+plan_wallet_deleted:
+  name: plan_wallet.deleted
+  description: A wallet template has been removed from a plan
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
 contract_wallet_created:
   name: contract_wallet.created
   description: A contract wallet has been created

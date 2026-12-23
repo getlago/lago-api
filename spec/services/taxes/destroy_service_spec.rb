@@ -5,12 +5,13 @@ require "rails_helper"
 RSpec.describe Taxes::DestroyService do
   subject(:destroy_service) { described_class.new(tax:) }
 
-  let_it_be(:organization) { create(:organization) }
   let(:billing_entity) { organization.default_billing_entity }
   let(:tax) { create(:tax, :applied_to_billing_entity, organization:) }
   let(:customer) { create(:customer, organization:) }
 
   describe "#call" do
+    let_it_be(:organization) { create(:organization) }
+
     before { tax }
 
     it "destroys the tax" do
@@ -24,17 +25,20 @@ RSpec.describe Taxes::DestroyService do
         .and not_change(draft_invoice, :updated_at)
     end
 
-    context "when the tax is applied to contract wallets" do
+    context "when the tax is applied to plan and contract wallets" do
       let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:tax) { create(:tax, organization:) }
       let(:other_tax) { create(:tax, organization:) }
       let(:wallets) { create_list(:catalog_wallet, 2, organization:) }
       let(:discarded) { create(:catalog_wallet, organization:, deleted_at: 1.day.ago) }
+      let(:templates) { create_list(:plan_wallet, 2, organization:) }
+      let(:discarded_template) { create(:plan_wallet, organization:, deleted_at: 1.day.ago) }
 
       before do
         [*wallets, discarded].each { create(:catalog_wallet_applied_tax, organization:, tax:, catalog_wallet: it) }
-        create(:catalog_wallet_applied_tax, :plan_level, organization:, tax:)
+        [*templates, discarded_template].each { create(:catalog_wallet_applied_tax, :plan_level, organization:, tax:, plan_wallet: it) }
         create(:catalog_wallet_applied_tax, organization:, tax: other_tax, catalog_wallet: wallets.first)
+        create(:catalog_wallet_applied_tax, :plan_level, organization:, tax: other_tax, plan_wallet: templates.first)
       end
 
       it "dates only kept wallets even without subscribers" do
@@ -42,12 +46,14 @@ RSpec.describe Taxes::DestroyService do
 
         travel 2.seconds do
           expect { destroy_service.call }.to change { wallets.first.reload.updated_at }
+            .and change { templates.first.reload.updated_at }
             .and not_change { discarded.reload.updated_at }
+            .and not_change { discarded_template.reload.updated_at }
             .and not_have_enqueued_job(SendWebhookJob)
         end
       end
 
-      it "enqueues the wallet updates in one batch after commit" do
+      it "enqueues one batch per wallet type after commit" do
         batches = []
         watcher = ->(event) { batches << event.payload[:jobs].map { it.arguments.first } }
 
@@ -58,21 +64,45 @@ RSpec.describe Taxes::DestroyService do
           end
         end
 
-        expect(batches).to eq([%w[contract_wallet.updated contract_wallet.updated]])
+        expect(batches).to contain_exactly(
+          %w[plan_wallet.updated plan_wallet.updated],
+          %w[contract_wallet.updated contract_wallet.updated]
+        )
       end
 
-      it "reports the remaining taxes once per kept contract wallet" do
+      it "reports the remaining taxes once per kept wallet" do
         travel 2.seconds
         expect { destroy_service.call }.to have_enqueued_job_after_commit(SendWebhookJob)
           .with("contract_wallet.updated", anything, anything).twice
+        expect(SendWebhookJob).to have_been_enqueued.with("plan_wallet.updated", anything, anything).twice
         expect { described_class.call!(tax:) }.not_to have_enqueued_job(SendWebhookJob)
         perform_enqueued_jobs(only: SendWebhookJob)
 
         expect(CatalogWalletAppliedTax.where(organization:, tax_id: tax.id)).to be_empty
         expect(wallets.first.reload.taxes).to contain_exactly(other_tax)
-        expect(organization.webhooks.map { it.payload.dig("contract_wallet", "updated_at") }).to all(eq(Time.current.iso8601(6)))
-        expect(organization.webhooks.map { |hook| [hook.object_id, hook.payload.dig("contract_wallet", "taxes").pluck("code")] })
-          .to match_array([[wallets.first.id, [other_tax.code]], [wallets.last.id, []]])
+        expect(templates.first.reload.taxes).to contain_exactly(other_tax)
+
+        updates = organization.webhooks.map do |hook|
+          precision = (hook.webhook_type == "contract_wallet.updated") ? 6 : 0
+          expect(hook.payload.dig(hook.payload.fetch("object_type"), "updated_at")).to eq(Time.current.iso8601(precision))
+          [hook.webhook_type, hook.object_id, hook.payload.dig(hook.payload.fetch("object_type"), "taxes").pluck("code")]
+        end
+        expect(updates).to contain_exactly(
+          ["contract_wallet.updated", wallets.first.id, [other_tax.code]],
+          ["contract_wallet.updated", wallets.last.id, []],
+          ["plan_wallet.updated", templates.first.id, [other_tax.code]],
+          ["plan_wallet.updated", templates.last.id, []]
+        )
+      end
+
+      context "when only plan wallet updates have subscribers" do
+        before { organization.webhook_endpoints.sole.update!(event_types: ["plan_wallet.updated"]) }
+
+        it "removes all links and queues only template updates" do
+          expect { destroy_service.call }.to have_enqueued_job(SendWebhookJob).with("plan_wallet.updated", anything, anything).twice
+          expect(SendWebhookJob).not_to have_been_enqueued.with("contract_wallet.updated", anything, anything)
+          expect(tax.catalog_wallet_applied_taxes).to be_empty
+        end
       end
 
       it "sends nothing if the deletion rolls back" do
@@ -83,6 +113,7 @@ RSpec.describe Taxes::DestroyService do
 
         expect(SendWebhookJob).not_to have_been_enqueued
         expect(wallets.last.taxes).to contain_exactly(tax)
+        expect(templates.last.taxes).to contain_exactly(tax)
       end
     end
 
@@ -194,6 +225,73 @@ RSpec.describe Taxes::DestroyService do
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("tax_not_found")
+      end
+    end
+  end
+
+  context "when wallet changes overlap tax deletion", transaction: false do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:tax) { create(:tax, organization:) }
+    let(:template) { create(:plan_wallet, organization:) }
+    let(:wallet) { create(:catalog_wallet, organization:) }
+    let(:params) { {tax_codes: [tax.code]} }
+
+    before do
+      template
+      wallet
+      tax
+    end
+
+    it "reports removal from both wallets when the assignments commit first" do
+      deletion = ApplicationRecord.transaction do
+        PlanWallets::UpdateService.call!(plan_wallet: template, params:)
+        ContractWallets::UpdateService.call!(contract_wallet: wallet, params:)
+        start_before_commit { described_class.call!(tax:) }
+      end
+
+      expect(Timeout.timeout(10) { deletion.value }).to be_success
+      perform_enqueued_jobs(only: SendWebhookJob)
+
+      [template, wallet].each do |record|
+        expect(record.reload.applied_taxes).to be_empty
+        snapshots = organization.webhooks.where(object_id: record.id).map do |hook|
+          hook.payload.dig(hook.payload.fetch("object_type"), "taxes").pluck("code")
+        end
+        expect(snapshots).to contain_exactly([tax.code], [])
+      end
+    end
+
+    it "rejects an assignment when the deletion commits first" do
+      edit = ApplicationRecord.transaction do
+        destroy_service.call!
+        start_before_commit { PlanWallets::UpdateService.call(plan_wallet: template, params:) }
+      end
+
+      expect(Timeout.timeout(10) { edit.value }.error).to have_attributes(resource: "tax")
+      expect(template.reload.applied_taxes).to be_empty
+      expect(SendWebhookJob).not_to have_been_enqueued
+    end
+
+    context "when a contract copies a template with the tax" do
+      let(:contract) { create(:contract, :pending, organization:, catalog_plan: template.catalog_plan) }
+
+      before do
+        organization.webhook_endpoints.sole.update!(event_types: ["contract_wallet.updated"])
+        create(:catalog_wallet_applied_tax, :plan_level, plan_wallet: template, organization:, tax:)
+        contract
+      end
+
+      it "includes the new copy even without subscribers to template updates" do
+        deletion = ApplicationRecord.transaction do
+          Contracts::MaterializeWalletsService.call!(contract:)
+          start_before_commit { described_class.call!(tax:) }
+        end
+
+        expect(Timeout.timeout(10) { deletion.value }).to be_success
+        perform_enqueued_jobs(only: SendWebhookJob)
+
+        expect(contract.wallets.sole.applied_taxes).to be_empty
+        expect(organization.webhooks.sole.payload.dig("contract_wallet", "taxes")).to eq([])
       end
     end
   end

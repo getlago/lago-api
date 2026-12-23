@@ -41976,6 +41976,24 @@
               "deprecationReason": null
             },
             {
+              "name": "plan_wallet_created",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "plan_wallet_updated",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "plan_wallet_deleted",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "contract_wallet_created",
               "description": null,
               "isDeprecated": false,

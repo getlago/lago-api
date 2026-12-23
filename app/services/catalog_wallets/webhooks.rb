@@ -2,18 +2,24 @@
 
 module CatalogWallets
   module Webhooks
-    # Several entries can change the same balance in one transaction. Capture each change under the lock.
+    SERIALIZERS = {
+      PlanWallet => ::V2::PlanWalletSerializer,
+      CatalogWallet => ::V2::ContractWalletSerializer
+    }.freeze
+
+    # Capture the wallet under the write lock so later changes cannot alter the webhook payload.
     def self.enqueue_after_commit(webhook_type, *wallets, webhook_subscription_cache: {})
       return if wallets.empty? || !subscribed?(wallets.first.organization, webhook_type, webhook_subscription_cache:)
 
+      serializer = SERIALIZERS.fetch(wallets.first.class)
       if wallets.many?
         ActiveRecord::Associations::Preloader.new(
           records: wallets,
-          associations: ::V2::ContractWalletSerializer::WEBHOOK_PRELOADS
+          associations: [*serializer::PRELOADS, :metadata, {applied_taxes: :tax}]
         ).call
       end
 
-      enqueue_payloads_after_commit(webhook_type, wallets, ::V2::ContractWalletSerializer)
+      enqueue_payloads_after_commit(webhook_type, wallets, serializer)
     end
 
     # The subscription was checked before rendering. SendWebhookJob.perform_later would query endpoints again for every entry.
