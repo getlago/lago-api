@@ -14,6 +14,7 @@ module Utils
       catalog_wallet: %i[taxes metadata credit_allocations],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
+      contract: %i[taxes],
       contract_rate_card: %i[rate_phases],
       credit_note: %i[items applied_taxes error_details],
       customer: %i[taxes integration_customers applicable_invoice_custom_sections],

@@ -13,6 +13,7 @@ module V2
     # Read with_discarded, so that a deleted customer expands with its deleted_at.
     expandable :customer, serializer: ::V2::CustomerSerializer
     expandable :invoice_custom_sections, serializer: ::V2::InvoiceCustomSectionSerializer
+    expandable :taxes, serializer: ::V2::TaxSerializer, webhooks: true
 
     def serialize
       {
@@ -42,6 +43,9 @@ module V2
 
     # Read with_discarded, so that a deleted plan expands with its deleted_at.
     def plan = model.catalog_plan
+
+    # The contract's own kept taxes, latest linked first. Its fees fall back to its plan's without them.
+    def taxes = model.taxes.merge(::Contract::AppliedTax.order(::CursorPagination::DEFAULT_SORT))
 
     # The selected sections, the last selected first. Their default scope leaves out a section
     # deleted while its link remains.

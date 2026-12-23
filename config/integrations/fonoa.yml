@@ -1,0 +1,17 @@
+# Fonoa taxonomy codes offered to Lago users, from the tax codes tab of the Fonoa tax engine API guide.
+# Every Fonoa integration stores them as its tax items.
+tax_codes:
+  - code: fs_0504010000
+    label: "Software as a Service (SaaS) - Personal use"
+  - code: fs_0504020000
+    label: "Software as a Service (SaaS) - Business use"
+  - code: fs_0504060000
+    label: "Platform as a Service (PaaS) - Business use"
+  - code: fs_0502030000
+    label: "Software Implementation"
+  - code: fs_0504040000
+    label: "Infrastructure as a Service (IaaS) / Website Hosting - Business use"
+  - code: fs_0001000000
+    label: "Admissions"
+  - code: fg_0000000000
+    label: "General goods"

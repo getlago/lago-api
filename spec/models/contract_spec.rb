@@ -51,6 +51,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
+      expect(contract).to have_many(:applied_taxes).class_name("Contract::AppliedTax").dependent(:destroy)
+      expect(contract).to have_many(:taxes).through(:applied_taxes)
       expect(contract).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
         .with_foreign_key(:contract_external_id).with_primary_key(:external_id)
       expect(contract).to have_one(:contract_activity).class_name("UsageMonitoring::ContractActivity")

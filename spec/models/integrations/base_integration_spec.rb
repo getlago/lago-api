@@ -89,6 +89,12 @@ RSpec.describe Integrations::BaseIntegration do
       end
     end
 
+    context "when type is fonoa" do
+      it "returns the correct class name" do
+        expect(described_class.integration_type("fonoa")).to eq("Integrations::FonoaIntegration")
+      end
+    end
+
     context "when type is xero" do
       it "returns the correct class name" do
         expect(described_class.integration_type("xero")).to eq("Integrations::XeroIntegration")

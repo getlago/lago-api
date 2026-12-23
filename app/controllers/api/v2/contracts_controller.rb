@@ -4,6 +4,7 @@ module Api
   module V2
     class ContractsController < Api::V2::BaseController
       include Api::V2::ContractLookup
+      include Api::UnfilteredParams
 
       cursor_paginated_index(Contract)
       date_range_filtered_index(:created_at)
@@ -109,7 +110,7 @@ module Api
           invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
         )
 
-        keep_status(permitted)
+        keep_tax_codes(keep_status(permitted))
       end
 
       # external_customer_id and external_id are set at creation and address the
@@ -128,7 +129,7 @@ module Api
           invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
         )
 
-        keep_status(permitted)
+        keep_tax_codes(keep_status(permitted))
       end
 
       # permit drops a non-scalar status, which the services would then read as
@@ -138,6 +139,14 @@ module Api
         if params[:contract].key?(:status) && !permitted.key?(:status)
           permitted[:status] = params[:contract][:status].to_s
         end
+
+        permitted
+      end
+
+      # permit drops tax codes that are not a list, and the items of a list that are not scalars, which
+      # the services would read as omitted or as fewer taxes: keep them as sent so they are refused.
+      def keep_tax_codes(permitted)
+        permitted[:tax_codes] = unfiltered(params[:contract][:tax_codes]) if params[:contract].key?(:tax_codes)
 
         permitted
       end

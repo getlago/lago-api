@@ -35,6 +35,8 @@ class Tax < ApplicationRecord
   has_many :fixed_charges, through: :fixed_charges_taxes
   has_many :rate_cards_taxes, class_name: "RateCard::AppliedTax", dependent: :destroy
   has_many :rate_cards, through: :rate_cards_taxes
+  has_many :contracts_taxes, class_name: "Contract::AppliedTax", dependent: :destroy
+  has_many :contracts, through: :contracts_taxes
   has_many :catalog_wallet_applied_taxes, dependent: :destroy
 
   belongs_to :organization

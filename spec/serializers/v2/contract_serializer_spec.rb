@@ -202,11 +202,38 @@ RSpec.describe V2::ContractSerializer do
     end
   end
 
+  context "with the taxes expansion" do
+    let(:options) { {includes: %i[taxes]} }
+    # Created before their links, in the reverse order: listed by the taxes instead of the links,
+    # they would come the other way around.
+    let(:vat) { create(:tax, organization:, created_at: 2.days.ago) }
+    let(:gst) { create(:tax, organization:, created_at: 1.day.ago) }
+
+    before do
+      # Linked oldest first, the reverse of the listed order.
+      create(:contract_applied_tax, contract:, tax: gst, created_at: 2.minutes.ago)
+      create(:contract_applied_tax, contract:, tax: vat, created_at: 1.minute.ago)
+      # A discarded tax whose link was kept, and the tax of another contract.
+      create(:contract_applied_tax, contract:).tax.discard!
+      create(:contract_applied_tax, contract: other_contract)
+    end
+
+    it "embeds the contract's kept taxes, the latest linked first" do
+      expect(payload).to eq(flat_payload.merge(taxes: [vat, gst].map { V2::TaxSerializer.new(it).serialize }))
+    end
+
+    it "reads them in one query" do
+      contract.reload
+
+      expect(capture_sql { payload }.grep(/FROM "(?:taxes|contracts_taxes)"/).size).to eq(1)
+    end
+  end
+
   context "with every expansion" do
-    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards]} }
+    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards taxes]} }
 
     it "embeds them all" do
-      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections])
+      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections, :taxes])
     end
   end
 end

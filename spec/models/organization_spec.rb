@@ -1340,6 +1340,26 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#fonoa_enabled?" do
+    subject(:organization) { build(:organization, premium_integrations:) }
+
+    let(:premium_integrations) { ["fonoa"] }
+
+    context "with a premium license", :premium do
+      it { expect(organization.fonoa_enabled?).to be(true) }
+
+      context "without the fonoa premium integration" do
+        let(:premium_integrations) { [] }
+
+        it { expect(organization.fonoa_enabled?).to be(false) }
+      end
+    end
+
+    context "without a premium license" do
+      it { expect(organization.fonoa_enabled?).to be(false) }
+    end
+  end
+
   describe "#agent_storefront_enabled?" do
     subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
 

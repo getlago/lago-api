@@ -356,6 +356,66 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  context "with tax codes" do
+    let(:tax) { create(:tax, organization:) }
+    let(:params) { super().merge(tax_codes: [tax.code]) }
+
+    it "gives the contract its own taxes" do
+      expect(result).to be_success
+      expect(result.contract.reload.taxes).to eq([tax])
+    end
+
+    # A new contract has billed nothing yet.
+    it "does not look for draft invoices to refresh" do
+      invoice_queries = []
+      subscriber = ->(*, payload) { invoice_queries << payload[:sql] if payload[:sql].include?('"invoices"') }
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { result }
+
+      expect(result).to be_success
+      expect(invoice_queries).to be_empty
+      expect(Contracts::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+    end
+
+    context "when the tax codes are a string" do
+      let(:params) { super().merge(tax_codes: tax.code) }
+
+      it "refuses them and creates nothing" do
+        expect { result }.not_to change(Contract, :count)
+
+        expect(result.error.messages).to eq(tax_codes: ["value_is_invalid"])
+      end
+    end
+
+    context "without a plan" do
+      let(:params) { super().except(:plan_code) }
+
+      it "gives the plan-less contract its own taxes" do
+        expect(result).to be_success
+        expect(result.contract.reload.taxes).to eq([tax])
+      end
+    end
+
+    context "when a tax code is unknown" do
+      let(:params) { super().merge(tax_codes: [tax.code, "unknown"]) }
+
+      it "creates nothing" do
+        expect { result }.not_to change { [Contract.count, Contract::AppliedTax.count] }
+
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.resource).to eq("tax")
+      end
+    end
+
+    context "when the tax codes are null" do
+      let(:params) { super().merge(tax_codes: nil) }
+
+      it "creates the contract without taxes" do
+        expect(result).to be_success
+        expect(result.contract.taxes).to be_empty
+      end
+    end
+  end
+
   context "when the plan has a wallet template" do
     let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits") }
 

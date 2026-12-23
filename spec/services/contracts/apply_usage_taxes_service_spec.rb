@@ -56,6 +56,7 @@ describe Contracts::ApplyUsageTaxesService do
       statements = capture_sql { described_class.call(**arguments) }
 
       expect(statements.grep(/"rate_cards_taxes"/).size).to eq(1)
+      expect(statements.grep(/"contracts_taxes"/).size).to eq(1)
       expect(statements.grep(/"customers_taxes"/).size).to eq(1)
       expect(statements.grep(/"billing_entities_taxes"/).size).to eq(1)
     end
@@ -87,6 +88,35 @@ describe Contracts::ApplyUsageTaxesService do
       statements = capture_sql { described_class.call(**arguments) }
 
       expect(statements.grep(/"plans_taxes"/).size).to eq(1)
+    end
+  end
+
+  context "when the contract has taxes" do
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+    let(:fees) do
+      Array.new(3) do
+        rate_card_rate = create(:rate_card_rate, organization:, rate_card: create(:rate_card, organization:))
+        build(:product_fee, invoice: nil, subscription: nil, organization:, billing_entity_id: customer.billing_entity_id, rate_card_rate:,
+          amount_cents:, precise_amount_cents: amount_cents, amount_currency: "EUR")
+      end
+    end
+
+    before do
+      create(:contract_applied_tax, contract:, tax: create(:tax, organization:, rate: 5))
+      create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 20))
+    end
+
+    it "applies the contract taxes, not its plan's, as the invoice does" do
+      expect(result).to be_success
+      expect(fees.map(&:taxes_amount_cents)).to eq([10, 10, 10]) # 5% of 200 each, not the plan's 20%.
+    end
+
+    it "reads the contract taxes once for all the fees" do
+      arguments = {contract:, fees:, issuing_date:}
+      statements = capture_sql { described_class.call(**arguments) }
+
+      expect(statements.grep(/"contracts_taxes"/).size).to eq(1)
     end
   end
 

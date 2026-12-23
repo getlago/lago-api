@@ -295,7 +295,7 @@ class Invoice < ApplicationRecord
       records: fees.to_a,
       associations: [
         :applied_taxes, :contract_rate_card,
-        {rate_card_rate: {rate_card: :taxes}, contract: {catalog_plan: :taxes}, billing_entity: :taxes}
+        {rate_card_rate: {rate_card: :taxes}, contract: [:taxes, {catalog_plan: :taxes}], billing_entity: :taxes}
       ]
     ).call
   end

@@ -72,6 +72,21 @@ FactoryBot.define do
     end
   end
 
+  factory :fonoa_integration, class: "Integrations::FonoaIntegration" do
+    organization
+    type { "Integrations::FonoaIntegration" }
+    code { "fonoa" }
+    name { "Fonoa Integration" }
+
+    settings do
+      {environment: "test", lookup_enabled: false}
+    end
+
+    secrets do
+      {api_key: SecureRandom.uuid}.to_json
+    end
+  end
+
   factory :xero_integration, class: "Integrations::XeroIntegration" do
     organization
     type { "Integrations::XeroIntegration" }

@@ -89,6 +89,7 @@ module Contracts
           apply_settings(contract)
           contract.save!
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
+          Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
 
           if contract.catalog_plan
             # Activation initializes the clocks itself when the contract is due.

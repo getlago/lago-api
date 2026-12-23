@@ -127,5 +127,63 @@ RSpec.describe IntegrationCollectionMappings::UpdateService do
         expect(integration_collection_mapping.reload.external_id).to eq("456")
       end
     end
+
+    context "with a Fonoa mapping" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:previous_code) { create(:integration_item, integration:, item_type: :tax) }
+      let(:integration_collection_mapping) do
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item,
+          settings: {"external_id" => previous_code.external_id, "external_name" => "Old"})
+      end
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax) }
+      let(:update_args) { {external_id: tax_code.external_id, external_name: "New"} }
+
+      it "stores the new tax code" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.integration_collection_mapping).to be_a(IntegrationCollectionMappings::FonoaCollectionMapping)
+        expect(integration_collection_mapping.reload).to have_attributes(
+          external_id: tax_code.external_id,
+          external_name: "New"
+        )
+      end
+
+      context "when the new code is not a stored tax code" do
+        let(:update_args) { {external_id: "unknown-code", external_name: "New"} }
+
+        it "returns a validation error and changes nothing" do
+          result = service_call
+
+          expect(result.error.messages[:external_id]).to eq(["value_is_invalid"])
+          expect(integration_collection_mapping.reload).to have_attributes(
+            external_id: previous_code.external_id,
+            external_name: "Old"
+          )
+        end
+      end
+
+      context "when the stored code item was removed and another field changes" do
+        let(:update_args) { {external_name: "New"} }
+
+        before { previous_code.destroy! }
+
+        it "updates the mapping" do
+          expect(service_call).to be_success
+          expect(integration_collection_mapping.reload.external_name).to eq("New")
+        end
+      end
+    end
+
+    context "with an Anrok mapping and a free text id" do
+      let(:integration) { create(:anrok_integration, organization:) }
+      let(:integration_collection_mapping) { create(:anrok_collection_mapping, integration:) }
+      let(:update_args) { {external_id: "xx_123"} }
+
+      it "saves the mapping" do
+        expect(service_call).to be_success
+        expect(integration_collection_mapping.reload.external_id).to eq("xx_123")
+      end
+    end
   end
 end
