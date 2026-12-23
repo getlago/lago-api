@@ -50,6 +50,21 @@ RSpec.describe Organizations::TerminateBillingService do
     expect { result }.to change { active_subscription.invoices.count }.by(1)
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, feature_flags: ["product_catalog"]) }
+
+    it "terminates everything without a final invoice" do
+      expect { result }.not_to change { organization.invoices.count }
+
+      expect(result).to be_success
+      expect(active_subscription.reload).to be_terminated
+      expect(active_contract.reload).to be_terminated
+      expect(wallet.reload).to be_terminated
+    end
+  end
+
   it "leaves other organizations alone" do
     result
 

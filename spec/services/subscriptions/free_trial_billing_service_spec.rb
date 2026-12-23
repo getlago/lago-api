@@ -35,6 +35,15 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
           .and have_enqueued_job(BillSubscriptionJob).once
         expect(paused_subscription.reload.trial_ended_at).to be_nil
       end
+
+      it "ends the skipped trial once the organization is reactivated" do
+        service.call
+        paused_organization.update!(activation_status: "active", deactivation_reason: nil, deactivated_at: nil)
+
+        expect { service.call }
+          .to have_enqueued_job(BillSubscriptionJob).with([paused_subscription], timestamp, invoicing_reason: :subscription_starting, skip_charges: true)
+        expect(paused_subscription.reload.trial_ended_at).to be_present
+      end
     end
 
     context "with a plan witout trial period" do
