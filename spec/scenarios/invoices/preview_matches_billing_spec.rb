@@ -223,7 +223,7 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
         create(:applied_coupon, customer:, coupon:, amount_cents: 1_000)
       end
 
-      # Coupons apply by creation date, so the second one is created later.
+      # Coupons with the same kind of limit apply by creation date, so the second one is created later.
       travel_to(Time.zone.parse("2026-03-02T00:00:00")) do
         coupon = create(
           :coupon,
@@ -330,7 +330,14 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       it "bills the fixed charge paid in arrears that the preview leaves out" do
         preview = preview_invoice
         invoice = bill_invoice
+        starting_invoice = customer.invoices.subscription.order(:created_at).first
 
+        expect(comparable_amounts(starting_invoice)[:fees]).to eq(
+          [
+            ["fixed_charge", 3_000, 600, 3], # March, 3 units * 1_000, taxed 20%, no fixed charge paid in arrears
+            ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
+          ]
+        )
         expect(comparable_amounts(preview)[:fees]).to eq(billed_fees - [["fixed_charge", 1_400, 280, 2]])
         expect(preview[:total_amount_cents]).to eq(18_600) # 15_500 + 3_100 taxes
         expect(comparable_amounts(invoice)[:fees]).to eq(billed_fees)
@@ -397,6 +404,11 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
 
       expect(invoice).to be_draft
       expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
+      expect(comparable_amounts(invoice)[:totals]).to include(
+        fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+        taxes_amount_cents: 2_500, # 12_500 * 20%
+        total_amount_cents: 15_000 # 12_500 + 2_500
+      )
       expect(comparable_dates(preview)).to eq(["2026-04-01", "2026-05-01"]) # no grace period, then 30 days
       expect(comparable_dates(invoice)).to eq(["2026-04-04", "2026-05-04"]) # 3 days of grace period, then 30 days
     end
