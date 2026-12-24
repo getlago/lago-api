@@ -69,6 +69,28 @@ RSpec.describe Integrations::Fonoa::ConnectionCheckService do
     end
   end
 
+  context "when Fonoa answers an unexpected status" do
+    let(:status) { 404 }
+    let(:body) { "" }
+
+    it "returns the unexpected error of the client" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_code).to eq("unexpected_error")
+      expect(result.error.error_message).to eq("Fonoa answered HTTP 404")
+    end
+  end
+
+  context "when Fonoa answers a body that is not a JSON object" do
+    let(:body) { "not json" }
+
+    it "returns the unexpected error of the client" do
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+      expect(result.error.error_code).to eq("unexpected_error")
+    end
+  end
+
   context "when Fonoa is unavailable" do
     let(:status) { 503 }
     let(:body) { "" }
