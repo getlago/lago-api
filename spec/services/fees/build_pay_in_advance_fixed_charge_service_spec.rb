@@ -96,6 +96,20 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee.amount_cents).to eq(5_000) # 5 units * $10 = $50
     end
 
+    it "stores the boundaries of the billing period" do
+      expect(result.fee.properties).to eq(
+        "from_datetime" => "2024-03-01T00:00:00.000Z",
+        "to_datetime" => "2024-03-31T23:59:59.999Z",
+        "charges_from_datetime" => nil,
+        "charges_to_datetime" => nil,
+        "charges_duration" => nil,
+        "timestamp" => "2024-03-15T00:00:00.000Z",
+        "fixed_charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+        "fixed_charges_to_datetime" => "2024-03-31T23:59:59.999Z",
+        "fixed_charges_duration" => 31 # days of March
+      )
+    end
+
     context "when the delta amount lands on half a cent" do
       let(:fixed_charge) do
         create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "0.3325"}, prorated: false, pay_in_advance: true)
