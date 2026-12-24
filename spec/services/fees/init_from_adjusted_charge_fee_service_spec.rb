@@ -387,6 +387,110 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
     end
   end
 
+  context "with a graduated charge" do
+    let(:charge) do
+      create(
+        :graduated_charge,
+        plan: subscription.plan,
+        billable_metric:,
+        properties: {
+          graduated_ranges: [
+            {from_value: 0, to_value: 10, per_unit_amount: "1", flat_amount: "5"},
+            {from_value: 11, to_value: nil, per_unit_amount: "0.5", flat_amount: "10"}
+          ]
+        }
+      )
+    end
+    let(:adjusted_fee) do
+      create(
+        :adjusted_fee,
+        invoice:,
+        subscription:,
+        charge:,
+        fee_type: :charge,
+        adjusted_units: true,
+        adjusted_amount: false,
+        units: 15,
+        grouped_by: {"cloud" => "aws"},
+        invoice_display_name: "Adjusted name"
+      )
+    end
+
+    it "initializes a fee with the amount details and the attributes of the adjusted fee" do
+      expect(init_service.call.fee).to have_attributes(
+        fee_type: "charge",
+        invoiceable_type: "Charge",
+        invoiceable: charge,
+        charge_filter_id: nil,
+        invoice_display_name: "Adjusted name",
+        grouped_by: {"cloud" => "aws"},
+        units: 15,
+        total_aggregated_units: 15,
+        taxes_amount_cents: 0,
+        amount_cents: 2750, # 5 + (10 * 1) + 10 + (5 * 0.5) = 27.50
+        properties: {
+          "charges_from_datetime" => "2022-03-15T00:00:00.000Z",
+          "charges_to_datetime" => "2022-03-31T23:59:59.999Z"
+        },
+        amount_details: {
+          "graduated_ranges" => [
+            {
+              "from_value" => 0,
+              "to_value" => 10,
+              "flat_unit_amount" => "5.0",
+              "per_unit_amount" => "1.0",
+              "units" => "10.0",
+              "per_unit_total_amount" => "10.0",
+              "total_with_flat_amount" => "15.0"
+            },
+            {
+              "from_value" => 11,
+              "to_value" => nil,
+              "flat_unit_amount" => "10.0",
+              "per_unit_amount" => "0.5",
+              "units" => "5.0",
+              "per_unit_total_amount" => "2.5",
+              "total_with_flat_amount" => "12.5"
+            }
+          ]
+        }
+      )
+    end
+
+    context "when the amount is adjusted" do
+      let(:adjusted_fee) do
+        create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_amount: true, units: 15, unit_precise_amount_cents: 200)
+      end
+
+      it "ignores the charge model" do
+        expect(init_service.call.fee).to have_attributes(amount_cents: 3000, amount_details: {}) # 15 * 200
+      end
+    end
+  end
+
+  # Current behavior: only an invoice regenerated from a voided one falls back to the discarded charge.
+  context "with a discarded charge on an invoice that replaces no voided one" do
+    before do
+      adjusted_fee
+      charge.discard!
+      adjusted_fee.reload # drops the loaded charge
+    end
+
+    it "raises an error" do
+      expect { init_service.call }.to raise_error(NoMethodError, /dynamic\?/)
+    end
+
+    context "when the amount is adjusted" do
+      let(:adjusted_fee) do
+        create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_amount: true, units: 4, unit_precise_amount_cents: 200)
+      end
+
+      it "raises an error" do
+        expect { init_service.call }.to raise_error(NoMethodError, /applied_pricing_unit/)
+      end
+    end
+  end
+
   context "with charge model error" do
     let(:error_result) do
       ChargeModels::StandardService::Result.new.tap do |result|

@@ -204,6 +204,24 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         end
       end
     end
+
+    context "when the charge model fails" do
+      let(:error_result) do
+        ChargeModels::StandardService::Result.new.service_failure!(code: "error", message: "message")
+      end
+
+      before do
+        allow(ChargeModels::StandardService).to receive(:new)
+          .and_return(instance_double(ChargeModels::StandardService, apply: error_result))
+      end
+
+      it "returns the error without a fee" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ServiceFailure)
+        expect(result.error.code).to eq("error")
+        expect(result.fee).to be_nil
+      end
+    end
   end
 
   context "with adjusted amount" do
@@ -374,6 +392,20 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         )
       end
     end
+
+    context "when the adjusted fee is reloaded after its fixed charge is discarded" do
+      before do
+        adjusted_fee
+        fixed_charge.discard!
+        adjusted_fee.reload
+      end
+
+      # Current behavior: the amount branch does not read the fixed charge, so it does not raise as the units branch does.
+      it "initializes a fee without a fixed charge" do
+        expect(result).to be_success
+        expect(result.fee).to have_attributes(fixed_charge_id: nil, invoiceable: nil, amount_cents: 5_000) # 10 * 500
+      end
+    end
   end
 
   context "with adjusted display name" do
@@ -466,6 +498,60 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         fee_type: "fixed_charge",
         payment_status: "pending"
       )
+    end
+
+    it "initializes a fee with the amount details and the period of the invoice" do
+      expect(result.fee).to have_attributes(
+        invoiceable_type: "FixedCharge",
+        total_aggregated_units: 15,
+        taxes_amount_cents: 0,
+        properties: {
+          "fixed_charges_from_datetime" => "2022-03-15T00:00:00.000Z",
+          "fixed_charges_to_datetime" => "2022-03-31T23:59:59.999Z"
+        },
+        amount_details: {
+          "graduated_ranges" => [
+            {
+              "from_value" => 0,
+              "to_value" => 10,
+              "flat_unit_amount" => "5.0",
+              "per_unit_amount" => "1.0",
+              "units" => "10.0",
+              "per_unit_total_amount" => "10.0",
+              "total_with_flat_amount" => "15.0"
+            },
+            {
+              "from_value" => 11,
+              "to_value" => nil,
+              "flat_unit_amount" => "10.0",
+              "per_unit_amount" => "0.5",
+              "units" => "5.0",
+              "per_unit_total_amount" => "2.5",
+              "total_with_flat_amount" => "12.5"
+            }
+          ]
+        }
+      )
+    end
+
+    context "when the amount is adjusted" do
+      let(:adjusted_fee) do
+        create(
+          :adjusted_fee,
+          fee: fixed_charge_fee,
+          invoice:,
+          subscription:,
+          fixed_charge:,
+          fee_type: "fixed_charge",
+          adjusted_amount: true,
+          units: 15,
+          unit_precise_amount_cents: 200
+        )
+      end
+
+      it "ignores the charge model" do
+        expect(result.fee).to have_attributes(amount_cents: 3_000, amount_details: {}) # 15 * 200
+      end
     end
   end
 end
