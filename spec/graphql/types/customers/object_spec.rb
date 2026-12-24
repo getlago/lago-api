@@ -274,7 +274,7 @@ RSpec.describe Types::Customers::Object do
         end
 
         before do
-          create(:stripe_customer, customer:, payment_provider: create(:stripe_provider, organization:), is_default: false)
+          create(:gocardless_customer, customer:, payment_provider: create(:gocardless_provider, organization:), is_default: false)
         end
 
         it "returns the default connection with its payment methods" do

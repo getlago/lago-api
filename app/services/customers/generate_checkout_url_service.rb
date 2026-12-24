@@ -2,7 +2,7 @@
 
 module Customers
   class GenerateCheckoutUrlService < BaseService
-    Result = BaseResult
+    Result = BaseResult[:checkout_url, :payment_provider]
 
     def initialize(customer:, payment_provider_customer: nil)
       @customer = customer
@@ -22,8 +22,13 @@ module Customers
         return result.single_validation_failure!(error_code: "no_linked_payment_provider")
       end
 
-      PaymentProviderCustomers::Factory.for(provider_customer)
+      url_result = PaymentProviderCustomers::Factory.for(provider_customer)
         .call(:generate_checkout_url, provider_customer, send_webhook: false)
+      return result.fail_with_error!(url_result.error) unless url_result.success?
+
+      result.checkout_url = url_result.checkout_url
+      result.payment_provider = provider_customer.payment_provider
+      result
     # The provider services raise these for the checkout URL jobs, which retry on them. A request
     # answers them at once.
     rescue ::Adyen::AdyenError => e
@@ -41,7 +46,8 @@ module Customers
     def provider_customer
       @provider_customer ||=
         if customer.organization.feature_flag_enabled?(:multi_connection)
-          payment_provider_customer unless payment_provider_customer&.manual?
+          connection = payment_provider_customer || customer.payment_connection
+          connection unless connection&.manual?
         else
           customer.provider_customer
         end
