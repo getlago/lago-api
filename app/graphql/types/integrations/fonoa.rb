@@ -21,10 +21,6 @@ module Types
           .exists?
       end
 
-      def lookup_enabled
-        ActiveModel::Type::Boolean.new.cast(object.lookup_enabled) || false
-      end
-
       def failed_invoices_count
         object.organization.failed_tax_invoices_count
       end

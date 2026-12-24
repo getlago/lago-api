@@ -28,6 +28,17 @@ RSpec.describe Integrations::FonoaIntegration do
       end
     end
 
+    ["fonoa-key\n", "fonoa-key\r\n", "fonoa\tkey"].each do |api_key|
+      context "with an API key that holds the control character of #{api_key.inspect}" do
+        before { fonoa_integration.api_key = api_key }
+
+        it "is invalid" do
+          expect(fonoa_integration).not_to be_valid
+          expect(fonoa_integration.errors[:api_key]).to eq(["invalid_api_key"])
+        end
+      end
+    end
+
     context "without an environment" do
       before { fonoa_integration.environment = nil }
 
@@ -80,6 +91,18 @@ RSpec.describe Integrations::FonoaIntegration do
 
       expect(fonoa_integration.lookup_enabled).to be(true)
       expect(fonoa_integration.settings["lookup_enabled"]).to be(true)
+    end
+
+    it "casts a stored string" do
+      fonoa_integration.settings["lookup_enabled"] = "true"
+
+      expect(fonoa_integration.lookup_enabled).to be(true)
+    end
+
+    it "answers false when the setting is missing" do
+      fonoa_integration.settings.delete("lookup_enabled")
+
+      expect(fonoa_integration.lookup_enabled).to be(false)
     end
   end
 
