@@ -35,17 +35,16 @@ module ContractRateCards
       rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
       return result.not_found_failure!(resource: "rate_card") unless rate_card
 
-      # Fees bill in the card currency and the invoice in the contract's
-      # currency (its plan's, or the customer's for a plan-less contract); a
-      # mismatch must fail at configuration time, not on the first invoice.
-      if rate_card.currency != contract.currency
-        return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
-      end
-
       contract.with_lock do
         # Re-checked under lock: the clock may have activated the contract since.
         unless contract.editable?
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
+        end
+
+        # Fees bill in the card currency and the invoice in the contract's, so a mismatch must fail
+        # now, not on the first invoice. Compared under lock: a plan change may have replaced it.
+        if rate_card.currency != contract.currency
+          return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
         end
 
         # One card per pricing slice: a contract may hold several cards of the
