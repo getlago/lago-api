@@ -859,6 +859,33 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
     end
 
+    context "when the charge is worth zero and the customer skips zero amount invoices" do
+      let(:charge_result) do
+        Charges::ApplyPayInAdvanceChargeModelService::Result.new.tap do |result|
+          result.amount = 0
+          result.precise_amount = 0.0
+          result.unit_amount = 0
+          result.count = 1
+          result.units = 9
+          result.amount_details = {}
+        end
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
     context "with a coupon" do
       let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
 
