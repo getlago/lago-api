@@ -426,4 +426,113 @@ RSpec.describe CreditNotes::EstimateService, :premium do
       end
     end
   end
+
+  context "when the rounding removes one cent from the taxes" do
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR", coupons_amount_cents: 100) }
+    let(:tax) { create(:tax, organization:, rate: 10) }
+    let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 100) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 100}] }
+
+    before do
+      create(:fee_applied_tax, fee:, tax:, tax_rate: 10)
+      create(:invoice_applied_tax, tax:, invoice:)
+    end
+
+    it "estimates the credit note amounts" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      # coupon share: 100 * 100 / 300 = 33.33333, base: 66.66667, precise tax: 6.66667
+      # total: (100 - 33.33333 + 6.66667).round = 73, taxes: 7, sub total: 67
+      # 73 - 7 = 66 is lower than 67, so the taxes become 6
+      expect(result.credit_note).to have_attributes(
+        total_amount_cents: 73,
+        taxes_amount_cents: 6,
+        sub_total_excluding_taxes_amount_cents: 67,
+        credit_amount_cents: 73,
+        balance_amount_cents: 73,
+        coupons_adjustment_amount_cents: 33
+      )
+    end
+  end
+
+  context "when the rounding removes one cent from the total" do
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR", coupons_amount_cents: 200) }
+    let(:tax) { create(:tax, organization:, rate: 10) }
+    let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 200) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 100}] }
+
+    before do
+      create(:fee_applied_tax, fee:, tax:, tax_rate: 10)
+      create(:invoice_applied_tax, tax:, invoice:)
+    end
+
+    it "estimates the credit note amounts" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      # coupon share: 200 * 100 / 300 = 66.66667, base: 33.33333, precise tax: 3.33333
+      # total: (100 - 66.66667 + 3.33333).round = 37, taxes: 3, sub total: 33
+      # 37 - 3 = 34 is higher than 33, so the total becomes 36
+      expect(result.credit_note).to have_attributes(
+        total_amount_cents: 36,
+        taxes_amount_cents: 3,
+        sub_total_excluding_taxes_amount_cents: 33,
+        credit_amount_cents: 36,
+        balance_amount_cents: 36,
+        coupons_adjustment_amount_cents: 67
+      )
+    end
+  end
+
+  context "when the amounts already agree" do
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR") }
+    let(:tax) { create(:tax, organization:, rate: 10) }
+    let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 100}] }
+
+    before do
+      create(:fee_applied_tax, fee:, tax:, tax_rate: 10)
+      create(:invoice_applied_tax, tax:, invoice:)
+    end
+
+    it "estimates the credit note amounts" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      # total: 100 - 0 + 10 = 110, taxes: 10, sub total: 100, so no adjustment
+      # the balance is only set by the adjustment
+      expect(result.credit_note).to have_attributes(
+        total_amount_cents: 110,
+        taxes_amount_cents: 10,
+        sub_total_excluding_taxes_amount_cents: 100,
+        credit_amount_cents: 110,
+        balance_amount_cents: 0,
+        coupons_adjustment_amount_cents: 0
+      )
+    end
+  end
+
+  context "when the rounding differs and there is no tax" do
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR") }
+    let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+    let(:second_fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 10.4}, {fee_id: second_fee.id, amount_cents: 10.4}] }
+
+    it "estimates the credit note amounts" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      # total: the rounded items, 10 + 10 = 20, sub total: (10.4 + 10.4).round = 21
+      # 20 is lower than 21 and there is no tax to lower, so the total stays 20
+      expect(result.credit_note).to have_attributes(
+        total_amount_cents: 20,
+        taxes_amount_cents: 0,
+        sub_total_excluding_taxes_amount_cents: 21,
+        credit_amount_cents: 20,
+        balance_amount_cents: 20,
+        coupons_adjustment_amount_cents: 0
+      )
+    end
+  end
 end

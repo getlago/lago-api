@@ -131,5 +131,55 @@ RSpec.describe CreditNotes::CreateFromProgressiveBillingInvoice do
         end
       end
     end
+
+    context "with a coupon and two taxes" do
+      let(:amount) { 140 }
+      let(:progressive_billing_invoice) do
+        create(
+          :invoice,
+          customer:,
+          organization:,
+          currency: "EUR",
+          fees_amount_cents: 373,
+          total_amount_cents: 373,
+          invoice_type:
+        )
+      end
+      let(:fee1) do
+        create(
+          :fee,
+          invoice: progressive_billing_invoice,
+          amount_cents: 333,
+          precise_amount_cents: 333,
+          precise_coupons_amount_cents: 33
+        )
+      end
+      let(:tax) { create(:tax, organization:, rate: 7.5) }
+      let(:fee1_applied_tax) { create(:fee_applied_tax, tax:, fee: fee1, tax_rate: 7.5) }
+      let(:second_tax) { create(:tax, organization:, rate: 2.5) }
+
+      before do
+        create(:fee_applied_tax, tax: second_tax, fee: fee1, tax_rate: 2.5)
+        create(:invoice_applied_tax, invoice: progressive_billing_invoice, tax: second_tax)
+      end
+
+      it "adds the cent lost by rounding each tax on its own" do
+        credit_note = credit_service.call.credit_note
+
+        # coupon share: 33 * 140 / 333 = 13.87387, base: 126.12613
+        # requested credit, taxes rounded one by one: (140 - 13.87387 + 9 + 3).round = 138
+        # the credit note rounds the sum of the taxes once: 9.45946 + 3.15315 = 12.61261, so 13
+        # 138 - 13 = 125 is lower than the sub total 126, so one cent is added
+        expect(credit_note).to have_attributes(
+          total_amount_cents: 139,
+          taxes_amount_cents: 13,
+          coupons_adjustment_amount_cents: 14,
+          credit_amount_cents: 139,
+          balance_amount_cents: 139
+        )
+        expect(credit_note.precise_taxes_amount_cents.round(5)).to eq(BigDecimal("12.61261"))
+        expect(credit_note.applied_taxes.to_h { |t| [t.tax_rate, t.amount_cents] }).to eq(7.5 => 10, 2.5 => 3)
+      end
+    end
   end
 end

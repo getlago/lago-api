@@ -63,5 +63,44 @@ RSpec.describe CreditNotes::RefreshDraftService do
         .and change(credit_note, :balance_amount_cents).from(100).to(48)
         .and change(credit_note, :total_amount_cents).from(100).to(48)
     end
+
+    context "with a coupon and two taxes" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 333, precise_amount_cents: 333, precise_coupons_amount_cents: 33) }
+      let(:credit_note_item) do
+        create(
+          :credit_note_item,
+          credit_note:,
+          amount_cents: 140,
+          precise_amount_cents: 140,
+          fee: create(:fee, invoice:, amount_cents: 333, precise_amount_cents: 333, taxes_rate: 0)
+        )
+      end
+      let(:tax) { create(:tax, organization:, rate: 7.5) }
+      let(:fee_applied_tax) { create(:fee_applied_tax, tax:, fee:, tax_rate: 7.5) }
+      let(:second_tax) { create(:tax, organization:, rate: 2.5) }
+
+      before do
+        create(:fee_applied_tax, tax: second_tax, fee:, tax_rate: 2.5)
+        create(:invoice_applied_tax, tax: second_tax, invoice:)
+      end
+
+      it "rounds the sum of the taxes once" do
+        refresh_service.call
+
+        credit_note.reload
+        # coupon share: 33 * 140 / 333 = 13.87387, base: 126.12613
+        # taxes: 9.45946 + 3.15315 = 12.61261, rounded to 13
+        # total: (140 - 13.87387 + 13).round = 139, sub total: 126, so no adjustment
+        expect(credit_note).to have_attributes(
+          total_amount_cents: 139,
+          taxes_amount_cents: 13,
+          coupons_adjustment_amount_cents: 14,
+          credit_amount_cents: 139,
+          balance_amount_cents: 139
+        )
+        expect(credit_note.precise_taxes_amount_cents.round(5)).to eq(BigDecimal("12.61261"))
+        expect(credit_note.applied_taxes.to_h { |t| [t.tax_rate, t.amount_cents] }).to eq(7.5 => 10, 2.5 => 3)
+      end
+    end
   end
 end
