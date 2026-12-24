@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
-RSpec.describe Middlewares::ActivityLogMiddleware do
+RSpec.describe Middlewares::ActivityLogMiddleware, :capture_kafka_messages do
+  include_context "with activity log infrastructure"
+
   let(:service_class) do
     action = activity_loggable_action
     after_commit = activity_loggable_after_commit
