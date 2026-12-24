@@ -143,6 +143,17 @@ RSpec.describe Integrations::Fonoa::CreateService do
         end
       end
 
+      context "with an API key that holds a line break" do
+        let(:create_args) { super().merge(api_key: "123456789\n") }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+        it "answers invalid_api_key without calling Fonoa" do
+          expect(service_call.error.messages).to eq(api_key: ["invalid_api_key"])
+          expect(a_request(:post, calculations_url)).not_to have_been_made
+        end
+      end
+
       context "when a concurrent request creates the same code" do
         before do
           create(:fonoa_integration, organization:, code: "fonoa1")

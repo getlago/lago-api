@@ -3,11 +3,12 @@
 module Integrations
   module Fonoa
     class CreateService < Integrations::CreateService
+      include SandboxRule
+
       TAX_CODES = YAML.safe_load_file(Rails.root.join("config/integrations/fonoa.yml"))
         .fetch("tax_codes")
         .map { |tax_code| tax_code.values_at("code", "label") }
         .freeze
-      SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
 
       def call(**args)
         organization = Organization.find_by(id: args[:organization_id])
@@ -24,13 +25,13 @@ module Integrations
         )
         return result.record_validation_failure!(record: integration) unless integration.valid?
         # Checked again under the lock below: this early answer only saves the call to Fonoa.
-        return sandbox_failure if organization.sandbox? && integration.environment == "production"
+        return sandbox_failure if production_in_sandbox?(integration)
 
         connection = Integrations::Fonoa::ConnectionCheckService.call(integration:)
         return result.fail_with_error!(connection.error) unless connection.success?
 
         ActiveRecord::Base.transaction do
-          if production_in_sandbox?(integration)
+          if locked_production_in_sandbox?(integration)
             sandbox_failure
           else
             integration.save!
@@ -49,17 +50,13 @@ module Integrations
 
       private
 
-      # A sandbox is never billed, so it only connects the Fonoa test environment. The organization is locked as
-      # Organizations::LinkSandboxService locks it, so a link either sees this integration or is seen here.
-      def production_in_sandbox?(integration)
+      # The organization is locked as Organizations::LinkSandboxService locks it, so a link either sees this
+      # integration or is seen here.
+      def locked_production_in_sandbox?(integration)
         return false unless integration.organization
 
         Organizations::SandboxLockService.call!(organization: integration.organization, allow_sandbox: true)
-        integration.organization.sandbox? && integration.environment == "production"
-      end
-
-      def sandbox_failure
-        result.single_validation_failure!(field: :environment, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+        production_in_sandbox?(integration)
       end
 
       def rows(integration)

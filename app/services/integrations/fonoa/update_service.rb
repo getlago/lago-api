@@ -3,6 +3,8 @@
 module Integrations
   module Fonoa
     class UpdateService < Integrations::UpdateService
+      include SandboxRule
+
       def initialize(integration:, params:)
         @integration = integration
         @params = params
@@ -24,7 +26,7 @@ module Integrations
 
         return result.record_validation_failure!(record: integration) unless integration.valid?
         # Checked again under the lock below: this early answer only saves the call to Fonoa.
-        return sandbox_failure if production_in_sandbox?
+        return sandbox_failure if production_in_sandbox?(integration)
 
         # A key is valid for one Fonoa environment only, so a new environment checks the stored key again.
         if api_key_changed || environment_changed
@@ -36,7 +38,7 @@ module Integrations
           # Locked as Organizations::LinkSandboxService locks it, so a link either sees this environment or is seen here.
           Organizations::SandboxLockService.call!(organization: integration.organization, allow_sandbox: true)
 
-          if production_in_sandbox?
+          if production_in_sandbox?(integration)
             sandbox_failure
           else
             integration.save!
@@ -60,15 +62,6 @@ module Integrations
         params.key?(:api_key) &&
           !Types::ObfuscatedStringType.obfuscated?(params[:api_key]) &&
           params[:api_key] != integration.api_key
-      end
-
-      # A sandbox is never billed, so it only connects the Fonoa test environment.
-      def production_in_sandbox?
-        integration.organization.sandbox? && integration.environment == "production"
-      end
-
-      def sandbox_failure
-        result.single_validation_failure!(field: :environment, error_code: CreateService::SANDBOX_REQUIRES_TEST_CREDENTIALS)
       end
     end
   end
