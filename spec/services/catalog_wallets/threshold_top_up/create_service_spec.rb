@@ -303,20 +303,6 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
 
     it_behaves_like "a skipped top-up"
-
-    context "with a check that still finds the wallet due" do
-      before do
-        allow(CatalogWallets::ThresholdTopUp::Eligibility).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap { allow(it).to receive(:due?).and_return(true) }
-        end
-      end
-
-      it "keeps the one pending automatic entry" do
-        expect(result).to be_success
-        expect(result.wallet_transaction).to be_nil
-        expect(wallet.transactions.pending.allocation_type_ongoing_balance.count).to eq(1)
-      end
-    end
   end
 
   context "with an inbound entry settled on another wallet of the contract" do
@@ -631,22 +617,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
   end
 
-  context "when another unique index refuses the write" do
-    let(:database_result) { instance_double(PG::Result, error_field: "index_other") }
-    let(:database_error) { PG::UniqueViolation.new("duplicate value") }
-
-    before do
-      allow(database_error).to receive(:result).and_return(database_result)
-      allow(Invoices::CreateCreditPurchaseService).to receive(:call!) do
-        raise ActiveRecord::RecordNotUnique.new("duplicate value"), cause: database_error
-      end
-    end
-
-    it "raises the violation" do
-      expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
-    end
-  end
-
+  # The first check holds its uncommitted entry while the other one checks: only the locks keep it from buying again.
   context "with two top-ups at the same time", transaction: false do
     subject(:outcomes) do
       wallet_id = wallet.id
@@ -665,9 +636,17 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
       end.map(&:value)
     end
 
-    it "tops the wallet up once" do
-      outcomes
+    before do
+      first_purchase = Concurrent::AtomicBoolean.new(true)
+      allow(Invoices::CreateCreditPurchaseService).to receive(:call!).and_wrap_original do |original, **kwargs|
+        sleep 0.5 if first_purchase.make_false
+        original.call(**kwargs)
+      end
+    end
 
+    it "tops the wallet up once" do
+      expect(outcomes).to all(be_success)
+      expect(outcomes.filter_map(&:wallet_transaction).size).to eq(1)
       expect(wallet.transactions.allocation_type_ongoing_balance.count).to eq(1)
       expect(wallet.reload.balance_cents).to eq(9_000) # the 7_000 of credit are still pending
     end

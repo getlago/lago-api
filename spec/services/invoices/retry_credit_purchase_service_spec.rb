@@ -192,7 +192,7 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
     end
 
     context "when another automatic top-up of the wallet is pending" do
-      before do
+      let(:other_top_up) do
         create(
           :catalog_wallet_transaction,
           :pending,
@@ -205,7 +205,15 @@ RSpec.describe Invoices::RetryCreditPurchaseService do
         )
       end
 
-      it_behaves_like "a refused retry", BaseService::ForbiddenFailure, "automatic_top_up_pending"
+      before { other_top_up }
+
+      it "puts the entry back to pending next to the other one" do
+        expect { result }.to have_enqueued_job_after_commit(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
+
+        expect(result).to be_success
+        expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending")
+        expect(wallet.transactions.pending.allocation_type_ongoing_balance).to contain_exactly(wallet_transaction, other_top_up)
+      end
     end
   end
 

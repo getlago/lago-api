@@ -48,12 +48,6 @@ module CatalogWallets
         raise
       rescue BaseLockService::FailedToAcquireLock => e
         result.lock_acquisition_failure!(message: e.message, error: e)
-      rescue ActiveRecord::RecordNotUnique => e
-        if violated_unique_index(e) == "index_catalog_wallet_transactions_one_pending_ongoing_balance"
-          result
-        else
-          raise
-        end
       rescue BaseService::FailedResult => e
         result.fail_with_error!(e.result.error)
       end

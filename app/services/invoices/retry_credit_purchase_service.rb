@@ -25,7 +25,6 @@ module Invoices
           next result.not_found_failure!(resource: "contract_wallet") if wallet.discarded?
           next result.forbidden_failure!(code: "wallet_terminated") if wallet.terminated_at?
           next result.forbidden_failure!(code: "tax_provider_not_linked") unless invoice.customer.tax_customer
-          next result.forbidden_failure!(code: "automatic_top_up_pending") if automatic_top_up_pending?(wallet_transaction)
 
           CatalogWallets::Ledger::ReopenService.call!(wallet_transaction:)
           reopen_invoice
@@ -55,12 +54,6 @@ module Invoices
     def release_failed_tax_job_lock
       job = Invoices::ProviderTaxes::PullTaxesAndApplyJob.new(invoice:)
       job.lock_strategy.unlock(resource: job.lock_key)
-    end
-
-    # The wallet keeps one pending automatic top-up at a time (index_catalog_wallet_transactions_one_pending_ongoing_balance).
-    def automatic_top_up_pending?(wallet_transaction)
-      wallet_transaction.allocation_type_ongoing_balance? &&
-        wallet_transaction.catalog_wallet.transactions.pending.allocation_type_ongoing_balance.exists?
     end
   end
 end

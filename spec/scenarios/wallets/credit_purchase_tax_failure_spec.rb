@@ -96,10 +96,10 @@ describe "Credit purchase failed on its taxes", :premium do
     end
   end
 
-  def create_credit_allocation(invoice_requires_successful_payment: false)
+  def create_credit_allocation(invoice_requires_successful_payment: false, threshold_amount_cents: 5_000)
     create(
       :catalog_wallet_credit_allocation, :ongoing_balance, organization:, catalog_wallet: wallet,
-      threshold_amount_cents: 5_000, credit_amount_cents: 10_000, purchase_amount_cents: 8_000,
+      threshold_amount_cents:, credit_amount_cents: 10_000, purchase_amount_cents: 8_000,
       invoice_requires_successful_payment:
     )
   end
@@ -398,6 +398,44 @@ describe "Credit purchase failed on its taxes", :premium do
     end
 
     it_behaves_like "a failed purchase retried by hand"
+
+    context "when the wallet bought again before the retry" do
+      # With no payment provider, a finalized purchase waits for a manual payment.
+      before { customer.update!(payment_provider: nil, payment_provider_code: nil) }
+
+      it "starts no other purchase while both are pending, then settles the credits of each once paid" do
+        create_credit_allocation(threshold_amount_cents: 30_000)
+        fund_wallet(external_id: "funding-1")
+        fund_wallet(external_id: "funding-2")
+        failed_invoice = wallet.transactions.automatic_paid.sole.invoice
+
+        # Past the pause after the failure, the next balance change buys again.
+        travel_to(Time.zone.parse("2026-12-02 11:30:00"))
+        fix_mapping
+        fund_wallet(external_id: "funding-3")
+        pending_invoice = wallet.transactions.automatic_paid.pending.sole.invoice
+        retry_taxes(failed_invoice)
+        perform_all_enqueued_jobs
+
+        invoices = [failed_invoice, pending_invoice]
+        invoices.each do |invoice|
+          expect(fetch_invoice(invoice)).to include(status: "finalized", total_amount_cents: 9_600, payment_status: "pending")
+        end
+
+        fund_wallet(external_id: "funding-4")
+
+        expect(balance_cents).to eq(4_000) # 4_000 + 20_000 pending, still below the 30_000 threshold
+        expect(wallet.transactions.automatic_paid.pending.map(&:invoice)).to match_array(invoices)
+
+        create_payment(customer, failed_invoice, 9_600)
+        expect(balance_cents).to eq(14_000) # 4_000 + 10_000
+        create_payment(customer, pending_invoice, 9_600)
+        expect(balance_cents).to eq(24_000) # 14_000 + 10_000
+
+        expect(invoices.map { fetch_invoice(it)[:payment_status] }).to eq(%w[succeeded succeeded])
+        expect(wallet.transactions.automatic_paid.settled.map(&:invoice)).to match_array(invoices)
+      end
+    end
 
     context "when the provider times out on every attempt" do
       before do
