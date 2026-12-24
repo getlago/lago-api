@@ -33,8 +33,8 @@ module Invoices
         )
       end
 
-      if invoice.credit_purchase? && params.key?(:payment_status)
-        invoice.with_lock("FOR NO KEY UPDATE") { update_credit_purchase }
+      if params.key?(:payment_status) && (invoice.credit_purchase? || unsuccessful_provider_update?)
+        invoice.with_lock("FOR NO KEY UPDATE") { update_locked_invoice }
       else
         update_invoice
       end
@@ -48,16 +48,20 @@ module Invoices
 
     attr_reader :invoice, :params, :webhook_notification, :provider_update, :payment_refused
 
-    def update_credit_purchase
+    def unsuccessful_provider_update?
+      provider_update && params[:payment_status].to_s != "succeeded"
+    end
+
+    def update_locked_invoice
       # Another payment can settle the invoice after the provider handler reads it but before this lock.
-      status = params[:payment_status].to_s
-      if provider_update && invoice.payment_succeeded? && status != "succeeded"
+      if unsuccessful_provider_update? && invoice.payment_succeeded?
         result.invoice = invoice
         return result
       end
 
       # A queued job resolves the current failure, even if a different attempt enqueued it.
-      if invoice.payment_status != status
+      status = params[:payment_status].to_s
+      if invoice.credit_purchase? && invoice.payment_status != status
         invoice.credit_purchase_payment_refused = status == "failed" && payment_refused
       end
 

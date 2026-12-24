@@ -228,6 +228,19 @@ RSpec.describe Invoices::Payments::CashfreeService do
         expect(invoice.reload.payment_status).not_to eq("succeeded")
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:cashfree_provider, organization:) }
+      let(:report) do
+        {
+          organization_id: organization.id,
+          status: "EXPIRED",
+          cashfree_payment: PaymentProviders::CashfreeProvider::CashfreePayment.new(
+            id: payment.provider_payment_id, status: "EXPIRED", metadata: {}
+          )
+        }
+      end
+    end
   end
 
   describe "#payment_url_params" do

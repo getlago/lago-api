@@ -245,6 +245,17 @@ RSpec.describe Invoices::Payments::FlutterwaveService do
         end
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:flutterwave_provider, organization:) }
+      let(:report) do
+        {
+          organization_id: organization.id,
+          status: "failed",
+          flutterwave_payment: build(:flutterwave_payment, id: payment.provider_payment_id, status: "failed", metadata: {})
+        }
+      end
+    end
   end
 
   describe ".call(:generate_payment_url)" do
