@@ -298,31 +298,15 @@ module Invoices
     end
 
     def should_create_semiannual_subscription_fee?(subscription)
-      return true unless subscription.plan.semiannual?
-
-      # NOTE: we do not want to create a subscription fee for plans with bill_charges_monthly activated
-      # But we want to keep the subscription charge when it has to proceed
-      # Cases when we want to charge a subscription:
-      # - Plan is pay in advance, we're at the beginning of the period or subscription has never been billed and not started in the past
-      # - Plan is pay in arrear and we're at the beginning of the period
-
-      if subscription.plan.pay_in_advance? && !subscription.started_in_past?
-        return date_service(subscription).first_month_in_semiannual_period? || !subscription.already_billed?
-      end
-
-      if subscription.plan.pay_in_advance? && subscription.started_in_past?
-        return !date_service(subscription).first_month_in_first_semiannual_period? && date_service(subscription).first_month_in_semiannual_period?
-      end
-
-      if subscription.plan.pay_in_arrears?
-        return subscription.terminated? || date_service(subscription).first_month_in_semiannual_period?
-      end
-
-      false
+      should_create_interval_subscription_fee?(subscription, :semiannual)
     end
 
     def should_create_yearly_subscription_fee?(subscription)
-      return true unless subscription.plan.yearly?
+      should_create_interval_subscription_fee?(subscription, :yearly)
+    end
+
+    def should_create_interval_subscription_fee?(subscription, interval)
+      return true unless subscription.plan.public_send(:"#{interval}?")
 
       # NOTE: we do not want to create a subscription fee for plans with bill_charges_monthly activated
       # But we want to keep the subscription charge when it has to proceed
@@ -330,16 +314,20 @@ module Invoices
       # - Plan is pay in advance, we're at the beginning of the period or subscription has never been billed and not started in the past
       # - Plan is pay in arrear and we're at the beginning of the period
 
+      # Resolves to first_month_in_yearly_period? or first_month_in_semiannual_period?, and their first period variants
+      first_month_in_period = :"first_month_in_#{interval}_period?"
+      first_month_in_first_period = :"first_month_in_first_#{interval}_period?"
+
       if subscription.plan.pay_in_advance? && !subscription.started_in_past?
-        return date_service(subscription).first_month_in_yearly_period? || !subscription.already_billed?
+        return date_service(subscription).public_send(first_month_in_period) || !subscription.already_billed?
       end
 
       if subscription.plan.pay_in_advance? && subscription.started_in_past?
-        return !date_service(subscription).first_month_in_first_yearly_period? && date_service(subscription).first_month_in_yearly_period?
+        return !date_service(subscription).public_send(first_month_in_first_period) && date_service(subscription).public_send(first_month_in_period)
       end
 
       if subscription.plan.pay_in_arrears?
-        return subscription.terminated? || date_service(subscription).first_month_in_yearly_period?
+        return subscription.terminated? || date_service(subscription).public_send(first_month_in_period)
       end
 
       false
