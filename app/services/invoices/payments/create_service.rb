@@ -234,19 +234,10 @@ module Invoices
         end
       end
 
-      # The invoice can be paid another way while the provider is answering: only a success may follow that.
+      # The invoice can be paid another way while the provider is answering: it then stays paid.
       def record_charge_status(payment_status:, payment_refused:)
-        if payment_status.to_s == "succeeded"
-          update_invoice_payment_status(payment_status:)
-        else
-          invoice.with_lock("FOR NO KEY UPDATE") do
-            if invoice.payment_succeeded?
-              cancel_open_charge
-            else
-              update_invoice_payment_status(payment_status:, payment_refused:)
-            end
-          end
-        end
+        update_invoice_payment_status(payment_status:, payment_refused:)
+        cancel_open_charge if invoice.payment_succeeded?
       end
 
       # Settling the invoice asks for this cancellation too, but often before the charge has its provider id.

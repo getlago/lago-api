@@ -170,5 +170,15 @@ RSpec.describe Invoices::Payments::WhopService do
         expect { result }.not_to change(Payment, :count)
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:whop_provider, organization:) }
+      let(:report) do
+        {
+          payment_provider: provider, payment:, whop_payment_id: payment.provider_payment_id, status: "failed",
+          amount_cents: 200, currency: "EUR", metadata: {}
+        }
+      end
+    end
   end
 end

@@ -604,6 +604,76 @@ RSpec.describe Invoices::UpdateService do
       end
     end
 
+    context "when a provider reports a failure on an invoice paid meanwhile" do
+      subject(:result) { described_class.call(invoice:, params: update_args, provider_update: true, webhook_notification: true) }
+
+      let(:update_args) { {payment_status:, ready_for_payment_processing: true} }
+      let(:payment_status) { "failed" }
+
+      before do
+        invoice
+        Invoice.find(invoice.id).update!(payment_status: :succeeded, ready_for_payment_processing: false)
+      end
+
+      Invoice::INVOICE_TYPES.each do |invoice_type|
+        context "with a #{invoice_type} invoice" do
+          let(:invoice) { create(:invoice, invoice_type:) }
+
+          %w[failed pending].each do |status|
+            context "when the reported status is #{status}" do
+              let(:payment_status) { status }
+
+              it "leaves the invoice paid and enqueues nothing" do
+                expect { result }.not_to have_enqueued_job
+
+                expect(result).to be_success
+                expect(result.invoice).to be_payment_succeeded
+                expect(invoice.reload).to have_attributes(payment_status: "succeeded", ready_for_payment_processing: false)
+              end
+            end
+          end
+        end
+      end
+
+      context "when the failure is set by hand" do
+        subject(:result) { described_class.call(invoice: invoice.reload, params: update_args) }
+
+        it "marks the invoice payment as failed" do
+          expect(result).to be_success
+          expect(invoice.reload).to be_payment_failed
+        end
+      end
+    end
+
+    context "when a manual payment commits while a provider failure is being saved", :premium, transaction: false do
+      let(:organization) { create(:organization) }
+      let(:invoice) { create(:invoice, organization:, invoice_type:, total_amount_cents: 100) }
+
+      let(:provider_update) do
+        stale_invoice = Invoice.find(invoice.id)
+
+        ApplicationRecord.transaction do
+          Payments::ManualCreateService.call!(
+            organization:, params: {invoice_id: invoice.id, amount_cents: 100, reference: "wire-1"}
+          )
+          start_before_commit do
+            described_class.call(invoice: stale_invoice, params: {payment_status: "failed"}, provider_update: true)
+          end
+        end.value
+      end
+
+      {"v1" => :subscription, "v2" => :contract}.each do |version, type|
+        context "with a #{version} invoice" do
+          let(:invoice_type) { type }
+
+          it "waits for the manual payment and keeps the invoice paid" do
+            expect(provider_update).to be_success
+            expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 100)
+          end
+        end
+      end
+    end
+
     context "when invoice payment_status is invalid" do
       let(:update_args) do
         {

@@ -726,5 +726,18 @@ RSpec.describe Invoices::Payments::StripeService do
         expect(payment.reload.status).to eq("pending")
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:stripe_provider, organization:) }
+      let(:report) do
+        {
+          organization_id: organization.id,
+          status: "canceled",
+          stripe_payment: PaymentProviders::StripeProvider::StripePayment.new(
+            id: payment.provider_payment_id, status: "canceled", metadata: {}, error_code: nil
+          )
+        }
+      end
+    end
   end
 end
