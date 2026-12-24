@@ -38,7 +38,7 @@ module Subscriptions
         consolidate_invoice: params[:consolidate_invoice],
         consolidate_invoice_provided: params.key?(:consolidate_invoice)
       )
-      return result.forbidden_failure! if !License.premium? && params.key?(:plan_overrides)
+      return result.forbidden_failure! if !License.premium? && params.key?(:plan_overrides) && !units_only_plan_overrides_change?
       return result.forbidden_failure! if connections_requested? && organization_flag_disabled?(:multi_connection)
 
       unless PaymentTerms::ValidateService.new(result, payment_term: params[:payment_term]).valid?
@@ -249,11 +249,22 @@ module Subscriptions
     end
 
     def upgrade_subscription
+      ensure_plan_change_overrides_allowed!
       PlanUpgradeService.call!(current_subscription:, plan:, params:).subscription
     end
 
     def downgrade_subscription
+      ensure_plan_change_overrides_allowed!
       PlanDowngradeService.call!(customer:, current_subscription:, plan:, params:).subscription
+    end
+
+    # NOTE: A plan change applies `plan_overrides` through `Plans::OverrideService`, which requires premium.
+    #       The units-only exemption only covers a new subscription, so a plan change keeps the premium gate.
+    def ensure_plan_change_overrides_allowed!
+      return if License.premium?
+      return unless units_only_plan_overrides_change?
+
+      result.forbidden_failure!.raise_if_error!
     end
 
     def subscription_type
@@ -306,9 +317,9 @@ module Subscriptions
     end
 
     def create_fixed_charge_units_overrides(subscription)
-      params[:plan_overrides][:fixed_charges].each do |entry|
-        entry = entry.to_h.symbolize_keys
-
+      # NOTE: When a fixed charge is listed more than once, the last entry wins, as on update.
+      entries = params[:plan_overrides][:fixed_charges].map { |entry| entry.to_h.symbolize_keys }
+      entries.index_by { |entry| entry[:id] }.each_value do |entry|
         fixed_charge = plan.fixed_charges.find_by(id: entry[:id])
         result.not_found_failure!(resource: "fixed_charge").raise_if_error! unless fixed_charge
 
