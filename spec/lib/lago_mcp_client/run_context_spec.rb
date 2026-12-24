@@ -69,13 +69,39 @@ RSpec.describe LagoMcpClient::RunContext do
       ])
     end
 
-    it "raises an error if the tool does not exist" do
-      fake_call = {
+    it "returns an error result when the tool does not exist, and keeps the other results" do
+      missing_call = {
         "id" => "456",
         "function" => {"name" => "missing", "arguments" => "{}"}
       }
 
-      expect { run_context.process_tool_calls([fake_call]) }.to raise_error("Tool 'missing' not found")
+      result = run_context.process_tool_calls([missing_call, tool_call])
+
+      expect(result).to eq([
+        {tool_call_id: "456", role: "tool", content: JSON.generate({"error" => "Tool 'missing' not found"})},
+        {tool_call_id: "123", role: "tool", content: JSON.generate({"result" => 3})}
+      ])
+    end
+
+    it "calls the tool with no arguments when the streamed arguments are empty" do
+      allow(client).to receive(:call_tool).with("sum", {}).and_return({"result" => 0})
+
+      result = run_context.process_tool_calls([{"id" => "321", "function" => {"name" => "sum", "arguments" => ""}}])
+
+      expect(result).to eq([{tool_call_id: "321", role: "tool", content: JSON.generate({"result" => 0})}])
+    end
+
+    it "returns an error result when the arguments are not valid JSON" do
+      bad_call = {
+        "id" => "789",
+        "function" => {"name" => "sum", "arguments" => '{"a":1,'}
+      }
+
+      result = run_context.process_tool_calls([bad_call])
+
+      expect(result.sole).to include(tool_call_id: "789", role: "tool")
+      expect(JSON.parse(result.sole[:content])["error"]).to be_present
+      expect(client).not_to have_received(:call_tool)
     end
   end
 end
