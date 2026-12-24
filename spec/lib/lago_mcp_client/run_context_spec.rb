@@ -83,6 +83,14 @@ RSpec.describe LagoMcpClient::RunContext do
       ])
     end
 
+    it "calls the tool with no arguments when the streamed arguments are empty" do
+      allow(client).to receive(:call_tool).with("sum", {}).and_return({"result" => 0})
+
+      result = run_context.process_tool_calls([{"id" => "321", "function" => {"name" => "sum", "arguments" => ""}}])
+
+      expect(result).to eq([{tool_call_id: "321", role: "tool", content: JSON.generate({"result" => 0})}])
+    end
+
     it "returns an error result when the arguments are not valid JSON" do
       bad_call = {
         "id" => "789",

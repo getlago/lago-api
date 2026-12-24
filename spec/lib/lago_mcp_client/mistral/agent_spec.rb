@@ -33,7 +33,7 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
           type: "invalid_request_error",
           code: 3001
         }.to_json
-        raise LagoMcpClient::Mistral::ApiError.new(400, body)
+        raise LagoMcpClient::Mistral::ApiError.new("400", body)
       end
 
       pending_calls.replace(missing)
@@ -451,6 +451,27 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
       end
     end
 
+    context "when the model asks for tools again after the not executed results" do
+      let(:conversation_id) { "conv_after_limit" }
+      let(:pending_calls) { [] }
+
+      before do
+        replies = (1..6).map { |n| tool_call_reply("call_#{n}") } + [tool_call_reply("call_7"), {"outputs" => [{"content" => "Next answer"}]}]
+        stub_mistral_conversation(replies, pending_calls)
+        allow(mcp_context).to receive(:process_tool_calls) do |calls|
+          calls.map { |call| {tool_call_id: call["id"], content: '{"content":[{"text":"ok"}]}'} }
+        end
+      end
+
+      it "returns an empty answer and the next message still works" do
+        expect(agent.chat(user_message) { |_chunk| nil }).to eq("")
+        expect(pending_calls).to eq(["call_7"])
+
+        expect(agent.chat("Any news?") { |_chunk| nil }).to eq("Next answer")
+        expect(pending_calls).to be_empty
+      end
+    end
+
     context "when an earlier turn left calls without a result" do
       let(:conversation_id) { "conv_stuck" }
       let(:pending_calls) { %w[call_1 call_2] }
@@ -482,9 +503,9 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
       let(:conversation_id) { "conv_other_error" }
 
       {
-        "another 400 error" => [400, {message: "Invalid input", type: "invalid_request_error", code: 3000}.to_json],
-        "a 400 code 3001 without call ids" => [400, {message: "Function results are missing", code: 3001}.to_json],
-        "a server error" => [500, "Internal Server Error"]
+        "another 400 error" => ["400", {message: "Invalid input", type: "invalid_request_error", code: 3000}.to_json],
+        "a 400 code 3001 without call ids" => ["400", {message: "Function results are missing", code: 3001}.to_json],
+        "a server error" => ["500", "Internal Server Error"]
       }.each do |description, (status, body)|
         context "with #{description}" do
           before do

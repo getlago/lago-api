@@ -57,7 +57,7 @@ module LagoMcpClient
     # A failed call still gets a result: Mistral refuses the next input while a call has none.
     def run_tool_call(tool_call)
       function_name = tool_call.dig("function", "name")
-      arguments = JSON.parse(tool_call.dig("function", "arguments") || "{}")
+      arguments = JSON.parse(tool_call.dig("function", "arguments").presence || "{}")
 
       call_tool(function_name, arguments)
     rescue ToolNotFoundError, JSON::ParserError => e
