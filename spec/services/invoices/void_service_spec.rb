@@ -123,6 +123,16 @@ RSpec.describe Invoices::VoidService do
           end
         end
 
+        context "with a pending provider payment" do
+          let(:payment) { create(:payment, payable: invoice, payable_payment_status: :pending) }
+
+          before { payment }
+
+          it "enqueues a job to cancel the pending payment" do
+            expect { void_service.call }.to have_enqueued_job_after_commit(PaymentProviders::CancelPaymentJob).with(payment)
+          end
+        end
+
         context "without an open provider payment" do
           before { create(:payment, payable: invoice, status: "failed", payable_payment_status: :failed) }
 

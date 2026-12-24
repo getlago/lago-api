@@ -62,6 +62,14 @@ RSpec.describe Invoices::UpdateService do
         expect { result }.to have_enqueued_job_after_commit(PaymentProviders::CancelPaymentJob).with(payment)
       end
 
+      context "when the payment is pending" do
+        let(:payment) { create(:payment, payable: invoice, payable_payment_status: :pending) }
+
+        it "enqueues a job to cancel the pending payment" do
+          expect { result }.to have_enqueued_job_after_commit(PaymentProviders::CancelPaymentJob).with(payment)
+        end
+      end
+
       context "when the invoice was already succeeded" do
         let(:invoice) { create(:invoice, payment_status: :succeeded) }
 
