@@ -335,6 +335,25 @@ RSpec.describe CreditNotes::CreateFromTermination do
           end
         end
 
+        context "when the refund lands on half a cent" do
+          let(:paid_amount) { 55_81 }
+
+          it "rounds the refund half up and credits the rest" do
+            # Total creditable: 1600 + 320 = 1920
+            # Total used: 1500 + 300 = 1800
+            # Refund: 5581 / 2 - 1800 = 990.5
+            # Credit: 1920 - 991 = 929
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 9_91,
+              credit_amount_cents: 9_29,
+              fee: subscription_fee
+            })
+          end
+        end
+
         context "when payment does not cover the subscription fee" do
           let(:paid_amount) { 9_30 }
 
@@ -1152,6 +1171,59 @@ RSpec.describe CreditNotes::CreateFromTermination do
           precise_item_amount_cents: 16_00,
           tax_amount_cents: 2_17
         })
+      end
+    end
+
+    context "with a coupon and two taxes" do
+      # The offset is the amount computed by this service. A credit would be moved to the
+      # expected total by the rounding adjustment, which hides a difference of one cent.
+      let(:kwargs) { {on_termination: :offset} }
+      let(:terminated_at) { Time.zone.parse("2022-11-15 10:00") } # 15 unused days out of 30
+      let(:plan_amount_cents) { 30_00 }
+      let(:tax_rate) { 4 }
+      let(:second_tax) { create(:tax, organization:, rate: 12) }
+
+      before do
+        create(:fee_applied_tax, fee: subscription_fee, tax: second_tax, tax_rate: 12)
+        create(:invoice_applied_tax, invoice:, tax: second_tax, tax_rate: 12)
+      end
+
+      context "when the coupon share, each tax and the total land on half a cent" do
+        let(:coupon_amount) { 9_75 }
+
+        it "rounds the total once, half up" do
+          # Item 1500, coupon share 975 / 2 = 487.5, base 1012.5
+          # Taxes 40.5 (4%) + 121.5 (12%) = 162
+          # Total 1500 - 487.5 + 162 = 1174.5
+          # 1174 with a rounded coupon share (488), 1176 with taxes rounded one by one (41 + 122)
+          expect(create_service.call.credit_note).to have_attributes(
+            offset_amount_cents: 11_75,
+            refund_amount_cents: 0,
+            credit_amount_cents: 0,
+            total_amount_cents: 11_75,
+            taxes_amount_cents: 1_62,
+            precise_coupons_adjustment_amount_cents: BigDecimal("487.5")
+          )
+        end
+      end
+
+      context "when the rounded sub total and the rounded taxes exceed the total by one cent" do
+        let(:coupon_amount) { 9_93 }
+
+        # Current behaviour: the rounding adjustment ignores the offset and stores the total as a refund.
+        it "computes the offset from the precise sub total and taxes" do
+          # Item 1500, coupon share 993 / 2 = 496.5, base 1003.5
+          # Taxes 40.14 (4%) + 120.42 (12%) = 160.56
+          # Total 1500 - 496.5 + 160.56 = 1164.06, and not 1004 + 161 = 1165
+          expect(create_service.call.credit_note).to have_attributes(
+            offset_amount_cents: 11_64,
+            refund_amount_cents: 11_65,
+            credit_amount_cents: 0,
+            total_amount_cents: 11_65,
+            taxes_amount_cents: 1_61,
+            precise_taxes_amount_cents: BigDecimal("160.56")
+          )
+        end
       end
     end
 

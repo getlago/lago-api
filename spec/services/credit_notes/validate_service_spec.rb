@@ -93,6 +93,44 @@ RSpec.describe CreditNotes::ValidateService do
       end
     end
 
+    context "when the precise total of the items lands on half a cent" do
+      let(:precise_taxes_amount_cents) { 2.5 } # 10 + 2.5 = 12.5, compared as 13
+
+      context "when the amount is one cent above the rounded total" do
+        let(:credit_amount_cents) { 14 }
+
+        it "validates the credit_note" do
+          expect(validator).to be_valid
+        end
+      end
+
+      context "when the amount is two cents above the rounded total" do
+        let(:credit_amount_cents) { 15 }
+
+        it "fails the validation" do
+          expect(validator).not_to be_valid
+          expect(result.error.messages).to eq(base: ["does_not_match_item_amounts"])
+        end
+      end
+
+      context "when the amount is one cent below the rounded total" do
+        let(:credit_amount_cents) { 12 }
+
+        it "validates the credit_note" do
+          expect(validator).to be_valid
+        end
+      end
+
+      context "when the amount is two cents below the rounded total" do
+        let(:credit_amount_cents) { 11 }
+
+        it "fails the validation" do
+          expect(validator).not_to be_valid
+          expect(result.error.messages).to eq(base: ["does_not_match_item_amounts"])
+        end
+      end
+    end
+
     context "when credit amount is higher than invoice amount" do
       let(:credit_amount_cents) { 250 }
       let(:invoice) { create(:invoice, fees_amount_cents: 200, total_amount_cents: 240, taxes_amount_cents: 40, total_paid_amount_cents:) }
@@ -115,6 +153,20 @@ RSpec.describe CreditNotes::ValidateService do
         it "passes the validation" do
           expect(validator).to be_valid
         end
+      end
+    end
+
+    context "when the amount is two cents above the invoice total" do
+      let(:amount_cents) { 102 }
+      let(:precise_taxes_amount_cents) { 20 }
+      let(:credit_amount_cents) { 122 } # matches the items, for an invoice of 120
+
+      it "fails the validation of the credit and of the total" do
+        expect(validator).not_to be_valid
+        expect(result.error.messages).to eq(
+          credit_amount_cents: ["higher_than_remaining_invoice_amount"],
+          base: ["higher_than_remaining_invoice_amount"]
+        )
       end
     end
 
