@@ -52,7 +52,24 @@ module Api
         end
 
         def subscription
-          @subscription ||= customer.active_subscriptions.find_by(external_id: params[:external_subscription_id])
+          @subscription ||= subscriptions_in_window.first || subscriptions.first
+        end
+
+        # A plan change terminates the subscription and starts another one with the same external id.
+        def subscriptions
+          customer.subscriptions
+            .where(external_id: params[:external_subscription_id], status: [:active, :terminated])
+            .order(Arel.sql("subscriptions.terminated_at DESC NULLS FIRST, subscriptions.started_at DESC, subscriptions.id"))
+        end
+
+        def subscriptions_in_window
+          from_datetime = parsed_datetime(:from_datetime)
+          to_datetime = parsed_datetime(:to_datetime)
+          return subscriptions.none unless from_datetime && to_datetime
+
+          subscriptions
+            .where("subscriptions.started_at < ?", to_datetime)
+            .where("subscriptions.terminated_at IS NULL OR subscriptions.terminated_at > ?", from_datetime)
         end
 
         def params_errors

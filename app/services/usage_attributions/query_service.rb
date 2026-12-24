@@ -56,7 +56,7 @@ module UsageAttributions
       return result.not_found_failure!(resource: "subscription") unless subscription
       return result.forbidden_failure! unless available?
       return result.not_allowed_failure!(code: "subscription_not_started") unless subscription.started_at
-      return result.not_allowed_failure!(code: "subscription_not_active") unless subscription.active?
+      return result.not_allowed_failure!(code: "subscription_not_active") unless subscription.active? || subscription.terminated?
       return result.single_validation_failure!(field: :group_by, error_code: "value_is_mandatory") if group_by.blank?
       return result.not_found_failure!(resource: "usage_attribution_type") unless attribution_types_found?
       return result.not_found_failure!(resource: "charge") unless requested_charges_in_plan?
@@ -192,6 +192,7 @@ module UsageAttributions
       return [] if from_datetime.nil? && to_datetime.nil?
       return ["both_boundaries_are_required"] if from_datetime.nil? || to_datetime.nil?
       return ["invalid_date_range"] if from_datetime >= to_datetime || to_datetime <= subscription.started_at
+      return ["invalid_date_range"] if subscription.terminated? && from_datetime >= subscription.terminated_at
       return ["window_too_long"] if to_datetime - from_datetime > MAX_CUSTOM_WINDOW
 
       []
@@ -202,20 +203,22 @@ module UsageAttributions
     end
 
     def window_to
-      to_datetime || default_window.last
+      window_end = to_datetime || default_window.last
+      subscription.terminated? ? [window_end, subscription.terminated_at].min : window_end
     end
 
-    # The current billing period. A period longer than a custom window (quarterly or yearly charges)
-    # runs from MAX_CUSTOM_WINDOW before today to the end of today in the customer's timezone, so the
-    # default view scans about as much as a custom one, and its boundaries, and so its cache entry,
-    # last the whole day.
+    # The current billing period, or the last one of a terminated subscription. A period longer than a
+    # custom window (quarterly or yearly charges) runs from MAX_CUSTOM_WINDOW before today to the end of
+    # today in the customer's timezone, so the default view scans about as much as a custom one, and its
+    # boundaries, and so its cache entry, last the whole day. The termination day stands for today once
+    # the subscription is terminated.
     def default_window
       @default_window ||= begin
         period_from = dates_service.charges_from_datetime
         period_to = dates_service.charges_to_datetime
 
         if period_to - period_from > MAX_CUSTOM_WINDOW
-          today = Time.current.in_time_zone(subscription.customer.applicable_timezone).beginning_of_day
+          today = reference_time.in_time_zone(subscription.customer.applicable_timezone).beginning_of_day
           period_from = [period_from, today - MAX_CUSTOM_WINDOW].max
           period_to = [period_to, today.end_of_day].min
         end
@@ -225,7 +228,13 @@ module UsageAttributions
     end
 
     def dates_service
-      @dates_service ||= Subscriptions::DatesService.new_instance(subscription, Time.current, current_usage: true)
+      @dates_service ||= Subscriptions::DatesService.new_instance(subscription, reference_time, current_usage: true)
+    end
+
+    # A subscription terminated right when a period starts has no usage in it: the second before
+    # belongs to its last period.
+    def reference_time
+      @reference_time ||= subscription.terminated? ? subscription.terminated_at - 1.second : Time.current
     end
 
     def currency

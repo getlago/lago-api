@@ -618,11 +618,84 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: true do
   context "with a terminated subscription" do
     let(:subscription) do
       create(:subscription, :calendar, customer:, plan:, started_at:, subscription_at: started_at,
-        status: :terminated, terminated_at: Time.zone.parse("2026-09-05"))
+        status: :terminated, terminated_at:)
+    end
+    let(:terminated_at) { Time.zone.parse("2026-08-25 15:00:00") }
+
+    it "defaults to the last billing period, up to the termination" do
+      expect(summary(result.rows)).to eq([["eng", 49_950, 1]]) # 999 tokens * 0.5 EUR
+      expect(result.from_datetime).to eq(started_at)
+      expect(result.to_datetime).to eq(terminated_at)
     end
 
-    it "returns a not allowed failure" do
-      expect(result.error.code).to eq("subscription_not_active")
+    context "when terminated right at the start of a period" do
+      let(:terminated_at) { Time.zone.parse("2026-09-01") }
+
+      it "defaults to the period that just ended" do
+        expect(summary(result.rows)).to eq([["eng", 49_950, 1]])
+        expect(result.from_datetime).to eq(started_at)
+        expect(result.to_datetime).to eq(Time.zone.parse("2026-08-31").end_of_day)
+      end
+    end
+
+    context "with a quarterly plan" do
+      let(:plan) { create(:plan, organization:, interval: :quarterly, amount_currency: "EUR") }
+      let(:started_at) { Time.zone.parse("2026-01-01") }
+
+      it "defaults to the days before the termination" do
+        expect(result.from_datetime).to eq(Time.zone.parse("2026-07-25")) # 31 days before August 25
+        expect(result.to_datetime).to eq(terminated_at)
+      end
+
+      context "when terminated early in the period" do
+        let(:terminated_at) { Time.zone.parse("2026-07-10 15:00:00") }
+
+        it "starts the window with the period" do
+          expect(result.from_datetime).to eq(Time.zone.parse("2026-07-01"))
+          expect(result.to_datetime).to eq(terminated_at)
+        end
+      end
+    end
+
+    context "with a custom window ending after the termination" do
+      let(:terminated_at) { Time.zone.parse("2026-09-05") }
+      let(:from_datetime) { Time.zone.parse("2026-08-15") }
+      let(:to_datetime) { Time.zone.parse("2026-09-14") }
+
+      it "leaves out the events received after the termination" do
+        expect(summary(result.rows)).to eq([["eng", 49_950, 1]])
+        expect(result.from_datetime).to eq(from_datetime)
+        expect(result.to_datetime).to eq(terminated_at)
+      end
+    end
+
+    context "with a custom window ending before the termination" do
+      let(:from_datetime) { Time.zone.parse("2026-08-20") }
+      let(:to_datetime) { Time.zone.parse("2026-08-21") }
+
+      it "keeps the window" do
+        expect(summary(result.rows)).to eq([["eng", 49_950, 1]])
+        expect(result.to_datetime).to eq(to_datetime)
+      end
+    end
+
+    context "with a custom window starting at the termination" do
+      let(:from_datetime) { terminated_at }
+      let(:to_datetime) { Time.zone.parse("2026-09-14") }
+
+      it "returns a validation failure" do
+        expect(result.error.messages).to eq(to_datetime: ["invalid_date_range"])
+      end
+    end
+  end
+
+  [:canceled, :incomplete].each do |status|
+    context "with a started subscription in the #{status} status" do
+      let(:subscription) { create(:subscription, customer:, plan:, started_at:, subscription_at: started_at, status:) }
+
+      it "returns a not allowed failure" do
+        expect(result.error.code).to eq("subscription_not_active")
+      end
     end
   end
 
