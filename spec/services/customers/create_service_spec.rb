@@ -431,6 +431,20 @@ RSpec.describe Customers::CreateService do
         expect(result.customer.stripe_customer).to be_present
         expect(result.customer.stripe_customer.provider_customer_id).to eq("cus_12345")
       end
+
+      it "does not set it as default" do
+        expect(result.customer.stripe_customer.is_default).to be(false)
+      end
+
+      context "with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:billing_entity) { create(:billing_entity, organization:) }
+
+        it "sets it as default" do
+          expect(result).to be_success
+          expect(result.customer.payment_connection).to eq(result.customer.stripe_customer)
+        end
+      end
     end
   end
 

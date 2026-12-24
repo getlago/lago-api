@@ -1086,6 +1086,19 @@ RSpec.describe Customers::UpsertFromApiService do
         expect(result.customer.stripe_customer.id).to be_present
         expect(result.customer.stripe_customer.provider_customer_id).to eq("stripe_id")
       end
+
+      it "does not set it as default" do
+        expect(result.customer.stripe_customer.is_default).to be(false)
+      end
+
+      context "with multi_connection" do
+        before { organization.update!(feature_flags: ["multi_connection"]) }
+
+        it "sets the stripe customer as default" do
+          expect(result).to be_success
+          expect(result.customer.payment_connection).to eq(result.customer.stripe_customer)
+        end
+      end
     end
 
     context "when customer already exists" do
@@ -1215,6 +1228,25 @@ RSpec.describe Customers::UpsertFromApiService do
 
           expect(payment_method.reload).to be_discarded
         end
+
+        context "with multi_connection" do
+          let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true) }
+
+          before { organization.update!(feature_flags: ["multi_connection"]) }
+
+          it "leaves the customer without a default connection" do
+            expect(result).to be_success
+
+            expect(result.customer).to have_attributes(payment_provider: nil, payment_provider_code: nil, payment_connection: nil)
+          end
+
+          it "keeps the provider customer and its payment methods" do
+            expect(result).to be_success
+
+            expect(stripe_customer.reload).not_to be_discarded
+            expect(payment_method.reload).not_to be_discarded
+          end
+        end
       end
 
       context "when switching from stripe to gocardless" do
@@ -1267,6 +1299,28 @@ RSpec.describe Customers::UpsertFromApiService do
             expect(result).to be_success
 
             expect(payment_method.reload).to be_discarded
+          end
+
+          context "with multi_connection" do
+            let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true) }
+
+            before { organization.update!(feature_flags: ["multi_connection"]) }
+
+            it "sets the gocardless provider customer as default" do
+              expect(result).to be_success
+
+              expect(result.customer.payment_connection).to have_attributes(
+                type: "PaymentProviderCustomers::GocardlessCustomer",
+                provider_customer_id: "gocardless_id"
+              )
+              expect(stripe_customer.reload.is_default).to be(false)
+            end
+
+            it "keeps the old provider customer's payment methods" do
+              expect(result).to be_success
+
+              expect(payment_method.reload).not_to be_discarded
+            end
           end
         end
 

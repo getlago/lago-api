@@ -840,6 +840,46 @@ RSpec.describe Customer do
         expect(customer.provider_customer).to eq(gocardless_customer)
       end
     end
+
+    context "with multi_connection" do
+      subject(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code:) }
+
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:stripe_us_provider) { create(:stripe_provider, organization:, code: "stripe_us") }
+      let(:stripe_eu_provider) { create(:stripe_provider, organization:, code: "stripe_eu") }
+      let(:us_connection) { create(:stripe_customer, customer:, payment_provider: stripe_us_provider) }
+      let(:payment_provider_code) { "stripe_us" }
+
+      before do
+        stripe_eu_provider
+        us_connection
+      end
+
+      it "returns the connection to the customer's payment provider" do
+        expect(customer.provider_customer).to eq(us_connection)
+      end
+
+      context "when no connection of its type is to the customer's payment provider" do
+        let(:payment_provider_code) { "stripe_eu" }
+
+        it "returns the connection of its type" do
+          expect(customer.provider_customer).to eq(us_connection)
+        end
+      end
+
+      # TODO: unskip once the migration named in `skip` has run.
+      context "when the customer also has a connection to another account of its provider type",
+        skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
+        let(:payment_provider_code) { "stripe_eu" }
+        let(:eu_connection) { create(:stripe_customer, customer:, payment_provider: stripe_eu_provider) }
+
+        before { eu_connection }
+
+        it "returns the connection to the customer's payment provider" do
+          expect(customer.provider_customer).to eq(eu_connection)
+        end
+      end
+    end
   end
 
   describe "#payment_connection_status" do

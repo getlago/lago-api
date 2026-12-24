@@ -23,6 +23,7 @@ module PaymentProviderCustomers
           .where.not(id: payment_provider_customer.id)
           .update_all(is_default: false, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
         payment_provider_customer.update!(is_default: true)
+        sync_customer_payment_provider
       end
 
       result.payment_provider_customer = payment_provider_customer
@@ -33,5 +34,18 @@ module PaymentProviderCustomers
     private
 
     attr_reader :payment_provider_customer
+
+    # With multi_connection, the legacy fields read by REST clients name the default connection.
+    def sync_customer_payment_provider
+      customer = payment_provider_customer.customer
+      return unless customer.organization.feature_flag_enabled?(:multi_connection)
+
+      payment_provider = payment_provider_customer.payment_provider
+      if payment_provider
+        customer.update!(payment_provider: payment_provider.payment_type, payment_provider_code: payment_provider.code)
+      elsif payment_provider_customer.manual?
+        customer.update!(payment_provider: nil, payment_provider_code: nil)
+      end
+    end
   end
 end

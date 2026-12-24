@@ -325,23 +325,18 @@ class Customer < ApplicationRecord
     billing_entity.document_locale.to_sym
   end
 
+  # With multi_connection, a customer can hold several connections of its provider type (Stripe US and
+  # Stripe EU): the one of its payment provider account is picked, as the legacy fields name it.
   def provider_customer
-    case payment_provider&.to_sym
-    when :stripe
-      stripe_customer
-    when :gocardless
-      gocardless_customer
-    when :cashfree
-      cashfree_customer
-    when :flutterwave
-      flutterwave_customer
-    when :adyen
-      adyen_customer
-    when :moneyhash
-      moneyhash_customer
-    when :whop
-      whop_customer
-    end
+    connection = typed_provider_customer
+    return connection if connection.nil? || payment_provider_code.blank?
+    return connection unless organization.feature_flag_enabled?(:multi_connection)
+    return connection if connection.payment_provider&.code == payment_provider_code
+
+    payment_provider_customers.find_by(
+      type: connection.type,
+      payment_provider_id: PaymentProviders::BaseProvider.where(organization_id:, code: payment_provider_code).select(:id)
+    ) || connection
   end
 
   def shipping_address
@@ -475,6 +470,25 @@ class Customer < ApplicationRecord
   end
 
   private
+
+  def typed_provider_customer
+    case payment_provider&.to_sym
+    when :stripe
+      stripe_customer
+    when :gocardless
+      gocardless_customer
+    when :cashfree
+      cashfree_customer
+    when :flutterwave
+      flutterwave_customer
+    when :adyen
+      adyen_customer
+    when :moneyhash
+      moneyhash_customer
+    when :whop
+      whop_customer
+    end
+  end
 
   def ensure_slug
     return if slug.present?

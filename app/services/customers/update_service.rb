@@ -145,10 +145,14 @@ module Customers
         end
 
         if old_provider_customer && payment_provider_removed?
-          old_provider_customer.discard!
           customer.payment_provider_code = nil
-          old_provider_customer.payment_methods.find_each do |payment_method|
-            PaymentMethods::DestroyService.call(payment_method:)
+
+          # With multi_connection, removing the provider only drops the default: the connection stays.
+          unless multi_connection?
+            old_provider_customer.discard!
+            old_provider_customer.payment_methods.find_each do |payment_method|
+              PaymentMethods::DestroyService.call(payment_method:)
+            end
           end
         end
 
@@ -217,7 +221,8 @@ module Customers
 
         # Match v1 REST cleanup without changing GraphQL provider switches: payment methods belong
         # to one provider account, so they go when the provider or its account changes.
-        if api_context? && old_provider_customer && customer.payment_provider.present?
+        # With multi_connection, the old connection stays and keeps its payment methods.
+        if api_context? && old_provider_customer && customer.payment_provider.present? && !multi_connection?
           new_payment_provider_id = resolved_payment_provider_id(customer)
           account_changed = old_payment_provider_id.present? && new_payment_provider_id.present? &&
             old_payment_provider_id != new_payment_provider_id
@@ -227,6 +232,10 @@ module Customers
               PaymentMethods::DestroyService.call!(payment_method:)
             end
           end
+        end
+
+        if %i[payment_provider payment_provider_code provider_customer].any? { |key| args.key?(key) }
+          PaymentProviderCustomers::SyncDefaultFromCustomerService.call!(customer:)
         end
       end
 
@@ -261,6 +270,10 @@ module Customers
 
     def billing_entity
       @billing_entity ||= organization.billing_entities.find_by!(code: args[:billing_entity_code])
+    end
+
+    def multi_connection?
+      organization.feature_flag_enabled?(:multi_connection)
     end
 
     def payment_provider_removed?

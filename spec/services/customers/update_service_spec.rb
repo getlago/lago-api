@@ -491,6 +491,77 @@ RSpec.describe Customers::UpdateService do
       end
     end
 
+    context "when updating payment provider with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:billing_entity) { create(:billing_entity, organization:) }
+      let(:stripe_provider) { create(:stripe_provider, organization:, code: payment_provider_code) }
+      let(:gocardless_provider) { create(:gocardless_provider, organization:, code: "gocardless_1") }
+      let(:stripe_connection) { create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true) }
+      let(:payment_method) do
+        create(:payment_method, customer:, payment_provider: stripe_provider, payment_provider_customer: stripe_connection)
+      end
+
+      let(:update_args) do
+        {
+          payment_provider: "gocardless",
+          payment_provider_code: gocardless_provider.code,
+          provider_customer: {provider_customer_id: "gc_12345"}
+        }
+      end
+
+      before do
+        payment_method
+        allow(CurrentContext).to receive(:source).and_return("api")
+        allow(PaymentProviderCustomers::UpdateService).to receive(:call).and_return(PaymentProviderCustomers::UpdateService::Result.new)
+      end
+
+      it "sets the connection to the new payment provider as default" do
+        result = customers_service.call
+
+        expect(result).to be_success
+        expect(result.customer.payment_connection).to have_attributes(
+          payment_provider: gocardless_provider,
+          provider_customer_id: "gc_12345"
+        )
+        expect(stripe_connection.reload.is_default).to be(false)
+      end
+
+      it "keeps the old connection and its payment methods" do
+        customers_service.call
+
+        expect(stripe_connection.reload).not_to be_discarded
+        expect(payment_method.reload).not_to be_discarded
+      end
+
+      context "when only updating another field" do
+        let(:update_args) { {name: "Foo Bar"} }
+
+        it "does not change the default connection" do
+          customers_service.call
+
+          expect(stripe_connection.reload.is_default).to be(true)
+        end
+      end
+
+      context "when removing the payment provider" do
+        let(:update_args) { {payment_provider: nil, payment_provider_code: nil, provider_customer: nil} }
+
+        it "leaves the customer without a default connection" do
+          result = customers_service.call
+
+          expect(result).to be_success
+          expect(result.customer).to have_attributes(payment_provider: nil, payment_provider_code: nil, payment_connection: nil)
+        end
+
+        it "keeps the connection and its payment methods" do
+          customers_service.call
+
+          expect(stripe_connection.reload).not_to be_discarded
+          expect(payment_method.reload).not_to be_discarded
+        end
+      end
+    end
+
     context "with a provider customer id but no payment provider" do
       let(:customer) { create(:customer, organization:, billing_entity:) }
       let(:update_args) { {name: "Foo Bar", provider_customer: {provider_customer_id: "cus_12345"}} }

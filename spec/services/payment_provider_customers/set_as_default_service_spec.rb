@@ -27,6 +27,45 @@ RSpec.describe PaymentProviderCustomers::SetAsDefaultService do
       expect(stripe_customer.reload.is_default).to be(false)
     end
 
+    it "does not change the customer's payment provider" do
+      expect { set_as_default_service.call }.not_to change { customer.reload.attributes.slice("payment_provider", "payment_provider_code") }
+    end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_eu") }
+      let(:gocardless_provider) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
+      let(:gocardless_customer) do
+        create(:gocardless_customer, customer:, organization:, payment_provider: gocardless_provider, code: "gocardless_eu", is_default: false)
+      end
+
+      it "sets the customer's payment provider to the connection's" do
+        set_as_default_service.call
+
+        expect(customer.reload).to have_attributes(payment_provider: "gocardless", payment_provider_code: "gocardless_eu")
+      end
+
+      context "when the connection is the manual one" do
+        let(:payment_provider_customer) { create(:manual_payment_provider_customer, customer:, organization:) }
+
+        it "clears the customer's payment provider" do
+          set_as_default_service.call
+
+          expect(customer.reload).to have_attributes(payment_provider: nil, payment_provider_code: nil)
+        end
+      end
+
+      context "when the connection has no payment provider" do
+        let(:gocardless_customer) do
+          create(:gocardless_customer, customer:, organization:, code: "gocardless_eu", is_default: false)
+        end
+
+        it "does not change the customer's payment provider" do
+          expect { set_as_default_service.call }.not_to change { customer.reload.attributes.slice("payment_provider", "payment_provider_code") }
+        end
+      end
+    end
+
     context "when the connection is already default" do
       let(:payment_provider_customer) { stripe_customer }
 

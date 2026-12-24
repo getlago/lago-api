@@ -172,6 +172,34 @@ RSpec.describe ::V1::CustomerSerializer do
     end
   end
 
+  context "with a gocardless customer" do
+    let(:gocardless_customer) { create(:gocardless_customer, customer:, provider_mandate_id: "mandate_id") }
+
+    before do
+      gocardless_customer
+      customer.update!(payment_provider: "gocardless")
+    end
+
+    it "serializes its provider customer id and settings, without payment methods" do
+      expect(result["customer"]["billing_configuration"]).to include(
+        "provider_customer_id" => gocardless_customer.provider_customer_id,
+        "provider_mandate_id" => "mandate_id"
+      )
+      expect(result["customer"]["billing_configuration"]).not_to have_key("provider_payment_methods")
+    end
+  end
+
+  context "with a flutterwave customer" do
+    before do
+      create(:flutterwave_customer, customer:)
+      customer.update!(payment_provider: "flutterwave")
+    end
+
+    it "does not serialize a provider customer id" do
+      expect(result["customer"]["billing_configuration"]).not_to have_key("provider_customer_id")
+    end
+  end
+
   context "with a VIES check" do
     subject(:serializer) { described_class.new(customer, root_name: "customer", includes: %i[vies_check], vies_check: {custom_hash: "yes"}) }
 

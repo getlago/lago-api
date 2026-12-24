@@ -134,6 +134,9 @@ module Customers
           payment_provider_code: args[:payment_provider_code]
         )
         create_billing_configuration(customer, billing_configuration)
+        if customer.payment_provider.present?
+          PaymentProviderCustomers::SyncDefaultFromCustomerService.call!(customer: customer.reload)
+        end
       end
 
       result.customer = customer

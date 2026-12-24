@@ -257,6 +257,7 @@ module Customers
       if new_customer || should_create_billing_configuration?(billing, customer)
         create_billing_configuration(customer, billing)
         customer.save!
+        sync_default_payment_connection(customer, billing)
         return
       end
 
@@ -282,12 +283,16 @@ module Customers
 
       customer.save!
 
-      if removing_provider
+      # With multi_connection, removing the provider only drops the default: the connection stays.
+      if removing_provider && !multi_connection?
         old_provider_customer.discard!
         discard_payment_methods(old_provider_customer.payment_methods)
       end
 
-      return if customer.payment_provider.nil?
+      if customer.payment_provider.nil?
+        sync_default_payment_connection(customer, billing)
+        return
+      end
 
       update_provider_customer = (billing || {})[:provider_customer_id].present?
       update_provider_customer ||= customer.provider_customer&.provider_customer_id.present?
@@ -296,15 +301,20 @@ module Customers
       #       customer to still create the new one and discard the old provider's data.
       update_provider_customer ||= old_provider_customer.present?
 
-      return unless update_provider_customer
+      unless update_provider_customer
+        sync_default_payment_connection(customer, billing)
+        return
+      end
 
       create_or_update_provider_customer(customer, billing)
+      sync_default_payment_connection(customer, billing)
 
       if customer.provider_customer&.provider_customer_id
         PaymentProviderCustomers::UpdateService.call(customer)
       end
 
-      if old_provider_customer
+      # With multi_connection, the old connection stays and keeps its payment methods.
+      if old_provider_customer && !multi_connection?
         new_payment_provider_id = payment_provider(customer)&.id
 
         if old_payment_provider != customer.payment_provider
@@ -334,6 +344,16 @@ module Customers
       raise unless %w[Adyen Moneyhash].include?(e.third_party)
 
       result.single_validation_failure!(error_code: e.error_code).raise_if_error!
+    end
+
+    def multi_connection?
+      organization.feature_flag_enabled?(:multi_connection)
+    end
+
+    def sync_default_payment_connection(customer, billing)
+      return unless %i[payment_provider payment_provider_code provider_customer_id].any? { |key| billing.key?(key) }
+
+      PaymentProviderCustomers::SyncDefaultFromCustomerService.call!(customer:)
     end
 
     def discard_payment_methods(payment_methods)
