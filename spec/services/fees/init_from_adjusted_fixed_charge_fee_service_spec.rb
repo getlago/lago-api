@@ -151,6 +151,27 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
       end
     end
 
+    context "when the fixed charge is discarded after being loaded on the adjusted fee" do
+      before do
+        adjusted_fee
+        fixed_charge.discard!
+      end
+
+      it "initializes a fee with the discarded fixed charge" do
+        expect(result).to be_success
+        expect(result.fee).to have_attributes(
+          invoice:,
+          fixed_charge:,
+          invoiceable: fixed_charge,
+          units: 5,
+          amount_cents: 10_000, # 5 units * 2000
+          precise_amount_cents: 10_000,
+          unit_amount_cents: 2_000,
+          precise_unit_amount: 20
+        )
+      end
+    end
+
     context "when the adjusted fee is reloaded after its fixed charge is discarded" do
       before do
         adjusted_fee
