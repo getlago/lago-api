@@ -1024,6 +1024,42 @@ RSpec.describe Invoices::SubscriptionService do
           expect(wallet.reload.balance_cents).to eq(100)
         end
       end
+
+      context "with a credit note larger than the total" do
+        let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 150, balance_amount_cents: 150) }
+
+        before { credit_note }
+
+        it "caps the credit note at the total including taxes" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            credit_notes_amount_cents: 120, # min(150, 100 + 20)
+            total_amount_cents: 0, # 120 - 120
+            payment_status: "succeeded"
+          )
+          expect(credit_note.reload.balance_amount_cents).to eq(30) # 150 - 120
+        end
+      end
+
+      context "with a coupon that makes the tax round up" do
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 12, amount_currency: "EUR") }
+
+        before { applied_coupon }
+
+        it "rounds the tax to the nearest cent" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            coupons_amount_cents: 12,
+            sub_total_excluding_taxes_amount_cents: 88, # 100 - 12
+            taxes_amount_cents: 18, # 20 % of (100 - 12) = 17.6, rounded
+            total_amount_cents: 106 # 88 + 18
+          )
+        end
+      end
     end
 
     context "when revenue_analytics is set", :premium do
