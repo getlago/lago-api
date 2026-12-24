@@ -29,7 +29,13 @@ module AmountSnapshot
 
   def columns(model)
     numeric = model.columns.select { |c| NUMERIC_TYPES.include?(c.type) && !c.name.end_with?("_id") }.map(&:name)
-    ((numeric + (LABEL_COLUMNS & model.column_names)).uniq - EXCLUDED_COLUMNS).sort
+    # Only invoices name their currency `currency`: the other tables use `amount_currency` and similar names.
+    currencies = model.column_names.select { |name| name.end_with?("_currency") }
+    ((numeric + currencies + (LABEL_COLUMNS & model.column_names)).uniq - EXCLUDED_COLUMNS).sort
+  end
+
+  def scenario?(example)
+    example.metadata[:file_path].include?("/spec/scenarios/")
   end
 
   def rows(model)
@@ -67,6 +73,6 @@ RSpec.configure do |config|
   end
 
   config.after do |example|
-    AmountSnapshot.dump(example) if AmountSnapshot.path && example.metadata[:file_path].include?("/spec/scenarios/")
+    AmountSnapshot.dump(example) if AmountSnapshot.path && AmountSnapshot.scenario?(example)
   end
 end

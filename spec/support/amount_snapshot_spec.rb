@@ -13,6 +13,26 @@ RSpec.describe AmountSnapshot do
       expect(described_class.columns(Fee::AppliedTax)).to include("tax_rate")
       expect(described_class.columns(Fee::AppliedTax)).not_to include("tax_code")
     end
+
+    it "returns the currency columns whatever their name" do
+      expect(described_class.columns(Invoice)).to include("currency")
+      expect(described_class.columns(Fee)).to include("amount_currency")
+      expect(described_class.columns(CreditNote)).to include("total_amount_currency", "credit_amount_currency")
+    end
+  end
+
+  describe ".scenario?" do
+    def example_in(file_path)
+      instance_double(RSpec::Core::Example, metadata: {file_path:})
+    end
+
+    it "is true for an example of a scenario file" do
+      expect(described_class.scenario?(example_in("./spec/scenarios/invoices/preview_spec.rb"))).to be(true)
+    end
+
+    it "is false for an example of another spec file" do
+      expect(described_class.scenario?(example_in("./spec/services/invoices/preview_service_spec.rb"))).to be(false)
+    end
   end
 
   describe ".rows" do
