@@ -703,6 +703,50 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
       end
     end
 
+    context "when a later wallet applies to only some of the fees of an earlier one" do
+      let(:fee) { nil }
+      let(:amount_cents) { 3697 } # 1700 + 998.5 + 998.5
+      let(:fee_amounts) { [1700, 999, 999] }
+      let(:coupon_amounts) { [0, 0.5, 0.5] }
+      let(:billable_metrics) { create_list(:billable_metric, 3, organization: customer.organization) }
+      let(:wallets) do
+        Array.new(2) do |index|
+          create(:wallet, :with_inbound_transaction, name: "wallet #{index}", customer:, balance_cents: 10_000,
+            credits_balance: 100.0, priority: index + 1)
+        end
+      end
+
+      before do
+        billable_metrics.zip(fee_amounts, coupon_amounts).each do |billable_metric, fee_amount, coupon_amount|
+          charge = create(:standard_charge, organization: customer.organization, billable_metric:)
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: fee_amount, precise_amount_cents: fee_amount,
+            taxes_precise_amount_cents: 0, precise_coupons_amount_cents: coupon_amount)
+        end
+        billable_metrics.first(2).each { create(:wallet_target, wallet: wallets.first, billable_metric: it) }
+        billable_metrics.last(2).each { create(:wallet_target, wallet: wallets.second, billable_metric: it) }
+      end
+
+      it "floors the first wallet, as the second wallet can pay what it leaves of the shared fee" do
+        expect(result.wallet_transactions).to eq({
+          wallets.first => 2698, # floor(1700 + 998.5)
+          wallets.second => 999 # 3697 - 2698
+        })
+      end
+
+      context "when the shared fee is smaller than what the first wallet would leave" do
+        let(:amount_cents) { 1997 } # 998.2 + 0.3 + 998.5
+        let(:fee_amounts) { [999, 1, 999] }
+        let(:coupon_amounts) { [0.8, 0.7, 0.5] }
+
+        it "keeps the cent with the first wallet" do
+          expect(result.wallet_transactions).to eq({
+            wallets.first => 999, # round(998.2 + 0.3): flooring would leave 0.5, above the 0.3 of the shared fee
+            wallets.second => 998 # 1997 - 999
+          })
+        end
+      end
+    end
+
     context "when a later wallet's share of a fee rounds to nothing" do
       let(:fee) { nil }
       let(:amount_cents) { 300 } # 101 - 0.7 coupon + 200, rounded down by the invoice

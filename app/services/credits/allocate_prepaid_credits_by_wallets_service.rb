@@ -85,9 +85,9 @@ module Credits
     # Wallets are rounded together on the running total of their shares, so they pay the invoice in
     # whole cents without a cent left over or paid twice. A wallet whose rounding would go above its
     # share floors instead when the later wallets, rounded by the same rule, still pay the cent it
-    # leaves, so it stays within its fees. It does not floor when a later wallet that cannot pay this
-    # wallet's fees would then pay more and go as far or further above its share than this wallet
-    # would: the cent would only move above another wallet's fees.
+    # leaves, so it stays within its fees. It does not floor when a later wallet that cannot pay what
+    # this wallet leaves of its fees would then pay more and go as far or further above its share than
+    # this wallet would: the cent would only move above another wallet's fees.
     def round_wallet_shares(allocations)
       @rounded_amounts = {}
       total = 0
@@ -123,19 +123,24 @@ module Credits
     def floor_allowed?(allocations, floored_amounts, rounded_amounts)
       allocation, *later_allocations = allocations
       above_share = rounded_amounts.first - allocation[:share]
+      left_cents = allocation[:share] - floored_amounts.first
 
       floored_amounts.sum >= rounded_amounts.sum &&
         later_allocations.zip(floored_amounts.drop(1), rounded_amounts.drop(1)).all? do |later, floored_paid, rounded_paid|
           floored_paid <= rounded_paid ||
-            applies_to_fees_of?(later, allocation) ||
+            can_pay_from_fees_of?(later, allocation, left_cents) ||
             floored_paid - later[:share] < above_share
         end
     end
 
-    def applies_to_fees_of?(later, allocation)
-      allocation[:entries].all? do |entry|
+    # The later wallet does not need to apply to every fee the earlier one paid, only to enough of
+    # them to cover what flooring leaves.
+    def can_pay_from_fees_of?(later, allocation, left_cents)
+      shared_entries = allocation[:entries].select do |entry|
         applicable_fee?(fee_key: entry[:fee_key], targets: later[:targets], types: later[:types], wallet: later[:wallet])
       end
+
+      shared_entries.any? && shared_entries.sum { it[:amount_cents] } >= left_cents
     end
 
     def capped_amount(allocation, amount_cents, already_paid)
