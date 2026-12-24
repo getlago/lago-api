@@ -6,7 +6,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
   subject(:result) { described_class.call(organization:, dry_run:, batch_size:) }
 
   let_it_be(:organization) { create(:organization) }
-  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:customer) { create(:customer, organization:, payment_provider: "stripe") }
   let(:dry_run) { false }
   let(:batch_size) { 1000 }
 
@@ -46,6 +46,40 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
         it "does not overwrite it" do
           expect(result.summary[:payment_codes_set]).to eq(0)
           expect(pp_customer.reload.code).to eq("existing")
+        end
+      end
+    end
+
+    context "when the customer's only payment connection does not match its payment provider" do
+      let(:provider) { create(:stripe_provider, organization:, code: "stripe_eu") }
+      let(:pp_customer) { create(:stripe_customer, customer:, organization:, payment_provider: provider, is_default: false) }
+
+      before { pp_customer }
+
+      context "when the customer has no payment provider" do
+        let(:customer) { create(:customer, organization:, payment_provider: nil, payment_provider_code: nil) }
+
+        it "sets no default and records a conflict" do
+          expect(result.summary).to eq({payment_default_conflicts: 1})
+          expect(pp_customer.reload.is_default).to be(false)
+        end
+      end
+
+      context "when the customer has another payment provider" do
+        let(:customer) { create(:customer, organization:, payment_provider: "gocardless") }
+
+        it "sets no default and records a conflict" do
+          expect(result.summary).to eq({payment_default_conflicts: 1})
+          expect(pp_customer.reload.is_default).to be(false)
+        end
+      end
+
+      context "when the customer has another payment provider code" do
+        let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+
+        it "sets no default and records a conflict" do
+          expect(result.summary).to eq({payment_default_conflicts: 1})
+          expect(pp_customer.reload.is_default).to be(false)
         end
       end
     end
@@ -251,6 +285,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
     end
 
     context "when a customer has several payment connections" do
+      let(:customer) { create(:customer, organization:, payment_provider: nil) }
       let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_eu") }
       let(:gocardless_provider) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
       let(:stripe_connection) { create(:stripe_customer, customer:, organization:, payment_provider: stripe_provider, is_default: false) }
@@ -291,6 +326,51 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
         end
       end
 
+      context "when the customer has a payment provider code but no payment provider" do
+        let(:customer) do
+          create(:customer, organization:, payment_provider: nil, payment_provider_code: "gocardless_eu")
+        end
+
+        it "marks the connection with that code default" do
+          expect(result.summary[:payment_defaults_set]).to eq(1)
+
+          expect(PaymentProviderCustomers::BaseCustomer.where(customer:, is_default: true)).to eq([gocardless_connection])
+        end
+      end
+
+      context "when the customer is deleted" do
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_eu")
+        end
+
+        before { customer.discard! }
+
+        it "marks the matching connection default" do
+          expect(result.summary[:payment_defaults_set]).to eq(1)
+
+          expect(PaymentProviderCustomers::BaseCustomer.where(customer_id: customer.id, is_default: true)).to eq([gocardless_connection])
+        end
+      end
+
+      context "when dry_run is true and the codes are not set yet" do
+        let(:dry_run) { true }
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_eu")
+        end
+
+        before do
+          # Simulate legacy rows: the model now derives code on save, so null it directly.
+          [stripe_connection, gocardless_connection].each { it.update_columns(code: nil) } # rubocop:disable Rails/SkipsModelValidations
+        end
+
+        it "counts the default the live run would set, without persisting" do
+          expect(result.summary).to eq({payment_codes_set: 2, payment_defaults_set: 1})
+
+          expect(PaymentProviderCustomers::BaseCustomer.where(customer:, is_default: true)).to be_empty
+          expect(gocardless_connection.reload.code).to be_nil
+        end
+      end
+
       context "when the customer's payment provider matches one of them but its code does not" do
         let(:customer) do
           create(:customer, organization:, payment_provider: "gocardless", payment_provider_code: "gocardless_us")
@@ -325,6 +405,8 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       end
 
       context "when the other one is soft-deleted" do
+        let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_eu") }
+
         before { gocardless_connection.discard! }
 
         it "marks the remaining one default" do
@@ -339,7 +421,7 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
 
     context "when the customers span several batches" do
       let(:batch_size) { 1 }
-      let(:other_customer) { create(:customer, organization:) }
+      let(:other_customer) { create(:customer, organization:, payment_provider: "stripe") }
       let(:connections) do
         [
           create(:stripe_customer, customer:, organization:, is_default: false),
@@ -359,8 +441,25 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
       end
     end
 
+    context "when a customer has more connections than the batch size" do
+      let(:customer) { create(:customer, organization:, payment_provider: nil) }
+      let(:batch_size) { 1 }
+
+      before do
+        create(:stripe_customer, customer:, organization:, is_default: false)
+        create(:gocardless_customer, customer:, organization:, is_default: false)
+        create(:hubspot_customer, customer:, organization:, is_default: false)
+        create(:salesforce_customer, customer:, organization:, is_default: false)
+      end
+
+      it "counts each of its conflicts once" do
+        expect(result.summary[:payment_default_conflicts]).to eq(1)
+        expect(result.summary[:integration_default_conflicts]).to eq(1)
+      end
+    end
+
     context "when the customer is discarded" do
-      let(:discarded_customer) { create(:customer, organization:, deleted_at: Time.current) }
+      let(:discarded_customer) { create(:customer, organization:, payment_provider: "stripe", deleted_at: Time.current) }
       let(:pp_customer) { create(:stripe_customer, customer: discarded_customer, organization:, is_default: false) }
 
       before { pp_customer }
@@ -415,13 +514,23 @@ RSpec.describe MultiCustomerConnections::BackfillConnectionsService do
 
     context "when a connection belongs to another organization" do
       let(:other_org) { create(:organization) }
-      let(:other_customer) { create(:customer, organization: other_org) }
+      let(:other_customer) { create(:customer, organization: other_org, payment_provider: "stripe") }
       let(:provider) { create(:stripe_provider, organization: other_org, code: "stripe_other") }
+      let(:integration) { create(:netsuite_integration, organization: other_org, code: "netsuite_other") }
+      let(:pp_customer) { create(:stripe_customer, customer: other_customer, organization: other_org, payment_provider: provider, is_default: false) }
+      let(:int_customer) { create(:netsuite_customer, customer: other_customer, organization: other_org, integration:, is_default: false) }
 
-      before { create(:stripe_customer, customer: other_customer, organization: other_org, payment_provider: provider, code: nil, is_default: false) }
+      before do
+        # Simulate legacy rows: the model now derives code/category on save, so null them directly.
+        pp_customer.update_columns(code: nil) # rubocop:disable Rails/SkipsModelValidations
+        int_customer.update_columns(code: nil, category: nil) # rubocop:disable Rails/SkipsModelValidations
+      end
 
       it "is not touched" do
         expect(result.summary.values).to all(be_zero)
+
+        expect(pp_customer.reload).to have_attributes(code: nil, is_default: false)
+        expect(int_customer.reload).to have_attributes(code: nil, category: nil, is_default: false)
       end
     end
   end

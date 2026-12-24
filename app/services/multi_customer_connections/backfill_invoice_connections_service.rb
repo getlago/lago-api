@@ -13,7 +13,7 @@ module MultiCustomerConnections
   class BackfillInvoiceConnectionsService < BaseService
     Result = BaseResult[:summary]
 
-    def initialize(organization: nil, dry_run: true, batch_size: 1000)
+    def initialize(organization:, dry_run: true, batch_size: 1000)
       @organization = organization
       @dry_run = dry_run
       @batch_size = batch_size

@@ -80,48 +80,55 @@ module MultiCustomerConnections
     end
 
     def backfill_payment_defaults
-      customers = PaymentProviderCustomers::BaseCustomer
-        .where(organization_id: organization.id)
-        .select("distinct on (customer_id) customer_id")
+      customer_ids = PaymentProviderCustomers::BaseCustomer
+          .where(organization_id: organization.id)
+          .select("distinct on (customer_id) customer_id")
+
+      customers = Customer.with_discarded.where(organization:).where(id: customer_ids)
 
       customers.in_batches(of: batch_size) do |batch|
+        customers_by_id = batch.index_by(&:id)
+
         scope = PaymentProviderCustomers::BaseCustomer
-          .where(organization_id: organization.id, customer_id: batch.map(&:customer_id))
-          .select(:id, :customer_id, :type, :code, :is_default)
-          .includes(:customer)
+          .where(organization_id: organization.id, customer_id: customers_by_id.keys)
+          .select(:id, :customer_id, :type, :code, :is_default, :payment_provider_id)
+          .includes(:payment_provider)
           .group_by(&:customer_id)
 
         scope.each do |customer_id, connections|
           next if connections.any?(&:is_default?)
 
-          connection = default_payment_connection(connections)
+          connection = default_payment_connection(customers_by_id[customer_id], connections)
           mark_as_default(connection, :payment)
         end
       end
     end
 
-    def default_payment_connection(connections)
-      return connections.first if connections.one?
+    def default_payment_connection(customer, connections)
+      type = customer.payment_provider
+      code = customer.payment_provider_code
+      return if type.blank? && code.blank?
 
       connections.find do |connection|
-        type = connection.customer.payment_provider
-        code = connection.customer.payment_provider_code
-
-        next if type.blank? && code.blank?
+        # To the actual number of confilicts in dry run, we need to check the 
+        # code agaings payment_provider code, as connection.code is not set yet
+        connection_code = (connection.code || connection.payment_provider&.code)
 
         (type.blank? || connection.type == "PaymentProviderCustomers::#{type.classify}Customer") &&
-          (code.blank? || connection.code == code)
+          (code.blank? || connection_code == code)
       end
     end
 
     def backfill_integration_defaults
-      customers = IntegrationCustomers::BaseCustomer
+      customer_ids = IntegrationCustomers::BaseCustomer
         .where(organization_id: organization.id)
         .select("distinct on (customer_id) customer_id")
 
+      customers = Customer.where(organization:).where(id: customer_ids)
+
       customers.in_batches(of: batch_size) do |batch|
         scope = IntegrationCustomers::BaseCustomer
-          .where(organization_id: organization.id, customer_id: batch.map(&:customer_id))
+          .where(organization_id: organization.id, customer_id: batch.select(:id))
           .select(:id, :customer_id, :type, :is_default)
           .order(:customer_id, id: :asc)
           .group_by { [it.customer_id, IntegrationCustomers::BaseCustomer.category_for(it.type)] }
