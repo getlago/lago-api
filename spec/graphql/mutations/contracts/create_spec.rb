@@ -104,6 +104,36 @@ RSpec.describe Mutations::Contracts::Create do
     end
   end
 
+  context "with connections" do
+    let(:mutation) do
+      <<-GQL
+        mutation($input: CreateContractInput!) {
+          createContract(input: $input) {
+            id
+            connections { category behavior code }
+          }
+        }
+      GQL
+    end
+    let(:input) { super().merge(connections: {payment: {code: "stripe_us"}, tax: {behavior: "skip"}}) }
+
+    before do
+      organization.enable_feature_flag!(:multi_connection)
+      create(:stripe_customer, customer:, code: "stripe_us")
+    end
+
+    it "stores the overrides and returns the routing" do
+      expect(execution["data"]["createContract"]["connections"]).to match_array(
+        [
+          {"category" => "payment", "behavior" => "specific", "code" => "stripe_us"},
+          {"category" => "tax", "behavior" => "skip", "code" => nil},
+          {"category" => "accounting", "behavior" => "inherit", "code" => nil},
+          {"category" => "crm", "behavior" => "inherit", "code" => nil}
+        ]
+      )
+    end
+  end
+
   context "without a plan" do
     let(:input) { super().except(:planCode) }
 
