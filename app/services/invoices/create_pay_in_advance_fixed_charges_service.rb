@@ -72,7 +72,7 @@ module Invoices
       elsif !invoice.closed?
         deliver_webhooks
         Utils::ActivityLog.produce(invoice, "invoice.created")
-        Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+        Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
         Invoices::Payments::CreateService.call_async(invoice:)
@@ -157,10 +157,6 @@ module Invoices
 
     def deliver_fee_webhooks
       invoice.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
-    end
-
-    def should_deliver_email?
-      License.premium? && invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def wallets

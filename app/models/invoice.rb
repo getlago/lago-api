@@ -692,6 +692,10 @@ class Invoice < ApplicationRecord
     !self_billed && customer.integration_customers.hubspot_kind.any? { |c| c.integration.sync_invoices }
   end
 
+  def should_deliver_finalized_email?
+    License.premium? && billing_entity.email_settings.include?("invoice.finalized")
+  end
+
   def document_invoice_name
     return I18n.t("invoice.self_billed.document_name") if self_billed?
 
