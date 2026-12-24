@@ -12,7 +12,10 @@ module Api
     private
 
     def ensure_product_catalog!
-      forbidden_error(code: "feature_unavailable") unless current_organization&.product_catalog_enabled?
+      return if current_organization&.product_catalog_enabled?
+
+      response.set_header("Link", '<https://getlago.com/docs/v2/api-reference/intro#confirm-contracts-access>; rel="help"')
+      forbidden_error(code: "feature_unavailable")
     end
   end
 end

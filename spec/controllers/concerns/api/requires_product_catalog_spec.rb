@@ -7,7 +7,7 @@ RSpec.describe Api::RequiresProductCatalog do
 
   # rubocop:disable RSpec/DescribedClass
   controller(ApplicationController) do
-    include Api::V1Errors
+    include Api::V2Errors
     include Api::RequiresProductCatalog
 
     attr_reader :current_organization
@@ -24,11 +24,12 @@ RSpec.describe Api::RequiresProductCatalog do
   before { allow(controller).to receive(:current_organization).and_return(organization) }
 
   context "when the organization is not on the product catalog" do
-    it "returns a forbidden error" do
+    it "returns a forbidden error with a link to the Contracts access guide" do
       get :index
 
       expect(response).to have_http_status(:forbidden)
-      expect(json[:code]).to eq("feature_unavailable")
+      expect(json).to eq(code: "feature_unavailable", details: [])
+      expect(response.headers["Link"]).to eq('<https://getlago.com/docs/v2/api-reference/intro#confirm-contracts-access>; rel="help"')
     end
   end
 
@@ -40,6 +41,7 @@ RSpec.describe Api::RequiresProductCatalog do
 
       expect(response).to have_http_status(:success)
       expect(json[:ok]).to be(true)
+      expect(response.headers["Link"]).to be_nil
     end
   end
 end
