@@ -259,11 +259,40 @@ RSpec.describe BillingOperations::ProcessService do
           have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
         ])
       end
+
+      context "when the contract overrides the customer default connections" do
+        let(:moneyhash) { create(:moneyhash_customer, customer:, organization:) }
+
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: moneyhash)
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots the pinned connection and leaves out the skipped category" do
+          expect(result.invoices.sole.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: moneyhash.id, integration_customer_id: nil)
+          ])
+        end
+      end
     end
 
     context "when the multi_connection flag is disabled" do
       it "snapshots no connection" do
         expect(result.invoices.sole.invoice_connections).to be_empty
+      end
+
+      context "when the contract overrides the customer default connections" do
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: create(:moneyhash_customer, customer:, organization:))
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots no connection" do
+          expect(result).to be_success
+          expect(result.invoices.sole.invoice_connections).to be_empty
+        end
       end
     end
   end
@@ -1082,6 +1111,48 @@ RSpec.describe BillingOperations::ProcessService do
         before { other_contract.update!(payment_method_type: "manual") }
 
         it_behaves_like "separate invoice groups"
+      end
+
+      context "when the connections differ" do
+        let(:stripe) { create(:stripe_customer, customer:, organization:, is_default: true) }
+        let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+        let(:pinned_connection) { gocardless }
+
+        before do
+          stripe
+          create(:billing_object_connection, owner: other_contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: pinned_connection)
+        end
+
+        context "when the multi_connection flag is enabled" do
+          before { organization.enable_feature_flag!(:multi_connection) }
+
+          it_behaves_like "separate invoice groups"
+
+          it "snapshots each contract's connection on its own invoice" do
+            result
+
+            expect(operation.reload.invoice.invoice_connections.sole.payment_provider_customer_id).to eq(stripe.id)
+            expect(other_operation.reload.invoice.invoice_connections.sole.payment_provider_customer_id).to eq(gocardless.id)
+          end
+
+          context "when the other contract pins the customer default" do
+            let(:pinned_connection) { stripe }
+
+            it "consolidates the operations" do
+              expect(result.invoices.sole.billing_operations.pluck(:id)).to match_array([operation.id, other_operation.id])
+            end
+          end
+        end
+
+        context "when the multi_connection flag is disabled" do
+          it "consolidates the operations without snapshotting connections" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations.pluck(:id)).to match_array([operation.id, other_operation.id])
+            expect(invoice.invoice_connections).to be_empty
+          end
+        end
       end
 
       context "when both contracts select custom sections" do
@@ -2214,11 +2285,40 @@ RSpec.describe BillingOperations::ProcessService do
             have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
           ])
         end
+
+        context "when the contract overrides the customer default connections" do
+          let(:moneyhash) { create(:moneyhash_customer, customer:, organization:) }
+
+          before do
+            create(:billing_object_connection, owner: contract, organization:, category: :payment,
+              behavior: :specific, payment_provider_customer: moneyhash)
+            create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+          end
+
+          it "snapshots the pinned connection and leaves out the skipped category" do
+            expect(result.invoices.sole.invoice_connections).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: moneyhash.id, integration_customer_id: nil)
+            ])
+          end
+        end
       end
 
       context "when the multi_connection flag is disabled" do
         it "snapshots no connection" do
           expect(result.invoices.sole.invoice_connections).to be_empty
+        end
+
+        context "when the contract overrides the customer default connections" do
+          before do
+            create(:billing_object_connection, owner: contract, organization:, category: :payment,
+              behavior: :specific, payment_provider_customer: create(:moneyhash_customer, customer:, organization:))
+            create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+          end
+
+          it "snapshots no connection" do
+            expect(result).to be_success
+            expect(result.invoices.sole.invoice_connections).to be_empty
+          end
         end
       end
     end

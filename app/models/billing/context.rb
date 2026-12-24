@@ -7,6 +7,7 @@ module Billing
       :organization,
       :organization_id,
       :customer,
+      :connection_snapshot,
       :purchase_order_number,
       :started_at,
       :terminated_at,
@@ -154,14 +155,6 @@ module Billing
         last_billed_subscription_period_end(before:)
       elsif contract_rate_card
         last_closed_coverage_end(before:, contract_rate_card:)
-      end
-    end
-
-    def connection_snapshot
-      if subscription?
-        record.connection_snapshot
-      else
-        customer.connection_snapshot
       end
     end
 

@@ -279,15 +279,18 @@ RSpec.describe Billing::Context do
 
     context "with connections" do
       let(:contract) { create(:contract) }
-      let(:gocardless) { create(:gocardless_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+      let(:stripe) { create(:stripe_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: contract.customer, organization: contract.organization) }
       let(:xero) { create(:xero_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
 
       before do
-        gocardless
+        stripe
         xero
+        create(:billing_object_connection, owner: contract, organization: contract.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
       end
 
-      it "returns the customer default connections" do
+      it "returns the contract overrides over the customer default connections" do
         expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
       end
     end

@@ -6,6 +6,7 @@
 # own `subscriptions` table; the two engines never share rows.
 class Contract < ApplicationRecord
   include BillingPeriodDateDiff
+  include ConnectionResolvable
   include Currencies
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
@@ -47,6 +48,7 @@ class Contract < ApplicationRecord
   belongs_to :payment_method, optional: true
 
   has_many :applied_rate_cards, class_name: "ContractRateCard"
+  has_many :billing_object_connections, as: :owner, dependent: :destroy
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees

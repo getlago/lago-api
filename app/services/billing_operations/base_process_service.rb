@@ -108,7 +108,8 @@ module BillingOperations
         operation.contract_rate_card.rate_card.currency,
         contract.billing_entity_id || customer.billing_entity_id,
         payment_method_key(contract),
-        contract.purchase_order_number
+        contract.purchase_order_number,
+        connections_key(contract)
       ]
     end
 
@@ -122,6 +123,12 @@ module BillingOperations
       else
         [nil, contract.payment_method_type]
       end
+    end
+
+    def connections_key(contract)
+      return unless customer.organization.feature_flag_enabled?(:multi_connection)
+
+      contract.connection_snapshot.transform_values(&:id)
     end
 
     def process_invoice_batch(operations)
@@ -243,7 +250,7 @@ module BillingOperations
           invoice_type: :contract, currency: segments.first.currency, datetime: timestamp,
           recurring: Invoice.recurring_contract?(operations, at: timestamp, timezone: customer.applicable_timezone),
           purchase_order_number: contract.purchase_order_number,
-          connections: customer.connection_snapshot
+          connections: contract.connection_snapshot
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
         outputs = BillingOperations::ComputeInvoiceService.call!(
@@ -304,7 +311,7 @@ module BillingOperations
           customer:, invoice_type: :advance_charges, currency: segments.first.currency,
           datetime: segments.first.billing_at, skip_charges: true,
           billing_entity:, purchase_order_number: contract.purchase_order_number,
-          connections: customer.connection_snapshot
+          connections: contract.connection_snapshot
         ).invoice
         fee_result = ::Fees::AdvanceChargesService.call!(
           invoice:, billing_contexts: contexts, metered_items: items, billing_at:, recovery_fees:
