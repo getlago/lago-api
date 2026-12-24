@@ -10,9 +10,8 @@ module CatalogWallets
 
       class RefreshPendingError < StandardError; end
 
-      def initialize(wallet:, failed_transaction_id: nil)
+      def initialize(wallet:)
         @wallet = wallet
-        @failed_transaction_id = failed_transaction_id
         super
       end
 
@@ -49,19 +48,13 @@ module CatalogWallets
         raise
       rescue BaseLockService::FailedToAcquireLock => e
         result.lock_acquisition_failure!(message: e.message, error: e)
-      rescue ActiveRecord::RecordNotUnique => e
-        if violated_unique_index(e) == "index_catalog_wallet_transactions_one_pending_ongoing_balance"
-          result
-        else
-          raise
-        end
       rescue BaseService::FailedResult => e
         result.fail_with_error!(e.result.error)
       end
 
       private
 
-      attr_reader :wallet, :failed_transaction_id
+      attr_reader :wallet
 
       def contract
         @contract ||= wallet.contract
@@ -82,14 +75,7 @@ module CatalogWallets
       end
 
       def checked?(eligibility)
-        eligibility.live? && !failed_again? && !wallet.customer.error_details.tax_error.exists?
-      end
-
-      def failed_again?
-        return false if failed_transaction_id.nil?
-
-        last_failed_id = wallet.transactions.automatic_paid.failed.order(failed_at: :desc, id: :desc).pick(:id)
-        last_failed_id != failed_transaction_id
+        eligibility.live? && !wallet.customer.error_details.tax_error.exists?
       end
 
       def settled_since_refresh?

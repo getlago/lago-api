@@ -246,6 +246,38 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
+  context "when the currency is requested for several contracts" do
+    let(:query) { "query { contracts(limit: 10) { collection { id currency } } }" }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let!(:active_contract) { create(:contract, organization:, customer:, currency: "GBP") }
+    let!(:pending_contract) { create(:contract, :pending, organization:, catalog_plan:) }
+    let(:currencies) { execution["data"]["contracts"]["collection"].to_h { [it["id"], it["currency"]] } }
+
+    it "reads the stored currency without loading the plans nor the customers" do
+      queries = capture_sql { currencies }
+
+      expect(currencies).to eq(active_contract.id => "GBP", pending_contract.id => "USD")
+      expect(queries.grep(/FROM "(catalog_plans|customers)"/)).to be_empty
+    end
+
+    context "when contracts have no stored currency" do
+      before do
+        without_currency = create_list(:customer, 2, organization:, currency: nil)
+        without_currency.each { create(:contract, organization:, customer: it, currency: nil) }
+        create_list(:contract, 2, organization:, catalog_plan:, currency: nil)
+        create(:contract, organization:, currency: nil)
+      end
+
+      it "falls back to the plan's, the customer's, then the organization's, reading each table once" do
+        queries = capture_sql { currencies }
+
+        expect(currencies.values.tally).to eq("GBP" => 1, "USD" => 5, "EUR" => 1)
+        expect(queries.grep(/FROM "catalog_plans"/).size).to eq(1)
+        expect(queries.grep(/FROM "customers"/).size).to eq(1)
+      end
+    end
+  end
+
   context "when the plan metadata is requested for several contracts" do
     let(:query) do
       <<~GQL

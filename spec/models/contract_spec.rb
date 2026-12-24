@@ -88,6 +88,23 @@ RSpec.describe Contract do
       expect(subject).to validate_presence_of(:code).on(:create)
     end
 
+    describe "currency validation" do
+      it "accepts a known currency and refuses another one" do
+        expect(build(:contract, currency: "USD")).to be_valid
+
+        contract = build(:contract, currency: "XXX")
+        expect(contract).not_to be_valid
+        expect(contract.errors.messages[:currency]).to eq(["value_is_invalid"])
+      end
+
+      it "accepts a contract stored without a currency" do
+        contract = create(:contract, currency: nil)
+
+        expect(contract.update(name: "Renamed")).to be(true)
+        expect(contract.reload.read_attribute(:currency)).to be_nil
+      end
+    end
+
     describe "code validation" do
       let(:organization) { create(:organization) }
       let(:customer) { create(:customer, organization:) }
@@ -582,21 +599,35 @@ RSpec.describe Contract do
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
 
-    it "prefers the plan currency over the customer currency" do
-      catalog_plan = create(:catalog_plan, organization:, currency: "EUR")
-      expect(build(:contract, organization:, customer:, catalog_plan:).currency).to eq("EUR")
+    it "reads the stored currency before the plan's and the customer's" do
+      expect(build(:contract, organization:, customer:, catalog_plan:, currency: "GBP").currency).to eq("GBP")
     end
 
-    it "uses the customer currency for a plan-less contract" do
-      expect(build(:contract, organization:, customer:, catalog_plan: nil).currency).to eq("USD")
+    it "keeps the stored currency when the customer's changes" do
+      contract = create(:contract, organization:, customer:, currency: "USD")
+
+      customer.update!(currency: "EUR")
+
+      expect(described_class.find(contract.id).currency).to eq("USD")
     end
 
-    it "falls back to the organization default when the customer has none" do
-      no_currency = create(:customer, organization:, currency: nil)
-      contract = build(:contract, organization:, customer: no_currency, catalog_plan: nil)
+    context "without a stored currency" do
+      it "prefers the plan currency over the customer currency" do
+        expect(build(:contract, organization:, customer:, catalog_plan:, currency: nil).currency).to eq("EUR")
+      end
 
-      expect(contract.currency).to eq(organization.default_currency)
+      it "uses the customer currency for a plan-less contract" do
+        expect(build(:contract, organization:, customer:, currency: nil).currency).to eq("USD")
+      end
+
+      it "falls back to the organization default when the customer has none" do
+        no_currency = create(:customer, organization:, currency: nil)
+        contract = build(:contract, organization:, customer: no_currency, currency: nil)
+
+        expect(contract.currency).to eq(organization.default_currency)
+      end
     end
   end
 

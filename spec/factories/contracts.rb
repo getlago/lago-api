@@ -5,6 +5,8 @@ FactoryBot.define do
     customer
     organization { customer&.organization || association(:organization) }
     catalog_plan { nil }
+    # As the services store it. A row written before the column existed is created with currency: nil.
+    currency { catalog_plan&.currency || customer&.currency || organization&.default_currency }
     status { :active }
     external_id { SecureRandom.uuid }
     sequence(:code) { |n| "contract-#{n}" }

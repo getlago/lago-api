@@ -7,14 +7,17 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
   let(:wallet_path) { "/api/v2/contracts/wallet-contract/wallets/ai_credits" }
+  let(:before_tax_wallet_path) { "/api/v2/contracts/wallet-contract/wallets/service_credits" }
   let(:started_at) { Time.zone.parse("2026-09-01 00:00:00") }
   let(:tax_application) { "tax_on_consumption" }
   let(:top_up_credit) { "60" }
+  let(:before_tax_top_up_credit) { nil }
   let(:voided_credit) { nil }
   let(:grace_period) { 0 }
   let(:billing_timing) { "arrears" }
   let(:rate_change_at) { nil }
   let(:terminated_at) { nil }
+  let(:pricing_unit) { nil }
 
   around do |example|
     travel_to(started_at - 1.day)
@@ -35,11 +38,13 @@ describe "A contract invoice paid by its contract wallet", :premium do
     api_call do
       post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
         name: "Platform", code: "platform-card", product_code: "platform", currency: "USD", billing_timing:,
+        applied_pricing_unit_code: pricing_unit&.code,
         rates: [{
           code: "platform-rate", effective_from: started_at.iso8601, rate_model: "standard",
+          applied_pricing_unit_conversion_rate: pricing_unit && "0.50",
           billing_interval_unit: "month", rate_properties: {amount: "100"}
-        }]
-      }})
+        }.compact]
+      }.compact})
     end
     if rate_change_at
       api_call do
@@ -53,10 +58,9 @@ describe "A contract invoice paid by its contract wallet", :premium do
     api_call do
       post_with_token(organization, "/api/v2/plans/wallet-plan/applied_rate_cards", {applied_rate_card: {rate_card_code: "platform-card", units: 1}})
     end
-    api_call do
-      post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
-        code: "ai_credits", name: "AI credits", currency: "USD", priority: 10, tax_application:
-      }})
+    create_plan_wallet(code: "ai_credits", name: "AI credits", priority: 10, tax_application:)
+    if before_tax_top_up_credit
+      create_plan_wallet(code: "service_credits", name: "Service credits", priority: 20, tax_application: "tax_on_purchase")
     end
 
     travel_to(started_at + 5.minutes) do
@@ -69,11 +73,10 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
 
     top_up = travel_to(started_at + 4.days) do
-      api_call do
-        post_with_token(organization, "#{wallet_path}/transactions", {wallet_transaction: {
-          credit_amount: top_up_credit, external_id: "free-top-up-0123456789"
-        }})
-      end[:wallet_transaction]
+      if before_tax_top_up_credit
+        top_up_wallet(before_tax_wallet_path, credit_amount: before_tax_top_up_credit, external_id: "before-tax-top-up")
+      end
+      top_up_wallet(wallet_path, credit_amount: top_up_credit, external_id: "free-top-up-0123456789")
     end
 
     if voided_credit
@@ -95,6 +98,20 @@ describe "A contract invoice paid by its contract wallet", :premium do
     end
   end
 
+  def create_plan_wallet(code:, name:, priority:, tax_application:)
+    api_call do
+      post_with_token(organization, "/api/v2/plans/wallet-plan/wallets", {plan_wallet: {
+        code:, name:, currency: "USD", priority:, tax_application:
+      }})
+    end
+  end
+
+  def top_up_wallet(path, credit_amount:, external_id:)
+    api_call do
+      post_with_token(organization, "#{path}/transactions", {wallet_transaction: {credit_amount:, external_id:}})
+    end[:wallet_transaction]
+  end
+
   def wallet
     api_call { get_with_token(organization, wallet_path) }[:contract_wallet]
   end
@@ -103,8 +120,14 @@ describe "A contract invoice paid by its contract wallet", :premium do
     api_call { get_with_token(organization, "#{wallet_path}/transactions", {reason:}) }[:wallet_transactions]
   end
 
-  def wallet_consumptions
-    api_call { get_with_token(organization, "#{wallet_path}/consumptions") }[:wallet_consumptions]
+  def wallet_consumptions(path = wallet_path)
+    api_call { get_with_token(organization, "#{path}/consumptions") }[:wallet_consumptions]
+  end
+
+  def invoice_wallet_credits(invoice)
+    api_call do
+      get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[applied_wallet_credits]})
+    end[:invoice].fetch(:applied_wallet_credits)
   end
 
   it "pays the finalized invoice from the wallet and leaves the rest to pay" do
@@ -118,6 +141,36 @@ describe "A contract invoice paid by its contract wallet", :premium do
     expect(wallet[:balance_cents]).to eq(0)
   end
 
+  context "with before-tax and after-tax wallets" do
+    let(:before_tax_top_up_credit) { "30" }
+
+    it "reports each wallet's share of the finalized invoice at its tax stage" do
+      invoice_id = customer.invoices.sole.id
+      invoice = api_call do
+        get_with_token(organization, "/api/v2/invoices/#{invoice_id}", {expands: %w[applied_wallet_credits]})
+      end.fetch(:invoice)
+
+      expect(invoice).to include(
+        status: "finalized", fees_amount_cents: 10_000, wallet_credit_before_tax_amount_cents: 3_000,
+        wallet_credit_after_tax_amount_cents: 6_000, total_amount_cents: 10_000 - 3_000 - 6_000
+      )
+      before_tax_consumption = wallet_consumptions(before_tax_wallet_path).sole
+      after_tax_consumption = wallet_consumptions.sole
+      expect(before_tax_consumption).to include(lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credit_before_tax_amount_cents))
+      expect(after_tax_consumption).to include(lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credit_after_tax_amount_cents))
+      expect(invoice.fetch(:applied_wallet_credits)).to contain_exactly(
+        {
+          lago_wallet_id: before_tax_consumption.fetch(:lago_wallet_id), wallet_code: "service_credits", tax_application: "tax_on_purchase",
+          free_credit_amount: "30.00", purchased_credit_amount: "0.00", total_credit_amount: "30.00"
+        },
+        {
+          lago_wallet_id: after_tax_consumption.fetch(:lago_wallet_id), wallet_code: "ai_credits", tax_application: "tax_on_consumption",
+          free_credit_amount: "60.00", purchased_credit_amount: "0.00", total_credit_amount: "60.00"
+        }
+      )
+    end
+  end
+
   context "when the wallet holds more than the invoice" do
     let(:top_up_credit) { "150" }
 
@@ -126,6 +179,23 @@ describe "A contract invoice paid by its contract wallet", :premium do
         status: "finalized", prepaid_credit_after_tax_amount_cents: 10_000, total_amount_cents: 0, payment_status: "succeeded"
       )
       expect(wallet[:balance_cents]).to eq(15_000 - 10_000)
+    end
+  end
+
+  context "when a fee is priced in a pricing unit" do
+    let(:pricing_unit) { create(:pricing_unit, organization:, code: "tokens", short_name: "tok") }
+    let(:top_up_credit) { "30" }
+
+    it "reports the partially covered currency credits, not the fee's pricing units" do
+      invoice = customer.invoices.sole
+      expect(invoice.fees.sole.pricing_unit_usage).to have_attributes(pricing_unit:, amount_cents: 10_000)
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 5_000, prepaid_credit_after_tax_amount_cents: 3_000, total_amount_cents: 2_000
+      ) # 100 tokens at $0.50 each, less $30 of wallet credit
+      expect(invoice_wallet_credits(invoice).sole).to include(
+        tax_application: "tax_on_consumption", free_credit_amount: "30.00", purchased_credit_amount: "0.00",
+        total_credit_amount: wallet_consumptions.sole.fetch(:credit_amount)
+      )
     end
   end
 
@@ -139,6 +209,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
         invoice = customer.invoices.sole
         expect(invoice).to have_attributes(status: "draft", prepaid_credit_before_tax_amount_cents: 0)
         expect(wallet_transactions("invoice_application")).to be_empty
+        expect(invoice_wallet_credits(invoice)).to eq([])
 
         travel_to(Time.zone.parse("2026-10-03 01:00:00")) { clock_job { Clock::FinalizeInvoicesJob.perform_later } }
 
@@ -146,6 +217,10 @@ describe "A contract invoice paid by its contract wallet", :premium do
           prepaid_credit_amount_cents: 0, total_amount_cents: 4_000)
         expect(invoice.fees.sole.precise_wallet_coverage_before_tax_amount_cents).to eq(6_000)
         expect(wallet_transactions("invoice_application").size).to eq(1)
+        expect(invoice_wallet_credits(invoice).sole).to include(
+          tax_application: "tax_on_purchase", free_credit_amount: "60.00", purchased_credit_amount: "0.00",
+          total_credit_amount: wallet_consumptions.sole.fetch(:credit_amount)
+        )
       end
 
       context "when a manual offset would exceed the balance after wallet payment" do
@@ -206,10 +281,13 @@ describe "A contract invoice paid by its contract wallet", :premium do
       )
       expect(wallet[:balance_cents]).to eq(50_000 - 30_000)
 
-      payload = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[fees]}) }[:invoice]
+      payload = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[fees applied_wallet_credits]}) }[:invoice]
       expect(payload[:wallet_credit_after_tax_amount_cents]).to eq(10_000 + 20_000)
       expect(payload[:fees].pluck(:wallet_credit_after_tax_amount_cents, :total_amount_cents, :total_after_credits_amount_cents))
         .to match_array([[10_000, 10_000, 0], [20_000, 20_000, 0]])
+      expect(payload[:applied_wallet_credits].sole).to include(
+        tax_application: "tax_on_consumption", free_credit_amount: "300.00", purchased_credit_amount: "0.00", total_credit_amount: "300.00"
+      )
     end
 
     context "when a wallet alert write holds the contract", transaction: false do

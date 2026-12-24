@@ -424,6 +424,34 @@ RSpec.describe Invoices::UpdateService do
         end
       end
 
+      context "when the purchase failed on its taxes" do
+        let(:invoice_status) { :failed }
+
+        %w[succeeded failed].each do |payment_status|
+          context "when payment_status is #{payment_status}" do
+            let(:update_args) { {payment_status:} }
+
+            it "refuses the update" do
+              expect { result }
+                .to not_change { invoice.reload.payment_status }.from("pending")
+                .and not_have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::ForbiddenFailure)
+              expect(result.error.code).to eq("payment_status_update_on_failed_invoice")
+            end
+          end
+        end
+
+        context "when payment_status does not change" do
+          let(:update_args) { {payment_status: "pending"} }
+
+          it "accepts it" do
+            expect(result).to be_success
+          end
+        end
+      end
+
       context "when the purchase is voided" do
         let(:invoice_status) { :voided }
 
@@ -436,6 +464,15 @@ RSpec.describe Invoices::UpdateService do
             end
           end
         end
+      end
+    end
+
+    context "when a failed subscription invoice is marked as paid" do
+      let(:invoice) { create(:invoice, :subscription, status: :failed, payment_overdue: false) }
+
+      it "updates it as before" do
+        expect(result).to be_success
+        expect(invoice.reload.payment_status).to eq("succeeded")
       end
     end
 
