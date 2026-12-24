@@ -1103,6 +1103,21 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         expect(CachedAggregation.sole.timestamp.iso8601(3)).to eq(event.timestamp.iso8601(3))
       end
 
+      context "when the total has a fraction of a cent" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, billable_metric:, plan:, properties: {"amount" => "0.3325"}) }
+        let(:event_properties) { {"units" => "2"} }
+
+        it "derives the unit amount from the rounded total" do
+          expect(fee_service.call.fees.sole).to have_attributes(
+            units: 2,
+            amount_cents: 67, # 2 * 33.25 = 66.5, rounded half up
+            precise_amount_cents: BigDecimal("66.5"),
+            unit_amount_cents: 33, # 67 / 2 = 33.5, truncated by the integer column
+            precise_unit_amount: BigDecimal("0.335") # 0.67 / 2, not the 0.3325 of the charge
+          )
+        end
+      end
+
       context "with presentation_group_keys" do
         let(:charge) do
           create(:standard_charge, :pay_in_advance, billable_metric:, plan:,
