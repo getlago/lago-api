@@ -82,7 +82,7 @@ module LagoMcpClient
         raise if missing_ids.empty?
 
         # An earlier turn left calls without a result: they are answered together with the new message.
-        # The dashboard sends no new message while a turn streams, so these calls belong to a turn that ended.
+        # AiConversations::StreamJob runs one turn at a time per conversation, so these calls belong to a turn that ended.
         results = missing_ids.map { |tool_call_id| function_result(tool_call_id, MISSING_RESULT) }
         mistral_client.append_to_conversation(conversation_id:, inputs: results + inputs, &block)
       end
