@@ -747,6 +747,37 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
       end
     end
 
+    context "when the coupon shares of a limited wallet's fees add up to a whole cent" do
+      let(:fee) { nil }
+      let(:amount_cents) { 3998 } # 4 x 1000 - 2 cents of coupon on the first three fees
+      let(:billable_metrics) { create_list(:billable_metric, 4, organization: customer.organization) }
+      let(:limited_wallet) do
+        create(:wallet, :with_inbound_transaction, name: "limited", customer:, balance_cents: 10_000,
+          credits_balance: 100.0, priority: 1)
+      end
+      let(:unlimited_wallet) do
+        create(:wallet, :with_inbound_transaction, name: "unlimited", customer:, balance_cents: 10_000,
+          credits_balance: 100.0, priority: 2)
+      end
+      let(:wallets) { [limited_wallet, unlimited_wallet] }
+
+      before do
+        billable_metrics.each_with_index do |billable_metric, index|
+          charge = create(:standard_charge, organization: customer.organization, billable_metric:)
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 1000, precise_amount_cents: 1000,
+            taxes_precise_amount_cents: 0, precise_coupons_amount_cents: (index < 3) ? BigDecimal("0.66667") : 0)
+        end
+        billable_metrics.first(3).each { create(:wallet_target, wallet: limited_wallet, billable_metric: it) }
+      end
+
+      it "does not floor the limited wallet for the coupon's last decimal" do
+        expect(result.wallet_transactions).to eq({
+          limited_wallet => 2998, # 3 x 999.33333 is 2997.99999, a whole cent of fees once the coupon's 2 cents are removed
+          unlimited_wallet => 1000 # the fee it alone applies to
+        })
+      end
+    end
+
     context "when a later wallet's share of a fee rounds to nothing" do
       let(:fee) { nil }
       let(:amount_cents) { 300 } # 101 - 0.7 coupon + 200, rounded down by the invoice
