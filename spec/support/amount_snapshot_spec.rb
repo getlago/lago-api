@@ -74,6 +74,42 @@ RSpec.describe AmountSnapshot do
     end
   end
 
+  describe ".rows of a fee" do
+    let(:invoice) { create(:invoice) }
+    let(:metrics) { %w[seats storage].map { |code| create(:billable_metric, code:) } }
+    let(:charge_fees) do
+      metrics.zip([100, 900]).map do |billable_metric, amount_cents|
+        create(:charge_fee, invoice:, charge: create(:standard_charge, billable_metric:), amount_cents:)
+      end
+    end
+
+    it "tells a discarded fee from a kept one" do
+      fee = create(:fee, invoice:)
+      kept = described_class.rows(Fee).sole
+      fee.discard!
+
+      expect(kept).to include("discarded" => false, "item_code" => nil)
+      expect(described_class.rows(Fee).sole).to eq(kept.merge("discarded" => true))
+      expect(described_class.rows(Invoice).sole["fees"].sole).to include("discarded" => true)
+    end
+
+    it "tells apart two charge fees that swap their amounts" do
+      charge_fees
+      rows = described_class.rows(Invoice)
+      charge_fees.first.update!(amount_cents: 900)
+      charge_fees.last.update!(amount_cents: 100)
+
+      expect(rows.sole["fees"].map { |fee| fee.values_at("item_code", "amount_cents") }).to eq([["seats", 100], ["storage", 900]])
+      expect(described_class.rows(Invoice)).not_to eq(rows)
+    end
+
+    it "names a fixed charge fee by its add-on" do
+      create(:fixed_charge_fee, invoice:, fixed_charge: create(:fixed_charge, add_on: create(:add_on, code: "setup")))
+
+      expect(described_class.rows(Fee).sole).to include("item_code" => "setup")
+    end
+  end
+
   describe ".rows of an applied coupon" do
     let(:applied_coupon) { create(:applied_coupon, amount_cents: 200) }
 
@@ -84,8 +120,9 @@ RSpec.describe AmountSnapshot do
       create(
         :applied_coupon,
         coupon: create(:coupon, coupon_type: "percentage", percentage_rate: 10, amount_cents: nil, amount_currency: nil),
-        amount_cents: nil, amount_currency: nil, percentage_rate: 10
+        amount_cents: 40, percentage_rate: 10
       )
+      create(:applied_coupon, amount_cents: nil)
     end
 
     it "returns the remaining amount of a one-time fixed amount only" do
@@ -93,20 +130,21 @@ RSpec.describe AmountSnapshot do
 
       # 200 - 30: the credit of a voided invoice is given back.
       expect(rows.map { |row| row.values_at("amount_cents", "percentage_rate", "remaining_amount_cents") })
-        .to contain_exactly([200, nil, 170], [500, nil, nil], [nil, "10.0", nil])
+        .to contain_exactly([200, nil, 170], [500, nil, nil], [40, "10.0", nil], [nil, nil, nil])
     end
   end
 
   describe ".invoice_numbers" do
     context "with numbers of several billing entities" do
       before do
-        %w[HOO-1F2C-202405-002 O'K-00AB-001-003 BENT-1-001-001 ZED-9D9D-001-003].each do |number|
+        %w[HOO-1F2C-202405-002 O'K-00AB-001-003 BENT-1-001-001 ZED-9D9D-001-003 DE-00AB-001-001].each do |number|
           create(:invoice, number:)
         end
+        create(:invoice, :draft, number: "HOO-1F2C-DRAFT")
       end
 
       it "returns the sorted numbers without the generated prefixes" do
-        expect(described_class.invoice_numbers).to eq(%w[001-003 001-003 202405-002 BENT-1-001-001])
+        expect(described_class.invoice_numbers).to eq(%w[001-001 001-003 001-003 202405-002 BENT-1-001-001 DRAFT])
       end
     end
 
@@ -120,10 +158,13 @@ RSpec.describe AmountSnapshot do
   end
 
   describe ".line" do
+    before { create(:invoice, number: "HOO-1F2C-001-001") }
+
     it "returns the example and the rows of each table as JSON" do |example|
       line = JSON.parse(described_class.line(example))
 
       expect(line.keys).to eq(%w[example file invoice_numbers records])
+      expect(line["invoice_numbers"]).to eq(["001-001"])
       expect(line["records"].keys).to eq(described_class::MODELS)
     end
 

@@ -5,7 +5,8 @@
 module AmountSnapshot
   MODELS = %w[
     Invoice Fee Credit Invoice::AppliedTax Fee::AppliedTax
-    CreditNote CreditNoteItem CreditNote::AppliedTax WalletTransaction Wallet AppliedCoupon
+    CreditNote CreditNoteItem CreditNote::AppliedTax WalletTransaction
+    WalletTransactionConsumption Wallet AppliedCoupon
   ].freeze
   LABEL_COLUMNS = %w[
     currency status invoice_type fee_type payment_status tax_status
@@ -53,9 +54,13 @@ module AmountSnapshot
     when Invoice
       # Nested, as nothing else names an invoice the same way in two runs: ids are random and drafts share a number.
       {"fees" => rows(Fee, Fee.unscoped.where(invoice_id: record.id))}
+    when Fee
+      # The code tells two fees of an invoice apart when they swap their amounts.
+      item = record.charge&.billable_metric || record.fixed_charge&.add_on
+      {"discarded" => record.deleted_at.present?, "item_code" => item&.code}
     when AppliedCoupon
       # As in AppliedCoupons::AmountService: a percentage or repeated coupon has no remaining amount.
-      limited = record.once? && record.coupon&.fixed_amount?
+      limited = record.once? && record.amount_cents && record.coupon&.fixed_amount?
       {"remaining_amount_cents" => (record.remaining_amount if limited)}
     else
       {}
