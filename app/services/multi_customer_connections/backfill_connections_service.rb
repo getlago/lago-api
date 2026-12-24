@@ -81,8 +81,8 @@ module MultiCustomerConnections
 
     def backfill_payment_defaults
       customer_ids = PaymentProviderCustomers::BaseCustomer
-          .where(organization_id: organization.id)
-          .select("distinct on (customer_id) customer_id")
+        .where(organization_id: organization.id)
+        .select("distinct on (customer_id) customer_id")
 
       customers = Customer.with_discarded.where(organization:).where(id: customer_ids)
 
@@ -110,9 +110,9 @@ module MultiCustomerConnections
       return if type.blank? && code.blank?
 
       connections.find do |connection|
-        # To the actual number of confilicts in dry run, we need to check the 
+        # To the actual number of confilicts in dry run, we need to check the
         # code agaings payment_provider code, as connection.code is not set yet
-        connection_code = (connection.code || connection.payment_provider&.code)
+        connection_code = connection.code || connection.payment_provider&.code
 
         (type.blank? || connection.type == "PaymentProviderCustomers::#{type.classify}Customer") &&
           (code.blank? || connection_code == code)
