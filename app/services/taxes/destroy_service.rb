@@ -59,7 +59,7 @@ module Taxes
         .lock("FOR NO KEY UPDATE").find_in_batches do |wallets|
           tax.catalog_wallet_applied_taxes.where(catalog_wallet: wallets).delete_all
           now = Time.current
-          CatalogWallet.where(organization: tax.organization, id: wallets).touch_all(time: now)
+          CatalogWallet.where(organization: tax.organization, id: wallets).touch_all(time: now) # rubocop:disable Rails/SkipsModelValidations
           wallets.each { it.updated_at = now }
           CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", *wallets)
         end

@@ -17,6 +17,21 @@ RSpec.describe Webhooks::ContractWallets::UpdatedService do
     expect(endpoint.webhooks.sole.payload).to eq(wallet_payload("contract_wallet.updated", wallet))
   end
 
+  it "distinguishes balance changes within the same second" do
+    first = Time.utc(2026, 4, 15, 10, 0, 0, 123_456)
+    second = first.change(usec: 123_457)
+
+    [first, second].each_with_index do |time, index|
+      travel_to(time, with_usec: true) do
+        ContractWallets::TopUpService.call!(contract_wallet: wallet, params: {external_id: "free-#{index}", credit_amount: "10"})
+      end
+    end
+    perform_enqueued_jobs(only: SendWebhookJob)
+
+    updates = endpoint.webhooks.map { it.payload.fetch("contract_wallet").values_at("balance_cents", "updated_at") }
+    expect(updates).to contain_exactly([1000, first.iso8601(6)], [2000, second.iso8601(6)])
+  end
+
   {name: nil, scope: [], metadata: nil, tax_codes: []}.each do |field, cleared_value|
     context "when only #{field} changes" do
       let(:settings) { super().slice(field) }
@@ -76,7 +91,7 @@ RSpec.describe Webhooks::ContractWallets::UpdatedService do
     perform_enqueued_jobs(only: SendWebhookJob)
 
     expect(endpoint.webhooks.sole.payload.fetch("contract_wallet")).to include(
-      "balance_cents" => 1000, "ongoing_balance_cents" => -300, "last_ongoing_balance_sync_at" => synced_at.iso8601
+      "balance_cents" => 1000, "ongoing_balance_cents" => -300, "last_ongoing_balance_sync_at" => synced_at.iso8601(6)
     )
   end
 

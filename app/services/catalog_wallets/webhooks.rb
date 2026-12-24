@@ -13,16 +13,20 @@ module CatalogWallets
         ).call
       end
 
-      wallets.each do |wallet|
-        payload = ::V2::ContractWalletSerializer.new(wallet, webhook: true).serialize
-        enqueue_payload_after_commit(webhook_type, wallet, payload)
-      end
+      enqueue_payloads_after_commit(webhook_type, wallets, ::V2::ContractWalletSerializer)
     end
 
     # The subscription was checked before rendering. SendWebhookJob.perform_later would query endpoints again for every entry.
-    def self.enqueue_payload_after_commit(webhook_type, record, payload)
-      job = SendWebhookJob.new(webhook_type, record, {payload: payload.to_json})
-      AfterCommitEverywhere.after_commit { job.enqueue }
+    def self.enqueue_payloads_after_commit(webhook_type, records, serializer)
+      includes = (webhook_type == "contract_wallet.updated") ? [:usec_timestamps] : []
+      jobs = records.map do |record|
+        payload = serializer.new(record, webhook: true, includes:).serialize
+        SendWebhookJob.new(webhook_type, record, {payload: payload.to_json})
+      end
+
+      AfterCommitEverywhere.after_commit do
+        jobs.one? ? jobs.first.enqueue : ApplicationJob.perform_all_later(jobs)
+      end
     end
 
     def self.subscribed?(organization, webhook_type, cache: {})

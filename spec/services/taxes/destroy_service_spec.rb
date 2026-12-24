@@ -47,6 +47,20 @@ RSpec.describe Taxes::DestroyService do
         end
       end
 
+      it "enqueues the wallet updates in one batch after commit" do
+        batches = []
+        watcher = ->(event) { batches << event.payload[:jobs].map { it.arguments.first } }
+
+        ActiveSupport::Notifications.subscribed(watcher, "enqueue_all.active_job") do
+          ApplicationRecord.transaction do
+            destroy_service.call
+            expect(batches).to be_empty
+          end
+        end
+
+        expect(batches).to eq([%w[contract_wallet.updated contract_wallet.updated]])
+      end
+
       it "reports the remaining taxes once per kept contract wallet" do
         travel 2.seconds
         expect { destroy_service.call }.to have_enqueued_job_after_commit(SendWebhookJob)
@@ -56,7 +70,7 @@ RSpec.describe Taxes::DestroyService do
 
         expect(CatalogWalletAppliedTax.where(organization:, tax_id: tax.id)).to be_empty
         expect(wallets.first.reload.taxes).to contain_exactly(other_tax)
-        expect(organization.webhooks.map { it.payload.dig("contract_wallet", "updated_at") }).to all(eq(Time.current.iso8601))
+        expect(organization.webhooks.map { it.payload.dig("contract_wallet", "updated_at") }).to all(eq(Time.current.iso8601(6)))
         expect(organization.webhooks.map { |hook| [hook.object_id, hook.payload.dig("contract_wallet", "taxes").pluck("code")] })
           .to match_array([[wallets.first.id, [other_tax.code]], [wallets.last.id, []]])
       end

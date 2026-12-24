@@ -17,6 +17,8 @@ RSpec.shared_context "with contract wallet webhooks" do
   before { endpoint }
 
   def wallet_payload(type, wallet)
+    precision = (type == "contract_wallet.updated") ? 6 : 0
+
     {
       "webhook_type" => type,
       "object_type" => "contract_wallet",
@@ -42,13 +44,13 @@ RSpec.shared_context "with contract wallet webhooks" do
         "credits_ongoing_balance" => "0.00",
         "last_ongoing_balance_sync_at" => nil,
         "terminated_at" => nil,
-        "created_at" => wallet.created_at.iso8601,
-        "updated_at" => wallet.updated_at.iso8601,
+        "created_at" => wallet.created_at.iso8601(precision),
+        "updated_at" => wallet.updated_at.iso8601(precision),
         "deleted_at" => nil,
         "metadata" => {"_aj_globalid" => "team-1"},
         "taxes" => [{
           "lago_id" => tax.id, "name" => "VAT", "code" => "vat", "rate" => 20.0, "description" => nil,
-          "created_at" => tax.created_at.iso8601, "updated_at" => tax.updated_at.iso8601, "deleted_at" => nil
+          "created_at" => tax.created_at.iso8601(precision), "updated_at" => tax.updated_at.iso8601(precision), "deleted_at" => nil
         }]
       }
     }

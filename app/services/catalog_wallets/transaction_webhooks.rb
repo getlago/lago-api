@@ -6,8 +6,7 @@ module CatalogWallets
     def self.enqueue_after_commit(webhook_type, wallet_transaction, subscriptions: {})
       return unless CatalogWallets::Webhooks.subscribed?(wallet_transaction.organization, webhook_type, cache: subscriptions)
 
-      payload = ::V2::ContractWalletTransactionSerializer.new(wallet_transaction, webhook: true).serialize
-      Webhooks.enqueue_payload_after_commit(webhook_type, wallet_transaction, payload)
+      Webhooks.enqueue_payloads_after_commit(webhook_type, [wallet_transaction], ::V2::ContractWalletTransactionSerializer)
     end
   end
 end
