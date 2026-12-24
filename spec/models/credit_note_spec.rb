@@ -301,16 +301,16 @@ RSpec.describe CreditNote do
         expect(credit_note.precise_total).to eq(11000)
       end
     end
+
+    describe "#rounding_adjustment" do
+      it "returns the difference between credit note total and credit note precise total" do
+        expect(credit_note.rounding_adjustment).to eq(0)
+      end
+    end
   end
 
   describe "#taxes_rounding_adjustment" do
     it "returns the difference between taxes and precise taxes" do
-      expect(credit_note.taxes_rounding_adjustment).to eq(0)
-    end
-  end
-
-  describe "#rounding_adjustment" do
-    it "returns the difference between credit note total and credit note precise total" do
       expect(credit_note.taxes_rounding_adjustment).to eq(0)
     end
   end
@@ -571,7 +571,28 @@ RSpec.describe CreditNote do
 
     describe "#rounding_adjustment" do
       it "returns the difference between credit note total and credit note precise total" do
-        expect(credit_note.taxes_rounding_adjustment).to eq(0.4)
+        expect(credit_note.rounding_adjustment).to eq(0.4)
+      end
+    end
+  end
+
+  context "when the total was reduced by one cent" do
+    subject(:credit_note) do
+      create :credit_note, total_amount_cents: 36, credit_amount_cents: 20, refund_amount_cents: 16, taxes_amount_cents: 3,
+        precise_taxes_amount_cents: BigDecimal("3.33333"), precise_coupons_adjustment_amount_cents: BigDecimal("66.66667")
+    end
+
+    let(:item) { create(:credit_note_item, credit_note:, precise_amount_cents: 100, amount_cents: 100) }
+
+    before do
+      item
+      credit_note.reload
+    end
+
+    describe "#rounding_adjustment" do
+      it "returns a negative difference with the precise total" do
+        # 36 - (100 - 66.66667 + 3.33333), while the taxes differ by 3 - 3.33333
+        expect(credit_note.rounding_adjustment).to eq(BigDecimal("-0.66666"))
       end
     end
   end
