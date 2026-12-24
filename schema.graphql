@@ -8528,13 +8528,11 @@ enum FeatureFlagEnum {
   multi_connection
   omit_large_invoice_webhook_fees
   order_forms
-  persisted_recurring_values
   postgres_enriched_events
   product_catalog
   realtime_usage
   realtime_usage_alerts
   realtime_usage_recurring_sum
-  recurring_aggregation_snapshots
   skip_credit_invoice_auto_payment_delay
   skip_recurring_aggregation_snapshots
   sso_cross_organization_sessions

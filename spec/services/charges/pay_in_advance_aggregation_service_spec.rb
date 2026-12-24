@@ -144,7 +144,6 @@ RSpec.describe Charges::PayInAdvanceAggregationService do
 
         before do
           allow(BillableMetrics::AggregationFactory).to receive(:new_instance).and_call_original
-          organization.enable_feature_flag!(:persisted_recurring_values)
 
           create_contract_event(timestamp: started_at - 10.days, value: 10)
           # Dated in the snapshot period, ingested after its watermark
@@ -560,8 +559,6 @@ RSpec.describe Charges::PayInAdvanceAggregationService do
       end
 
       before do
-        organization.enable_feature_flag!(:persisted_recurring_values)
-
         create_event(timestamp: subscription.started_at + 1.day, value: 10)
         # Dated in the snapshot period, ingested after its watermark
         create_event(timestamp: subscription.started_at + 2.days, value: 7, created_at: snapshot_watermark + 1.minute)

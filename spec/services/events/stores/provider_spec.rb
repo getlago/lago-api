@@ -305,7 +305,7 @@ RSpec.describe Events::Stores::Provider do
             :organization,
             :serving_realtime_usage,
             clickhouse_events_store: true,
-            feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
+            feature_flags: %w[realtime_usage realtime_usage_recurring_sum]
           )
         end
         let(:period) do
