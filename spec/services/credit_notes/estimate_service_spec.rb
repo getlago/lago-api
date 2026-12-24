@@ -554,6 +554,8 @@ RSpec.describe CreditNotes::EstimateService, :premium do
       expect(result).to be_success
       # total: the rounded items, 10 + 10 = 20, sub total: (10.4 + 10.4).round = 21
       # 20 is lower than 21 and there is no tax to lower, so the total stays 20
+      # Known gap: in this case CreditNotes::AdjustAmountsWithRoundingService adds one cent,
+      # so a credit note created from this estimate is 21. This pins the estimate as it is today.
       expect(result.credit_note).to have_attributes(
         total_amount_cents: 20,
         taxes_amount_cents: 0,
