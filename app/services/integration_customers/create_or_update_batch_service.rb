@@ -23,8 +23,10 @@ module IntegrationCustomers
 
       integration_customers.each do |int_customer_params|
         @integration_customer_params = int_customer_params
-
+        @integration = find_integration
         next unless integration
+
+        @integration_customer = IntegrationCustomers::BaseCustomer.find_by(integration:, customer:)
         next if skip_creating_integration_customer?
 
         if create_integration_customer?
@@ -37,7 +39,8 @@ module IntegrationCustomers
 
     private
 
-    attr_reader :integration_customer_params, :customer, :new_customer, :integration_customers
+    attr_reader :integration_customer_params, :customer, :new_customer, :integration_customers, :integration,
+      :integration_customer
 
     def create_integration_customer?
       (new_customer && integration_customer_params[:sync_with_provider]) ||
@@ -96,26 +99,14 @@ module IntegrationCustomers
         integration_customer_params[:external_customer_id].blank?
     end
 
-    def integration
-      type = Integrations::BaseIntegration.integration_type(integration_customer_params[:integration_type])
+    def find_integration
+      return nil unless integration_customer_params[:integration_type] && integration_customer_params[:integration_code]
 
-      return @integration if defined?(@integration) && @integration&.type == type
-
-      return nil unless integration_customer_params &&
-        integration_customer_params[:integration_type] &&
-        integration_customer_params[:integration_code]
-
-      code = integration_customer_params[:integration_code]
-
-      @integration = Integrations::BaseIntegration.find_by(type:, code:, organization: customer.organization)
-    end
-
-    def integration_customer
-      type = IntegrationCustomers::BaseCustomer.customer_type(integration_customer_params[:integration_type])
-
-      return @integration_customer if defined?(@integration_customer) && @integration_customer&.type == type
-
-      @integration_customer = IntegrationCustomers::BaseCustomer.find_by(integration:, customer:)
+      Integrations::BaseIntegration.find_by(
+        type: Integrations::BaseIntegration.integration_type(integration_customer_params[:integration_type]),
+        code: integration_customer_params[:integration_code],
+        organization: customer.organization
+      )
     end
   end
 end

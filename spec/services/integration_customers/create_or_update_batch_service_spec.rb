@@ -238,6 +238,58 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
         end
       end
 
+      context "with two integrations of the same type" do
+        let(:other_integration) { create(:netsuite_integration, organization:) }
+        let(:integration_customers) do
+          [
+            {
+              integration_type: "netsuite",
+              integration_code:,
+              sync_with_provider:,
+              external_customer_id:,
+              subsidiary_id:
+            },
+            {
+              integration_type: "netsuite",
+              integration_code: other_integration.code,
+              sync_with_provider: true,
+              external_customer_id: nil,
+              subsidiary_id: "2"
+            }
+          ]
+        end
+
+        it "calls create job for each integration" do
+          expect { service_call }
+            .to have_enqueued_job(IntegrationCustomers::CreateJob).with(hash_including(integration:)).exactly(:once)
+            .and have_enqueued_job(IntegrationCustomers::CreateJob)
+            .with(hash_including(integration: other_integration, integration_customer_params: hash_including(subsidiary_id: "2")))
+            .exactly(:once)
+        end
+
+        context "when the customer already has a connection to the first integration" do
+          let(:integration_customer) { create(:netsuite_customer, customer:, integration:) }
+          let(:new_customer) { false }
+
+          before do
+            IntegrationCustomers::BaseCustomer.destroy_all
+
+            integration_customer
+            integration_customers.first[:id] = integration_customer.id
+          end
+
+          it "updates the first connection and creates the second one" do
+            expect { service_call }
+              .to have_enqueued_job(IntegrationCustomers::UpdateJob)
+              .with(hash_including(integration:, integration_customer:, integration_customer_params: hash_including(subsidiary_id:)))
+              .exactly(:once)
+              .and have_enqueued_job(IntegrationCustomers::CreateJob)
+              .with(hash_including(integration: other_integration))
+              .exactly(:once)
+          end
+        end
+      end
+
       context "when adding one new integration customer" do
         let(:integration_anrok) { create(:anrok_integration, organization:) }
         let(:integration_customer) { create(:netsuite_customer, customer:, integration:) }
