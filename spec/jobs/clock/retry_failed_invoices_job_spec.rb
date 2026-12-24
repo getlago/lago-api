@@ -94,6 +94,27 @@ describe Clock::RetryFailedInvoicesJob, job: true do
         )
       end
 
+      context "when the organization is deactivated" do
+        include_context "with self-serve enabled"
+
+        let(:paused_organization) { create(:organization, :deactivated) }
+        let(:paused_invoice) do
+          create(:invoice, status: :failed, organization: paused_organization, customer: create(:customer, organization: paused_organization))
+        end
+
+        before do
+          create(:error_detail, owner: paused_invoice, organization: paused_organization, error_code: :tax_error,
+            details: error_detail.details)
+        end
+
+        it "retries the invoices of the other organizations only" do
+          described_class.perform_now
+
+          expect(Invoices::RetryService).to have_received(:call).once.with(invoice: failed_invoice)
+          expect(Invoices::RetryService).not_to have_received(:call).with(invoice: paused_invoice)
+        end
+      end
+
       it "calls the retry service, except for a failed credit purchase" do
         current_date = DateTime.parse("22 Jun 2022")
 

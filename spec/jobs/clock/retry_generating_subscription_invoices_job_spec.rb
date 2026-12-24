@@ -41,6 +41,25 @@ describe Clock::RetryGeneratingSubscriptionInvoicesJob, job: true do
         end.to have_enqueued_job(BillSubscriptionJob)
       end
 
+      context "with a generating invoice of a deactivated organization" do
+        include_context "with self-serve enabled"
+
+        let(:paused_organization) { create(:organization, :deactivated) }
+        let(:paused_invoice) do
+          create(:invoice, :subscription, :generating, organization: paused_organization,
+            customer: create(:customer, organization: paused_organization), created_at: 5.days.ago)
+        end
+
+        before { paused_invoice }
+
+        it "retries the invoices of the other organizations only" do
+          described_class.perform_now
+
+          expect(BillSubscriptionJob).to have_been_enqueued.with(anything, anything, hash_including(invoice: old_generating_invoice))
+          expect(BillSubscriptionJob).not_to have_been_enqueued.with(anything, anything, hash_including(invoice: paused_invoice))
+        end
+      end
+
       context "with an existing invoice generation error detail" do
         let(:invoice_error) do
           ErrorDetail.create(owner: old_generating_invoice,

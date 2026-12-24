@@ -28,4 +28,22 @@ RSpec.describe Contracts::TerminateAllEndedService do
     expect(Contracts::TerminateJob).to have_been_enqueued.exactly(:once)
     expect(Contracts::TerminateJob).to have_been_enqueued.with(ended)
   end
+
+  context "with an ended contract of a deactivated organization" do
+    include_context "with self-serve enabled"
+
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:of_paused_organization) do
+      create(:contract, organization: paused_organization, customer: create(:customer, organization: paused_organization), started_at:,
+        ended_at: Time.zone.parse("2026-09-30T00:00:00Z"))
+    end
+
+    before { of_paused_organization }
+
+    it "terminates the contracts of the other organizations only" do
+      expect(result).to be_success
+      expect(Contracts::TerminateJob).to have_been_enqueued.with(ended)
+      expect(Contracts::TerminateJob).not_to have_been_enqueued.with(of_paused_organization)
+    end
+  end
 end

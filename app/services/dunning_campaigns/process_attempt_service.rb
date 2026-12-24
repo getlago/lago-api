@@ -16,6 +16,7 @@ module DunningCampaigns
 
     def call
       return result unless organization.auto_dunning_enabled?
+      return result if organization.billing_paused?
       return result unless applicable_dunning_campaign?
       return result unless dunning_campaign_threshold_reached?
 

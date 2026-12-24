@@ -11,7 +11,8 @@ module Clock
     private
 
     def due_customer_ids
-      Customer.with_due_billing_operations(Time.current).order(:id).ids
+      # A deactivated organization bills no contract until it is reactivated.
+      Customer.with_due_billing_operations(Time.current).without_paused_billing.order(:id).ids
     end
   end
 end

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class ContractRateCardTerm < ApplicationRecord
+  include BillingPausable
+
   APPLICATION_TIMINGS = {
     current_billing_cycle: "current_billing_cycle",
     next_billing_cycle: "next_billing_cycle"

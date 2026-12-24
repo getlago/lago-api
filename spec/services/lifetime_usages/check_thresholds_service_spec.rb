@@ -188,4 +188,29 @@ RSpec.describe LifetimeUsages::CheckThresholdsService, transaction: false do
       expect(subscription.invoices.progressive_billing).to be_empty
     end
   end
+
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:current_usage_amount_cents) { 20 }
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:subscription) { create(:subscription, customer: create(:customer, organization: paused_organization)) }
+
+    before do
+      create(:usage_threshold, plan: subscription.plan, amount_cents: 10)
+      charge
+    end
+
+    it "does not create a progressive billing invoice" do
+      expect { service.call }.not_to change(Invoice, :count)
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "creates the invoice for the passed threshold" do
+        expect { service.call }.to change(Invoice, :count).by(1)
+      end
+    end
+  end
 end

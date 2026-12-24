@@ -67,6 +67,21 @@ RSpec.describe Orders::ExecuteService do
         end
       end
 
+      context "when the organization is deactivated" do
+        include_context "with self-serve enabled"
+
+        let(:customer) { create(:customer, organization:) }
+        let(:organization) { create(:organization, :deactivated, feature_flags: ["order_forms"]) }
+
+        it "leaves the order unexecuted" do
+          result = execute_service.call
+
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("organization_deactivated")
+          expect(order.reload).to be_created
+        end
+      end
+
       context "when the order is a one_off" do
         it "delegates to the one_off execute service" do
           allow(Orders::OneOff::ExecuteService).to receive(:call).and_call_original

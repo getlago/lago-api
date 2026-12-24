@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Customer < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Sequenced
   include Currencies
