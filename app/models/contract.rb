@@ -7,6 +7,7 @@
 class Contract < ApplicationRecord
   include BillingPausable
   include BillingPeriodDateDiff
+  include Currencies
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
   include Terminatable
@@ -97,6 +98,7 @@ class Contract < ApplicationRecord
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
   validates :code, uniqueness: {scope: [:organization_id, :external_id]}, allow_nil: true, if: :will_save_change_to_code?
+  validates :currency, inclusion: {in: currency_list}, if: :will_save_change_to_currency?
 
   validate :validate_started_before_ended
   validate :validate_code_unchanged, on: :update
@@ -162,10 +164,11 @@ class Contract < ApplicationRecord
     catalog_plan_id.present?
   end
 
-  # The currency fees bill in: the plan's when there is one, otherwise the
-  # customer's (a plan-less contract), falling back to the organization default.
+  # The currency fees bill in, stored at creation so that a later change of the customer's leaves it.
+  # Only a contract created by a version older than the column has none: it reads its plan's, else
+  # its customer's, else the organization default.
   def currency
-    catalog_plan&.currency || customer.currency || organization.default_currency
+    super || catalog_plan&.currency || customer.currency || organization.default_currency
   end
 
   # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
@@ -313,6 +316,7 @@ end
 #  canceled_at                  :datetime
 #  code                         :string
 #  consolidate_invoice          :boolean          default(TRUE), not null
+#  currency                     :string
 #  ended_at                     :datetime
 #  name                         :string
 #  payment_method_type          :enum             default("provider"), not null

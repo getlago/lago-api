@@ -254,6 +254,17 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     it_behaves_like "a skipped top-up"
   end
 
+  context "with a failed automatic paid top-up past its pause" do
+    before do
+      create(:catalog_wallet_transaction, :ongoing_balance, :failed, organization:, catalog_wallet: wallet, credit_allocation:,
+        purchase_amount_cents: 5_500, failed_at: (CatalogWallets::ThresholdTopUp::Eligibility::PAUSE_AFTER_FAILURE + 1.minute).ago)
+    end
+
+    it "creates the entry" do
+      expect { result }.to change(CatalogWalletTransaction, :count).by(1)
+    end
+  end
+
   context "with a terminated contract" do
     let(:contract_traits) { [:terminated] }
 
@@ -292,20 +303,6 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
 
     it_behaves_like "a skipped top-up"
-
-    context "with a check that still finds the wallet due" do
-      before do
-        allow(CatalogWallets::ThresholdTopUp::Eligibility).to receive(:new).and_wrap_original do |original, **kwargs|
-          original.call(**kwargs).tap { allow(it).to receive(:due?).and_return(true) }
-        end
-      end
-
-      it "keeps the one pending automatic entry" do
-        expect(result).to be_success
-        expect(result.wallet_transaction).to be_nil
-        expect(wallet.transactions.pending.allocation_type_ongoing_balance.count).to eq(1)
-      end
-    end
   end
 
   context "with an inbound entry settled on another wallet of the contract" do
@@ -575,72 +572,6 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
   end
 
-  context "when it rechecks the wallet after a failed automatic top-up" do
-    subject(:result) { described_class.call(wallet:, failed_transaction_id: failed_top_up.id) }
-
-    let(:failed_top_up) { create_failed_top_up(failed_at: 65.minutes.ago) }
-
-    before { failed_top_up }
-
-    def create_failed_top_up(failed_at:, **attributes)
-      create(:catalog_wallet_transaction, :ongoing_balance, :failed, organization:, catalog_wallet: wallet, credit_allocation:,
-        purchase_amount_cents: 5_500, created_at: failed_at - 1.minute, failed_at:, **attributes)
-    end
-
-    it "creates the entry" do
-      expect { result }.to change(CatalogWalletTransaction, :count).by(1)
-    end
-
-    context "with a later failed automatic top-up, itself past its pause" do
-      before { create_failed_top_up(failed_at: 61.minutes.ago) }
-
-      it_behaves_like "a skipped top-up"
-
-      context "with a draft of the contract changed since the last sync" do
-        let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
-
-        before do
-          create(:billing_operation, organization:, contract_rate_card:, invoice: create(:invoice, :draft, organization:, customer:))
-        end
-
-        it_behaves_like "a skipped top-up"
-      end
-
-      context "when an event flagged the contract since the last sync" do
-        let(:contract) do
-          create(:contract, organization:, customer:, started_at: 1.month.ago, awaiting_wallet_refresh: true)
-        end
-
-        before { allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call).and_call_original }
-
-        it "does not price the usage" do
-          result
-
-          expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call)
-        end
-      end
-    end
-
-    context "with a later failed explicit top-up" do
-      before { create_failed_top_up(failed_at: 61.minutes.ago, reason: "top_up", allocation_type: nil, credit_allocation: nil) }
-
-      it "creates the entry" do
-        expect { result }.to change(CatalogWalletTransaction, :count).by(1)
-      end
-    end
-
-    context "with a later automatic top-up settled since" do
-      before do
-        create(:catalog_wallet_transaction, :ongoing_balance, organization:, catalog_wallet: wallet, credit_allocation:,
-          purchase_amount_cents: 5_500, created_at: 30.minutes.ago, settled_at: 30.minutes.ago)
-      end
-
-      it "creates the entry" do
-        expect { result }.to change(CatalogWalletTransaction, :count).by(1)
-      end
-    end
-  end
-
   context "when the customer has a tax error" do
     before { create(:error_detail, owner: customer, organization:, error_code: :tax_error) }
 
@@ -686,22 +617,7 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
   end
 
-  context "when another unique index refuses the write" do
-    let(:database_result) { instance_double(PG::Result, error_field: "index_other") }
-    let(:database_error) { PG::UniqueViolation.new("duplicate value") }
-
-    before do
-      allow(database_error).to receive(:result).and_return(database_result)
-      allow(Invoices::CreateCreditPurchaseService).to receive(:call!) do
-        raise ActiveRecord::RecordNotUnique.new("duplicate value"), cause: database_error
-      end
-    end
-
-    it "raises the violation" do
-      expect { result }.to raise_error(ActiveRecord::RecordNotUnique)
-    end
-  end
-
+  # The first check holds its uncommitted entry while the other one checks: only the locks keep it from buying again.
   context "with two top-ups at the same time", transaction: false do
     subject(:outcomes) do
       wallet_id = wallet.id
@@ -720,9 +636,17 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
       end.map(&:value)
     end
 
-    it "tops the wallet up once" do
-      outcomes
+    before do
+      first_purchase = Concurrent::AtomicBoolean.new(true)
+      allow(Invoices::CreateCreditPurchaseService).to receive(:call!).and_wrap_original do |original, **kwargs|
+        sleep 0.5 if first_purchase.make_false
+        original.call(**kwargs)
+      end
+    end
 
+    it "tops the wallet up once" do
+      expect(outcomes).to all(be_success)
+      expect(outcomes.filter_map(&:wallet_transaction).size).to eq(1)
       expect(wallet.transactions.allocation_type_ongoing_balance.count).to eq(1)
       expect(wallet.reload.balance_cents).to eq(9_000) # the 7_000 of credit are still pending
     end

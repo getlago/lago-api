@@ -199,6 +199,25 @@ RSpec.describe Invoices::CreateOneOffService do
       end.to have_enqueued_job_after_commit(SendWebhookJob)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true do
+      let(:publish_call) { described_class.call(**args) }
+    end
+
+    context "with a valid payment method" do
+      let(:payment_method) { create(:payment_method, organization:, customer:) }
+      let(:payment_method_params) { {payment_method_id: payment_method.id, payment_method_type: "provider"} }
+
+      before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+      it "requests the payment with the payment method params" do
+        result = described_class.call(**args.merge(payment_method_params:))
+
+        expect(result.invoice).to be_finalized
+        expect(Invoices::Payments::CreateService)
+          .to have_received(:call_async).with(invoice: result.invoice, payment_method_params:).once
+      end
+    end
+
     it "produces the invoice.one_off_created activity log once the invoice is finalized" do
       result = described_class.call(**args)
 
@@ -358,6 +377,17 @@ RSpec.describe Invoices::CreateOneOffService do
 
           expect(result.invoice).to be_closed
           expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
+        end
+
+        it "enqueues no webhook and no documents job, and requests no payment" do
+          allow(Invoices::Payments::CreateService).to receive(:call_async)
+
+          result = described_class.call(**args)
+
+          expect(result.invoice).to be_closed
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.one_off_created", Invoice)
+          expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+          expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
         end
       end
     end

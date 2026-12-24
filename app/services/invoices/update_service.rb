@@ -38,6 +38,10 @@ module Invoices
         return result.not_allowed_failure!(code: "payment_status_update_on_draft_invoice")
       end
 
+      if invoice.credit_purchase? && invoice.failed? && (old_payment_status != invoice.payment_status)
+        return result.forbidden_failure!(code: "payment_status_update_on_failed_invoice")
+      end
+
       if params.key?(:ready_for_payment_processing) && !invoice.voided?
         invoice.ready_for_payment_processing = params[:ready_for_payment_processing]
       end

@@ -109,8 +109,10 @@ module CatalogPlans
       # plan_code through the association (so the code must stay stable) and its
       # fees invoice in the plan currency. Once a contract that is not canceled is
       # attached both are frozen; name, description and invoice display name stay editable.
-      if (code_change_requested? || currency_change_requested?) && catalog_plan.attached_to_contracts?
-        result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error!
+      if code_change_requested? || currency_change_requested?
+        # A contract being created on the plan holds FOR KEY SHARE and stores its currency: wait for it.
+        lock_plan!(catalog_plan, lock: "FOR UPDATE")
+        result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error! if catalog_plan.attached_to_contracts?
       end
 
       # Plan-level rate cards freeze the currency too, before any contract: the

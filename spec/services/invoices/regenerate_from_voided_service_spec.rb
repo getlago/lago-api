@@ -766,6 +766,30 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) }
+    end
+
+    context "when the customer skips zero amount invoices and the regenerated invoice is worth zero" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 0}]
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = regenerate_result
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
     it "produces an activity log" do
       invoice = regenerate_result.invoice
 
@@ -776,6 +800,24 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect do
         regenerate_result
       end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+    end
+
+    context "with lago_premium", :premium do
+      it "enqueues GenerateDocumentsJob with email true" do
+        expect do
+          regenerate_result
+        end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: true))
+      end
+
+      context "when organization does not have right email settings" do
+        before { customer.billing_entity.update!(email_settings: []) }
+
+        it "enqueues GenerateDocumentsJob with email false" do
+          expect do
+            regenerate_result
+          end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+        end
+      end
     end
 
     it_behaves_like "syncs invoice" do

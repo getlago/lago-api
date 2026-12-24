@@ -825,6 +825,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               name: "Acme 2023",
               plan_code: nil,
               sync_from_plan: false,
+              currency: "EUR",
               status: "active",
               consolidate_invoice: true,
               purchase_order_number: "PO-42",

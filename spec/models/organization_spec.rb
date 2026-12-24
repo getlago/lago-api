@@ -1069,15 +1069,18 @@ RSpec.describe Organization do
       )
     end
 
+    let(:failed_purchase) { create(:invoice, :credit_purchase, organization:, status: :failed, tax_status: :failed) }
+
     before do
       invoice1
       invoice2
       invoice3
       error_detail1
       error_detail2
+      create(:error_detail, owner: failed_purchase, organization:, error_code: :tax_error, details: {tax_error: "productExternalIdUnknown"})
     end
 
-    it "returns the count of failed tax invoices" do
+    it "returns the count of failed tax invoices, without the failed credit purchases retried by hand" do
       expect(failed_tax_invoices_count).to eq(2)
     end
   end

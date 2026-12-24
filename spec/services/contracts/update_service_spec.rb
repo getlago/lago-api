@@ -78,6 +78,208 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  describe "currency" do
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+
+    %i[draft pending active].each do |status|
+      context "with the current currency on a #{status} contract" do
+        let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:) }
+        let(:params) { {name: "Renamed", currency: "USD"} }
+
+        it "updates the contract" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(name: "Renamed", currency: "USD")
+        end
+      end
+    end
+
+    Contract::STATUSES.keys.each do |status|
+      context "with another currency on a #{status} contract" do
+        let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:) }
+        let(:params) { {name: "Renamed", currency: "EUR"} }
+
+        it "refuses it without changing the contract" do
+          expect { result }.not_to change { contract.reload.attributes }
+          expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+        end
+      end
+    end
+
+    ["XXX", "", nil].each do |currency|
+      context "with #{currency.inspect} as the currency" do
+        let(:params) { {name: "Renamed", currency:} }
+
+        it "refuses it without changing the contract" do
+          expect { result }.not_to change { contract.reload.attributes }
+          expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+        end
+      end
+    end
+
+    context "when the contract has no stored currency" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, currency: nil) }
+
+      it "compares with the plan's currency" do
+        expect(described_class.call(contract:, params: {currency: "USD"})).to be_success
+        expect(described_class.call(contract:, params: {currency: "EUR"}).error.messages).to eq(currency: ["value_is_invalid"])
+      end
+    end
+
+    context "when an active contract is sent another plan with its currency" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+      let(:params) { {plan_code: create(:catalog_plan, organization:, currency: "EUR").code, currency:} }
+      let(:currency) { "EUR" }
+
+      it "refuses the currency, as the plan cannot change" do
+        expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+      end
+
+      context "with its current currency" do
+        let(:currency) { "USD" }
+
+        it "answers that the contract is locked" do
+          expect(result.error.messages).to eq(contract: ["contract_locked"])
+        end
+      end
+    end
+
+    context "when the plan code is unknown" do
+      let(:params) { {plan_code: "unknown", currency: "EUR"} }
+
+      it "answers that the plan is not found" do
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.resource).to eq("plan")
+      end
+
+      context "when the contract has no plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, currency: "USD") }
+
+        it "answers that the plan is not found, not that the currency is invalid" do
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("plan")
+        end
+      end
+    end
+
+    context "when the current plan is sent with another currency" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
+      let(:params) { {name: "Renamed", plan_code: catalog_plan.code, currency: "EUR"} }
+
+      it "refuses it without changing the contract" do
+        expect { result }.not_to change { contract.reload.attributes }
+        expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+      end
+    end
+
+    context "when the new plan's currency changes before it is locked" do
+      let(:other_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+      let(:params) { {plan_code: other_plan.code, currency: "EUR"} }
+
+      before do
+        # Runs once the plan is loaded, and before it is locked.
+        allow(PaymentMethods::ValidateService).to receive(:new).and_wrap_original do |original, *args, **kwargs|
+          other_plan.update!(currency: "CAD")
+          original.call(*args, **kwargs)
+        end
+      end
+
+      it "compares the currency with the locked plan" do
+        expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+        expect(contract.reload.catalog_plan).to eq(catalog_plan)
+      end
+    end
+
+    context "when changing the plan" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:other_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+      let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+      let(:params) { {plan_code: other_plan.code} }
+      let(:old_wallet) { create(:catalog_wallet, organization:, contract:, customer:, currency: "USD") }
+      let(:customer) { create(:customer, organization:, currency: "GBP") }
+
+      before do
+        old_wallet
+        create(:plan_rate_card, organization:, catalog_plan: other_plan, rate_card:)
+        create(:plan_wallet, organization:, catalog_plan: other_plan, currency: "EUR")
+      end
+
+      %i[draft pending].each do |status|
+        context "when the contract is #{status}" do
+          let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, started_at: 1.month.from_now) }
+
+          it "takes the new plan's currency with its rate cards and wallets, and keeps it once the plan is removed" do
+            expect(result).to be_success
+            expect(contract.reload.read_attribute(:currency)).to eq("EUR")
+            expect(contract.applied_rate_cards.sole.rate_card.currency).to eq("EUR")
+            expect(contract.wallets.sole.currency).to eq("EUR")
+            expect(old_wallet.reload).to be_discarded
+
+            expect(described_class.call(contract:, params: {plan_code: nil})).to be_success
+            expect(contract.reload.catalog_plan).to be_nil
+            expect(contract.read_attribute(:currency)).to eq("EUR")
+          end
+        end
+      end
+
+      context "when the contract had no plan" do
+        let(:catalog_plan) { nil }
+        let(:contract) { create(:contract, :pending, organization:, customer:, currency: "USD") }
+
+        it "takes the plan's currency" do
+          expect(result).to be_success
+          expect(contract.reload.read_attribute(:currency)).to eq("EUR")
+        end
+      end
+
+      context "with the new plan's currency" do
+        let(:params) { super().merge(currency: "EUR") }
+
+        it "changes the plan and the currency" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(catalog_plan: other_plan, currency: "EUR")
+        end
+      end
+
+      ["USD", nil].each do |currency|
+        context "with #{currency.inspect} as the currency" do
+          let(:params) { super().merge(name: "Renamed", currency:) }
+
+          it "refuses the change and leaves the contract, its cards and its wallets" do
+            expect { result }.not_to change { [contract.reload.attributes, contract.applied_rate_cards.ids, contract.wallets.ids] }
+            expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+          end
+        end
+      end
+
+      context "when the plan is removed" do
+        let(:params) { {plan_code: nil} }
+
+        it "keeps the stored currency" do
+          expect(result).to be_success
+          expect(contract.reload.read_attribute(:currency)).to eq("USD")
+        end
+
+        context "with another currency" do
+          let(:params) { super().merge(currency: "GBP") }
+
+          it "refuses it and keeps the plan" do
+            expect(result.error.messages).to eq(currency: ["value_is_invalid"])
+            expect(contract.reload.catalog_plan).to eq(catalog_plan)
+          end
+        end
+
+        context "when the contract has no stored currency" do
+          let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, currency: nil) }
+
+          it "stores the removed plan's currency, not the customer's" do
+            expect(result).to be_success
+            expect(contract.reload.read_attribute(:currency)).to eq("USD")
+          end
+        end
+      end
+    end
+  end
+
   context "when no serialized fields change" do
     let(:params) { {} }
 

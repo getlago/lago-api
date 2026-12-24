@@ -6,7 +6,7 @@ module Clock
 
     def perform
       Invoice
-        .failed
+        .retryable_in_batch
         .without_paused_billing
         .joins(:error_details)
         .where("error_details.details ? 'tax_error_message'")
