@@ -94,8 +94,8 @@ module CatalogWallets
 
       wallets = contract_wallets.where(id: spends.map { it.wallet.id })
       if before_tax
-        spendable = CatalogWalletTransaction.where(organization_id: invoice.organization_id).spendable
         after_tax = contract_wallets.not_terminated.where(tax_application: :tax_on_consumption)
+        spendable = CatalogWalletTransaction.spendable.where(organization_id: invoice.organization_id, catalog_wallet_id: after_tax.select(:id))
         wallets = wallets.or(after_tax.where(id: spendable.select(:catalog_wallet_id)))
       end
 
