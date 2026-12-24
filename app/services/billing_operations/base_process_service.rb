@@ -242,7 +242,8 @@ module BillingOperations
           customer:, billing_entity: contract.billing_entity || customer.billing_entity,
           invoice_type: :contract, currency: segments.first.currency, datetime: timestamp,
           recurring: Invoice.recurring_contract?(operations, at: timestamp, timezone: customer.applicable_timezone),
-          purchase_order_number: contract.purchase_order_number
+          purchase_order_number: contract.purchase_order_number,
+          connections: customer.connection_snapshot
         ).invoice
         context = customer.applicable_invoice_grace_period(billing_entity: invoice.billing_entity).positive? ? :draft : :finalize
         outputs = BillingOperations::ComputeInvoiceService.call!(
@@ -302,7 +303,8 @@ module BillingOperations
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, invoice_type: :advance_charges, currency: segments.first.currency,
           datetime: segments.first.billing_at, skip_charges: true,
-          billing_entity:, purchase_order_number: contract.purchase_order_number
+          billing_entity:, purchase_order_number: contract.purchase_order_number,
+          connections: customer.connection_snapshot
         ).invoice
         fee_result = ::Fees::AdvanceChargesService.call!(
           invoice:, billing_contexts: contexts, metered_items: items, billing_at:, recovery_fees:
