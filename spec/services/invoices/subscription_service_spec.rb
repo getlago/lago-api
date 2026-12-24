@@ -1385,6 +1385,30 @@ RSpec.describe Invoices::SubscriptionService do
           end
         end
 
+        context "when the invoice is billed by the activation" do
+          subject(:invoice_service) do
+            described_class.new(
+              subscriptions:,
+              timestamp: timestamp.to_i,
+              invoicing_reason: :subscription_starting,
+              skip_charges: true
+            )
+          end
+
+          it "activates the subscription and finalizes the invoice" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.reload).to have_attributes(
+              status: "finalized",
+              payment_status: "succeeded",
+              total_amount_cents: 0
+            )
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
         context "when the activation fails" do
           before { allow(Subscriptions::ActivateService).to receive(:call!).and_raise(StandardError, "boom") }
 
@@ -1395,6 +1419,14 @@ RSpec.describe Invoices::SubscriptionService do
             expect(result.error.message).to eq("boom")
             expect(rule.reload).to be_pending
             expect(subscription.reload).to be_incomplete
+          end
+
+          # Current behaviour: the invoice is created before the savepoint, so it is kept.
+          # The fixed charges service rolls its invoice back in the same case.
+          it "keeps the invoice in generating status" do
+            invoice_service.call
+
+            expect(customer.invoices.sole.status).to eq("generating")
           end
         end
       end

@@ -857,6 +857,27 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
         end
       end
 
+      context "when a wallet covers the whole amount" do
+        let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 20_000, credits_balance: 200.0) }
+        let(:rule) { subscription.activation_rules.payment.sole }
+
+        before { wallet }
+
+        it "activates the subscription and finalizes the invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            fees_amount_cents: 10_000, # 10 units * 1_000
+            prepaid_credit_amount_cents: 12_000, # 10_000 + 20 % of 10_000
+            total_amount_cents: 0 # 12_000 - 12_000
+          )
+          expect(rule.reload).to be_satisfied
+          expect(subscription.reload).to be_active
+        end
+      end
+
       context "when tax is pending" do
         let(:integration) { create(:anrok_integration, organization:) }
         let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
