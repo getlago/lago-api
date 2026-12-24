@@ -17,10 +17,23 @@ module Integrations
 
     validates :api_key, presence: true
     validates :environment, inclusion: {in: ENVIRONMENTS}
+    validate :validate_api_key_format
+
+    # Missing means off: the setting stays unset until it is written.
+    def lookup_enabled
+      ActiveModel::Type::Boolean.new.cast(get_from_settings("lookup_enabled")) || false
+    end
 
     # A sandbox always calls the demo host, so its test invoices never reach the live Fonoa API.
     def base_url
       organization.sandbox? ? BASE_URLS.fetch("test") : BASE_URLS.fetch(environment)
+    end
+
+    private
+
+    # The key goes in an HTTP header, which cannot hold a line break or another control character.
+    def validate_api_key_format
+      errors.add(:api_key, "invalid_api_key") if api_key.to_s.match?(/[[:cntrl:]]/)
     end
   end
 end

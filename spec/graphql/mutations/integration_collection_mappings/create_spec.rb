@@ -144,6 +144,32 @@ RSpec.describe Mutations::IntegrationCollectionMappings::Create do
     end
   end
 
+  context "with a Fonoa integration" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+    let(:mapping_type) { "fallback_item" }
+    let(:tax_code) { create(:integration_item, integration:, item_type: :tax, external_id: "fs_0504020000") }
+    let(:external_id) { tax_code.external_id }
+
+    it "creates a mapping on a tax code of the integration" do
+      result = create_integration_collection_mapping(input:)
+
+      expect(result).to include("mappingType" => "fallback_item", "externalId" => "fs_0504020000")
+      expect(integration.integration_collection_mappings.sole)
+        .to be_a(IntegrationCollectionMappings::FonoaCollectionMapping)
+    end
+
+    context "when the code is not a tax code of the integration" do
+      let(:external_id) { "fs_unknown" }
+
+      it "answers value_is_invalid on externalId" do
+        result = create_integration_collection_mapping(input:, raw: true)
+
+        expect_unprocessable_entity(result, details: {externalId: ["value_is_invalid"]})
+        expect(integration.integration_collection_mappings).to be_empty
+      end
+    end
+  end
+
   context "with currencies" do
     let(:input) do
       {

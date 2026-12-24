@@ -103,6 +103,32 @@ RSpec.describe Mutations::IntegrationCollectionMappings::Update do
     end
   end
 
+  context "with a Fonoa fallback item mapping" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+    let(:integration_collection_mapping) { create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item) }
+    let(:input) { {id: integration_collection_mapping.id, externalId: external_id, externalName: external_name} }
+
+    context "with another tax code of the integration" do
+      let(:external_id) { create(:integration_item, integration:, item_type: :tax, external_id: "fs_0101010000").external_id }
+
+      it "updates the mapping" do
+        result_data = subject["data"]["updateIntegrationCollectionMapping"]
+
+        expect(result_data).to include("mappingType" => "fallback_item", "externalId" => "fs_0101010000")
+        expect(integration_collection_mapping.reload.external_id).to eq("fs_0101010000")
+      end
+    end
+
+    context "when the code is not a tax code of the integration" do
+      let(:external_id) { "fs_unknown" }
+
+      it "answers value_is_invalid on externalId" do
+        expect_unprocessable_entity(subject, details: {externalId: ["value_is_invalid"]})
+        expect(integration_collection_mapping.reload.external_id).to eq("fs_0504020000")
+      end
+    end
+  end
+
   context "when currencies" do
     let(:integration_collection_mapping) { create(:netsuite_currencies_mapping, integration:) }
 
