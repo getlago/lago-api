@@ -3,8 +3,8 @@
 module CatalogWallets
   module Webhooks
     # Several entries can change the same balance in one transaction. Capture each change under the lock.
-    def self.enqueue_after_commit(webhook_type, *wallets, subscriptions: {})
-      return if wallets.empty? || !subscribed?(wallets.first.organization, webhook_type, cache: subscriptions)
+    def self.enqueue_after_commit(webhook_type, *wallets, webhook_subscription_cache: {})
+      return if wallets.empty? || !subscribed?(wallets.first.organization, webhook_type, webhook_subscription_cache:)
 
       if wallets.many?
         ActiveRecord::Associations::Preloader.new(
@@ -29,11 +29,11 @@ module CatalogWallets
       end
     end
 
-    def self.subscribed?(organization, webhook_type, cache: {})
+    def self.subscribed?(organization, webhook_type, webhook_subscription_cache: {})
       key = [organization.id, webhook_type]
-      return cache[key] if cache.key?(key)
+      return webhook_subscription_cache[key] if webhook_subscription_cache.key?(key)
 
-      cache[key] = organization.product_catalog_enabled? && organization.catalog_wallets_enabled? &&
+      webhook_subscription_cache[key] = organization.product_catalog_enabled? && organization.catalog_wallets_enabled? &&
         organization.webhook_endpoints.listening_to(webhook_type).exists?
     end
   end
