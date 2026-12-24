@@ -513,6 +513,35 @@ RSpec.describe CreditNotes::EstimateService, :premium do
     end
   end
 
+  context "when the total lands on half a cent" do
+    let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR") }
+    let(:tax) { create(:tax, organization:, rate: 10) }
+    let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+    let(:items) { [{fee_id: fee.id, amount_cents: 115}] }
+
+    before do
+      create(:fee_applied_tax, fee:, tax:, tax_rate: 10)
+      create(:invoice_applied_tax, tax:, invoice:)
+    end
+
+    it "estimates the credit note amounts" do
+      result = estimate_service.call
+
+      expect(result).to be_success
+      # total: (115 - 0 + 11.5).round = 127, half a cent rounds up
+      # taxes: 11.5 rounded up to 12, sub total: 115, 127 - 12 = 115, so no adjustment
+      # the balance is only set by the adjustment
+      expect(result.credit_note).to have_attributes(
+        total_amount_cents: 127,
+        taxes_amount_cents: 12,
+        sub_total_excluding_taxes_amount_cents: 115,
+        credit_amount_cents: 127,
+        balance_amount_cents: 0,
+        coupons_adjustment_amount_cents: 0
+      )
+    end
+  end
+
   context "when the rounding differs and there is no tax" do
     let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR") }
     let(:fee) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }

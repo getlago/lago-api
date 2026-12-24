@@ -163,13 +163,13 @@ RSpec.describe CreditNotes::CreateFromProgressiveBillingInvoice do
         create(:invoice_applied_tax, invoice: progressive_billing_invoice, tax: second_tax)
       end
 
-      it "adds the cent lost by rounding each tax on its own" do
+      it "adds one cent to reach a total of 139 with taxes of 13" do
         credit_note = credit_service.call.credit_note
 
         # coupon share: 33 * 140 / 333 = 13.87387, base: 126.12613
-        # requested credit, taxes rounded one by one: (140 - 13.87387 + 9 + 3).round = 138
-        # the credit note rounds the sum of the taxes once: 9.45946 + 3.15315 = 12.61261, so 13
-        # 138 - 13 = 125 is lower than the sub total 126, so one cent is added
+        # taxes of the credit note: 9.45946 + 3.15315 = 12.61261, so 13
+        # the requested credit is (140 - 13.87387 + 9 + 3).round = 138
+        # 138 - 13 = 125 is lower than the sub total 126, so one cent is added: 139
         expect(credit_note).to have_attributes(
           total_amount_cents: 139,
           taxes_amount_cents: 13,
@@ -178,7 +178,7 @@ RSpec.describe CreditNotes::CreateFromProgressiveBillingInvoice do
           balance_amount_cents: 139
         )
         expect(credit_note.precise_taxes_amount_cents.round(5)).to eq(BigDecimal("12.61261"))
-        expect(credit_note.applied_taxes.to_h { |t| [t.tax_rate, t.amount_cents] }).to eq(7.5 => 10, 2.5 => 3)
+        expect(credit_note.applied_taxes.map { |t| [t.tax_rate, t.amount_cents] }).to contain_exactly([7.5, 10], [2.5, 3])
       end
     end
   end

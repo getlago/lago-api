@@ -90,7 +90,8 @@ RSpec.describe CreditNotes::RefreshDraftService do
         credit_note.reload
         # coupon share: 33 * 140 / 333 = 13.87387, base: 126.12613
         # taxes: 9.45946 + 3.15315 = 12.61261, rounded to 13
-        # total: (140 - 13.87387 + 13).round = 139, sub total: 126, so no adjustment
+        # total: (140 - 13.87387 + 13).round = 139, the same with the unrounded taxes
+        # sub total: 126 = 139 - 13, so no adjustment
         expect(credit_note).to have_attributes(
           total_amount_cents: 139,
           taxes_amount_cents: 13,
@@ -99,7 +100,7 @@ RSpec.describe CreditNotes::RefreshDraftService do
           balance_amount_cents: 139
         )
         expect(credit_note.precise_taxes_amount_cents.round(5)).to eq(BigDecimal("12.61261"))
-        expect(credit_note.applied_taxes.to_h { |t| [t.tax_rate, t.amount_cents] }).to eq(7.5 => 10, 2.5 => 3)
+        expect(credit_note.applied_taxes.map { |t| [t.tax_rate, t.amount_cents] }).to contain_exactly([7.5, 10], [2.5, 3])
       end
     end
   end

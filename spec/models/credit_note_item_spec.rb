@@ -89,40 +89,47 @@ RSpec.describe CreditNoteItem do
         expect(credit_note_item.sub_total_excluding_taxes_amount_cents).to eq(98)
       end
     end
+
+    context "with a fractional item amount" do
+      let(:fee) { build(:fee, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 100) }
+      let(:credit_note_item) { build(:credit_note_item, fee:, amount_cents: 100, precise_amount_cents: 100.4) }
+
+      it "uses the rounded item amount for the sub total" do
+        sub_total = credit_note_item.sub_total_excluding_taxes_amount_cents
+
+        expect(sub_total).to be_a(BigDecimal)
+        expect(sub_total).to be_within(0.00001).of(66.66667) # 100 / 300 * (300 - 100)
+      end
+    end
+
+    context "with a zero amount" do
+      let(:item_of_zero_fee) { build(:credit_note_item, fee: build(:fee, amount_cents: 0)) }
+      let(:zero_item) do
+        build(:credit_note_item, fee: build(:fee, amount_cents: 300, precise_amount_cents: 300), amount_cents: 0)
+      end
+
+      it "returns zero when the fee amount is zero" do
+        expect(item_of_zero_fee.sub_total_excluding_taxes_amount_cents).to eq(0)
+        expect(item_of_zero_fee.precise_sub_total_excluding_taxes_amount_cents).to be_a(BigDecimal).and eq(0)
+      end
+
+      it "returns zero when the item amount is zero" do
+        expect(zero_item.sub_total_excluding_taxes_amount_cents).to eq(0)
+      end
+    end
   end
 
-  context "with a fractional item amount" do
-    let(:fee) { build(:fee, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 100) }
-    let(:credit_note_item) { build(:credit_note_item, fee:, amount_cents: 100, precise_amount_cents: 100.4) }
+  describe "#precise_sub_total_excluding_taxes_amount_cents" do
+    context "with a fractional item amount" do
+      let(:fee) { build(:fee, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 100) }
+      let(:credit_note_item) { build(:credit_note_item, fee:, amount_cents: 100, precise_amount_cents: 100.4) }
 
-    it "uses the rounded item amount for the sub total" do
-      sub_total = credit_note_item.sub_total_excluding_taxes_amount_cents
+      it "uses the precise item amount for the precise sub total" do
+        sub_total = credit_note_item.precise_sub_total_excluding_taxes_amount_cents
 
-      expect(sub_total).to be_a(BigDecimal)
-      expect(sub_total).to be_within(0.00001).of(66.66667) # 100 / 300 * (300 - 100)
-    end
-
-    it "uses the precise item amount for the precise sub total" do
-      sub_total = credit_note_item.precise_sub_total_excluding_taxes_amount_cents
-
-      expect(sub_total).to be_a(BigDecimal)
-      expect(sub_total.round(5)).to eq(BigDecimal("66.93333")) # 100.4 * (300 - 100) / 300
-    end
-  end
-
-  context "with a zero amount" do
-    let(:item_of_zero_fee) { build(:credit_note_item, fee: build(:fee, amount_cents: 0)) }
-    let(:zero_item) do
-      build(:credit_note_item, fee: build(:fee, amount_cents: 300, precise_amount_cents: 300), amount_cents: 0)
-    end
-
-    it "returns zero when the fee amount is zero" do
-      expect(item_of_zero_fee.sub_total_excluding_taxes_amount_cents).to eq(0)
-      expect(item_of_zero_fee.precise_sub_total_excluding_taxes_amount_cents).to be_a(BigDecimal).and eq(0)
-    end
-
-    it "returns zero when the item amount is zero" do
-      expect(zero_item.sub_total_excluding_taxes_amount_cents).to eq(0)
+        expect(sub_total).to be_a(BigDecimal)
+        expect(sub_total.round(5)).to eq(BigDecimal("66.93333")) # 100.4 * (300 - 100) / 300
+      end
     end
   end
 end
