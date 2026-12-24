@@ -161,7 +161,9 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
 
         expect(result).to be_success
         expect(result.payment).to be_present
-        expect(result.payment.status).to eq("succeeded")
+        expect(result.payment).to have_attributes(status: "succeeded", payable_payment_status: "succeeded")
+        expect(SendWebhookJob).to have_been_enqueued.with("payment.succeeded", result.payment).once
+        expect(PaymentReceipts::CreateJob).not_to have_been_enqueued
         expect(result.payment.provider_payment_id).to eq(provider_payment_id)
         expect(payable.reload.payment_status).to eq("succeeded")
         payable.invoices.each do |invoice|
@@ -305,6 +307,16 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
     end
 
     context "when payment exists" do
+      it "keeps the request pending while the payment is processing" do
+        result = described_class.call(:update_payment_status, organization_id: organization.id, provider_payment_id:, status: "PENDING")
+
+        expect(result).to be_success
+        expect(payment.reload).to have_attributes(status: "processing", payable_payment_status: "pending")
+        expect(payable.reload).to have_attributes(payment_status: "pending", ready_for_payment_processing: false)
+        expect(SendWebhookJob).not_to have_been_enqueued.with("payment.succeeded", payment)
+        expect(PaymentReceipts::CreateJob).not_to have_been_enqueued
+      end
+
       it "updates payment, payable and invoices status" do
         result = described_class.call(
           :update_payment_status,
@@ -315,7 +327,7 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
         )
 
         expect(result).to be_success
-        expect(result.payment.status).to eq("succeeded")
+        expect(result.payment).to have_attributes(status: "succeeded", payable_payment_status: "succeeded")
         expect(result.payment.provider_payment_id).to eq(payment_response_json.dig("data", "id"))
         expect(result.payable.payment_status).to eq("succeeded")
         [invoice_1, invoice_2].each do |invoice|
@@ -339,7 +351,7 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
         expect(result).to be_success
         expect(result.payment).to be_present
         expect(result.payment.provider_payment_id).to eq("new_payment_id")
-        expect(result.payment.status).to eq("succeeded")
+        expect(result.payment).to have_attributes(status: "succeeded", payable_payment_status: "succeeded")
         expect(result.payable.payment_status).to eq("succeeded")
         [invoice_1, invoice_2].each do |invoice|
           expect(invoice.reload.payment_status).to eq("succeeded")
@@ -403,6 +415,8 @@ RSpec.describe PaymentRequests::Payments::MoneyhashService do
         )
 
         expect(result).to be_success
+        expect(payment.reload.payable_payment_status).to eq("failed")
+        expect(SendWebhookJob).not_to have_been_enqueued.with("payment.succeeded", payment)
         expect(invoice_1.reload).to be_payment_succeeded
         expect(invoice_2.reload).to be_payment_succeeded
       end

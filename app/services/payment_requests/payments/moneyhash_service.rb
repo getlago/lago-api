@@ -29,63 +29,27 @@ module PaymentRequests
 
         moneyhash_result = create_moneyhash_payment
         return result unless moneyhash_result
-        mh_status = moneyhash_result.dig("data", "status")
 
-        payment = Payment.new(
-          organization_id: payable.organization_id,
-          payable: payable,
-          customer:,
-          payment_provider_id: moneyhash_payment_provider.id,
-          payment_provider_customer_id: customer.moneyhash_customer.id,
-          amount_cents: payable.amount_cents,
-          amount_currency: payable.currency&.upcase,
+        result.payment = record_payment(
           provider_payment_id: moneyhash_result.dig("data", "id"),
-          status: moneyhash_payment_provider.determine_payment_status(mh_status)
+          status: moneyhash_result.dig("data", "status")
         )
-
-        payment.save!
-
-        payable_payment_status = moneyhash_payment_provider.payable_payment_status(mh_status)
-
-        update_payable_payment_status(
-          payment_status: payable_payment_status,
-          processing: payment.status == "pending"
-        )
-        update_invoices_payment_status(
-          payment_status: payable_payment_status,
-          payment_refused: payment.provider_refused?(provider_status: mh_status, payable_status: payable_payment_status),
-          processing: payment.status == "pending"
-        )
-        result.payment = payment
-        result.payable_payment_status = payable_payment_status
+        result.payable_payment_status = result.payment&.payable_payment_status
         result
       end
 
       def update_payment_status(organization_id:, provider_payment_id:, status:, amount_cents: nil, metadata: {})
-        payment = Payment.find_by(provider_payment_id:, organization_id:) ||
-          create_payment(organization_id:, provider_payment_id:, metadata:)
+        requests = PaymentRequest.where(organization_id:)
+        @payable = requests.joins(:payments).find_by(payments: {provider_payment_id:}) ||
+          requests.find_by(id: metadata&.dig("lago_payable_id"))
+        return result.not_found_failure!(resource: "payment_request") unless payable
 
-        return handle_missing_payment(organization_id, metadata) unless payment
-
-        @payable = payment.payable
-        result.payment = payment
-        result.payable = @payable
-        return result if payment.payable.payment_succeeded?
-        payment.update!(status: moneyhash_payment_provider.determine_payment_status(status))
-
-        processing = status == "pending"
-        payment_status = moneyhash_payment_provider.payable_payment_status(status)
-        update_payable_payment_status(payment_status:, processing:)
-        update_invoices_payment_status(
-          payment_status:,
-          payment_refused: payment.provider_refused?(provider_status: status, payable_status: payment_status),
-          processing:
-        )
-
-        PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_later if result.payable.payment_failed?
+        result.payable = payable
+        result.payment = record_payment(provider_payment_id:, status:, from_webhook: true)
+        PaymentRequestMailer.with(payment_request: payable).requested.deliver_later if payable.payment_failed?
         result
       rescue BaseService::FailedResult => e
-        PaymentRequestMailer.with(payment_request: payment.payable).requested.deliver_later if result.payable.payment_failed?
+        PaymentRequestMailer.with(payment_request: payable).requested.deliver_later if payable.payment_failed?
         result.fail_with_error!(e)
       end
 
@@ -93,30 +57,37 @@ module PaymentRequests
 
       delegate :organization, :customer, to: :payable
 
-      def handle_missing_payment(organization_id, metadata)
-        return result unless metadata&.key?("lago_payable_id")
-        payment_request = PaymentRequest.find_by(id: metadata["lago_payable_id"], organization_id:)
-        return result unless payment_request
-        return result if payment_request.payment_failed?
+      # The intent and transaction callbacks can report the same payment at the same time.
+      def record_payment(provider_payment_id:, status:, from_webhook: false)
+        payable.with_lock do
+          payment = payable.payments.find_by(provider_payment_id:)
+          next payment if payable.payment_succeeded?
 
-        result.not_found_failure!(resource: "moneyhash_payment")
+          payable.increment_payment_attempts! if from_webhook && !payment
+          payment ||= build_payment(provider_payment_id:)
+          provider = payment.payment_provider
+          payment_status = provider.payable_payment_status(status)
+          payment.update!(status: provider.determine_payment_status(status), payable_payment_status: payment_status)
+
+          processing = payment.status == "processing"
+          update_payable_payment_status(payment_status:, processing:)
+          update_invoices_payment_status(payment_status:, processing:, payment_refused: payment.provider_refused?(provider_status: status))
+
+          if payment_status == "succeeded"
+            SendWebhookJob.perform_after_commit("payment.succeeded", payment)
+            PaymentReceipts::CreateJob.perform_after_commit(payment) if organization.issue_receipts_enabled?
+          end
+
+          payment
+        end
       end
 
-      def create_payment(organization_id:, provider_payment_id:, metadata:)
-        @payable = payable || PaymentRequest.find_by(id: metadata["lago_payable_id"], organization_id:)
-
-        unless payable
-          result.not_found_failure!(resource: "payment_request")
-          return
-        end
-
-        payable.increment_payment_attempts!
-
+      def build_payment(provider_payment_id:)
         Payment.new(
           organization_id: payable.organization_id,
           payable:,
           customer:,
-          payment_provider_id: moneyhash_payment_provider.id,
+          payment_provider: moneyhash_payment_provider,
           payment_provider_customer_id: customer.moneyhash_customer.id,
           amount_cents: payable.total_amount_cents,
           amount_currency: payable.currency&.upcase,

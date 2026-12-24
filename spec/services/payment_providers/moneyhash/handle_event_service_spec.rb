@@ -36,6 +36,43 @@ RSpec.describe PaymentProviders::Moneyhash::HandleEventService do
     end
   end
 
+  context "when a payment request succeeds", :premium do
+    let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+    let(:customer) { create(:customer, organization:, payment_provider: "moneyhash", payment_provider_code: moneyhash_provider.code) }
+    let(:invoice) { create(:invoice, organization:, customer:, payment_status: :pending) }
+    let(:payment_request) { create(:payment_request, organization:, customer:, invoices: [invoice]) }
+    let(:payment) do
+      create(:payment, payable: payment_request, payment_provider: moneyhash_provider, payment_provider_customer: moneyhash_customer,
+        status: "processing", payable_payment_status: "processing")
+    end
+    let(:metadata) { {"lago_payable_type" => "PaymentRequest", "lago_payable_id" => payment_request.id} }
+    let(:event_json) do
+      payload = JSON.parse(File.read("spec/fixtures/moneyhash/intent.processed.json"))
+      payload["data"]["intent_id"] = payment.provider_payment_id
+      payload["data"]["intent"]["custom_fields"] = metadata
+      payload
+    end
+    let(:transaction_event) do
+      payload = JSON.parse(File.read("spec/fixtures/moneyhash/transaction.purchase.successful.json"))
+      payload["intent"].merge!("id" => payment.provider_payment_id, "custom_fields" => metadata)
+      payload
+    end
+
+    it "reports the payment and creates its receipt once across both callbacks" do
+      expect(event_service.call).to be_success
+      expect(payment.reload).to have_attributes(status: "succeeded", payable_payment_status: "succeeded")
+      expect(payment_request.reload).to be_payment_succeeded
+      expect(invoice.reload).to be_payment_succeeded
+
+      described_class.call!(organization:, event_json: transaction_event)
+
+      expect(SendWebhookJob).to have_been_enqueued.with("payment.succeeded", payment).once
+      expect(PaymentReceipts::CreateJob).to have_been_enqueued.with(payment).once
+      perform_enqueued_jobs(only: PaymentReceipts::CreateJob)
+      expect(payment.reload.payment_receipt).to be_present
+    end
+  end
+
   # Intent
   # handle event - intent.processed <-
   # handle event - intent.time_expired <-
