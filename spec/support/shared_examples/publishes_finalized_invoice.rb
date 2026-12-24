@@ -11,7 +11,10 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
     before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
 
     it "enqueues the #{webhook} webhook with the invoice" do
-      expect { publish_call }.to enqueue_matcher(SendWebhookJob, after_commit).with(webhook, Invoice)
+      result = nil
+
+      expect { result = publish_call }.to enqueue_matcher(SendWebhookJob, after_commit).with(webhook, Invoice)
+      expect(SendWebhookJob).to have_been_enqueued.with(webhook, result.invoice)
     end
 
     it "produces the #{webhook} activity log" do
@@ -22,8 +25,11 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
     end
 
     it "enqueues the documents job" do
-      expect { publish_call }
+      result = nil
+
+      expect { result = publish_call }
         .to enqueue_matcher(Invoices::GenerateDocumentsJob, after_commit).with(hash_including(invoice: Invoice))
+      expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
     end
 
     if payment
@@ -51,9 +57,12 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
       end
 
       it "enqueues the accounting sync job" do
-        expect { publish_call }
+        result = nil
+
+        expect { result = publish_call }
           .to enqueue_matcher(Integrations::Aggregator::Invoices::CreateJob, after_commit)
           .with(hash_including(invoice: Invoice))
+        expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
       end
     end
 
@@ -64,9 +73,12 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
       end
 
       it "enqueues the HubSpot sync job" do
-        expect { publish_call }
+        result = nil
+
+        expect { result = publish_call }
           .to enqueue_matcher(Integrations::Aggregator::Invoices::Hubspot::CreateJob, after_commit)
           .with(hash_including(invoice: Invoice))
+        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
       end
     end
   end
