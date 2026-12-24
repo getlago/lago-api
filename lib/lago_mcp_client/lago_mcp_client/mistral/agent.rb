@@ -82,6 +82,7 @@ module LagoMcpClient
         raise if missing_ids.empty?
 
         # An earlier turn left calls without a result: they are answered together with the new message.
+        # The dashboard sends no new message while a turn streams, so these calls belong to a turn that ended.
         results = missing_ids.map { |tool_call_id| function_result(tool_call_id, MISSING_RESULT) }
         mistral_client.append_to_conversation(conversation_id:, inputs: results + inputs, &block)
       end
@@ -90,7 +91,10 @@ module LagoMcpClient
         body = JSON.parse(error.error_body.to_s)
         return [] unless error.error_code.to_i == 400 && body.is_a?(Hash) && body["code"].to_i == PENDING_CALLS_ERROR_CODE
 
-        body["message"].to_s[/for:\s*\[(.*)\]/m, 1].to_s.scan(/['"]([^'"]+)['"]/).flatten
+        ids = body["message"].to_s[/for:\s*\[(.*)\]/m, 1].to_s.scan(/['"]([^'"]+)['"]/).flatten
+        # The ids come from the message text only: a reworded message would leave conversations stuck again.
+        Rails.logger.warn("Mistral pending calls error without parsable call ids") if ids.empty?
+        ids
       rescue JSON::ParserError
         []
       end

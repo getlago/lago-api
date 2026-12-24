@@ -499,6 +499,45 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
       end
     end
 
+    context "when the missing results are refused again" do
+      let(:conversation_id) { "conv_still_stuck" }
+      let(:body) do
+        {
+          object: "Error",
+          message: "Cannot append other inputs while function results are still missing. " \
+            "Provide function results first for: ['call_1', 'call_2']",
+          type: "invalid_request_error",
+          code: 3001
+        }.to_json
+      end
+
+      before do
+        allow(mistral_client).to receive(:append_to_conversation)
+          .and_raise(LagoMcpClient::Mistral::ApiError.new("400", body))
+      end
+
+      it "raises the error after one retry" do
+        expect { agent.chat(user_message) { |_chunk| nil } }
+          .to raise_error(LagoMcpClient::Mistral::ApiError, /#{Regexp.escape(body)}/)
+        expect(mistral_client).to have_received(:append_to_conversation).twice
+      end
+    end
+
+    context "when the pending calls error names no call id" do
+      let(:conversation_id) { "conv_reworded_error" }
+
+      before do
+        allow(Rails.logger).to receive(:warn)
+        allow(mistral_client).to receive(:append_to_conversation)
+          .and_raise(LagoMcpClient::Mistral::ApiError.new("400", {message: "Function results are missing", code: 3001}.to_json))
+      end
+
+      it "logs a warning and raises the error" do
+        expect { agent.chat(user_message) { |_chunk| nil } }.to raise_error(LagoMcpClient::Mistral::ApiError)
+        expect(Rails.logger).to have_received(:warn).with("Mistral pending calls error without parsable call ids")
+      end
+    end
+
     context "when appending the user message fails for another reason" do
       let(:conversation_id) { "conv_other_error" }
 
