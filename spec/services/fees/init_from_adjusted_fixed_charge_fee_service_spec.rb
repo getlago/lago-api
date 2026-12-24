@@ -145,7 +145,7 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
           units: BigDecimal("2.8125"),
           amount_cents: 95, # 2.8125 * 33.6 = 94.5
           precise_amount_cents: 94.5,
-          unit_amount_cents: 33, # 33.6 truncated by the integer column
+          unit_amount_cents: 33, # 33.6 truncated by the integer attribute
           precise_unit_amount: BigDecimal("0.336")
         )
       end

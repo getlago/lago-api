@@ -191,7 +191,18 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
         taxes_amount_cents: 0,
         taxes_precise_amount_cents: 0,
         amount_details: {},
-        pay_in_advance: true
+        pay_in_advance: true,
+        properties: {
+          "from_datetime" => "2024-03-01T00:00:00.000Z",
+          "to_datetime" => "2024-03-31T23:59:59.999Z",
+          "charges_from_datetime" => nil,
+          "charges_to_datetime" => nil,
+          "charges_duration" => nil,
+          "timestamp" => "2024-03-15T00:00:00.000Z",
+          "fixed_charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+          "fixed_charges_to_datetime" => "2024-03-31T23:59:59.999Z",
+          "fixed_charges_duration" => 31
+        }
       )
     end
   end

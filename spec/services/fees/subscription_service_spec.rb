@@ -968,6 +968,34 @@ RSpec.describe Fees::SubscriptionService do
           end
         end
       end
+
+      context "when the clocks change during the period, for a customer behind UTC" do
+        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let(:plan) { create(:plan, organization:, amount_cents: 3000, amount_currency: "EUR") }
+        let(:started_at) { Time.zone.parse("2022-11-01 04:00:00") }
+
+        # November 2022 in New York starts at 04:00 UTC (UTC-4) and ends on 2022-12-01 at 04:59:59 UTC (UTC-5)
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: started_at,
+            to_datetime: Time.zone.parse("2022-12-01 04:59:59.999"),
+            charges_from_datetime: started_at,
+            charges_to_datetime: Time.zone.parse("2022-12-01 04:59:59.999"),
+            charges_duration: 30,
+            timestamp: Time.zone.parse("2022-12-01 12:00:00").to_i
+          )
+        end
+
+        it "counts the days in the customer timezone" do
+          result = fees_subscription_service.call
+
+          expect(result.fee).to have_attributes(
+            amount_cents: 3000, # 30 days in New York * 3000 / 30, the same period covers 31 days in UTC
+            precise_amount_cents: 3000.0,
+            unit_amount_cents: 3000
+          )
+        end
+      end
     end
 
     context "when plan is yearly" do
