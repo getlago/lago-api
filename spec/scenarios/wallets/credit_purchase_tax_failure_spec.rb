@@ -180,6 +180,12 @@ describe "Credit purchase failed on its taxes", :premium do
 
         perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
 
+        updates = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.updated" }
+        expect(updates.pluck(:contract_wallet_transaction)).to contain_exactly(
+          include("status" => "failed", "lago_invoice_id" => invoice.id),
+          include("status" => "pending", "lago_invoice_id" => nil, "failed_at" => nil)
+        )
+
         expect(fetch_invoice(invoice)).to include(
           status: "finalized",
           fees_amount_cents: 8_000,

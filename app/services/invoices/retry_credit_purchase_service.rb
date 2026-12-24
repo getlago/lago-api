@@ -28,6 +28,7 @@ module Invoices
 
           CatalogWallets::Ledger::ReopenService.call!(wallet_transaction:)
           reopen_invoice
+          CatalogWallets::TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.updated", wallet_transaction)
           release_failed_tax_job_lock
           Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_after_commit(invoice:)
           result.invoice = invoice
