@@ -86,7 +86,7 @@ module Invoices
 
       unless invoice.closed?
         SendWebhookJob.perform_after_commit("invoice.one_off_created", invoice)
-        GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+        GenerateDocumentsJob.perform_after_commit(invoice:, notify: invoice.should_deliver_finalized_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
         Invoices::Payments::CreateService.call_async(invoice:, payment_method_params:) unless invoice.skip_automatic_payment?
@@ -184,10 +184,6 @@ module Invoices
 
     def create_one_off_fees(invoice)
       Fees::OneOffService.call!(invoice:, fees:, with_discarded_add_ons:)
-    end
-
-    def should_deliver_email?
-      License.premium? && invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def add_ons

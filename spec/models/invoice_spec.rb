@@ -1382,6 +1382,32 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#should_deliver_finalized_email?" do
+    subject(:method_call) { invoice.should_deliver_finalized_email? }
+
+    let(:invoice) { create(:invoice, organization:, billing_entity:) }
+    let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["invoice.finalized"]) }
+
+    it "returns false without a premium license" do
+      expect(method_call).to eq(false)
+    end
+
+    context "with a premium license", :premium do
+      it "returns true when the billing entity emails finalized invoices" do
+        expect(method_call).to eq(true)
+      end
+
+      context "when the billing entity does not email finalized invoices" do
+        # The organization and the billing entity of the customer keep the setting (factory default).
+        let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["credit_note.created"]) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
+        end
+      end
+    end
+  end
+
   describe "number" do
     let(:organization) { create(:organization, name: "ACME Corporation") }
     let(:billing_entity) { create(:billing_entity, organization:, name: "LAGO") }
