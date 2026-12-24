@@ -4191,6 +4191,56 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#assign_finalization_dates" do
+    subject(:assign_dates) do
+      # 2026-03-11T05:00Z is 2026-03-10T22:00 in Los Angeles (UTC-7)
+      travel_to(Time.utc(2026, 3, 11, 5)) { invoice.assign_finalization_dates }
+    end
+
+    let(:invoice) do
+      create(:invoice, organization:, customer:, issuing_date: Date.new(2026, 3, 1),
+        payment_due_date: Date.new(2026, 3, 1), payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+    end
+    let(:customer) do
+      create(:customer, organization:, timezone: "America/Los_Angeles", subscription_invoice_issuing_date_adjustment:)
+    end
+    let(:subscription_invoice_issuing_date_adjustment) { "align_with_finalization_date" }
+
+    it "issues the invoice on the customer's day and computes the due date from it" do
+      assign_dates
+
+      expect(invoice).to have_attributes(
+        issuing_date: Date.new(2026, 3, 10),
+        payment_due_date: Date.new(2026, 4, 9) # 2026-03-10 + net 30 days
+      )
+    end
+
+    it "does not save the invoice" do
+      assign_dates
+
+      expect(invoice).to have_changes_to_save
+      expect(invoice.reload).to have_attributes(
+        issuing_date: Date.new(2026, 3, 1),
+        payment_due_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    context "when a recurring invoice keeps its anchor date" do
+      let(:subscription_invoice_issuing_date_adjustment) { "keep_anchor" }
+
+      before { create(:invoice_subscription, organization:, invoice:, recurring: true) }
+
+      it "keeps the issuing date and computes the due date from it" do
+        assign_dates
+
+        expect(invoice).to have_attributes(
+          issuing_date: Date.new(2026, 3, 1),
+          payment_due_date: Date.new(2026, 3, 31) # 2026-03-01 + net 30 days
+        )
+      end
+    end
+  end
+
   describe "#payment_term_label" do
     it "labels the snapshotted term against the invoice issuing date" do
       invoice = build(

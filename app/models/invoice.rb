@@ -577,6 +577,12 @@ class Invoice < ApplicationRecord
     contract_processing_date + settings.issuing_date_adjustment
   end
 
+  # Assigns without saving: the caller saves the invoice with its other changes.
+  def assign_finalization_dates
+    self.issuing_date = issuing_date_on_finalization
+    self.payment_due_date = snapshotted_payment_term.due_date_for(issuing_date)
+  end
+
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.
   def regenerated_advance_charges?
     advance_charges? && voided_invoice_id.present?
