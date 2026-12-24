@@ -113,6 +113,41 @@ RSpec.describe PaymentProviderCustomers::BaseCustomer do
     end
   end
 
+  describe ".find_connection" do
+    subject(:connection) { PaymentProviderCustomers::StripeCustomer.find_connection(customer:, payment_provider_id: provider.id) }
+
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:provider) { create(:stripe_provider, organization:) }
+    let(:other_provider) { create(:stripe_provider, organization:) }
+    let(:other_connection) { create(:stripe_customer, customer:, payment_provider: other_provider) }
+
+    before do
+      other_connection
+      create(:gocardless_customer, customer:)
+    end
+
+    it "returns the customer's connection of the same type, whatever its provider" do
+      expect(connection).to eq(other_connection)
+    end
+
+    context "with multi_connection" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+      it "does not return a connection to another provider" do
+        expect(connection).to be_nil
+      end
+
+      context "when the customer has a connection to the provider" do
+        let(:other_connection) { create(:stripe_customer, customer:, payment_provider: provider) }
+
+        it "returns it" do
+          expect(connection).to eq(other_connection)
+        end
+      end
+    end
+  end
+
   describe "#manual?" do
     it "is true for a null-provider row coded manual" do
       expect(described_class.new(payment_provider_id: nil, code: "lago_manual").manual?).to be(true)

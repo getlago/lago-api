@@ -17,10 +17,7 @@ module PaymentProviders
         end
 
         def call
-          provider_customer = PaymentProviderCustomers::StripeCustomer.find_by(
-            customer: customer.id,
-            payment_provider_id:
-          )
+          provider_customer = PaymentProviderCustomers::StripeCustomer.find_connection(customer:, payment_provider_id:)
           provider_customer ||= PaymentProviderCustomers::StripeCustomer.new(
             customer_id: customer.id,
             payment_provider_id:,
