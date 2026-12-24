@@ -501,8 +501,17 @@ describe CatalogWallets::ThresholdTopUp::Eligibility do
         let(:stripe_customer) { nil }
         let(:default_payment_method) { nil }
 
-        it "returns false" do
-          expect(eligibility.due?).to be(false)
+        it "allows a pending top-up" do
+          expect(eligibility.due?).to be(true)
+        end
+
+        context "with a revenue-share partner account", :premium do
+          let(:organization) { create(:organization, premium_integrations: %w[revenue_share]) }
+          let(:customer_attributes) { {account_type: "partner"} }
+
+          it "does not start a payment-gated top-up" do
+            expect(eligibility.due?).to be(false)
+          end
         end
 
         context "with a credit allocation that does not wait for payment" do
@@ -525,8 +534,8 @@ describe CatalogWallets::ThresholdTopUp::Eligibility do
       context "with a provider customer the customer is no longer linked to" do
         let(:customer_attributes) { {payment_provider: nil, payment_provider_code: nil} }
 
-        it "returns false, as no payment is created without the customer's provider" do
-          expect(eligibility.due?).to be(false)
+        it "allows a pending top-up without the old provider" do
+          expect(eligibility.due?).to be(true)
         end
       end
 

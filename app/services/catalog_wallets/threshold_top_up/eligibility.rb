@@ -33,7 +33,7 @@ module CatalogWallets
           return false if partner_account_without_revenue_share?
           return false if paused?
           return false if tax_error?
-          return false if credit_allocation.invoice_requires_successful_payment && cannot_be_charged?
+          return false if credit_allocation.invoice_requires_successful_payment && payment_setup_blocks_top_up?
         end
 
         true
@@ -76,11 +76,10 @@ module CatalogWallets
         customer.error_details.tax_error.exists?
       end
 
-      # Copies the customer side of Invoices::Payments::CreateService: #call_async stops without the customer's
-      # own provider, even when FindService would find the organization's only one, then #should_process_payment?
-      def cannot_be_charged?
+      # Match manual top-ups only when no provider is configured; keep the existing guard for incomplete payment setup.
+      def payment_setup_blocks_top_up?
         return true if customer.partner_account?
-        return true if customer.payment_provider.blank?
+        return false if customer.payment_provider.blank?
 
         provider = PaymentProviders::FindService.call(
           organization_id: customer.organization_id,
