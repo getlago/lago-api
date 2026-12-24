@@ -1014,5 +1014,50 @@ RSpec.describe Fees::ApplyTaxesService do
         end
       end
     end
+
+    context "with two taxes that each leave half a cent" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 250, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+      let(:tax_b) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before do
+        create(:customer_applied_tax, customer:, tax: tax_a)
+        create(:customer_applied_tax, customer:, tax: tax_b)
+      end
+
+      it "rounds each row alone and the fee total once" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13, 13]) # 250 * 5 / 100 = 12.5, rounded per row
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.5, 12.5]) # 250 * 5 / 100, not rounded
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 25, # 12.5 + 12.5, rounded once
+          taxes_precise_amount_cents: 25.0, # 12.5 + 12.5
+          taxes_rate: 10 # 5 + 5
+        )
+        expect(result.applied_taxes.sum(&:amount_cents)).to eq(26) # the rows exceed the fee total by one cent
+      end
+    end
+
+    context "with one tax and a precise amount below the rounded one" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 249.6, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before { create(:customer_applied_tax, customer:, tax: tax_a) }
+
+      it "rounds half up from the rounded amount and keeps the precise one apart" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13]) # 250 * 5 / 100 = 12.5, rounded half up
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.48]) # 249.6 * 5 / 100
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 13, # 12.5 rounded half up
+          taxes_precise_amount_cents: 12.48, # 249.6 * 5 / 100
+          taxes_rate: 5
+        )
+      end
+    end
   end
 end

@@ -9,7 +9,7 @@ RSpec.describe Resolvers::ContractWalletsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {contractId: contract_id, page:, limit:}
+      variables: {contractId: contract_id, page:, limit:, searchTerm: search_term}
     )
   end
 
@@ -47,10 +47,11 @@ RSpec.describe Resolvers::ContractWalletsResolver do
   let(:contract_id) { contract.id }
   let(:page) { nil }
   let(:limit) { nil }
+  let(:search_term) { nil }
   let(:query) do
     <<~GQL
-      query($contractId: ID!, $page: Int, $limit: Int) {
-        contractWallets(contractId: $contractId, page: $page, limit: $limit) {
+      query($contractId: ID!, $page: Int, $limit: Int, $searchTerm: String) {
+        contractWallets(contractId: $contractId, page: $page, limit: $limit, searchTerm: $searchTerm) {
           collection {
             id code name invoiceDisplayName currency taxApplication priority
             topUpMinAmountCents topUpMaxAmountCents balanceCents ongoingBalanceCents
@@ -199,6 +200,17 @@ RSpec.describe Resolvers::ContractWalletsResolver do
       .to eq([["ai_credits", 3, 2, 1, contract.id], ["support_credits", 3, 1, 1, contract.id]])
     # One query per table for the whole page, not one per wallet; the contract is also read once to check it exists.
     expect(queries).to eq(tables.index_with(1).merge("contracts" => 2))
+  end
+
+  context "with a search term" do
+    let(:search_term) { "support" }
+
+    it "returns only the wallets whose name or code contains it" do
+      response = execution["data"]["contractWallets"]
+
+      expect(response["collection"].pluck("id")).to eq([older_wallet.id])
+      expect(response["metadata"]).to eq("currentPage" => 1, "totalCount" => 1)
+    end
   end
 
   context "with pagination" do

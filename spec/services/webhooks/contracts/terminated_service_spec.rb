@@ -38,6 +38,7 @@ RSpec.describe Webhooks::Contracts::TerminatedService do
           "name" => "Annual agreement",
           "plan_code" => nil,
           "sync_from_plan" => false,
+          "currency" => "EUR",
           "status" => "terminated",
           "consolidate_invoice" => false,
           "purchase_order_number" => "PO-123",

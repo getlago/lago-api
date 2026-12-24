@@ -382,6 +382,13 @@ module Integrations
         "'#{value.to_s.gsub(/['\\]/) { |char| "\\#{char}" }}'"
       end
 
+      # Finds a document by its number, or among the customer's documents of its date when it is sent without one.
+      def quickbooks_document_filter(body)
+        return "DocNumber = #{quickbooks_quote(body["docNumber"])}" if body["docNumber"]
+
+        "CustomerRef = #{quickbooks_quote(body.dig("customerRef", "value"))} AND TxnDate = #{quickbooks_quote(body["txnDate"])}"
+      end
+
       # The records the Nango query-entities action returns for a QuickBooks query, or nil when the body has none.
       def quickbooks_query_records(query)
         body = JSON.parse(trigger_action({query:}, action_name: QUICKBOOKS_QUERY_ACTION).body)

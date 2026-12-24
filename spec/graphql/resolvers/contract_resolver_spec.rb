@@ -139,22 +139,34 @@ RSpec.describe Resolvers::ContractResolver do
       GQL
     end
 
-    it "follows the plan's currency when there is one" do
-      expect(execution["data"]["contract"]["currency"]).to eq("EUR")
+    context "with a stored currency" do
+      let(:contract) { create(:contract, organization:, customer:, currency: "GBP") }
+
+      it "returns it, whatever the customer's" do
+        expect(execution["data"]["contract"]["currency"]).to eq("GBP")
+      end
     end
 
-    context "with no catalog plan" do
-      let(:contract) { create(:contract, organization:, customer:) }
+    context "without a stored currency" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, currency: nil) }
 
-      it "falls back to the customer's currency" do
-        expect(execution["data"]["contract"]["currency"]).to eq(customer.currency)
+      it "falls back to the plan's" do
+        expect(execution["data"]["contract"]["currency"]).to eq("EUR")
       end
 
-      context "when the customer has no currency set" do
-        let(:customer) { create(:customer, organization:, currency: nil) }
+      context "with no catalog plan" do
+        let(:catalog_plan) { nil }
 
-        it "falls back to the organization's default currency" do
-          expect(execution["data"]["contract"]["currency"]).to eq(organization.default_currency)
+        it "falls back to the customer's" do
+          expect(execution["data"]["contract"]["currency"]).to eq(customer.currency)
+        end
+
+        context "when the customer has no currency set" do
+          let(:customer) { create(:customer, organization:, currency: nil) }
+
+          it "falls back to the organization's default currency" do
+            expect(execution["data"]["contract"]["currency"]).to eq(organization.default_currency)
+          end
         end
       end
     end

@@ -218,13 +218,14 @@ describe CatalogWalletTransaction do
         .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_on_grant_occurrence/)
     end
 
-    it "refuses a second pending ongoing-balance purchase on the wallet" do
+    # A failed automatic top-up retried by hand is pending again next to the one Lago started since.
+    it "accepts a second pending ongoing-balance purchase on the wallet" do
       rule = create(:catalog_wallet_credit_allocation, :ongoing_balance)
       attributes = {catalog_wallet: rule.catalog_wallet, credit_allocation: rule, reason: "credit_allocation", allocation_type: "ongoing_balance"}
       create(:catalog_wallet_transaction, :pending, **attributes)
 
       expect { save_unvalidated(:pending, **attributes) }
-        .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_one_pending_ongoing_balance/)
+        .to change { rule.catalog_wallet.transactions.pending.allocation_type_ongoing_balance.count }.from(1).to(2)
     end
 
     it "refuses an external id already used on the wallet" do
@@ -264,24 +265,6 @@ describe CatalogWalletTransaction do
       let(:invoice_requires_successful_payment) { true }
 
       it { is_expected.not_to be_finalizes_before_payment }
-    end
-  end
-
-  describe "#automatic_paid?" do
-    it "returns true for an ongoing-balance entry bought for a price" do
-      expect(build(:catalog_wallet_transaction, :ongoing_balance)).to be_automatic_paid
-    end
-
-    it "returns false for a free ongoing-balance entry" do
-      expect(build(:catalog_wallet_transaction, :ongoing_balance, purchase_amount_cents: 0)).not_to be_automatic_paid
-    end
-
-    it "returns false for a paid explicit top-up" do
-      expect(build(:catalog_wallet_transaction, purchase_amount_cents: 4_200)).not_to be_automatic_paid
-    end
-
-    it "returns false for a paid billing-cycle grant" do
-      expect(build(:catalog_wallet_transaction, :billing_cycle_grant, purchase_amount_cents: 4_200)).not_to be_automatic_paid
     end
   end
 

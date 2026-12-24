@@ -578,6 +578,46 @@ RSpec.describe CatalogPlans::UpdateService do
     end
   end
 
+  context "when a contract is being created on the plan", transaction: false do
+    let(:catalog_plan) { create(:catalog_plan, currency: "EUR") }
+    let(:params) { {currency: "USD"} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    # Frees a lock holder left waiting by a failed expectation.
+    after { release << true }
+
+    def hold_contract_creation(external_customer_id, plan_code)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            Contracts::CreateService.call!(
+              organization: Organization.find(catalog_plan.organization_id),
+              params: {external_customer_id:, external_id: "contract-1", code: "initial", plan_code:}
+            )
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    it "waits for the contract, then refuses to change the currency it stored" do
+      customer = create(:customer, organization: catalog_plan.organization)
+      holder = hold_contract_creation(customer.external_id, catalog_plan.code)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      [holder, updater].each(&:join)
+      expect(result.error.messages).to eq(plan: ["plan_locked"])
+      expect(catalog_plan.reload.currency).to eq("EUR")
+      expect(Contract.sole.read_attribute(:currency)).to eq("EUR")
+    end
+  end
+
   context "when two requests write the first metadata at once", transaction: false do
     it "applies them one after the other" do
       catalog_plan_id = catalog_plan.id

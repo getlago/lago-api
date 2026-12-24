@@ -80,7 +80,21 @@ describe Clock::RetryFailedInvoicesJob, job: true do
     end
 
     context "with api limit error" do
-      it "calls the retry service" do
+      let(:failed_purchase) do
+        create(:invoice, :credit_purchase, status: :failed, tax_status: :failed, customer:, organization: customer.organization)
+      end
+
+      before do
+        create(
+          :error_detail,
+          owner: failed_purchase,
+          organization: customer.organization,
+          error_code: :tax_error,
+          details: {tax_error: "validationError", tax_error_message: "You've exceeded your API limit of 10 per second"}
+        )
+      end
+
+      it "calls the retry service, except for a failed credit purchase" do
         current_date = DateTime.parse("22 Jun 2022")
 
         travel_to(current_date) do
@@ -88,6 +102,7 @@ describe Clock::RetryFailedInvoicesJob, job: true do
 
           expect(Invoices::RetryService).to have_received(:call).with(invoice: failed_invoice)
           expect(Invoices::RetryService).not_to have_received(:call).with(invoice: finalized_invoice)
+          expect(Invoices::RetryService).not_to have_received(:call).with(invoice: failed_purchase)
         end
       end
     end
