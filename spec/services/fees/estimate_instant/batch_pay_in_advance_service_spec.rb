@@ -211,6 +211,32 @@ RSpec.describe Fees::EstimateInstant::BatchPayInAdvanceService do
         end
       end
 
+      context "when the currency has no decimals" do
+        let(:plan) { create(:plan, organization:, amount_currency: "JPY") }
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "33.25"}) }
+        let(:properties) { {billable_metric.field_name => 2} }
+
+        it "rounds the total to a whole unit of the currency" do
+          expect(subject.call.fees.sole).to include(
+            amount_cents: 67, # 2 * 33.25 = 66.5 JPY, rounded half up
+            precise_unit_amount: BigDecimal("33.5") # 67 / 2
+          )
+        end
+      end
+
+      context "when the billable metric rounds the units" do
+        let(:billable_metric) { create(:sum_billable_metric, organization:, rounding_function: "ceil", rounding_precision: 0) }
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "0.3325"}) }
+        let(:properties) { {billable_metric.field_name => 2.4} }
+
+        it "prices the rounded units" do
+          expect(subject.call.fees.sole).to include(
+            units: 3, # 2.4 rounded up
+            amount_cents: 100 # 3 * 33.25 = 99.75, rounded half up
+          )
+        end
+      end
+
       context "with pricing unit on the charge" do
         let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "10"}) }
         let(:properties) { {billable_metric.field_name => 1} }
