@@ -5,34 +5,12 @@ require "rails_helper"
 # The connections snapshotted on subscription and credit invoices (invoice_connections) when they are created.
 describe "Invoice connection snapshots with multi_connection enabled" do
   include_context "with multi connection customer"
+  include_context "with billing object REST helpers"
 
   let(:plan) { create(:plan, organization:, code: "monthly", interval: "monthly", amount_cents: 1_000, pay_in_advance: false) }
   let(:premium_plan) { create(:plan, organization:, code: "premium", interval: "monthly", amount_cents: 5_000, pay_in_advance: false) }
   let(:basic_plan) { create(:plan, organization:, code: "basic", interval: "monthly", amount_cents: 500, pay_in_advance: false) }
   let(:advance_plan) { create(:plan, organization:, code: "advance", interval: "monthly", amount_cents: 2_000, pay_in_advance: true) }
-
-  def subscribe(external_id:, plan_code: plan.code, connections: nil, **kwargs)
-    create_subscription(
-      {external_customer_id: customer.external_id, external_id:, plan_code:, billing_time: "calendar", connections:}.compact,
-      **kwargs
-    )
-  end
-
-  def wallet_params(**params)
-    {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"}.merge(params)
-  end
-
-  def update_wallet(wallet, params)
-    api_call { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: params}) }
-  end
-
-  def top_up(wallet, **params)
-    create_wallet_transaction({wallet_id: wallet.id, **params})
-  end
-
-  def interval_rule(**params)
-    {trigger: "interval", interval: "monthly", paid_credits: "10", granted_credits: "0"}.merge(params)
-  end
 
   def run_interval_top_ups
     clock_job { Clock::CreateIntervalWalletTransactionsJob.perform_later }

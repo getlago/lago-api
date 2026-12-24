@@ -31,11 +31,39 @@ RSpec.shared_context "with multi connection customer" do
   end
 end
 
+# REST helpers for subscriptions and wallets, usable with or without the multi_connection flag.
+# The including group defines `organization`, `customer` and, for `subscribe`, `plan`.
+RSpec.shared_context "with billing object REST helpers" do
+  def subscribe(external_id:, plan_code: plan.code, connections: nil, **kwargs)
+    create_subscription(
+      {external_customer_id: customer.external_id, external_id:, plan_code:, billing_time: "calendar", connections:}.compact,
+      **kwargs
+    )
+  end
+
+  def wallet_params(**params)
+    {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"}.merge(params)
+  end
+
+  def update_wallet(wallet, params, **kwargs)
+    api_call(**kwargs) { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: params}) }
+  end
+
+  def top_up(wallet, raise_on_error: true, **params)
+    create_wallet_transaction({wallet_id: wallet.id, **params}, raise_on_error:)
+  end
+
+  def interval_rule(**params)
+    {trigger: "interval", interval: "monthly", paid_credits: "10", granted_credits: "0"}.merge(params)
+  end
+end
+
 RSpec.shared_context "with connections GraphQL mutations" do
   include GraphQLHelper
 
   let(:membership) { create(:membership, organization:) }
   let(:connections_fields) { "connections { category behavior code }" }
+  let(:wallet_fields) { "id #{connections_fields} recurringTransactionRules { lagoId #{connections_fields} }" }
 
   def graphql(query, permissions, variables = {})
     result = execute_graphql(current_user: membership.user, current_organization: organization, permissions:, query:, variables:)
@@ -75,10 +103,19 @@ RSpec.shared_context "with connections GraphQL mutations" do
     GQL
   end
 
+  # Creating a wallet with recurring transaction rules also needs the permission to update it.
   def create_wallet_mutation(input)
-    graphql(<<~GQL, "wallets:create", {input:})
+    graphql(<<~GQL, %w[wallets:create wallets:update], {input:})
       mutation($input: CreateCustomerWalletInput!) {
-        createCustomerWallet(input: $input) { id #{connections_fields} }
+        createCustomerWallet(input: $input) { #{wallet_fields} }
+      }
+    GQL
+  end
+
+  def update_wallet_mutation(input)
+    graphql(<<~GQL, "wallets:update", {input:})
+      mutation($input: UpdateCustomerWalletInput!) {
+        updateCustomerWallet(input: $input) { #{wallet_fields} }
       }
     GQL
   end

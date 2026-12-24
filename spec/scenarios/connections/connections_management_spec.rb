@@ -6,36 +6,14 @@ require "rails_helper"
 # transactions and recurring transaction rules, and reading their routing back.
 describe "Connections management with multi_connection enabled" do
   include_context "with multi connection customer"
+  include_context "with billing object REST helpers"
 
   let(:plan) { create(:plan, organization:, code: "monthly", interval: "monthly", amount_cents: 1_000, pay_in_advance: false) }
   let(:premium_plan) { create(:plan, organization:, code: "premium", interval: "monthly", amount_cents: 5_000, pay_in_advance: false) }
   let(:basic_plan) { create(:plan, organization:, code: "basic", interval: "monthly", amount_cents: 500, pay_in_advance: false) }
 
-  def subscribe(external_id:, plan_code: plan.code, connections: nil, **kwargs)
-    create_subscription(
-      {external_customer_id: customer.external_id, external_id:, plan_code:, billing_time: "calendar", connections:}.compact,
-      **kwargs
-    )
-  end
-
   def fetch_subscription_json(external_id)
     api_call { get_with_token(organization, "/api/v1/subscriptions/#{external_id}") }[:subscription]
-  end
-
-  def wallet_params(**params)
-    {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"}.merge(params)
-  end
-
-  def update_wallet(wallet, params, **kwargs)
-    api_call(**kwargs) { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: params}) }
-  end
-
-  def top_up(wallet, raise_on_error: true, **params)
-    create_wallet_transaction({wallet_id: wallet.id, **params}, raise_on_error:)
-  end
-
-  def interval_rule(**params)
-    {trigger: "interval", interval: "monthly", paid_credits: "10", granted_credits: "0"}.merge(params)
   end
 
   def rule_connections(json)
@@ -407,6 +385,47 @@ describe "Connections management with multi_connection enabled" do
       expect(transaction_data["connections"]).to eq(routing(
         ["payment", "inherit", "gocardless_eu"], ["tax", "inherit", nil], ["accounting", "specific", "xero_eu"], ["crm", "inherit", "salesforce_main"]
       ))
+    end
+
+    it "updates the overrides of a wallet" do
+      wallet_id = create_wallet_mutation(
+        customerId: customer.id, name: "Credits", code: "credits", currency: "EUR", rateAmount: "1", priority: 50,
+        connections: {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}}
+      )["data"]["createCustomerWallet"]["id"]
+
+      wallet_data = update_wallet_mutation(
+        id: wallet_id, priority: 50, connections: {payment: {behavior: "inherit"}, accounting: {code: "xero_eu"}}
+      )["data"]["updateCustomerWallet"]
+
+      expect(wallet_data["connections"]).to eq(routing(
+        ["payment", "inherit", "stripe_us"], ["tax", "inherit", nil], ["accounting", "specific", "xero_eu"], ["crm", "skip", nil]
+      ))
+    end
+
+    it "creates and updates the overrides of a recurring transaction rule", :premium do
+      rule = {trigger: "interval", interval: "monthly", paidCredits: "10", grantedCredits: "0"}
+
+      wallet_data = create_wallet_mutation(
+        customerId: customer.id, name: "Credits", code: "credits", currency: "EUR", rateAmount: "1", priority: 50,
+        recurringTransactionRules: [rule.merge(connections: {crm: {behavior: "skip"}})]
+      )["data"]["createCustomerWallet"]
+
+      rule_data = wallet_data["recurringTransactionRules"].sole
+      expect(rule_data["connections"]).to eq(routing(
+        ["payment", "inherit", "stripe_us"], ["tax", "inherit", nil], ["accounting", "inherit", "netsuite_main"], ["crm", "skip", nil]
+      ))
+
+      wallet_data = update_wallet_mutation(
+        id: wallet_data["id"], priority: 50,
+        recurringTransactionRules: [rule.merge(lagoId: rule_data["lagoId"], connections: {payment: {code: "gocardless_eu"}, crm: {behavior: "inherit"}})]
+      )["data"]["updateCustomerWallet"]
+
+      expect(wallet_data["recurringTransactionRules"].sole).to eq(
+        "lagoId" => rule_data["lagoId"],
+        "connections" => routing(
+          ["payment", "specific", "gocardless_eu"], ["tax", "inherit", nil], ["accounting", "inherit", "netsuite_main"], ["crm", "inherit", "salesforce_main"]
+        )
+      )
     end
   end
 end

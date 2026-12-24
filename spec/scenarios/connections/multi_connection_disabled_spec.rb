@@ -6,6 +6,8 @@ require "rails_helper"
 # no invoice connections, no invoice split by connections, even for records that kept overrides
 # from a time the flag was enabled.
 describe "Connections with multi_connection disabled" do
+  include_context "with billing object REST helpers"
+
   let(:organization) { create(:organization, webhook_url: false, email_settings: []) }
   let(:customer) { create(:customer, organization:, external_id: "cust_single") }
 
@@ -24,13 +26,6 @@ describe "Connections with multi_connection disabled" do
     stripe
     gocardless
     netsuite
-  end
-
-  def subscribe(external_id:, plan_code: plan.code, connections: nil, **kwargs)
-    create_subscription(
-      {external_customer_id: customer.external_id, external_id:, plan_code:, billing_time: "calendar", connections:}.compact,
-      **kwargs
-    )
   end
 
   # An override saved while the flag was enabled.
@@ -64,15 +59,14 @@ describe "Connections with multi_connection disabled" do
     }.not_to change(Invoice, :count)
     expect_feature_unavailable
 
-    wallet_params = {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"}
-    expect { create_wallet(wallet_params.merge(connections:), raise_on_error: false) }.not_to change(Wallet, :count)
+    expect { create_wallet(wallet_params(connections:), raise_on_error: false) }.not_to change(Wallet, :count)
     expect_feature_unavailable
 
     wallet = create_wallet(wallet_params, as: :model)
-    api_call(raise_on_error: false) { put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {wallet: {connections:}}) }
+    update_wallet(wallet, {connections:}, raise_on_error: false)
     expect_feature_unavailable
 
-    expect { create_wallet_transaction({wallet_id: wallet.id, paid_credits: "5", connections:}, raise_on_error: false) }
+    expect { top_up(wallet, paid_credits: "5", connections:, raise_on_error: false) }
       .to not_change(WalletTransaction, :count)
       .and not_change(Invoice, :count)
     expect_feature_unavailable
@@ -129,12 +123,9 @@ describe "Connections with multi_connection disabled" do
       create_one_off_invoice(customer, [add_on])
 
       # Paid credits invoice, from a wallet that kept an override.
-      wallet = create_wallet(
-        {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"},
-        as: :model
-      )
+      wallet = create_wallet(wallet_params, as: :model)
       leftover_override(wallet, gocardless)
-      create_wallet_transaction({wallet_id: wallet.id, paid_credits: "5"})
+      top_up(wallet, paid_credits: "5")
     end
 
     travel_to(Time.zone.parse("2024-01-16T10:00:00")) do
@@ -172,13 +163,7 @@ describe "Connections with multi_connection disabled" do
     wallet = nil
 
     travel_to(Time.zone.parse("2024-01-10T10:00:00")) do
-      wallet = create_wallet(
-        {
-          external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR",
-          recurring_transaction_rules: [{trigger: "interval", interval: "monthly", paid_credits: "10", granted_credits: "0"}]
-        },
-        as: :model
-      )
+      wallet = create_wallet(wallet_params(recurring_transaction_rules: [interval_rule]), as: :model)
       leftover_override(wallet.recurring_transaction_rules.sole, gocardless)
     end
 
@@ -217,21 +202,18 @@ describe "Connections with multi_connection disabled" do
   end
 
   it "refuses recurring transaction rule connections on create and update", :premium do
-    wallet_params = {external_customer_id: customer.external_id, name: "Credits", code: "credits", rate_amount: "1", currency: "EUR"}
-    rule = {trigger: "interval", interval: "monthly", paid_credits: "10", granted_credits: "0"}
-
-    expect { create_wallet(wallet_params.merge(recurring_transaction_rules: [rule.merge(connections: {crm: {behavior: "skip"}})]), raise_on_error: false) }
+    expect { create_wallet(wallet_params(recurring_transaction_rules: [interval_rule(connections: {crm: {behavior: "skip"}})]), raise_on_error: false) }
       .not_to change(Wallet, :count)
     expect_feature_unavailable
 
-    wallet = create_wallet(wallet_params.merge(recurring_transaction_rules: [rule]), as: :model)
+    wallet = create_wallet(wallet_params(recurring_transaction_rules: [interval_rule]), as: :model)
     rule_id = wallet.recurring_transaction_rules.sole.id
 
-    api_call(raise_on_error: false) do
-      put_with_token(organization, "/api/v1/wallets/#{wallet.id}", {
-        wallet: {recurring_transaction_rules: [rule.merge(lago_id: rule_id, connections: {crm: {behavior: "skip"}})]}
-      })
-    end
+    update_wallet(
+      wallet,
+      {recurring_transaction_rules: [interval_rule(lago_id: rule_id, connections: {crm: {behavior: "skip"}})]},
+      raise_on_error: false
+    )
     expect_feature_unavailable
     expect(BillingObjectConnection.count).to eq(0)
   end
@@ -266,6 +248,9 @@ describe "Connections with multi_connection disabled" do
       expect(result["errors"].sole["extensions"]["code"]).to eq("feature_unavailable")
 
       wallet_id = create_wallet_mutation(wallet_input)["data"]["createCustomerWallet"]["id"]
+      result = update_wallet_mutation(id: wallet_id, priority: 50, connections: {payment: {code: "gocardless_eu"}})
+      expect(result["errors"].sole["extensions"]["code"]).to eq("feature_unavailable")
+
       result = create_wallet_transaction_mutation(walletId: wallet_id, paidCredits: "5", connections: {payment: {code: "gocardless_eu"}})
       expect(result["errors"].sole["extensions"]["code"]).to eq("feature_unavailable")
 
@@ -273,6 +258,25 @@ describe "Connections with multi_connection disabled" do
 
       invoice_id = create_invoice_mutation(one_off_input)["data"]["createInvoice"]["id"]
       expect(Invoice.find(invoice_id).invoice_connections).to be_empty
+    end
+
+    it "refuses recurring transaction rule connections on wallet create and update", :premium do
+      wallet_input = {customerId: customer.id, name: "Credits", code: "credits", currency: "EUR", rateAmount: "1", priority: 50}
+      rule = {trigger: "interval", interval: "monthly", paidCredits: "10", grantedCredits: "0"}
+      rule_with_connections = rule.merge(connections: {crm: {behavior: "skip"}})
+
+      result = create_wallet_mutation(wallet_input.merge(recurringTransactionRules: [rule_with_connections]))
+      expect(result["errors"].sole["extensions"]["code"]).to eq("feature_unavailable")
+      expect(Wallet.count).to eq(0)
+
+      wallet_data = create_wallet_mutation(wallet_input.merge(recurringTransactionRules: [rule]))["data"]["createCustomerWallet"]
+      rule_id = wallet_data["recurringTransactionRules"].sole["lagoId"]
+
+      result = update_wallet_mutation(
+        id: wallet_data["id"], priority: 50, recurringTransactionRules: [rule_with_connections.merge(lagoId: rule_id)]
+      )
+      expect(result["errors"].sole["extensions"]["code"]).to eq("feature_unavailable")
+      expect(BillingObjectConnection.count).to eq(0)
     end
   end
 end
