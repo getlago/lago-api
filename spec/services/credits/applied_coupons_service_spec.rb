@@ -412,6 +412,77 @@ RSpec.describe Credits::AppliedCouponsService do
       end
     end
 
+    context "with a subscription fee and a charge fee" do
+      let(:invoice) do
+        create(
+          :invoice,
+          fees_amount_cents: 200,
+          sub_total_excluding_taxes_amount_cents: 200,
+          currency: "EUR",
+          customer: subscription.customer
+        )
+      end
+      let(:charge_fee) { create(:charge_fee, amount_cents: 100, invoice:, subscription:) }
+      let(:coupon_latest) { create(:coupon, allowed_fee_types: ["subscription"]) }
+      let(:applied_coupon_latest) do
+        create(
+          :applied_coupon,
+          coupon: coupon_latest,
+          customer: subscription.customer,
+          amount_cents: latest_amount_cents,
+          amount_currency: plan.amount_currency,
+          created_at: applied_coupon.created_at + 1.day
+        )
+      end
+
+      before { charge_fee }
+
+      context "when a percentage coupon follows a coupon limited to the subscription fee" do
+        let(:latest_amount_cents) { 50 }
+        let(:applied_coupon) do
+          coupon = create(:coupon, coupon_type: "percentage", percentage_rate: 15.00)
+          create(:applied_coupon, coupon:, customer: subscription.customer, percentage_rate: 15.00)
+        end
+
+        it "splits the second coupon by what the first one leaves on each fee" do
+          result = credit_service.call
+
+          # 15 % of (200 - 50) = 22.5, rounded half up
+          expect(result.credits.map { |credit| [credit.applied_coupon, credit.amount_cents] })
+            .to eq([[applied_coupon_latest, 50], [applied_coupon, 23]])
+          expect(result.invoice).to have_attributes(
+            coupons_amount_cents: 73, # 50 + 23
+            sub_total_excluding_taxes_amount_cents: 127 # 200 - 73
+          )
+          expect(fee.reload.precise_coupons_amount_cents).to eq(BigDecimal("57.66667")) # 50 + 23 * (100 - 50) / 150
+          expect(charge_fee.reload.precise_coupons_amount_cents).to eq(BigDecimal("15.33333")) # 23 * 100 / 150
+        end
+      end
+
+      context "when both coupons are limited to the subscription fee" do
+        let(:latest_amount_cents) { 90 }
+        let(:applied_coupon) do
+          coupon = create(:coupon, allowed_fee_types: ["subscription"])
+          create(:applied_coupon, coupon:, customer: subscription.customer, amount_cents: 40, amount_currency: plan.amount_currency)
+        end
+
+        it "caps the second coupon at what the first one leaves on the targeted fee" do
+          result = credit_service.call
+
+          expect(result.credits.map { |credit| [credit.applied_coupon, credit.amount_cents] })
+            .to eq([[applied_coupon, 40], [applied_coupon_latest, 60]]) # 100 - 40, less than the coupon of 90
+          expect(result.invoice).to have_attributes(
+            coupons_amount_cents: 100, # 40 + 60
+            sub_total_excluding_taxes_amount_cents: 100 # 200 - 100, the charge fee
+          )
+          expect(fee.reload.precise_coupons_amount_cents).to eq(100)
+          expect(charge_fee.reload.precise_coupons_amount_cents).to eq(0)
+          expect(applied_coupon.reload.status).to eq("terminated")
+          expect(applied_coupon_latest.reload.status).to eq("active") # 30 left of 90
+        end
+      end
+    end
+
     context "when a fee type limited coupon is combined with a plan limited coupon" do
       let(:invoice) do
         create(

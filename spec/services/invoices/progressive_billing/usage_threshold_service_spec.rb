@@ -321,6 +321,31 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
         expect(invoice.credits.count).to eq(1)
         expect(invoice.fees.count).to eq(1)
       end
+
+      context "with a coupon larger than what the progressive billing credit leaves" do
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 90, amount_currency: "EUR") }
+
+        before { applied_coupon }
+
+        it "caps the coupon at what the progressive billing credit leaves" do
+          result = create_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            progressive_billing_credit_amount_cents: 20,
+            coupons_amount_cents: 80, # 100 - 20, less than the coupon of 90
+            sub_total_excluding_taxes_amount_cents: 0, # 100 - 20 - 80
+            taxes_amount_cents: 0,
+            total_amount_cents: 0,
+            payment_status: "succeeded",
+            status: "finalized"
+          )
+          expect(invoice.fees.sole.precise_coupons_amount_cents).to eq(100) # 20 progressive billing credit + 80 coupon
+          expect(applied_coupon.reload.status).to eq("active") # 10 left of 90
+        end
+      end
     end
 
     it "enqueues a SendWebhookJob" do
