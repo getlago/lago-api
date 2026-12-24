@@ -10,7 +10,8 @@ module Customers
       subscription_invoice_issuing_date_adjustment: [:periodic_invoice_issuing_date_adjustment, Customer::SUBSCRIPTION_INVOICE_ISSUING_DATE_ADJUSTMENTS]
     }.freeze
 
-    def initialize(params:)
+    def initialize(organization:, params:)
+      @organization = organization
       @params = params
       super
     end
@@ -34,7 +35,7 @@ module Customers
       end
 
       integration_types = params[:integration_customers]&.map { |entry| entry[:integration_type] } || []
-      if integration_types.uniq.size != integration_types.size
+      if !organization.feature_flag_enabled?(:multi_connection) && integration_types.uniq.size != integration_types.size
         return result.single_validation_failure!(field: :integration_customers, error_code: "invalid_count_per_integration_type")
       end
 
@@ -43,6 +44,6 @@ module Customers
 
     private
 
-    attr_reader :params
+    attr_reader :organization, :params
   end
 end

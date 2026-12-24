@@ -2,6 +2,8 @@
 
 module V1
   class CustomerSerializer < ModelSerializer
+    BILLING_CONFIGURATION_PROVIDERS = %w[stripe gocardless cashfree adyen moneyhash whop].freeze
+
     # Associations that `serialize` reads without includes, to preload when rendering a list.
     PRELOADS = [
       :billing_entity,
@@ -59,6 +61,7 @@ module V1
       payload = payload.merge(taxes) if include?(:taxes)
       payload = payload.merge(vies_check) if include?(:vies_check)
       payload = payload.merge(integration_customers) if include?(:integration_customers)
+      payload = payload.merge(payment_provider_customers) if include?(:payment_provider_customers)
       payload = payload.merge(applicable_invoice_custom_sections) if include?(:applicable_invoice_custom_sections)
       payload.merge!(error_details) if include?(:error_details)
 
@@ -85,26 +88,11 @@ module V1
         subscription_invoice_issuing_date_adjustment: model.subscription_invoice_issuing_date_adjustment
       }
 
-      case model.payment_provider&.to_sym
-      when :stripe
-        configuration[:provider_customer_id] = model.stripe_customer&.provider_customer_id
-        configuration[:provider_payment_methods] = model.stripe_customer&.provider_payment_methods
-        configuration.merge!(model.stripe_customer&.settings&.symbolize_keys || {})
-      when :gocardless
-        configuration[:provider_customer_id] = model.gocardless_customer&.provider_customer_id
-        configuration.merge!(model.gocardless_customer&.settings&.symbolize_keys || {})
-      when :cashfree
-        configuration[:provider_customer_id] = model.cashfree_customer&.provider_customer_id
-        configuration.merge!(model.cashfree_customer&.settings&.symbolize_keys || {})
-      when :adyen
-        configuration[:provider_customer_id] = model.adyen_customer&.provider_customer_id
-        configuration.merge!(model.adyen_customer&.settings&.symbolize_keys || {})
-      when :moneyhash
-        configuration[:provider_customer_id] = model.moneyhash_customer&.provider_customer_id
-        configuration.merge!(model.moneyhash_customer&.settings&.symbolize_keys || {})
-      when :whop
-        configuration[:provider_customer_id] = model.whop_customer&.provider_customer_id
-        configuration.merge!(model.whop_customer&.settings&.symbolize_keys || {})
+      if BILLING_CONFIGURATION_PROVIDERS.include?(model.payment_provider)
+        provider_customer = model.provider_customer
+        configuration[:provider_customer_id] = provider_customer&.provider_customer_id
+        configuration[:provider_payment_methods] = provider_customer&.provider_payment_methods if model.payment_provider == "stripe"
+        configuration.merge!(provider_customer&.settings&.symbolize_keys || {})
       end
 
       configuration
@@ -125,6 +113,14 @@ module V1
         model.integration_customers,
         ::V1::IntegrationCustomerSerializer,
         collection_name: "integration_customers"
+      ).serialize
+    end
+
+    def payment_provider_customers
+      ::CollectionSerializer.new(
+        model.payment_provider_customers,
+        ::V1::PaymentProviderCustomerSerializer,
+        collection_name: "payment_provider_customers"
       ).serialize
     end
 

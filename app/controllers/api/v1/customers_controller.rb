@@ -169,6 +169,17 @@ module Api
               :targeted_object
             ]
           ],
+          payment_provider_customers: [
+            [
+              :id,
+              :code,
+              :payment_provider,
+              :payment_provider_code,
+              :provider_customer_id,
+              :sync_with_provider,
+              provider_payment_methods: []
+            ]
+          ],
           billing_configuration: [
             :invoice_grace_period,
             :subscription_invoice_issuing_date_anchor,
