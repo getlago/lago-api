@@ -2035,6 +2035,70 @@ RSpec.describe Invoices::CalculateFeesService do
       end
     end
 
+    context "when billed yearly with charges billed monthly" do
+      let(:plan) do
+        create(:plan, organization:, interval:, pay_in_advance:, trial_period:, bill_charges_monthly: true, amount_cents: 12_000)
+      end
+      let(:interval) { "yearly" }
+      let(:started_at) { Time.zone.parse("01 Jan 2022") }
+
+      context "when it's the first month of the yearly period" do
+        let(:timestamp) { Time.zone.parse("01 Jan 2023") }
+
+        it "creates the subscription fee and the charge fee" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(invoice.fees.subscription.sole.amount_cents).to eq(12_000)
+          expect(invoice.fees.charge.count).to eq(1)
+        end
+      end
+
+      context "when it's not the first month of the yearly period" do
+        let(:timestamp) { Time.zone.parse("01 Feb 2023") }
+
+        it "creates the charge fee only" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(invoice.fees.subscription.count).to eq(0)
+          expect(invoice.fees.charge.count).to eq(1)
+        end
+      end
+    end
+
+    context "when billed semiannual with charges billed monthly" do
+      let(:plan) do
+        create(:plan, organization:, interval:, pay_in_advance:, trial_period:, bill_charges_monthly: true, amount_cents: 6_000)
+      end
+      let(:interval) { "semiannual" }
+      let(:started_at) { Time.zone.parse("01 Jan 2022") }
+
+      context "when it's the first month of the semiannual period" do
+        let(:timestamp) { Time.zone.parse("01 Jul 2022") }
+
+        it "creates the subscription fee and the charge fee" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(invoice.fees.subscription.sole.amount_cents).to eq(6_000)
+          expect(invoice.fees.charge.count).to eq(1)
+        end
+      end
+
+      context "when it's not the first month of the semiannual period" do
+        let(:timestamp) { Time.zone.parse("01 Aug 2022") }
+
+        it "creates the charge fee only" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(invoice.fees.subscription.count).to eq(0)
+          expect(invoice.fees.charge.count).to eq(1)
+        end
+      end
+    end
+
     context "when billed quarterly" do
       let(:timestamp) { Time.zone.now.beginning_of_year }
       let(:started_at) { Time.zone.now.beginning_of_year - 2.years }
@@ -2652,6 +2716,30 @@ RSpec.describe Invoices::CalculateFeesService do
       it "returns true" do
         expect(subject).to eq(true)
       end
+
+      context "when plan is weekly" do
+        let(:interval) { "weekly" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
+
+      context "when plan is quarterly" do
+        let(:interval) { "quarterly" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
+
+      context "when plan is semiannual" do
+        let(:interval) { "semiannual" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
     end
 
     context "when plan is yearly" do
@@ -2690,6 +2778,18 @@ RSpec.describe Invoices::CalculateFeesService do
 
         context "when billing_time is calendar" do
           let(:billing_time) { :calendar }
+
+          context "when subscription started in the past and is terminated" do
+            let(:started_at) { DateTime.parse("01 Jan 2022") }
+            let(:created_at) { DateTime.parse("01 Feb 2022") }
+            let(:status) { :terminated }
+            let(:terminated_at) { DateTime.parse("01 Apr 2022") }
+            let(:timestamp) { DateTime.parse("01 Apr 2022") }
+
+            it "returns true" do
+              expect(subject).to eq(true)
+            end
+          end
 
           context "when subscription is terminated" do
             it "returns true" do
@@ -2757,6 +2857,21 @@ RSpec.describe Invoices::CalculateFeesService do
           end
 
           context "when subscription did not start in the past" do
+            context "when subscription is terminated, already billed and it's not the first month" do
+              let(:started_at) { DateTime.parse("01 Jan 2022") }
+              let(:status) { :terminated }
+              let(:terminated_at) { DateTime.parse("01 Feb 2025") }
+              let(:timestamp) { DateTime.parse("01 Feb 2025") }
+
+              before do
+                allow(subscription).to receive(:already_billed?).and_return(true)
+              end
+
+              it "returns false" do
+                expect(subject).to eq(false)
+              end
+            end
+
             context "when it's the first month in yearly period" do
               let(:started_at) { DateTime.parse("01 Jan 2022") }
               let(:timestamp) { DateTime.parse("01 Jan 2022") + 3.years }
@@ -2899,6 +3014,30 @@ RSpec.describe Invoices::CalculateFeesService do
       it "returns true" do
         expect(subject).to eq(true)
       end
+
+      context "when plan is weekly" do
+        let(:interval) { "weekly" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
+
+      context "when plan is quarterly" do
+        let(:interval) { "quarterly" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
+
+      context "when plan is yearly" do
+        let(:interval) { "yearly" }
+
+        it "returns true" do
+          expect(subject).to eq(true)
+        end
+      end
     end
 
     context "when plan is semiannual" do
@@ -2945,6 +3084,16 @@ RSpec.describe Invoices::CalculateFeesService do
 
         context "when billing_time is calendar" do
           let(:billing_time) { :calendar }
+
+          context "when subscription started in the past and it's the seventh month of the first year" do
+            let(:started_at) { DateTime.parse("01 Jan 2022") }
+            let(:created_at) { DateTime.parse("01 Feb 2022") }
+            let(:timestamp) { DateTime.parse("01 Jul 2022") }
+
+            it "returns true" do
+              expect(subject).to eq(true)
+            end
+          end
 
           context "when subscription is terminated" do
             it "returns true" do
@@ -3022,6 +3171,21 @@ RSpec.describe Invoices::CalculateFeesService do
           end
 
           context "when subscription did not start in the past" do
+            context "when subscription is terminated, already billed and it's not the first month" do
+              let(:started_at) { DateTime.parse("01 Jan 2022") }
+              let(:status) { :terminated }
+              let(:terminated_at) { DateTime.parse("01 Feb 2025") }
+              let(:timestamp) { DateTime.parse("01 Feb 2025") }
+
+              before do
+                allow(subscription).to receive(:already_billed?).and_return(true)
+              end
+
+              it "returns false" do
+                expect(subject).to eq(false)
+              end
+            end
+
             context "when it's the first month in semiannual period" do
               let(:started_at) { DateTime.parse("01 Jan 2022") }
               let(:timestamp) { DateTime.parse("01 Jan 2022") + 3.years }
