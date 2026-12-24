@@ -93,6 +93,12 @@ class Payment < ApplicationRecord
     payment_provider&.payment_type
   end
 
+  def provider_refused?(provider_status: status, payable_status: payable_payment_status)
+    return false unless payment_type_provider? && provider_payment_id.present? && payable_status.to_s == "failed"
+
+    payment_provider&.refused_status?(provider_status) == true
+  end
+
   def gated_subscription_activation?
     payable.subscription_payment_gated?
   end

@@ -113,6 +113,7 @@ class SendWebhookJob < ApplicationJob
     "contract_wallet.updated" => Webhooks::ContractWallets::UpdatedService,
     "contract_wallet_transaction.created" => Webhooks::ContractWalletTransactions::CreatedService,
     "contract_wallet_transaction.updated" => Webhooks::ContractWalletTransactions::UpdatedService,
+    "contract_wallet_transaction.payment_failure" => Webhooks::ContractWalletTransactions::PaymentFailureService,
     "contract.created" => Webhooks::Contracts::CreatedService,
     "contract.updated" => Webhooks::Contracts::UpdatedService,
     "contract.published" => Webhooks::Contracts::PublishedService,

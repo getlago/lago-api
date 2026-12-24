@@ -7,7 +7,7 @@ RSpec.describe Resolvers::EventTypesResolver do
     %w[
       plan_wallet.created plan_wallet.updated plan_wallet.deleted
       contract_wallet.created contract_wallet.updated
-      contract_wallet_transaction.created contract_wallet_transaction.updated
+      contract_wallet_transaction.created contract_wallet_transaction.updated contract_wallet_transaction.payment_failure
     ]
   end
 

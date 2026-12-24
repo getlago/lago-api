@@ -20,6 +20,7 @@ describe Invoices::ResolveCreditPurchasePaymentService do
       customer:,
       status: invoice_status,
       payment_status:,
+      credit_purchase_payment_refused: payment_status == :failed,
       tax_status:,
       issuing_date: Date.new(2026, 11, 29),
       payment_due_date: Date.new(2026, 12, 9),
@@ -211,12 +212,15 @@ describe Invoices::ResolveCreditPurchasePaymentService do
       expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current, settled_at: nil)
     end
 
-    it "only reports the failed entry and keeps the invoice hidden" do
+    it "reports both the status change and the payment failure without exposing the invoice" do
       perform_enqueued_jobs(only: SendWebhookJob) { result }
 
-      webhook = organization.webhooks.sole
-      expect(webhook.webhook_type).to eq("contract_wallet_transaction.updated")
-      expect(webhook.payload.fetch("contract_wallet_transaction").fetch("lago_invoice_id")).to be_nil
+      expect(organization.webhooks.pluck(:webhook_type)).to contain_exactly(
+        "contract_wallet_transaction.updated", "contract_wallet_transaction.payment_failure"
+      )
+      organization.webhooks.each do |webhook|
+        expect(webhook.payload.fetch("contract_wallet_transaction").fetch("lago_invoice_id")).to be_nil
+      end
     end
 
     context "when the payment succeeded since" do
@@ -279,8 +283,9 @@ describe Invoices::ResolveCreditPurchasePaymentService do
         expect { result }.to not_change { wallet.reload.balance_cents }.from(5_000)
           .and not_change { invoice.reload.attributes }
           .and have_enqueued_job(SendWebhookJob).with("contract_wallet_transaction.updated", wallet_transaction, anything)
+          .and have_enqueued_job(SendWebhookJob).with("contract_wallet_transaction.payment_failure", wallet_transaction, anything)
 
-        expect(SendWebhookJob).to have_been_enqueued.once
+        expect(SendWebhookJob).to have_been_enqueued.twice
         expect(result).to be_success
         expect(invoice).to have_attributes(status: "finalized", payment_status: "failed")
         expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current, settled_at: nil)

@@ -625,6 +625,13 @@ contract_wallet_transaction_updated:
   deprecated: false
   product_catalog_only: true
   feature_flag: catalog_wallets
+contract_wallet_transaction_payment_failure:
+  name: contract_wallet_transaction.payment_failure
+  description: Payment for a contract wallet top-up has failed
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
 wallet_created:
   name: wallet.created
   description: A new wallet has been created

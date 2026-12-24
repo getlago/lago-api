@@ -22,6 +22,14 @@ RSpec.describe PaymentRequests::UpdateService do
       expect(result.payable).to be_payment_succeeded
     end
 
+    context "when webhook notification is enabled" do
+      let(:webhook_notification) { true }
+
+      it "reports the payment status after commit" do
+        expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("payment_request.payment_status_updated", payment_request)
+      end
+    end
+
     context "when payment_request does not exist" do
       let(:payment_request) { nil }
 

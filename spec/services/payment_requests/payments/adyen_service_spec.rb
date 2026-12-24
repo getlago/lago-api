@@ -185,6 +185,14 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
       payment
     end
 
+    {"Refused" => true, "failed" => true, "Cancelled" => false}.each do |response, refused|
+      context "when Adyen reports #{response} for a credit purchase" do
+        let(:status) { response }
+
+        it_behaves_like "a failed payment request with a credit purchase", refused:
+      end
+    end
+
     context "when one-time payment references a payment request from another organization" do
       it "does not create a payment" do
         result = nil

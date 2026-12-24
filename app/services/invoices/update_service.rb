@@ -4,10 +4,12 @@ module Invoices
   class UpdateService < BaseService
     Result = BaseResult[:invoice]
 
-    def initialize(invoice:, params:, webhook_notification: false)
+    def initialize(invoice:, params:, webhook_notification: false, provider_update: false, payment_refused: false)
       @invoice = invoice
       @params = params
       @webhook_notification = webhook_notification
+      @provider_update = provider_update
+      @payment_refused = payment_refused
 
       super
     end
@@ -31,6 +33,38 @@ module Invoices
         )
       end
 
+      if invoice.credit_purchase? && params.key?(:payment_status)
+        invoice.with_lock("FOR NO KEY UPDATE") { update_credit_purchase }
+      else
+        update_invoice
+      end
+    rescue ActiveRecord::RecordInvalid => e
+      result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_invoice_metadata_on_invoice_id_and_key" => :key)
+    end
+
+    private
+
+    attr_reader :invoice, :params, :webhook_notification, :provider_update, :payment_refused
+
+    def update_credit_purchase
+      # Another payment can settle the invoice after the provider handler reads it but before this lock.
+      status = params[:payment_status].to_s
+      if provider_update && invoice.payment_succeeded? && status != "succeeded"
+        result.invoice = invoice
+        return result
+      end
+
+      # A queued job resolves the current failure, even if a different attempt enqueued it.
+      if invoice.payment_status != status
+        invoice.credit_purchase_payment_refused = status == "failed" && payment_refused
+      end
+
+      update_invoice
+    end
+
+    def update_invoice
       old_payment_status = invoice.payment_status
       invoice.payment_status = params[:payment_status] if params.key?(:payment_status)
 
@@ -68,21 +102,13 @@ module Invoices
 
       result.invoice = invoice
       result
-    rescue ActiveRecord::RecordInvalid => e
-      result.record_validation_failure!(record: e.record)
-    rescue ActiveRecord::RecordNotUnique => e
-      unique_index_failure!(e, "index_invoice_metadata_on_invoice_id_and_key" => :key)
     end
-
-    private
-
-    attr_reader :invoice, :params, :webhook_notification
 
     def schedule_post_processing_jobs(old_payment_status)
       if params.key?(:payment_status)
         handle_prepaid_credits(params[:payment_status])
         handle_payment_gated_activation(params[:payment_status])
-        handle_credit_purchase_payment(params[:payment_status])
+        handle_credit_purchase_payment
         update_fees_payment_status
         expire_open_checkout_urls(old_payment_status)
         cancel_open_provider_payment(old_payment_status)
@@ -150,12 +176,13 @@ module Invoices
         .perform_after_commit(subscription, invoice, payment_status.to_sym)
     end
 
-    def handle_credit_purchase_payment(payment_status)
+    def handle_credit_purchase_payment
       return unless invoice.credit_purchase?
       return unless invoice.open? || invoice.closed? || invoice.finalized?
 
-      if %i[succeeded failed].include?(payment_status.to_sym)
-        Invoices::ResolveCreditPurchasePaymentJob.perform_after_commit(invoice, payment_status.to_sym)
+      # A retry can recover a lost job. The purchase lock protects the transition and its webhooks.
+      if invoice.payment_succeeded? || invoice.payment_failed?
+        Invoices::ResolveCreditPurchasePaymentJob.perform_after_commit(invoice, invoice.payment_status.to_sym)
       end
     end
 

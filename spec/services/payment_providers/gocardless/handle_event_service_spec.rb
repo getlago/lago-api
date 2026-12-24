@@ -18,6 +18,18 @@ RSpec.describe PaymentProviders::Gocardless::HandleEventService do
   let(:service_result) { Invoices::Payments::GocardlessService::RESULTS.fetch(:update_payment_status).new }
   let(:payment_provider) { create(:gocardless_provider) }
 
+  {"failed" => true, "cancelled" => false}.each do |action, refused|
+    context "when a contract wallet payment is #{action}" do
+      let(:payment_provider) { create(:gocardless_provider, organization:) }
+      let(:provider) { payment_provider }
+      let(:event_json) do
+        {resource_type: "payments", action:, links: {payment: payment.provider_payment_id}, metadata:}.to_json
+      end
+
+      it_behaves_like "a failed contract wallet payment", refused:
+    end
+  end
+
   describe "#call" do
     context "when succeeded payment event" do
       it "routes the event to an other service" do

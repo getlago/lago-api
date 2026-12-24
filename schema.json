@@ -42018,6 +42018,12 @@
               "deprecationReason": null
             },
             {
+              "name": "contract_wallet_transaction_payment_failure",
+              "description": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "wallet_created",
               "description": null,
               "isDeprecated": false,
