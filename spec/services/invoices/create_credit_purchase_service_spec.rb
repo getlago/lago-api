@@ -590,6 +590,62 @@ describe Invoices::CreateCreditPurchaseService do
     end
   end
 
+  context "with connections" do
+    let(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+    let(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+    before do
+      gocardless
+      xero
+    end
+
+    context "when the multi_connection flag is enabled" do
+      before { organization.enable_feature_flag!(:multi_connection) }
+
+      it "snapshots the customer default connections on the invoice" do
+        expect(result.invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+        ])
+      end
+
+      context "when the contract overrides the customer default connections" do
+        let(:moneyhash) { create(:moneyhash_customer, customer:, organization:) }
+
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: moneyhash)
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots the pinned connection and leaves out the skipped category" do
+          expect(result.invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: moneyhash.id, integration_customer_id: nil)
+          ])
+        end
+      end
+    end
+
+    context "when the multi_connection flag is disabled" do
+      it "snapshots no connection" do
+        expect(result.invoice.invoice_connections).to be_empty
+      end
+
+      context "when the contract overrides the customer default connections" do
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: create(:moneyhash_customer, customer:, organization:))
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots no connection" do
+          expect(result).to be_success
+          expect(result.invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+  end
+
   context "when the contract has no purchase order number" do
     let(:contract) { create(:contract, organization:, customer:, purchase_order_number: nil) }
 

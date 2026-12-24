@@ -7,6 +7,7 @@ module Billing
       :organization,
       :organization_id,
       :customer,
+      :connection_snapshot,
       :purchase_order_number,
       :started_at,
       :terminated_at,

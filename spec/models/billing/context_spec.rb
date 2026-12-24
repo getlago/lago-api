@@ -72,6 +72,24 @@ RSpec.describe Billing::Context do
       expect(context.timezone).to eq(subscription.customer.applicable_timezone)
     end
 
+    context "with connections" do
+      let(:subscription) { create(:subscription) }
+      let(:stripe) { create(:stripe_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: subscription.customer, organization: subscription.organization) }
+      let(:xero) { create(:xero_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+
+      before do
+        stripe
+        xero
+        create(:billing_object_connection, owner: subscription, organization: subscription.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "returns the subscription overrides over the customer default connections" do
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
+      end
+    end
+
     context "when the subscription has a billing entity" do
       let(:billing_entity) { build_stubbed(:billing_entity) }
       let(:subscription) { build_stubbed(:subscription, billing_entity:) }
@@ -256,6 +274,24 @@ RSpec.describe Billing::Context do
 
       it "delegates termination checks" do
         expect(context.terminated_at?(terminated_at + 1.second)).to be(true)
+      end
+    end
+
+    context "with connections" do
+      let(:contract) { create(:contract) }
+      let(:stripe) { create(:stripe_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: contract.customer, organization: contract.organization) }
+      let(:xero) { create(:xero_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+
+      before do
+        stripe
+        xero
+        create(:billing_object_connection, owner: contract, organization: contract.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "returns the contract overrides over the customer default connections" do
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
       end
     end
 
