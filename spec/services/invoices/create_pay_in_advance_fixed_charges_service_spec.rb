@@ -802,6 +802,14 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
         expect(Invoices::Payments::CreateService).to have_received(:call_async)
       end
 
+      it "keeps the subscription gated when there is an amount to pay" do
+        result = invoice_service.call
+
+        expect(result.invoice.total_amount_cents).to eq(12_000) # 10 units * 1_000 + 20 %
+        expect(subscription.activation_rules.payment.sole).to be_pending
+        expect(subscription.reload).to be_incomplete
+      end
+
       context "when invoice total is zero" do
         let(:fixed_charge_event) do
           create(:fixed_charge_event, subscription:, fixed_charge:, units: 0,
@@ -818,6 +826,54 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
         it "activates the subscription" do
           invoice_service.call
 
+          expect(subscription.reload).to be_active
+        end
+
+        it "finalizes the invoice and publishes it as a regular invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            payment_status: "succeeded",
+            total_amount_cents: 0
+          )
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+        end
+
+        context "when the activation fails" do
+          before { allow(Subscriptions::ActivateService).to receive(:call!).and_raise(StandardError, "boom") }
+
+          it "returns the error and rolls back the invoice and the rule" do
+            result = nil
+
+            expect { result = invoice_service.call }.not_to change(Invoice, :count)
+
+            expect(result).to be_failure
+            expect(result.error.message).to eq("boom")
+            expect(rule.reload).to be_pending
+            expect(subscription.reload).to be_incomplete
+          end
+        end
+      end
+
+      context "when a wallet covers the whole amount" do
+        let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 20_000, credits_balance: 200.0) }
+        let(:rule) { subscription.activation_rules.payment.sole }
+
+        before { wallet }
+
+        it "activates the subscription and finalizes the invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            fees_amount_cents: 10_000, # 10 units * 1_000
+            prepaid_credit_amount_cents: 12_000, # 10_000 + 20 % of 10_000
+            total_amount_cents: 0 # 12_000 - 12_000
+          )
+          expect(rule.reload).to be_satisfied
           expect(subscription.reload).to be_active
         end
       end
