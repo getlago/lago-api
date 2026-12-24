@@ -75204,7 +75204,7 @@
             },
             {
               "name": "attributedUsage",
-              "description": "Query the attributed usage of one tree level of an active subscription",
+              "description": "Query the attributed usage of one tree level of an active or terminated subscription",
               "args": [
                 {
                   "name": "filters",
@@ -75260,7 +75260,7 @@
                 },
                 {
                   "name": "fromDatetime",
-                  "description": "Defaults to the current billing period",
+                  "description": "Defaults to the current billing period, or to the last one of a terminated subscription",
                   "type": {
                     "kind": "SCALAR",
                     "name": "ISO8601DateTime",
@@ -75272,7 +75272,7 @@
                 },
                 {
                   "name": "toDatetime",
-                  "description": "Defaults to the current billing period",
+                  "description": "Defaults to the current billing period, or to the last one of a terminated subscription",
                   "type": {
                     "kind": "SCALAR",
                     "name": "ISO8601DateTime",
