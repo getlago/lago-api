@@ -5,12 +5,6 @@ module Webhooks
     # The object is the contract. The body is the render that the sender passes in `options[:contract_entitlement]`,
     # the same one as the activity log: a removed entitlement cannot be rendered after the write.
     module ContractEntitlementPayload
-      RenderedBody = Data.define(:body) do
-        def for_webhook! = self
-
-        def serialize = body.to_h
-      end
-
       private
 
       def object_serializer

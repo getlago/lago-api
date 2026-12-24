@@ -16,6 +16,7 @@ module CatalogWallets
           next unless wallet_transaction.pending?
 
           wallet_transaction.update!(status: :failed, failed_at: Time.current)
+          TransactionWebhooks.enqueue_after_commit("contract_wallet_transaction.updated", wallet_transaction)
         end
 
         result.wallet_transaction = wallet_transaction
