@@ -162,6 +162,16 @@ RSpec.describe IntegrationCustomers::CreateService do
           expect(a_request(:any, /.*/)).not_to have_been_made
         end
       end
+
+      context "when sync with provider is true" do
+        let(:sync_with_provider) { true }
+        let(:external_customer_id) { nil }
+
+        it "creates the link without storing sync_with_provider" do
+          expect(service_call.integration_customer.reload).to have_attributes(external_customer_id: nil, settings: {})
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
     end
 
     context "with netsuite premium integration present", :premium do
