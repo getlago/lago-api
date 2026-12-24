@@ -153,7 +153,7 @@ module PaymentRequests
             payable.invoices.credit_purchase,
             payment_status:,
             payment_refused: true,
-            webhook_notification: false
+            webhook_notification: true
           )
         end
 

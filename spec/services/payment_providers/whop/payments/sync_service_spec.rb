@@ -190,7 +190,7 @@ RSpec.describe PaymentProviders::Whop::Payments::SyncService do
   context "when Whop refuses a hosted checkout before creating a local payment" do
     include_context "with contract wallet transaction webhooks"
 
-    let(:event_types) { ["contract_wallet_transaction.payment_failure"] }
+    let(:event_types) { %w[contract_wallet_transaction.payment_failure invoice.payment_status_updated] }
     let(:event_type) { "payment.failed" }
     let(:payable) { invoice }
     let(:invoice) do
@@ -224,7 +224,10 @@ RSpec.describe PaymentProviders::Whop::Payments::SyncService do
         perform_enqueued_jobs(only: SendWebhookJob)
 
         expect(entry.reload).to be_failed
-        expect(endpoint.webhooks.sole.payload.dig("contract_wallet_transaction", "lago_id")).to eq(entry.id)
+        expect(endpoint.webhooks.pluck(:webhook_type, :object_id)).to contain_exactly(
+          ["contract_wallet_transaction.payment_failure", entry.id],
+          ["invoice.payment_status_updated", invoice.id]
+        )
       end
 
       context "when the buyer canceled" do
@@ -290,7 +293,8 @@ RSpec.describe PaymentProviders::Whop::Payments::SyncService do
 
       expect(invoice.reload).to be_payment_succeeded
       expect(entry.reload).to be_settled
-      expect(endpoint.webhooks.count).to eq(1)
+      expect(endpoint.webhooks.where(webhook_type: "contract_wallet_transaction.payment_failure").count).to eq(1)
+      expect(endpoint.webhooks.where(webhook_type: "invoice.payment_status_updated").count).to eq(2)
     end
 
     context "when the invoice belongs to another organization" do

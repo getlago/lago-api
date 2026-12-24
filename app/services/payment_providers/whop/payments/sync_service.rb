@@ -98,8 +98,8 @@ module PaymentProviders
             next unless invoice.purchased_catalog_wallet_transaction&.pending?
 
             Invoices::UpdateService.call!(
-              invoice:, params: {payment_status: :failed, ready_for_payment_processing: true},
-              provider_update: true, payment_refused: true
+              invoice:, params: {payment_status: "failed", ready_for_payment_processing: true},
+              provider_update: true, payment_refused: true, webhook_notification: true
             )
           end
         end

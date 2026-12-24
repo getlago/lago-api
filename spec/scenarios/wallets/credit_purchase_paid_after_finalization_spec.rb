@@ -307,9 +307,8 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
           expect(fetch_invoice).to include(status: "finalized", payment_status: "failed")
           expect(fetch_transaction).to include(status: "failed")
           expect(webhooks_sent.pluck(:webhook_type)).to include(
-            "payment_request.payment_failure", "contract_wallet_transaction.updated"
+            "payment_request.payment_failure", "contract_wallet_transaction.updated", "invoice.payment_status_updated"
           )
-          expect(webhooks_sent.pluck(:webhook_type)).not_to include("invoice.payment_status_updated")
           failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
           expect(failure[:contract_wallet_transaction]).to include("lago_id" => wallet_transaction.id, "lago_invoice_id" => invoice.id)
 
@@ -319,7 +318,7 @@ describe "Credit purchase paid after its invoice is finalized", :premium do
           )
 
           webhook_types = webhooks_sent.pluck(:webhook_type)
-          expect(webhook_types).not_to include("invoice.payment_status_updated")
+          expect(webhook_types.count("invoice.payment_status_updated")).to eq(1)
           expect(webhook_types.count("contract_wallet_transaction.payment_failure")).to eq(1)
           expect(webhook_types.count("contract_wallet_transaction.updated")).to eq(1)
         end
