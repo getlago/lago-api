@@ -1582,4 +1582,66 @@ RSpec.describe Fees::SubscriptionService do
       end
     end
   end
+
+  context "when the first billing is prorated and the draft fee is adjusted" do
+    let(:plan) { create(:plan, organization:, amount_cents: 5007, amount_currency: "EUR") }
+    let(:started_at) { Time.zone.parse("2022-04-25 00:00:00") }
+    let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+    let(:boundaries) do
+      BillingPeriodBoundaries.new(
+        from_datetime: started_at,
+        to_datetime: Time.zone.parse("2022-04-30 23:59:59"),
+        charges_from_datetime: started_at,
+        charges_to_datetime: Time.zone.parse("2022-04-30 23:59:59"),
+        charges_duration: 30,
+        timestamp: Time.zone.parse("2022-05-01 00:00:00").to_i
+      )
+    end
+    # Holds the columns that Fees::SubscriptionService reads.
+    let(:adjusted_fee) do
+      unit_precise_amount_cents = BigDecimal(adjustment[:unit_amount] || "0") * 100
+
+      create(
+        :adjusted_fee,
+        invoice:,
+        subscription:,
+        fee: nil,
+        properties: {from_datetime: boundaries.from_datetime, to_datetime: boundaries.to_datetime},
+        adjusted_units: adjustment.key?(:units) && !adjustment.key?(:unit_amount),
+        adjusted_amount: adjustment.key?(:units) && adjustment.key?(:unit_amount),
+        units: adjustment[:units] || 0,
+        unit_amount_cents: unit_precise_amount_cents.round,
+        unit_precise_amount_cents:,
+        invoice_display_name: adjustment[:invoice_display_name]
+      )
+    end
+    let(:adjusted_subscription_fee) { fees_subscription_service.call.fee.reload }
+
+    before { adjusted_fee }
+
+    # Unlike the estimate and the regeneration:
+    # - the precise amount keeps the unrounded prorated amount: 2.5 * 1001.4 = 2503.5
+    # - the fee is a new one, so an omitted display name leaves it without a name
+    # This group builds the adjusted fee row itself and does not use `stored_fee_attributes`.
+    it_behaves_like "an adjusted subscription fee",
+      precise_amount_for_units: "2503.5",
+      omitted_display_name: nil,
+      display_name_only: {
+        units: 1,
+        unit_amount_cents: 1001,
+        precise_unit_amount: "10.01",
+        amount_cents: 1001,
+        precise_amount_cents: "1001.4"
+      }
+
+    context "with units only" do
+      let(:adjustment) { {units: 2.5, invoice_display_name: "New name"} }
+
+      it "links the adjusted fee to the new fee" do
+        new_fee = adjusted_subscription_fee
+
+        expect(adjusted_fee.reload.fee).to eq(new_fee)
+      end
+    end
+  end
 end

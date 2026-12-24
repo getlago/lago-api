@@ -1496,6 +1496,61 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         end
       end
     end
+
+    context "when the voided subscription fee is prorated" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: adjustment[:units],
+            unit_amount_cents: adjustment[:unit_amount], # in currency units, despite its name
+            invoice_display_name: adjustment[:invoice_display_name]
+          }.compact
+        ]
+      end
+      let(:adjusted_subscription_fee) { regenerate_result.invoice.fees.sole.reload }
+
+      before { original_fee.update!(stored_fee_attributes) }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      # Unlike the two other services, a display name without units sets the units and the amounts to 0.
+      # This is the current behavior, not a rule to keep.
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 0,
+          unit_amount_cents: 0,
+          precise_unit_amount: "0",
+          amount_cents: 0,
+          precise_amount_cents: "0"
+        }
+
+      context "when the stored fee has several units" do
+        let(:adjustment) { {units: 3} }
+        let(:stored_fee_attributes) do
+          {
+            invoice_display_name: "Old name",
+            units: 5,
+            amount_cents: 6173, # 5 * 1234.5 = 6172.5
+            precise_amount_cents: BigDecimal("6172.5"),
+            unit_amount_cents: 1235, # 1234.5 rounded half up
+            precise_unit_amount: BigDecimal("12.345")
+          }
+        end
+
+        it "multiplies the rounded unit amount of the stored fee, not its exact unit amount nor its total" do
+          expect(adjusted_subscription_fee).to have_attributes(
+            units: 3,
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.35"), # 1235 / 100
+            amount_cents: 3705, # 3 * 1235, and not 3 * 1234.5 = 3703.5 rounded to 3704
+            precise_amount_cents: 3705 # 3 * 1235
+          )
+        end
+      end
+    end
   end
 
   context "when the voided invoice is advance_charges" do
