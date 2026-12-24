@@ -348,14 +348,14 @@ RSpec.describe Fees::CreateTrueUpService do
     end
 
     context "with distinct rounded and precise usage" do
-      let(:used_precise_amount_cents) { BigDecimal("700.25") }
+      let(:used_precise_amount_cents) { BigDecimal("700.75") }
 
       it "keeps the rounded and the precise totals apart" do
         expect(result.true_up_fee).to have_attributes(
           amount_cents: 300, # 1000 - 700
-          precise_amount_cents: BigDecimal("299.75"), # 1000 - 700.25
-          unit_amount_cents: 300,
-          precise_unit_amount: BigDecimal("2.9975") # from the precise total
+          precise_amount_cents: BigDecimal("299.25"), # 1000 - 700.75
+          unit_amount_cents: 300, # from the rounded total
+          precise_unit_amount: BigDecimal("2.9925") # 299.25 / 100, from the precise total
         )
       end
     end

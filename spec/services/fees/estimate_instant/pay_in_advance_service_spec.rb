@@ -214,9 +214,14 @@ RSpec.describe Fees::EstimateInstant::PayInAdvanceService do
       let(:charge) { create(:percentage_charge, :pay_in_advance, plan:, billable_metric:, properties: {rate: "10", fixed_amount: "2"}) }
       let(:properties) { {billable_metric.field_name => 0} }
 
-      # Current behaviour: the unit amount divides by zero, while a real pay in advance fee gets 0.
+      # Current behaviour, not a contract: the unit amount divides by zero, while a real pay in advance fee gets 0.
+      # A fix changes this example.
       it "returns the fixed amount with an infinite unit amount" do
-        expect(subject.call.fees.sole).to include(units: 0, amount_cents: 200, precise_unit_amount: BigDecimal("Infinity"))
+        expect(subject.call.fees.sole).to include(
+          units: 0,
+          amount_cents: 200, # 0 * 10% + 2 EUR
+          precise_unit_amount: BigDecimal("Infinity")
+        )
       end
     end
 
@@ -236,6 +241,7 @@ RSpec.describe Fees::EstimateInstant::PayInAdvanceService do
         estimate = subject.call.fees.sole
         serialized = V1::FeeSerializer.new(fee).serialize
 
+        # A key added to the estimate is added here too.
         expect(estimate.keys).to match_array(%i[
           lago_id lago_charge_id lago_charge_filter_id lago_invoice_id lago_true_up_fee_id lago_true_up_parent_fee_id
           lago_subscription_id external_subscription_id lago_customer_id external_customer_id item pay_in_advance invoiceable

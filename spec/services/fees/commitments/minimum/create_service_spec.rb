@@ -104,7 +104,7 @@ RSpec.describe Fees::Commitments::Minimum::CreateService do
           expect(service_call.fee.reload).to have_attributes(
             amount_cents: 667, # 1000 - 333
             precise_amount_cents: BigDecimal("666.6"), # 1000 - 333.4
-            unit_amount_cents: 667,
+            unit_amount_cents: 667, # from the rounded total
             precise_unit_amount: BigDecimal("6.67") # 667 / 100, not 6.666
           )
         end
