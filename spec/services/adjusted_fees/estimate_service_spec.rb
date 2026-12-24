@@ -296,6 +296,31 @@ RSpec.describe AdjustedFees::EstimateService do
         end
       end
     end
+
+    context "when the stored fee is prorated" do
+      let(:fee_subscription) { create(:fee, invoice:, subscription:, fee_type: :subscription, **stored_fee_attributes) }
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          units: adjustment[:units],
+          unit_precise_amount: adjustment[:unit_amount],
+          invoice_display_name: adjustment[:invoice_display_name]
+        }.compact
+      end
+      let(:adjusted_subscription_fee) { result.fee }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 1,
+          unit_amount_cents: 1001,
+          precise_unit_amount: "10.01",
+          amount_cents: 1001,
+          precise_amount_cents: "1001.4"
+        }
+    end
   end
 
   context "when adjusting fixed charge fees" do

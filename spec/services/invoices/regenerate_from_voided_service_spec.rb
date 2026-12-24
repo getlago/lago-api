@@ -1454,6 +1454,37 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         end
       end
     end
+
+    context "when the voided subscription fee is prorated" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: adjustment[:units],
+            unit_amount_cents: adjustment[:unit_amount], # in currency units, despite its name
+            invoice_display_name: adjustment[:invoice_display_name]
+          }.compact
+        ]
+      end
+      let(:adjusted_subscription_fee) { regenerate_result.invoice.fees.sole.reload }
+
+      before { original_fee.update!(stored_fee_attributes) }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      # Unlike the two other services, a display name without units sets the units and the amounts to 0.
+      # This is the current behavior, not a rule to keep.
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 0,
+          unit_amount_cents: 0,
+          precise_unit_amount: "0",
+          amount_cents: 0,
+          precise_amount_cents: "0"
+        }
+    end
   end
 
   context "when the voided invoice is advance_charges" do
