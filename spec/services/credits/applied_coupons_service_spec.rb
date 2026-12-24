@@ -481,6 +481,33 @@ RSpec.describe Credits::AppliedCouponsService do
           expect(applied_coupon_latest.reload.status).to eq("active") # 30 left of 90
         end
       end
+
+      context "when the rounded second coupon is larger than what is left on the targeted fee" do
+        let(:invoice) do
+          create(:invoice, fees_amount_cents: 30, sub_total_excluding_taxes_amount_cents: 30, currency: "EUR", customer: subscription.customer)
+        end
+        let(:fee) { create(:fee, amount_cents: 20, invoice:, subscription:) }
+        let(:charge_fee) { create(:charge_fee, amount_cents: 10, invoice:, subscription:) }
+        let(:applied_coupon) do
+          coupon = create(:coupon, allowed_fee_types: ["subscription", "charge"])
+          create(:applied_coupon, coupon:, customer: subscription.customer, amount_cents: 10, amount_currency: plan.amount_currency)
+        end
+        let(:applied_coupon_latest) do
+          coupon = create(:coupon, coupon_type: "percentage", percentage_rate: 99.00, allowed_fee_types: ["charge"])
+          create(:applied_coupon, coupon:, customer: subscription.customer, percentage_rate: 99.00, created_at: applied_coupon.created_at + 1.day)
+        end
+
+        # Current behaviour: the credits add up to 17 while the fee shares add up to 16.66667.
+        it "caps the coupon share of the fee at the fee amount" do
+          result = credit_service.call
+
+          # 99 % of (10 - 3.33333) = 6.6, rounded to 7
+          expect(result.credits.map { |credit| [credit.applied_coupon, credit.amount_cents] })
+            .to eq([[applied_coupon, 10], [applied_coupon_latest, 7]])
+          expect(fee.reload.precise_coupons_amount_cents).to eq(BigDecimal("6.66667")) # 10 * 20 / 30
+          expect(charge_fee.reload.precise_coupons_amount_cents).to eq(10) # 10 * 10 / 30 + 7 = 10.33333, capped at 10
+        end
+      end
     end
 
     context "when a fee type limited coupon is combined with a plan limited coupon" do

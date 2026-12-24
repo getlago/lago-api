@@ -412,7 +412,7 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
     context "with a coupon, a credit note and a wallet" do
       let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 503, amount_currency: "EUR") }
       let(:credit_note) do
-        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 5_000, balance_amount_cents: 5_000)
+        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), total_amount_cents: 5_000, credit_amount_cents: 5_000, balance_amount_cents: 5_000)
       end
       let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 20_000, credits_balance: 200) }
 

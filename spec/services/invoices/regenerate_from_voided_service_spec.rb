@@ -284,7 +284,7 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
       let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
       let(:credit_note) do
-        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 300, balance_amount_cents: 300)
+        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), total_amount_cents: 300, credit_amount_cents: 300, balance_amount_cents: 300)
       end
       let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 1000, credits_balance: 10) }
 
@@ -564,7 +564,10 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
             total_amount_cents: 0,
             payment_status: "succeeded"
           )
-          expect(invoice.fees.sole.precise_coupons_amount_cents).to eq(1000) # 300 progressive billing credit + 700 coupon
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 1000 # 300 progressive billing credit + 700 coupon
+          )
           expect(applied_coupon.reload.status).to eq("active") # 200 left of 900
         end
       end

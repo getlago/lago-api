@@ -342,7 +342,10 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
             payment_status: "succeeded",
             status: "finalized"
           )
-          expect(invoice.fees.sole.precise_coupons_amount_cents).to eq(100) # 20 progressive billing credit + 80 coupon
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 20,
+            precise_coupons_amount_cents: 100 # 20 progressive billing credit + 80 coupon
+          )
           expect(applied_coupon.reload.status).to eq("active") # 10 left of 90
         end
       end
