@@ -1505,7 +1505,7 @@ RSpec.describe Fees::SubscriptionService do
         timestamp: Time.zone.parse("2022-05-01 00:00:00").to_i
       )
     end
-    # The row that AdjustedFees::CreateService stores for the adjustment.
+    # Holds the columns that Fees::SubscriptionService reads.
     let(:adjusted_fee) do
       unit_precise_amount_cents = BigDecimal(adjustment[:unit_amount] || "0") * 100
 
@@ -1530,6 +1530,7 @@ RSpec.describe Fees::SubscriptionService do
     # Unlike the estimate and the regeneration:
     # - the precise amount keeps the unrounded prorated amount: 2.5 * 1001.4 = 2503.5
     # - the fee is a new one, so an omitted display name leaves it without a name
+    # This group builds the adjusted fee row itself and does not use `stored_fee_attributes`.
     it_behaves_like "an adjusted subscription fee",
       precise_amount_for_units: "2503.5",
       omitted_display_name: nil,
@@ -1540,5 +1541,15 @@ RSpec.describe Fees::SubscriptionService do
         amount_cents: 1001,
         precise_amount_cents: "1001.4"
       }
+
+    context "with units only" do
+      let(:adjustment) { {units: 2.5, invoice_display_name: "New name"} }
+
+      it "links the adjusted fee to the new fee" do
+        new_fee = adjusted_subscription_fee
+
+        expect(adjusted_fee.reload.fee).to eq(new_fee)
+      end
+    end
   end
 end

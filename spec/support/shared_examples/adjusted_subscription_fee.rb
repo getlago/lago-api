@@ -4,7 +4,7 @@
 # The host group defines `adjusted_subscription_fee`: the fee the service returns for `adjustment`,
 # whose keys are the ones the client gave among :units, :unit_amount (in currency units) and :invoice_display_name.
 # A service that starts from a stored fee gives it `stored_fee_attributes`.
-# The parameters are the values on which the services differ today.
+# The parameters are the values on which the services differ today for these inputs.
 RSpec.shared_examples "an adjusted subscription fee" do |precise_amount_for_units:, omitted_display_name:, display_name_only:|
   # 5007 cents / 30 days * 6 days = 1001.4 cents, billed as 1001.
   let(:stored_fee_attributes) do
@@ -21,7 +21,8 @@ RSpec.shared_examples "an adjusted subscription fee" do |precise_amount_for_unit
   context "with units only" do
     let(:adjustment) { {units: 2.5, invoice_display_name: "New name"} }
 
-    it "multiplies the rounded unit amount and rounds the total half up" do
+    # The precise amount of the draft refresh multiplies the unrounded prorated amount instead.
+    it "bills the units times the rounded unit amount, rounded half up" do
       expect(adjusted_subscription_fee).to have_attributes(
         invoice_display_name: "New name",
         units: 2.5,
@@ -66,7 +67,7 @@ RSpec.shared_examples "an adjusted subscription fee" do |precise_amount_for_unit
   context "with a display name only" do
     let(:adjustment) { {invoice_display_name: "New name"} }
 
-    it "returns the renamed fee" do
+    it "renames the fee and returns the expected units and amounts" do
       expect(adjusted_subscription_fee).to have_attributes(
         invoice_display_name: "New name",
         units: display_name_only.fetch(:units),

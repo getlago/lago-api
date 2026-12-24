@@ -320,6 +320,30 @@ RSpec.describe AdjustedFees::EstimateService do
           amount_cents: 1001,
           precise_amount_cents: "1001.4"
         }
+
+      context "when the stored fee has several units" do
+        let(:adjustment) { {units: 3} }
+        let(:stored_fee_attributes) do
+          {
+            invoice_display_name: "Old name",
+            units: 2,
+            amount_cents: 2002,
+            precise_amount_cents: 2002,
+            unit_amount_cents: 1001,
+            precise_unit_amount: BigDecimal("10.01")
+          }
+        end
+
+        it "multiplies the unit amount of the stored fee, not its total" do
+          expect(adjusted_subscription_fee).to have_attributes(
+            units: 3,
+            unit_amount_cents: 1001,
+            precise_unit_amount: BigDecimal("10.01"), # 1001 / 100
+            amount_cents: 3003, # 3 * 1001
+            precise_amount_cents: 3003 # 3 * 1001
+          )
+        end
+      end
     end
   end
 
