@@ -566,10 +566,10 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
 
         it "pays the invoice total, none more than one cent above its fee" do
           expect(result.wallet_transactions).to eq({
-            limited_wallets.first => 998, # floor(998.5)
-            limited_wallets.second => 999, # round(2 x 998.5) - 998
-            limited_wallets.third => 998, # floor(3 x 998.5) - 1997
-            limited_wallets.fourth => 999 # round(4 x 998.5) - 2995, the last wallet
+            limited_wallets.first => 999, # round(998.5): flooring would only move the half cent above the second wallet's share
+            limited_wallets.second => 998, # round(2 x 998.5) - 999
+            limited_wallets.third => 999, # round(3 x 998.5) - 1997, for the same reason as the first wallet
+            limited_wallets.fourth => 998 # round(4 x 998.5) - 2996
           })
         end
       end
@@ -653,6 +653,52 @@ RSpec.describe Credits::AllocatePrepaidCreditsByWalletsService do
         expect(result.wallet_transactions).to eq({
           target_wallet => 1001, # round(1000.6): only the targeted wallet can pay its fee, so flooring would put 0.6 above the 1500.4 share of the unlimited wallet
           unlimited_wallet => 1500 # 2501 - 1001
+        })
+      end
+
+      context "when both wallets would go half a cent above their share" do
+        let(:amount_cents) { 1997 } # 2 x 1000 - 3 cents of coupon
+
+        before do
+          Fee.where(invoice:).find_each { it.update!(amount_cents: 1000, precise_amount_cents: 1000, precise_coupons_amount_cents: 1.5) }
+        end
+
+        it "keeps the cent with the targeted wallet" do
+          expect(result.wallet_transactions).to eq({
+            target_wallet => 999, # round(998.5): flooring would only move the half cent above the unlimited wallet's share
+            unlimited_wallet => 998 # 1997 - 999
+          })
+        end
+      end
+    end
+
+    context "when a later wallet pays the same with either rounding of an earlier one" do
+      let(:fee) { nil }
+      let(:amount_cents) { 3838 } # 1002 + 1018 + 1009 + 1011, less a 5% coupon
+      let(:billable_metrics) { create_list(:billable_metric, 4, organization: customer.organization) }
+      let(:wallets) do
+        Array.new(4) do |index|
+          create(:wallet, :with_inbound_transaction, name: "wallet #{index}", customer:, balance_cents: 10_000,
+            credits_balance: 100.0, priority: index + 1)
+        end
+      end
+
+      before do
+        billable_metrics.zip([1002, 1018, 1009, 1011]).each do |billable_metric, fee_amount|
+          charge = create(:standard_charge, organization: customer.organization, billable_metric:)
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: fee_amount, precise_amount_cents: fee_amount,
+            taxes_precise_amount_cents: 0, precise_coupons_amount_cents: fee_amount * BigDecimal("0.05"))
+        end
+        wallets.each_with_index { |wallet, index| create(:wallet_target, wallet:, billable_metric: billable_metrics[index]) }
+        create(:wallet_target, wallet: wallets.second, billable_metric: billable_metrics.first)
+      end
+
+      it "floors the first wallet, as the second wallet also applies to its fee" do
+        expect(result.wallet_transactions).to eq({
+          wallets.first => 951, # floor(951.90)
+          wallets.second => 968, # round(951.90 + 967.10) - 951
+          wallets.third => 959, # round(2877.55) - 1919, the same with either rounding of the first wallet
+          wallets.fourth => 960 # 3838 - 2878
         })
       end
     end
