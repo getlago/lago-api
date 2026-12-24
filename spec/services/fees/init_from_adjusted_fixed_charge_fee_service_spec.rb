@@ -151,14 +151,15 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
       end
     end
 
-    context "when the fixed charge is discarded" do
+    context "when the adjusted fee is reloaded after its fixed charge is discarded" do
       before do
         adjusted_fee
         fixed_charge.discard!
         adjusted_fee.reload
       end
 
-      # Current behavior: only an invoice regenerated from a voided one can use a discarded fixed charge
+      # Current behavior: a reloaded adjusted fee no longer finds its discarded fixed charge, and only an invoice
+      # regenerated from a voided one falls back to it. An adjusted fee with the fixed charge already loaded does not raise.
       it "raises an error" do
         expect { result }.to raise_error(NotImplementedError, "Chargeable: NilClass is not implemented")
       end

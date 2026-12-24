@@ -344,7 +344,7 @@ RSpec.describe Fees::FixedChargeService, :premium do
 
         context "when the amount lands on half a cent" do
           let(:fixed_charge) do
-            create(:fixed_charge, plan: subscription.plan, charge_model: "standard", prorated: false, properties: {amount: "0.3325"})
+            create(:fixed_charge, plan: subscription.plan, charge_model: "standard", prorated: false, properties: {amount: "0.335"})
           end
 
           before do
@@ -354,7 +354,7 @@ RSpec.describe Fees::FixedChargeService, :premium do
               subscription:,
               fixed_charge:,
               timestamp: boundaries.charges_to_datetime - 2.days,
-              units: 2
+              units: 3
             )
           end
 
@@ -363,11 +363,11 @@ RSpec.describe Fees::FixedChargeService, :premium do
 
             expect(result).to be_success
             expect(result.fee).to have_attributes(
-              units: 2,
-              amount_cents: 67, # 2 * 33.25 = 66.5
-              precise_amount_cents: 66.5,
-              unit_amount_cents: 33, # 33.25 truncated by the integer attribute
-              precise_unit_amount: BigDecimal("0.3325")
+              units: 3,
+              amount_cents: 101, # 3 * 33.5 = 100.5
+              precise_amount_cents: 100.5,
+              unit_amount_cents: 33, # 33.5 truncated by the integer attribute
+              precise_unit_amount: BigDecimal("0.335")
             )
           end
         end
