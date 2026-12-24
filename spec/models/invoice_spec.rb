@@ -2606,6 +2606,78 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#assign_pending_tax_statuses" do
+    subject(:assign_statuses) { invoice.assign_pending_tax_statuses(finalizing:) }
+
+    let(:finalizing) { true }
+    let(:status) { :generating }
+    let(:subscription) { create(:subscription) }
+    let(:gated_subscription) do
+      create(:subscription, :incomplete, :with_activation_rules,
+        activation_rules_config: [{type: "payment", timeout_hours: 48, status: "pending"}])
+    end
+    let(:invoice) do
+      create(
+        :invoice,
+        :with_subscriptions,
+        status:,
+        subscriptions: [subscription],
+        organization: subscription.organization,
+        customer: subscription.customer
+      )
+    end
+
+    it "assigns both statuses without saving the invoice" do
+      assign_statuses
+
+      expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      expect(described_class.find(invoice.id)).to have_attributes(status: "generating", tax_status: nil)
+    end
+
+    context "when the invoice is open and its subscription is not gated" do
+      let(:status) { :open }
+
+      it "assigns the pending status" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
+    context "when the invoice is open and its subscription is gated" do
+      let(:status) { :open }
+      let(:subscription) { gated_subscription }
+
+      it "keeps the invoice open" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "open", tax_status: "pending")
+      end
+    end
+
+    context "when the invoice is not open and its subscription is gated" do
+      let(:subscription) { gated_subscription }
+
+      # Only an open invoice counts as gated.
+      it "assigns the pending status to the invoice" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
+    context "when not finalizing" do
+      let(:finalizing) { false }
+      let(:status) { :draft }
+
+      it "keeps the status of the invoice" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "draft", tax_status: "pending")
+      end
+    end
+  end
+
   describe "#receipt_awaits_finalization?" do
     subject(:receipt_awaits_finalization?) { invoice.receipt_awaits_finalization? }
 

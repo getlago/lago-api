@@ -610,6 +610,12 @@ class Invoice < ApplicationRecord
     credit_purchase? && open? && tax_pending?
   end
 
+  # Statuses of an invoice whose taxes are not known yet. Assigned only: the calling service saves.
+  def assign_pending_tax_statuses(finalizing:)
+    self.status = (subscription_gated? ? :open : :pending) if finalizing
+    self.tax_status = :pending
+  end
+
   # The finalization step creates a purchase's receipt once the real number exists.
   def receipt_awaits_finalization?
     credit_purchase? && !finalized?

@@ -23,7 +23,8 @@ module Invoices
           return result
         end
 
-        set_pending_tax_status!
+        invoice.assign_pending_tax_statuses(finalizing:)
+        invoice.save!
         after_commit { Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:) }
         return result.unknown_tax_failure!(code: "tax_error", message: "unknown taxes")
       end
@@ -46,12 +47,6 @@ module Invoices
     def paid_in_full_before_tax?
       payment = Credits::ApplyWalletsService.call!(invoice:, before_tax: true, full_coverage_only: true)
       payment.prepaid_credit_amount_cents.positive?
-    end
-
-    def set_pending_tax_status!
-      invoice.status = (invoice.subscription_gated? ? :open : :pending) if finalizing
-      invoice.tax_status = :pending
-      invoice.save!
     end
 
     def customer_provider_taxation?
