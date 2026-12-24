@@ -178,9 +178,27 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Anrok do
         let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 100.4) }
         let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 200, precise_coupons_amount_cents: 0.4) }
 
-        it "sends the sum of the allocated fee amounts" do
-          # 199.6 and 199.6 allocate to 200 and 199.
+        it "rounds the subtotal of the charge" do
           expect(fees_payload.sole["amount_cents"]).to eq(399)
+        end
+      end
+
+      context "when other lines share the leftover cents" do
+        let(:third_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:add_on_fees) do
+          create_list(:add_on_fee, 2, invoice:, amount_cents: 100, precise_coupons_amount_cents: 0.5)
+        end
+        let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:grouped_fees) do
+          Integrations::Aggregator::Taxes::Invoices::ChargeFeeGroup.build([first_fee, second_fee, third_fee, *add_on_fees])
+        end
+
+        it "rounds the charge as one line, within one cent of its subtotal" do
+          amounts = fees_payload.to_h { |item| [item["item_id"], item["amount_cents"]] }
+
+          # Lines of 298.8, 99.5 and 99.5 add up to 497.8.
+          expect(amounts.values_at(charge.id, *add_on_fees.map(&:id))).to eq([299, 100, 99])
         end
       end
     end

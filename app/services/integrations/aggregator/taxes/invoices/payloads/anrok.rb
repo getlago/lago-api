@@ -52,7 +52,7 @@ module Integrations
             attr_reader :customer, :integration_customer, :invoice, :fees
 
             def amounts_cents
-              @amounts_cents ||= ChargeFeeGroup.amounts_cents(fees)
+              @amounts_cents ||= round_line_amounts(fees)
             end
 
             def issuing_date

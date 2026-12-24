@@ -6,6 +6,12 @@ module Integrations
       class BasePayload < Integrations::Aggregator::BasePayload
         private
 
+        # Rounds the lines together so they add up to their rounded sum, each within a cent of its subtotal.
+        def round_line_amounts(lines)
+          rounded = Allocation.round_preserving_sum(lines.map(&:sub_total_excluding_taxes_amount_cents))
+          lines.zip(rounded).to_h.compare_by_identity
+        end
+
         def mapped_item(fee)
           if fee.product?
             product_item(fee)

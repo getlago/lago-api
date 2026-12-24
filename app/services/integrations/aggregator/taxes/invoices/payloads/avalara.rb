@@ -68,7 +68,7 @@ module Integrations
             end
 
             def amounts_cents
-              @amounts_cents ||= ChargeFeeGroup.amounts_cents(fees)
+              @amounts_cents ||= round_line_amounts(fees)
             end
 
             def subunit_to_unit(fee)
