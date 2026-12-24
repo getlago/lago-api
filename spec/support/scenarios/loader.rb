@@ -11,20 +11,78 @@ module Scenarios
     NAME = /\A[a-z_][a-z0-9_]*\z/
     INDEX = /\$index\b/
 
-    # One Scenario per test of `tests`, or the one Scenario of a plain file.
-    def load_all(file)
-      data = YAML.safe_load_file(file, aliases: true)
-      return [load(file)] unless data.is_a?(Hash)
+    CACHE_DIR = File.expand_path("../../../tmp/cache/scenarios", __dir__)
+    CACHED_ROOT = File.expand_path("../../scenarios", __dir__)
 
-      tests = data["tests"].is_a?(Array) ? data["tests"].each_index.to_a : [nil]
-      tests.map { |test| load(file, test:) }
+    # One Scenario per test of `tests`, or the one Scenario of a plain file. The file is read and parsed once
+    # for all its tests. A file under spec/scenarios is cached in tmp/ by its content and the loader's inputs,
+    # since parsing and checking cost more than a millisecond.
+    def load_all(file)
+      source = File.read(file)
+      cache = cache_path(file, source)
+      cached = cache && read_cache(cache)
+      return cached if cached
+
+      scenarios = parse_all(file, source)
+      write_cache(cache, scenarios) if cache
+      scenarios
+    end
+
+    def parse_all(file, source)
+      source, data, lines = read(file, source)
+      tests = (data.is_a?(Hash) && data["tests"].is_a?(Array)) ? data["tests"].each_index.to_a : [nil]
+      tests.map { |test| build(file, source, data, lines, test) }
     end
 
     def load(file, test: nil)
-      data = YAML.safe_load_file(file, aliases: true)
+      build(file, *read(file), test)
+    end
+
+    def cache_path(file, source)
+      file = File.expand_path(file)
+      return unless file.start_with?("#{CACHED_ROOT}/")
+
+      File.join(CACHE_DIR, "#{Digest::SHA256.hexdigest("#{cache_version}\0#{file}\0#{source}")}.marshal")
+    end
+
+    def read_cache(path)
+      Marshal.load(File.binread(path)) # rubocop:disable Security/MarshalLoad
+    rescue Errno::ENOENT, TypeError, ArgumentError
+      nil
+    end
+
+    # Written to a temporary file then renamed, so that parallel runs never read half a file.
+    def write_cache(path, scenarios)
+      FileUtils.mkdir_p(CACHE_DIR)
+      temp = "#{path}.#{Process.pid}.tmp"
+      File.binwrite(temp, Marshal.dump(scenarios))
+      File.rename(temp, path)
+    rescue SystemCallError, TypeError
+      nil
+    end
+
+    # What a load depends on besides the file: the runner's code, the actions and the app lists it checks
+    # names against. A change to any of them builds every cached file again.
+    def cache_version
+      @cache_version ||= Digest::SHA256.hexdigest([ # rubocop:disable ThreadSafety/ClassInstanceVariable -- same value in every thread
+        *Dir[File.expand_path("../scenarios{.rb,/*.rb,/*.yml}", __dir__)].sort.map { File.read(it) },
+        FeatureFlag::DEFINITION.keys, Organization::PREMIUM_INTEGRATIONS, Permission::DATA.keys,
+        SendWebhookJob::WEBHOOK_SERVICES.keys, Clickhouse::ActivityLog::ACTIVITY_TYPES.values
+      ].join("\0"))
+    end
+
+    # The text of the file, its data as YAML.safe_load_file reads it (aliases allowed), and its line numbers,
+    # from one parse: the parse costs more than the rest of the load.
+    def read(file, source = File.read(file))
+      tree = Psych.parse(source, filename: file)
+      return [source, nil, Lines.new(nil)] unless tree
+
+      [source, *Lines.load(tree)]
+    end
+
+    def build(file, source, data, lines, test)
       invalid = ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line}: #{message}" }
-      invalid.call("the file must start with a comment: what it checks and the code that decides it") \
-        unless File.foreach(file).first.to_s.start_with?("#")
+      invalid.call("the file must start with a comment: what it checks and the code that decides it") unless source.start_with?("#")
       invalid.call("the file must hold a hash") unless data.is_a?(Hash)
       validate_top_level(data, invalid)
 
@@ -33,7 +91,6 @@ module Scenarios
       base = test ? data["tests"][test] : data
       base_path = test ? ["tests", test] : []
 
-      lines = Lines.parse(file)
       api_version = base.fetch("api_version") { data.fetch("api_version", 1) }
       via = base.fetch("via") { data.fetch("via", nil) }
       flow = base.fetch("steps", nil)
@@ -58,6 +115,7 @@ module Scenarios
         setup_size: setup.size,
         pins: (test && base["pins"]) || data["pins"],
         canary: data["canary"],
+        webhooks: steps.any? { |step| step["action"] == "webhooks" },
         activity_logs: steps.any? { |step| step["action"] == "activity_logs" }
       )
     end

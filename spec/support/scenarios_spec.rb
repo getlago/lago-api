@@ -48,6 +48,7 @@ RSpec.describe Scenarios do
           organization: {"feature_flags" => ["product_catalog"]},
           api_version: 1,
           setup_size: 2,
+          webhooks: false,
           activity_logs: true,
           pins: nil
         )
@@ -594,6 +595,54 @@ RSpec.describe Scenarios do
 
   describe "Loader.load_all" do
     subject(:scenarios) { Scenarios::Loader.load_all(path) }
+
+    context "with a file under spec/scenarios" do
+      let(:path) { Rails.root.join("spec/scenarios/invoices/draft_refresh_after_charge_update.yml").to_s }
+      let(:cache_dir) { Dir.mktmpdir }
+
+      before { stub_const("Scenarios::Loader::CACHE_DIR", cache_dir) }
+      after { FileUtils.rm_rf(cache_dir) }
+
+      it "caches the scenarios by content and reads them back unchanged" do
+        parsed = Scenarios::Loader.parse_all(path, File.read(path))
+
+        expect(scenarios).to eq(parsed)
+        expect(Dir.children(cache_dir).size).to eq(1)
+        allow(Scenarios::Loader).to receive(:parse_all)
+        expect(Scenarios::Loader.load_all(path)).to eq(parsed)
+        expect(Scenarios::Loader).not_to have_received(:parse_all)
+      end
+    end
+
+    context "with a file outside spec/scenarios" do
+      let(:path) { scenario_file("kind: flow\ndescription: lists invoices\nsteps: [{ get: invoices }]\n") }
+      let(:cache_dir) { Dir.mktmpdir }
+
+      before { stub_const("Scenarios::Loader::CACHE_DIR", cache_dir) }
+      after { FileUtils.rm_rf(cache_dir) }
+
+      it "does not cache it" do
+        expect(scenarios.size).to eq(1)
+        expect(Dir.children(cache_dir)).to be_empty
+      end
+    end
+
+    context "with a webhooks step in one test" do
+      let(:path) do
+        scenario_file(<<~YAML)
+          kind: flow
+          tests:
+            - description: reads webhooks
+              steps: [{ webhooks: { types: [plan.*] } }]
+            - description: does not
+              steps: [{ get: invoices }]
+        YAML
+      end
+
+      it "flags only the test that reads them" do
+        expect(scenarios.map(&:webhooks)).to eq([true, false])
+      end
+    end
 
     context "with an at on the file and on a test" do
       let(:path) do
