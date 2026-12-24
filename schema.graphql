@@ -14723,7 +14723,7 @@ type Query {
   appliedCoupons(couponCode: [String!], externalCustomerId: String, limit: Int, page: Int, status: AppliedCouponStatusEnum): AppliedCouponCollection!
 
   """
-  Query the attributed usage of one tree level of an active subscription
+  Query the attributed usage of one tree level of an active or terminated subscription
   """
   attributedUsage(
     basis: AttributedUsageBasisEnum
@@ -14735,7 +14735,7 @@ type Query {
     filters: [AttributedUsageFilterInput!]
 
     """
-    Defaults to the current billing period
+    Defaults to the current billing period, or to the last one of a terminated subscription
     """
     fromDatetime: ISO8601DateTime
 
@@ -14755,7 +14755,7 @@ type Query {
     subscriptionId: ID!
 
     """
-    Defaults to the current billing period
+    Defaults to the current billing period, or to the last one of a terminated subscription
     """
     toDatetime: ISO8601DateTime
   ): AttributedUsage!
