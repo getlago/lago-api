@@ -164,17 +164,6 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(invoice.reload.payment_status).to eq("pending")
       end
 
-      it "enqueues SendWebhookJob" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice)
-      end
-
-      it "produces an activity log" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
-      end
-
       it "enqueues Invoices::GenerateDocumentsJob" do
         expect { finalize_service.call }
           .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
@@ -195,27 +184,41 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(result.invoice).to eq(invoice)
       end
 
-      context "when customer has accounting integration" do
-        let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
-        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false do
+        let(:publish_call) { finalize_service.call }
+      end
 
-        before { netsuite_customer }
+      context "when the service runs in an outer transaction" do
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
 
-        it "enqueues Integrations::Aggregator::Invoices::CreateJob" do
-          expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob).with(invoice:)
+        it "sends the log and requests the payment after the commit" do
+          result = nil
+
+          ApplicationRecord.transaction do
+            result = finalize_service.call
+
+            expect(Utils::ActivityLog).not_to have_produced("invoice.created")
+            expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+          end
+
+          expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::Payments::CreateService).to have_received(:call_async).once
         end
       end
 
-      context "when customer has hubspot integration" do
-        let(:hubspot_integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
-        let(:hubspot_customer) { create(:hubspot_customer, integration: hubspot_integration, customer:) }
-
-        before { hubspot_customer }
-
-        it "enqueues Integrations::Aggregator::Invoices::Hubspot::CreateJob" do
+      context "with lago_premium", :premium do
+        it "enqueues Invoices::GenerateDocumentsJob with email true" do
           expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob).with(invoice:)
+            .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: true)
+        end
+
+        context "when the billing entity does not send finalized invoices by email" do
+          let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["credit_note.created"]) }
+
+          it "enqueues Invoices::GenerateDocumentsJob with email false" do
+            expect { finalize_service.call }
+              .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
+          end
         end
       end
 
@@ -316,6 +319,22 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           finalize_service.call
 
           expect(invoice.reload.payment_status).to eq("succeeded")
+        end
+
+        context "when the customer skips zero amount invoices" do
+          let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+
+          before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+          it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
+            result = finalize_service.call
+
+            expect(result.invoice).to be_closed
+            expect(SendWebhookJob).not_to have_been_enqueued
+            expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+            expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+            expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+          end
         end
       end
 
@@ -528,15 +547,8 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           .to change { invoice.reload.status }.from("pending").to("finalized")
       end
 
-      it "enqueues SendWebhookJob with one_off webhook type" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.one_off_created", invoice)
-      end
-
-      it "produces an activity log with one_off action" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.one_off_created").with(invoice)
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, log_after_commit: false do
+        let(:publish_call) { finalize_service.call }
       end
 
       it "does not apply credit note credits" do

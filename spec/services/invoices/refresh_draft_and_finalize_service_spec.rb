@@ -342,20 +342,26 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:service_call) { finalize_service.call }
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false do
+      let(:publish_call) { finalize_service.call }
+    end
+
+    it "sends the log and requests the payment after the commit" do
+      result = nil
+
+      ApplicationRecord.transaction do
+        result = finalize_service.call
+
+        expect(Utils::ActivityLog).not_to have_produced("invoice.created")
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+
+      expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+      expect(Invoices::Payments::CreateService).to have_received(:call_async).once
+    end
+
     it_behaves_like "applies invoice_custom_sections" do
       let(:service_call) { finalize_service.call }
-    end
-
-    it "enqueues a SendWebhookJob" do
-      expect do
-        finalize_service.call
-      end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
-    end
-
-    it "produces an activity log" do
-      described_class.call(invoice:)
-
-      expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
     end
 
     it "enqueues GenerateDocumentsJob with email false" do
@@ -395,6 +401,23 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
 
       finalize_service.call
       expect(Invoices::Payments::CreateService).to have_received(:call_async)
+    end
+
+    context "when the refreshed invoice is worth zero and the customer skips zero amount invoices" do
+      let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+      let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0) }
+      let(:standard_charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "0"}) }
+
+      it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
+        result = finalize_service.call
+
+        expect(result.invoice).to be_closed
+        expect(result.invoice.fees_amount_cents).to eq(0)
+        expect(SendWebhookJob).not_to have_been_enqueued
+        expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
     end
 
     context "when invoice does not exist" do
