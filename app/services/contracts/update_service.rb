@@ -156,13 +156,17 @@ module Contracts
       # discards each card's soft-deletable phases and overrides, which a bare
       # discard_all! would orphan. The old wallets and their credit allocations go first, so removing a card does not check them.
       if plan_changed
+        # Tax deletion locks templates before contract wallets. Copy exactly the set locked here.
+        if contract.catalog_plan && organization.catalog_wallets_enabled?
+          template_ids = contract.catalog_plan.wallets.order(:id).lock("FOR SHARE").pluck(:id)
+        end
         discard_wallets
         contract.applied_rate_cards.to_a.each do |card|
           ContractRateCards::DestroyService.call!(contract_rate_card: card, emit_events: false, check_credit_allocations: false)
         end
         Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:) if contract.catalog_plan
-        if contract.catalog_plan && organization.catalog_wallets_enabled?
-          Contracts::MaterializeWalletsService.call!(contract:)
+        if template_ids.present?
+          Contracts::MaterializeWalletsService.call!(contract:, locked_template_ids: template_ids)
         end
       elsif lifecycle_moved
         start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved

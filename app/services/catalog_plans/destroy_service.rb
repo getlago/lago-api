@@ -34,7 +34,7 @@ module CatalogPlans
         result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error! if catalog_plan.attached_to_contracts?
 
         discard_entitlements
-        catalog_plan.wallets.to_a.each do |plan_wallet|
+        catalog_plan.wallets.order(:id).each do |plan_wallet|
           PlanWallets::DestroyService.call!(plan_wallet:, emit_events: false)
         end
         catalog_plan.applied_rate_cards.to_a.each do |plan_rate_card|

@@ -73,6 +73,14 @@ describe CatalogWallets::OngoingBalance::RefreshService do
     )
   end
 
+  context "with contract wallet webhooks enabled" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+    it "does not report an ongoing balance refresh as a wallet update" do
+      expect { result }.to change { wallet.reload.ongoing_balance_cents }.and not_have_enqueued_job(SendWebhookJob)
+    end
+  end
+
   it "clears the contract's refresh flag before pricing" do
     flags_at_pricing = []
     allow(CatalogWallets::OngoingBalance::BuildFeeInputsService).to receive(:call).and_wrap_original do |original, **arguments|

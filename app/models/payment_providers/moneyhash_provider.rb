@@ -7,7 +7,8 @@ module PaymentProviders
     # Lago payment_status -> MoneyHash statuses mapping
     PROCESSING_STATUSES = %w[PENDING PENDING_AUTHENTICATION UNPROCESSED].freeze
     SUCCESS_STATUSES = %w[SUCCESSFUL PROCESSED].freeze
-    FAILED_STATUSES = %w[FAILED].freeze
+    FAILED_STATUSES = %w[FAILED TIME_EXPIRED].freeze
+    REFUSAL_STATUSES = %w[FAILED].freeze
 
     # MoneyHash payment status -> Lago payable_payment_status mapping
     PAYABLE_PAYMENT_STATUS_MAP = {
@@ -16,7 +17,8 @@ module PaymentProviders
       "UNPROCESSED" => "pending",
       "SUCCESSFUL" => "succeeded",
       "PROCESSED" => "succeeded",
-      "FAILED" => "failed"
+      "FAILED" => "failed",
+      "TIME_EXPIRED" => "failed"
     }.freeze
 
     secrets_accessors :api_key, :signature_key

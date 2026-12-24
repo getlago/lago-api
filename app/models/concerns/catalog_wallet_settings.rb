@@ -41,6 +41,10 @@ module CatalogWalletSettings
     default_scope -> { kept }
   end
 
+  def lock_taxes_by_code(codes)
+    organization.taxes.where(code: codes).order(:id).lock("FOR SHARE").index_by(&:code)
+  end
+
   class_methods do
     def ransackable_attributes(_auth_object = nil)
       %w[name code]

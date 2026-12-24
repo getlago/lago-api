@@ -169,6 +169,17 @@ RSpec.describe Invoices::Payments::CreateService do
           ).and_return(provider_service)
       end
 
+      it "records a returned provider refusal and schedules purchase resolution" do
+        allow(provider_class).to receive(:new) do |payment:, **|
+          payment.update!(status: "requires_payment_method", provider_payment_id: "pi_declined", payable_payment_status: :failed)
+          result.payment = payment
+          provider_service
+        end
+
+        expect { create_service.call }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+        expect(invoice.reload).to be_credit_purchase_payment_refused
+      end
+
       it "uses invoice ID instead of number in the reference" do
         create_service.call
 
@@ -899,6 +910,35 @@ RSpec.describe Invoices::Payments::CreateService do
             },
             error_details: Hash
           ).on_queue(webhook_queue)
+      end
+
+      context "when charging a credit purchase" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, status: :finalized) }
+        let(:original_error) { ::Stripe::CardError.new("Card declined", nil) }
+
+        it "reports a card decline even without a payment ID" do
+          expect { create_service.call }.to raise_error(BaseService::ServiceFailure)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :failed)
+          expect(invoice.reload).to be_credit_purchase_payment_refused
+        end
+
+        context "with invalid credentials" do
+          let(:original_error) { ::Stripe::AuthenticationError.new("Invalid API key") }
+
+          it "fails the purchase without reporting a refusal" do
+            expect { create_service.call }.to raise_error(BaseService::ServiceFailure)
+            expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :failed)
+            expect(invoice.reload).not_to be_credit_purchase_payment_refused
+          end
+        end
+
+        it "keeps the purchase pending while authentication is retried" do
+          result.should_retry = true
+          expect { create_service.call }.to raise_error(RetriableError)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice).not_to be_credit_purchase_payment_refused
+        end
       end
 
       context "when original_error is not set" do

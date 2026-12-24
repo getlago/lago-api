@@ -126,6 +126,8 @@ module PaymentRequests
           next if invoice.payment_succeeded? && !payment_status_succeeded?(payment_status)
 
           Invoices::UpdateService.call(
+            provider_update: true,
+            payment_refused: result.payment.provider_refused?,
             invoice:,
             params: {
               payment_status:,

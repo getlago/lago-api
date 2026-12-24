@@ -54,6 +54,31 @@ describe Contracts::MaterializeWalletsService do
     expect(capture_sql { result }).to include(a_string_matching(/FROM "plan_wallets".*FOR SHARE/m))
   end
 
+  context "with subscribers to wallet creation" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:tax) { create(:tax, organization:) }
+    let(:product) { create(:product, organization:) }
+
+    before do
+      contract
+      [plan_wallet, *create_list(:plan_wallet, 3, organization:, catalog_plan:)].each do |template|
+        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: template, selector_type: "product", fee_type: nil, product:)
+        create(:catalog_wallet_applied_tax, :plan_level, organization:, plan_wallet: template, tax:)
+      end
+    end
+
+    it "loads subscriptions and webhook associations in batches" do
+      sql = capture_sql { result }
+
+      expect(sql.grep(/FROM "webhook_endpoints".*ANY/).size).to eq(1)
+      expect(sql.grep(/FROM "products"/).size).to eq(1)
+      expect(sql.grep(/FROM "taxes"/).size).to be <= 2
+      expect(sql.grep(/FROM "item_metadata"/).size).to eq(2) # One for templates and one for the copies.
+      perform_enqueued_jobs(only: SendWebhookJob)
+      expect(organization.webhooks.pluck(:object_id)).to match_array(result.wallets.map(&:id))
+    end
+  end
+
   context "when the template has a scope" do
     let(:product) { create(:product, organization:) }
     let(:product_filter) { create(:product_filter, organization:) }

@@ -26,10 +26,18 @@ module PaymentProviders
           metadata = whop_payment["metadata"] || {}
           return result unless self.class.lago_payment?(metadata, payment_provider)
 
+          return result if whop_payment_id.blank? || whop_payment["id"] != whop_payment_id
+
           payment = find_payment(metadata)
-          return result if payment&.provider_payment_id.present? && payment.provider_payment_id != whop_payment["id"]
+          return result if payment&.provider_payment_id.present? && payment.provider_payment_id != whop_payment_id
 
           status = PaymentProviders::WhopProvider.payment_status(whop_payment, event_type: event_type || pending_event_type(whop_payment))
+
+          currency = whop_payment.dig("presentment_total", "currency").to_s.upcase
+          if payment.nil? && metadata["lago_payment_id"].blank? && event_type == "payment.failed" && payment_provider.refused_status?(status)
+            fail_checkout_purchases(metadata, currency)
+            return result
+          end
 
           result.payment = PAYMENT_SERVICE_CLASS_MAP.fetch(metadata["lago_payable_type"]).call!(
             :update_payment_status,
@@ -39,7 +47,7 @@ module PaymentProviders
             status:,
             voidable: whop_payment["voidable"] == true,
             amount_cents: collected_amount_cents(whop_payment),
-            currency: whop_payment.dig("presentment_total", "currency").to_s.upcase,
+            currency:,
             metadata:
           ).payment
 
@@ -68,6 +76,32 @@ module PaymentProviders
           payments = Payment.where(payment_provider_id: payment_provider.id, organization_id: payment_provider.organization_id)
           (metadata["lago_payment_id"].presence && payments.find_by(id: metadata["lago_payment_id"])) ||
             payments.find_by(provider_payment_id: whop_payment_id)
+        end
+
+        # Hosted checkout has no local payment until collection. Only pending credit purchases need resolution.
+        def fail_checkout_purchases(metadata, currency)
+          organization_id = payment_provider.organization_id
+          payable_id = metadata["lago_payable_id"]
+          return if payable_id.blank? || currency.blank?
+
+          purchases = Invoice.where(organization_id:, currency:, status: %i[open finalized]).credit_purchase
+          if metadata["lago_payable_type"] == "PaymentRequest"
+            request = PaymentRequest.find_by(organization_id:, id: payable_id)
+            return if !request || request.payment_succeeded?
+
+            purchases = purchases.where(id: request.invoices.select(:id))
+          else
+            purchases = purchases.where(id: payable_id)
+          end
+
+          purchases.preload(:purchased_catalog_wallet_transaction).find_each do |invoice|
+            next unless invoice.purchased_catalog_wallet_transaction&.pending?
+
+            Invoices::UpdateService.call!(
+              invoice:, params: {payment_status: "failed", ready_for_payment_processing: true},
+              provider_update: true, payment_refused: true, webhook_notification: true
+            )
+          end
         end
 
         # Without a webhook, an off-session charge waiting for 3D Secure only shows in the payment's status.

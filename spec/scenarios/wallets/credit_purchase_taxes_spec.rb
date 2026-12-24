@@ -197,6 +197,7 @@ describe "Credit purchase waiting for its taxes", :premium do
         expect(fetch_wallet).to include(balance_cents: 0)
         expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "failed")
         expect(a_request(:post, payment_intents_url)).not_to have_been_made
+        expect(webhook_types).not_to include("contract_wallet_transaction.payment_failure")
         expect(webhooks_sent.select { it[:webhook_type] == "customer.tax_provider_error" }.sole).to include(
           "tax_provider_customer_error" => {
             "lago_customer_id" => customer.id,

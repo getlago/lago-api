@@ -13,13 +13,14 @@ describe "Credit purchase waiting for its payment", :premium do
   let(:customer) { organization.customers.find_by!(external_id: "acme") }
   let(:contract) { create(:contract, organization:, customer:, external_id: "acme-pro") }
   let(:wallet) { contract.wallets.find_by!(code: "credits") }
+  let(:invoice_requires_successful_payment) { true }
   let(:wallet_transaction) do
     create(
       :catalog_wallet_transaction,
       :pending,
       organization:,
       catalog_wallet: wallet,
-      invoice_requires_successful_payment: true,
+      invoice_requires_successful_payment:,
       purchase_amount_cents: 8_000,
       credit_amount_cents: 10_000
     )
@@ -123,14 +124,35 @@ describe "Credit purchase waiting for its payment", :premium do
       end
     end
 
+    context "when Stripe rejects the credentials before Lago submits the charge" do
+      before do
+        stub_request(:get, "https://api.stripe.com/v1/customers/#{stripe_cus_id}").to_return(
+          status: 401,
+          body: {error: {type: "invalid_request_error", code: "api_key_expired", message: "Invalid API key"}}.to_json
+        )
+      end
+
+      it "reports the failed entry without a payment refusal" do
+        build_purchase
+        perform_all_enqueued_jobs
+
+        expect(a_request(:post, payment_intents_url)).not_to have_been_made
+        expect(fetch_transaction).to include(status: "failed")
+        expect(webhook_types).to include("contract_wallet_transaction.updated")
+        expect(webhook_types).not_to include("contract_wallet_transaction.payment_failure")
+      end
+    end
+
     context "when the charge is declined" do
+      let(:error_code) { "card_declined" }
+
       before do
         stub_request(:post, payment_intents_url).and_return(
           status: 402,
           body: {
             error: {
               type: "card_error",
-              code: "card_declined",
+              code: error_code,
               message: "Your card was declined.",
               payment_intent: {id: "pi_declined", object: "payment_intent", status: "requires_payment_method"}
             }
@@ -140,14 +162,45 @@ describe "Credit purchase waiting for its payment", :premium do
 
       it "closes the purchase and fails its credits" do
         invoice = build_purchase
-        perform_all_enqueued_jobs
+        perform_all_enqueued_jobs(except: [Jobs::MockStripeWebhookEventJob])
 
         expect(invoice.reload).to have_attributes(status: "closed", payment_status: "failed")
         expect(request_invoice(invoice)).to include(code: "invoice_not_found") # a closed invoice is never served
         expect(response).to have_http_status(:not_found)
         expect(fetch_wallet).to include(balance_cents: 0)
         expect(fetch_transaction).to include(lago_id: wallet_transaction.id, status: "failed")
-        expect(webhook_types).not_to include("invoice.paid_credit_added")
+        expect(webhook_types).not_to include("invoice.paid_credit_added", "wallet_transaction.payment_failure")
+        failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
+        expect(failure[:contract_wallet_transaction]).to include("lago_id" => wallet_transaction.id, "status" => "failed", "lago_invoice_id" => nil)
+      end
+
+      context "when the invoice was finalized before the charge" do
+        let(:invoice_requires_successful_payment) { false }
+
+        it "reports the payment failure alongside the invoice event" do
+          invoice = build_purchase
+          perform_all_enqueued_jobs(except: [Jobs::MockStripeWebhookEventJob])
+
+          expect(webhook_types).to include("invoice.payment_failure")
+          failure = webhooks_sent.select { it[:webhook_type] == "contract_wallet_transaction.payment_failure" }.sole
+          expect(failure.dig(:contract_wallet_transaction, :lago_invoice_id)).to eq(invoice.id)
+        end
+      end
+
+      context "when Stripe can retry with authentication" do
+        let(:error_code) { "authentication_required" }
+
+        before { stripe_provider.update!(supports_3ds: true) }
+
+        it "keeps the entry pending without reporting a payment failure" do
+          invoice = build_purchase
+          perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
+          expect { Invoices::Payments::CreateService.call!(invoice:) }.to raise_error(RetriableError)
+          perform_all_enqueued_jobs(except: [Invoices::Payments::CreateJob])
+
+          expect(fetch_transaction).to include(status: "pending")
+          expect(webhook_types).not_to include("contract_wallet_transaction.payment_failure")
+        end
       end
     end
   end

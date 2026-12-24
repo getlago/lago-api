@@ -5,7 +5,7 @@ require "rails_helper"
 describe Invoices::CloseCreditPurchaseService do
   subject(:result) { described_class.call(invoice:, error_code: "invalidAddress", error_message: "Address is not valid") }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { create(:customer, organization:) }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
   let(:invoice_status) { :open }
@@ -126,10 +126,11 @@ describe Invoices::CloseCreditPurchaseService do
     end
   end
 
-  it "sends no webhook and requests no payment" do
+  it "reports only the failed entry and requests no payment" do
     expect { result }
-      .to not_have_enqueued_job(SendWebhookJob)
+      .to have_enqueued_job(SendWebhookJob).with("contract_wallet_transaction.updated", wallet_transaction, anything)
       .and not_have_enqueued_job(Invoices::Payments::CreateJob)
+    expect(SendWebhookJob).to have_been_enqueued.once
   end
 
   context "when the customer is notified" do

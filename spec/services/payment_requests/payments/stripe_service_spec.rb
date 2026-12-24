@@ -345,6 +345,42 @@ RSpec.describe PaymentRequests::Payments::StripeService do
         expect { result }.to have_enqueued_mail(PaymentRequestMailer, :requested)
           .with(params: {payment_request:}, args: [])
       end
+
+      context "when authentication fails for a payment that includes a credit purchase" do
+        let(:invoice_1) do
+          create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 200, currency: "EUR", ready_for_payment_processing: true)
+        end
+        let(:stripe_payment) { super().with(status: "requires_payment_method", error_code: "authentication_required") }
+        let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:, supports_3ds: true) }
+        let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_payment_provider) }
+        let(:payment) do
+          create(:payment, payable: payment_request, provider_payment_id: stripe_payment.id,
+            payment_provider: stripe_payment_provider, payment_provider_customer: stripe_customer)
+        end
+
+        shared_examples "a failed payment request" do
+          it "updates both invoices and resolves the credit purchase" do
+            expect { result }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice_1, :failed)
+            expect(result.payable).to be_payment_failed
+            expect(invoice_1.reload).to be_payment_failed
+            expect(invoice_1).to be_credit_purchase_payment_refused
+            expect(invoice_2.reload).to be_payment_failed
+          end
+        end
+
+        it_behaves_like "a failed payment request"
+
+        context "when the customer uses a one-time checkout link" do
+          let(:payment) { nil }
+          let(:stripe_payment) do
+            super().with(metadata: {lago_payable_type: "PaymentRequest", lago_payable_id: payment_request.id, payment_type: "one-time"})
+          end
+
+          before { stripe_customer }
+
+          it_behaves_like "a failed payment request"
+        end
+      end
     end
 
     context "when invoices have offset amounts from credit notes" do

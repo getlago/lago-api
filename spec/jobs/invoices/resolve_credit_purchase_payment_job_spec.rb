@@ -5,7 +5,7 @@ require "rails_helper"
 describe Invoices::ResolveCreditPurchasePaymentJob do
   subject(:perform) { described_class.perform_now(invoice, :failed) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { create(:customer, organization:) }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
   let(:invoice) do
@@ -19,6 +19,14 @@ describe Invoices::ResolveCreditPurchasePaymentJob do
 
   it_behaves_like "a unique job" do
     let(:job_args) { [invoice, :failed] }
+  end
+
+  it "only reports the status change for a queued failure with no recorded refusal" do
+    described_class.perform_later(invoice, :failed)
+    perform_enqueued_jobs(only: described_class)
+
+    expect(SendWebhookJob).to have_been_enqueued.once.with("contract_wallet_transaction.updated", wallet_transaction, anything)
+    expect(SendWebhookJob).not_to have_been_enqueued.with("contract_wallet_transaction.payment_failure", anything, anything)
   end
 
   it "closes the refused purchase and fails its entry" do

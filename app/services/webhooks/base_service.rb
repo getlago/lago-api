@@ -12,6 +12,8 @@ module Webhooks
 
     def call
       return if product_catalog_only_event? && !current_organization.product_catalog_enabled?
+      feature_flag = WebhookEndpoint::FEATURE_FLAG_BY_EVENT_TYPE[webhook_type]
+      return if feature_flag && !current_organization.feature_flag_enabled?(feature_flag)
       return if current_organization.webhook_endpoints.none?
 
       payload = {

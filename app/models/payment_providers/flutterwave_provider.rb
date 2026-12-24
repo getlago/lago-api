@@ -11,6 +11,7 @@ module PaymentProviders
     PROCESSING_STATUSES = %w[pending].freeze
     SUCCESS_STATUSES = %w[successful].freeze
     FAILED_STATUSES = %w[failed cancelled].freeze
+    REFUSAL_STATUSES = %w[failed].freeze
 
     secrets_accessors :secret_key, :webhook_secret
 

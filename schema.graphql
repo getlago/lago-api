@@ -8367,6 +8367,11 @@ enum EventTypeEnum {
   contract_started
   contract_terminated
   contract_updated
+  contract_wallet_created
+  contract_wallet_transaction_created
+  contract_wallet_transaction_payment_failure
+  contract_wallet_transaction_updated
+  contract_wallet_updated
   coupon_created
   coupon_deleted
   coupon_terminated
@@ -8430,6 +8435,9 @@ enum EventTypeEnum {
   plan_rate_card_deleted
   plan_rate_card_updated
   plan_updated
+  plan_wallet_created
+  plan_wallet_deleted
+  plan_wallet_updated
   product_category_created
   product_category_deleted
   product_category_updated

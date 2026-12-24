@@ -5,7 +5,7 @@ require "rails_helper"
 describe CatalogWallets::ThresholdTopUp::CreateService do
   subject(:result) { described_class.call(wallet:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer_attributes) { {} }
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR", **customer_attributes) }
   let(:contract_traits) { [] }
@@ -48,12 +48,25 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
 
   shared_examples "a skipped top-up" do
     it "creates no entry" do
-      expect { result }.not_to change(CatalogWalletTransaction, :count)
+      expect { result }.to not_change(CatalogWalletTransaction, :count).and not_have_enqueued_job(SendWebhookJob)
 
       expect(result).to be_success
       expect(result.wallet_transaction).to be_nil
     end
   end
+
+  shared_examples "an automatic top-up webhook" do |status, event_types|
+    it "sends one creation event with the #{status} entry" do
+      perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+      expect(organization.webhooks.pluck(:webhook_type)).to match_array(event_types)
+      webhook = organization.webhooks.find_by!(webhook_type: "contract_wallet_transaction.created")
+      expect(webhook.object_id).to eq(result.wallet_transaction.id)
+      expect(webhook.payload.dig("contract_wallet_transaction", "status")).to eq(status)
+    end
+  end
+
+  it_behaves_like "an automatic top-up webhook", "pending", %w[contract_wallet_transaction.created]
 
   it "creates a pending automatic entry from the credit allocation" do
     expect(result).to be_success
@@ -123,6 +136,8 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
 
   context "with a free credit allocation" do
     let(:purchase_amount_cents) { 0 }
+
+    it_behaves_like "an automatic top-up webhook", "settled", %w[contract_wallet_transaction.created contract_wallet.updated]
 
     it "settles the entry at once" do
       expect(result).to be_success

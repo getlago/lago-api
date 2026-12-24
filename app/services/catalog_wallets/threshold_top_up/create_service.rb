@@ -32,7 +32,7 @@ module CatalogWallets
             wallet_transaction = create_wallet_transaction(eligibility.credit_allocation)
 
             if wallet_transaction.purchase_amount_cents.zero?
-              CatalogWallets::Ledger::SettleService.call!(wallet_transaction:)
+              CatalogWallets::Ledger::SettleService.call!(wallet_transaction:, new_entry: true)
             else
               Invoices::CreateCreditPurchaseService.call!(wallet_transaction:)
             end
