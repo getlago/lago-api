@@ -4,7 +4,11 @@ require "rails_helper"
 
 RSpec.describe Resolvers::EventTypesResolver do
   let(:wallet_events) do
-    %w[contract_wallet.created contract_wallet.updated contract_wallet_transaction.created contract_wallet_transaction.updated]
+    %w[
+      plan_wallet.created plan_wallet.updated plan_wallet.deleted
+      contract_wallet.created contract_wallet.updated
+      contract_wallet_transaction.created contract_wallet_transaction.updated
+    ]
   end
 
   let(:expected_product_catalog_event_types) do
@@ -60,7 +64,7 @@ RSpec.describe Resolvers::EventTypesResolver do
   context "when only product catalog is enabled" do
     let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
 
-    it "hides contract wallet and transaction events" do
+    it "hides plan wallet, contract wallet and transaction events" do
       result = execute_graphql(current_user: user, current_organization: organization, permissions: required_permission, query:)
 
       expect(result["data"]["eventTypes"].pluck("name")).to match_array(

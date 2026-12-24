@@ -31,27 +31,16 @@ module ContractWallets
       contract.with_lock("FOR NO KEY UPDATE") do
         return result.forbidden_failure!(code: "contract_not_live") unless Contract::LIVE_STATUSES.include?(contract.status)
 
-        contract_wallet.lock!
+        lock_wallet_for_update!(contract_wallet)
         return result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
         # Opened under the lock: a change another request saved before it stays out of this log.
         Utils::ActivityLog.produce_after_commit(contract_wallet, "contract_wallet.updated") do
-          contract_wallet.assign_attributes(params.slice(*(ATTRIBUTES - IMMUTABLE_ATTRIBUTES)))
-          # Taxes, scope and metadata are part of the wallet's body, so their edit dates it too.
-          contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
-          contract_wallet.save!
-          # Read before the taxes and scope reload the wallet, which drops its saved changes.
-          changes = contract_wallet.saved_changes.except("updated_at")
-
-          metadata_changed = replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
-          taxes_changed, scope_changed = replace_taxes_and_scope!(contract_wallet)
-
-          if (changes.key?("priority") || scope_changed) && contract.flag_wallets_for_refresh
+          changes = update_settings!(contract_wallet, attributes: ATTRIBUTES - IMMUTABLE_ATTRIBUTES)
+          if changes.intersect?(%w[priority scope]) && contract.flag_wallets_for_refresh
             CatalogWallets::RefreshJob.perform_after_commit(contract)
           end
-          if changes.any? || taxes_changed || scope_changed || metadata_changed
-            CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", contract_wallet)
-          end
+          CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", contract_wallet) if changes.any?
 
           result.contract_wallet = contract_wallet
           result
