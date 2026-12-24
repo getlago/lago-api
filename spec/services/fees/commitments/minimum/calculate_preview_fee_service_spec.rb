@@ -355,6 +355,8 @@ RSpec.describe Fees::Commitments::Minimum::CalculatePreviewFeeService do
       Commitments::Minimum::CalculateTrueUpFeeService.new_instance(invoice_subscription: billed_invoice_subscription).call
     end
 
+    # The billed records exist before the preview runs, so the preview reads its start date from them.
+    # Both sides use the same period here, and the amounts do not depend on that order.
     before do
       create(:commitment, :minimum_commitment, plan:, amount_cents: commitment_amount_cents)
       billed_invoice_subscription
@@ -406,6 +408,7 @@ RSpec.describe Fees::Commitments::Minimum::CalculatePreviewFeeService do
     context "when the first invoice has a recurring charge paid in advance" do
       let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
       let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:) }
+      # The preview service passes the charge fee in its total. This example gives that total directly.
       let(:preview_fees_amount_cents) { 13_000 } # 10_000 subscription + 3_000 charge
       let(:preview_fees_precise_amount_cents) { 13_000.to_d }
       let(:billed_subscription_fee) do
