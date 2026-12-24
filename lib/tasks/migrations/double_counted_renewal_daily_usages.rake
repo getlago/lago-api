@@ -14,13 +14,14 @@ require "timecop"
 #
 # Only the usage of these charges is replaced, and the usage_diff is computed again. The other charges and
 # the dates of the row do not change. The row keeps its id and gets a new updated_at, so the data exports
-# replace it. Like the other days of the period, the repaired row has no taxes, and its amount only sums the
-# charges of its subscription: each listed row shows its amount, taxes and total before and after.
+# replace it. Its amount only sums the charges of its subscription, and it has no taxes, like the other days of
+# the period. A last day written since the fix keeps the taxes of its other charges: here, they would come from
+# the invoice fees, which can have changed. Each listed row shows its amount, taxes and total before and after.
 #
 # The usage is computed with the current charges of the plan. A row where no usage is found anymore for the
 # charge, deleted since for example, is skipped and listed.
-# When the timezone of the customer changed since, the usage is computed in the previous one. The row is
-# skipped and listed when the computed period does not have exactly its dates.
+# When the timezone of the customer changed since, the usage is computed in the one of the row. The row
+# is skipped and listed when the computed period does not have exactly its dates.
 # A renewal billing such a charge with no daily usage on its last day is listed as no_daily_usage.
 #
 # Invoices are not changed.
@@ -67,10 +68,10 @@ class DoubleCountedRenewalDailyUsages
       # A renewal invoice voided and generated again has the same last day
       next unless seen_ids.add?(daily_usage.id)
 
-      charge_ids = added_charge_ids(invoice_subscription, daily_usage)
+      charge_ids = added_charge_ids(daily_usage)
       next if charge_ids.empty?
 
-      outcome, details = repair(daily_usage, charge_ids)
+      outcome, details = repair(daily_usage, charge_ids, row_timezone(invoice_subscription, daily_usage))
       next if outcome.nil?
 
       counts[outcome] += 1
@@ -90,7 +91,7 @@ class DoubleCountedRenewalDailyUsages
       .where(organization_id:, invoicing_reason: :subscription_periodic)
       .where("charges_to_datetime >= ?", from_date)
       .where(subscription_id: Subscription.where(organization_id:, plan_id: renewed_charges.select(:plan_id)).select(:id))
-      .includes(subscription: {customer: [:organization, :billing_entity]})
+      .includes(:invoice, subscription: {customer: [:organization, :billing_entity]})
     scope = scope.where(subscription_id: subscription_ids) if subscription_ids.any?
     scope
   end
@@ -99,26 +100,35 @@ class DoubleCountedRenewalDailyUsages
     Charge.with_discarded.where(organization_id:).pay_in_advance.joins(:billable_metric).where(billable_metrics: {recurring: true})
   end
 
+  # A draft computed again after a timezone change gets new dates, a few hours away from the ones of the
+  # row: the row is the one dated on the last day of its own period.
   def last_daily_usage(invoice_subscription)
-    daily_usages = invoice_subscription.subscription.daily_usages.where(
-      from_datetime: invoice_subscription.charges_from_datetime.change(usec: 0),
-      to_datetime: invoice_subscription.charges_to_datetime.change(usec: 0)
-    )
-    return daily_usages.find_by(usage_date: usage_date(invoice_subscription)) unless timezone_changed?(invoice_subscription)
+    period_end = invoice_subscription.charges_to_datetime
 
-    # The row is dated in the previous timezone of the customer
-    daily_usages.order(usage_date: :desc).first
+    invoice_subscription.subscription.daily_usages
+      .where(to_datetime: (period_end - 1.day)..(period_end + 1.day))
+      .select { row_timezone(invoice_subscription, it) }
+      .min_by { (it.to_datetime - period_end).abs }
   end
 
-  # A period ends at the end of a day in the timezone the customer had when it was billed
-  def timezone_changed?(invoice_subscription)
-    period_end = invoice_subscription.charges_to_datetime.in_time_zone(invoice_subscription.subscription.customer.applicable_timezone)
-    period_end.to_i != period_end.end_of_day.to_i
+  # The timezone in which the period of the row ends with its usage date. The invoice keeps the timezone
+  # of its creation: a period computed after a change can be in the current one of the customer.
+  def row_timezone(invoice_subscription, daily_usage)
+    [billed_timezone(invoice_subscription), invoice_subscription.subscription.customer.applicable_timezone].find do |timezone|
+      daily_usage.usage_date.in_time_zone(timezone).end_of_day.to_i == daily_usage.to_datetime.to_i
+    end
   end
 
   def usage_date(invoice_subscription)
-    timezone = invoice_subscription.subscription.customer.applicable_timezone
-    invoice_subscription.charges_to_datetime.in_time_zone(timezone).to_date
+    invoice_subscription.charges_to_datetime.in_time_zone(billed_timezone(invoice_subscription)).to_date
+  end
+
+  # The timezone the customer had when the period was billed. An invoice generated again after
+  # a void has the timezone of that day, but keeps the period of the first one.
+  def billed_timezone(invoice_subscription)
+    invoice = invoice_subscription.invoice
+    invoice = Invoice.find(invoice.voided_invoice_id) while invoice.voided_invoice_id
+    invoice.timezone
   end
 
   def renewal_billed?(invoice_subscription)
@@ -129,26 +139,26 @@ class DoubleCountedRenewalDailyUsages
       .exists?
   end
 
-  # Charges of the row with units billed when they were added during the period
-  def added_charge_ids(invoice_subscription, daily_usage)
-    subscription = invoice_subscription.subscription
+  # Charges of the row with units billed when they were added during its period
+  def added_charge_ids(daily_usage)
+    subscription = daily_usage.subscription
 
     Fee.charge
       .where(subscription_id: subscription.id, charge_id: renewed_charges.where(plan_id: subscription.plan_id).select(:id))
       .where(pay_in_advance: true)
       .where.not(pay_in_advance_event_transaction_id: nil)
-      .where("(properties->>'charges_from_datetime')::timestamptz = ?", invoice_subscription.charges_from_datetime.iso8601(3))
-      .where("(properties->>'charges_to_datetime')::timestamptz = ?", invoice_subscription.charges_to_datetime.iso8601(3))
+      .where("date_trunc('second', (properties->>'charges_from_datetime')::timestamptz) = ?", daily_usage.from_datetime.iso8601)
+      .where("date_trunc('second', (properties->>'charges_to_datetime')::timestamptz) = ?", daily_usage.to_datetime.iso8601)
       .group(:charge_id)
       .having("SUM(units) > 0")
       .pluck(:charge_id) & charges_summary(daily_usage).keys
   end
 
-  def repair(daily_usage, charge_ids)
+  def repair(daily_usage, charge_ids, timezone)
     before = charges_summary(daily_usage)
     before_totals = totals(daily_usage)
 
-    usage = computed_usage(daily_usage, charge_ids)
+    usage = computed_usage(daily_usage, charge_ids, timezone)
     return ["skipped_period_changed", nil] if usage && !same_period?(daily_usage, usage)
 
     computed_charges = usage.to_h.fetch("charges_usage", []).index_by { it["charge"]["lago_id"] }
@@ -158,10 +168,8 @@ class DoubleCountedRenewalDailyUsages
     return if double_counted.empty?
 
     replace_charges(daily_usage, double_counted)
-    unless dry_run
-      daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
-      daily_usage.save!
-    end
+    daily_usage.usage_diff = DailyUsages::ComputeDiffService.call!(daily_usage:).usage_diff
+    daily_usage.save! unless dry_run
 
     after = charges_summary(daily_usage)
     after_totals = totals(daily_usage)
@@ -176,18 +184,15 @@ class DoubleCountedRenewalDailyUsages
   end
 
   # Same computation as DailyUsages::FillHistoryService, for the given charges only
-  def computed_usage(daily_usage, charge_ids)
+  def computed_usage(daily_usage, charge_ids, timezone)
     # A separate copy: the timezone set below must not reach the customer loaded by renewals
     subscription = Subscription.find(daily_usage.subscription_id)
     charge_ids = subscription.plan.charges.where(id: charge_ids).ids
     return if charge_ids.empty?
 
     # Not saved: the usage is computed on the dates of the row, in the timezone the customer had
-    end_of_day = daily_usage.usage_date.in_time_zone(subscription.customer.applicable_timezone).end_of_day
-    if end_of_day.to_i != daily_usage.to_datetime.to_i
-      subscription.customer.timezone = previous_timezone(daily_usage)
-      end_of_day = daily_usage.usage_date.in_time_zone(subscription.customer.applicable_timezone).end_of_day
-    end
+    subscription.customer.timezone = timezone
+    end_of_day = daily_usage.usage_date.in_time_zone(timezone).end_of_day
 
     Timecop.thread_safe = true
     usage = Timecop.freeze(end_of_day) do
@@ -203,15 +208,6 @@ class DoubleCountedRenewalDailyUsages
     end
     usage.fees = usage.fees.select(&:non_zero?)
     ::V1::Customers::UsageSerializer.new(usage, includes: %i[charges_usage]).serialize.as_json
-  end
-
-  # Fixed offset of the timezone in which the period ended at the end of the usage date.
-  # The sign of these names is inverted: Etc/GMT-9 is 9 hours ahead of UTC. An offset without a
-  # name, such as half an hour, falls back to UTC: the dates then differ, and the row is skipped.
-  def previous_timezone(daily_usage)
-    offset = (daily_usage.usage_date.in_time_zone("UTC").end_of_day.to_i - daily_usage.to_datetime.to_i) / 3600.0
-    name = format("Etc/GMT%+d", -offset)
-    (offset % 1 == 0 && ActiveSupport::TimeZone[name]) ? name : "UTC"
   end
 
   def same_period?(daily_usage, usage)
