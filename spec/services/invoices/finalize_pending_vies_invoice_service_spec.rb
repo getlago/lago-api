@@ -547,7 +547,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           .to change { invoice.reload.status }.from("pending").to("finalized")
       end
 
-      it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, log_after_commit: false do
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, log_after_commit: false, order: :payment_last do
         let(:publish_call) { finalize_service.call }
       end
 
