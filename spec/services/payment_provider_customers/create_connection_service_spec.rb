@@ -152,6 +152,7 @@ RSpec.describe PaymentProviderCustomers::CreateConnectionService do
     end
 
     context "when the customer already has a connection to another provider of the same type" do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
       let(:stripe_us_provider) { create(:stripe_provider, organization:, code: "stripe_us") }
       let(:us_connection) do
         create(

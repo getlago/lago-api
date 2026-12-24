@@ -155,8 +155,7 @@ module PaymentProviderCustomers
         stripe_create_payload,
         {
           api_key:,
-          # Per connection: a customer's connections to several Stripe accounts each get their own Stripe customer.
-          idempotency_key: [stripe_customer.id, customer.updated_at.to_i].join("-")
+          idempotency_key: create_idempotency_key
         }
       )
     rescue ::Stripe::InvalidRequestError, ::Stripe::PermissionError => e
@@ -250,6 +249,11 @@ module PaymentProviderCustomers
 
     def stripe_payment_provider
       @stripe_payment_provider ||= connection_payment_provider(stripe_customer)
+    end
+
+    def create_idempotency_key
+      key_owner = customer.organization.feature_flag_enabled?(:multi_connection) ? stripe_customer : customer
+      [key_owner.id, customer.updated_at.to_i].join("-")
     end
   end
 end

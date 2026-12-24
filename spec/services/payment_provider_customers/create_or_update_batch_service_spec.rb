@@ -24,7 +24,7 @@ RSpec.describe PaymentProviderCustomers::CreateOrUpdateBatchService do
     context "when the array carries more than one connection" do
       let(:payment_provider_customers) { [{code: "lago_manual"}, {code: "stripe_eu", payment_provider: "stripe"}] }
 
-      it "fails as only one connection is allowed for now" do
+      it "fails as only one connection is allowed" do
         result = service
 
         expect(result).not_to be_success
@@ -33,6 +33,36 @@ RSpec.describe PaymentProviderCustomers::CreateOrUpdateBatchService do
 
       it "does not create any connection" do
         expect { service }.not_to change(PaymentProviderCustomers::BaseCustomer, :count)
+      end
+
+      context "with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:stripe_us_provider) { create(:stripe_provider, organization:, code: "stripe_us_account") }
+        let(:stripe_eu_provider) { create(:stripe_provider, organization:, code: "stripe_eu_account") }
+        let(:payment_provider_customers) do
+          [
+            {code: "stripe_us", payment_provider: "stripe", payment_provider_code: "stripe_us_account", provider_customer_id: "cus_us"},
+            {code: "stripe_eu", payment_provider: "stripe", payment_provider_code: "stripe_eu_account", provider_customer_id: "cus_eu"}
+          ]
+        end
+
+        before do
+          stripe_us_provider
+          stripe_eu_provider
+        end
+
+        it "creates a connection to each provider of the same type" do
+          result = service
+
+          expect(result).to be_success
+          expect(customer.payment_provider_customers.map { [it.class, it.code, it.payment_provider, it.provider_customer_id] })
+            .to match_array(
+              [
+                [PaymentProviderCustomers::StripeCustomer, "stripe_us", stripe_us_provider, "cus_us"],
+                [PaymentProviderCustomers::StripeCustomer, "stripe_eu", stripe_eu_provider, "cus_eu"]
+              ]
+            )
+        end
       end
     end
 

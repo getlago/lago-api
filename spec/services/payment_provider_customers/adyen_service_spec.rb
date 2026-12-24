@@ -173,6 +173,14 @@ RSpec.describe PaymentProviderCustomers::AdyenService do
         it "returns the success redirect url of the connection's provider" do
           expect(success_redirect_url).to eq(adyen_provider.success_redirect_url)
         end
+
+        context "when the customer also has a connection to its payment provider" do
+          before { create(:adyen_customer, customer:, payment_provider: customer_adyen_provider, is_default: true) }
+
+          it "returns the success redirect url of the given connection's provider" do
+            expect(success_redirect_url).to eq(adyen_provider.success_redirect_url)
+          end
+        end
       end
     end
   end
