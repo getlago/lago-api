@@ -25,11 +25,10 @@ module Invoices
     end
 
     def call
-      if activation_billing?
-        with_subscription_locks { perform_call }
-      else
-        perform_call
-      end
+      # Lock serializes billing with Subscriptions::TerminateService#with_lock so a
+      # termination still open during the hourly run cannot leave the periodic biller
+      # seeing an active subscription and double-finalizing the same period (#7164).
+      with_subscription_locks { perform_call }
     end
 
     private
@@ -56,7 +55,7 @@ module Invoices
       invoice.status = :open if subscription_gated?
       result.invoice = invoice
 
-      # Activation billing runs inside the lock's transaction, so this needs its own
+      # Billing runs inside the lock's transaction, so this needs its own
       # savepoint to keep rolling partial fees back when it fails.
       fee_result = ActiveRecord::Base.transaction(requires_new: true) do
         context = grace_period? ? :draft : :finalize
@@ -127,12 +126,12 @@ module Invoices
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     rescue ActiveRecord::RecordNotUnique
-      return result if invoicing_reason.to_sym == :subscription_periodic
+      return result if idempotent_duplicate_invoicing_reason?
 
       raise
     rescue BaseService::ServiceFailure => e
       raise unless e.code.to_s == "duplicated_invoices"
-      raise unless invoicing_reason.to_sym == :subscription_periodic
+      raise unless idempotent_duplicate_invoicing_reason?
 
       result
     rescue ActiveRecord::StaleObjectError, BaseLockService::FailedToAcquireLock
@@ -150,8 +149,8 @@ module Invoices
       :invoice,
       :skip_charges
 
-    # Cancelling a gated subscription takes the same lock, so holding it here orders the two:
-    # cancellation either finds the gating invoice and closes it, or refuses until it exists.
+    # Shared with TerminateService / gated cancellation so concurrent writers serialize on the
+    # subscription row: the waiter reloads status (or the gating invoice) under the lock.
     def with_subscription_locks
       ActiveRecord::Base.transaction do
         lock_subscriptions!
@@ -177,6 +176,10 @@ module Invoices
 
     def activation_billing?
       skip_charges && ACTIVATION_BILLING_REASONS.include?(invoicing_reason.to_sym)
+    end
+
+    def idempotent_duplicate_invoicing_reason?
+      %i[subscription_periodic subscription_terminating].include?(invoicing_reason.to_sym)
     end
 
     def active_subscriptions
