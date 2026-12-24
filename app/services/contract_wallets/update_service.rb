@@ -41,13 +41,16 @@ module ContractWallets
           contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
           contract_wallet.save!
           # Read before the taxes and scope reload the wallet, which drops its saved changes.
-          refresh = contract_wallet.saved_change_to_priority?
-          scope_before = stored_scope
+          changes = contract_wallet.saved_changes.except("updated_at")
 
-          replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
-          replace_taxes_and_scope!(contract_wallet)
-          if (refresh || stored_scope != scope_before) && contract.flag_wallets_for_refresh
+          metadata_changed = replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
+          taxes_changed, scope_changed = replace_taxes_and_scope!(contract_wallet)
+
+          if (changes.key?("priority") || scope_changed) && contract.flag_wallets_for_refresh
             CatalogWallets::RefreshJob.perform_after_commit(contract)
+          end
+          if changes.any? || taxes_changed || scope_changed || metadata_changed
+            CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", contract_wallet)
           end
 
           result.contract_wallet = contract_wallet
@@ -67,12 +70,6 @@ module ContractWallets
     attr_reader :contract_wallet, :params
 
     delegate :contract, to: :contract_wallet
-
-    def stored_scope
-      contract_wallet.selectors.scope
-        .pluck(*CatalogWalletSelectors::ReplaceService::TARGET_COLUMNS, :with_product_filters)
-        .to_set
-    end
 
     # A request may repeat what it read: only another value is refused.
     def changed_immutable_attribute

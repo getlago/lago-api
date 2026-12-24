@@ -196,6 +196,13 @@ describe CatalogWallets::PayInvoiceService do
     let(:invoice) { create(:invoice, organization:, customer:, currency: "EUR", total_amount_cents: 0) }
     let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: credit, tax_application:) }
 
+    it "limits the spendable credits lookup to the invoice's after-tax wallets" do
+      statements = capture_sql { result }
+      lock = statements.find { it.match?(/FROM "catalog_wallets".*FROM "catalog_wallet_transactions".*FOR NO KEY UPDATE/m) }
+
+      expect(lock).to include('"catalog_wallet_transactions"."catalog_wallet_id" IN (SELECT "catalog_wallets"."id"')
+    end
+
     it "locks credit notes before the wallet for the same customer" do
       scopes = []
       allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **args, &block|

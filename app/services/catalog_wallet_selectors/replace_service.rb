@@ -2,7 +2,7 @@
 
 module CatalogWalletSelectors
   class ReplaceService < BaseService
-    Result = BaseResult[:selectors]
+    Result = BaseResult[:selectors, :scope_changed]
 
     TARGET_COLUMNS = %i[selector_type fee_type product_id product_filter_id].freeze
 
@@ -23,11 +23,14 @@ module CatalogWalletSelectors
 
       ActiveRecord::Base.transaction do
         existing = wallet.selectors.index_by { |selector| selector.attributes.symbolize_keys.slice(*TARGET_COLUMNS) }
-        existing.except(*targets.keys).each_value(&:destroy!)
+        removed = existing.except(*targets.keys)
+        removed.each_value(&:destroy!)
+        result.scope_changed = removed.any?
 
         targets.each do |target, with_product_filters|
           selector = existing[target] || wallet.selectors.new(organization:, **target)
           selector.update!(with_product_filters:)
+          result.scope_changed = true if selector.saved_changes?
         end
       end
 

@@ -166,6 +166,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   end
 
   context "when initial cursor persistence fails" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
     let(:invalid_contract) { organization.contracts.new(customer:) }
     let(:operation_writes) { [] }
     let(:first_product) { create(:product, :fixed, organization:) }
@@ -175,6 +176,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     let(:rate_cards) { [first_rate_card, second_rate_card] }
 
     before do
+      create(:plan_wallet, organization:, catalog_plan:)
       rate_cards.each do |rate_card|
         plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
         create(:rate_phase, organization:, plan_rate_card:, position: 1)
@@ -189,9 +191,11 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       end
     end
 
-    it "rolls back the contract and its cards" do
+    it "rolls back the contract, its cards and the copied wallet without sending events" do
       expect { result }.not_to change(Contract, :count)
       expect(BillingOperation.count).to eq(0)
+      expect(CatalogWallet.count).to eq(0)
+      expect(SendWebhookJob).not_to have_been_enqueued
       expect(result).not_to be_success
     end
   end
@@ -435,6 +439,28 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         wallet = result.contract.wallets.sole
         expect(wallet).to have_attributes(code: "ai_credits", customer:)
         expect(wallet.selectors.sole).to have_attributes(selector_type: "fee_type", fee_type: "metered", plan_wallet_id: nil)
+      end
+
+      context "when a draft copies two templates" do
+        let(:params) { super().merge(status: "draft", started_at: 1.month.from_now.iso8601) }
+
+        before { create(:plan_wallet, organization:, catalog_plan:, code: "support") }
+
+        it "reports each copy with its scope once, even after publication" do
+          expect(result).to be_success
+          expect do
+            Contracts::PublishService.call!(contract: result.contract)
+          end.not_to have_enqueued_job(SendWebhookJob).with("contract_wallet.created", any_args)
+          perform_enqueued_jobs(only: SendWebhookJob)
+
+          webhooks = organization.webhooks.where(webhook_type: "contract_wallet.created")
+          expect(webhooks.pluck(:object_id)).to match_array(result.contract.wallets.ids)
+          wallets = webhooks.map { it.payload.fetch("contract_wallet") }
+          expect(wallets.map { [it.fetch("code"), it.fetch("scope")] }).to match_array([
+            ["ai_credits", [{"type" => "contract", "fee_types" => ["metered"]}]],
+            ["support", []]
+          ])
+        end
       end
 
       context "when the wallet template has an alert" do

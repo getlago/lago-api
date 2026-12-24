@@ -576,6 +576,20 @@ subscription_usage_threshold_reached:
   description: A usage threshold has been reached by a subscription
   category: Subscriptions and Fees
   deprecated: false
+contract_wallet_created:
+  name: contract_wallet.created
+  description: A contract wallet has been created
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
+contract_wallet_updated:
+  name: contract_wallet.updated
+  description: A contract wallet's balance or settings have changed
+  category: Wallets and Credits
+  deprecated: false
+  product_catalog_only: true
+  feature_flag: catalog_wallets
 contract_wallet_transaction_created:
   name: contract_wallet_transaction.created
   description: A contract wallet transaction has been created

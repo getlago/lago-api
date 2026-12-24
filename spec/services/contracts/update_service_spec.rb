@@ -851,6 +851,8 @@ RSpec.describe Contracts::UpdateService do
           expect(wallet).not_to eq(old_wallet)
           expect(wallet).to have_attributes(code: "ai_credits", customer:)
           expect(wallet.credit_allocations.sole.code).to eq("monthly_allowance")
+          perform_enqueued_jobs(only: SendWebhookJob)
+          expect(organization.webhooks.where(webhook_type: "contract_wallet.created").sole.object_id).to eq(wallet.id)
         end
 
         context "when an old credit allocation names an old card's slice" do

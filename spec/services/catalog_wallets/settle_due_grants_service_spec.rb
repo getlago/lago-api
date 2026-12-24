@@ -64,12 +64,28 @@ describe CatalogWallets::SettleDueGrantsService do
     ))
   end
 
-  it "sends one creation event per missed cycle, with no separate settlement event" do
+  it "reports each missed cycle's settled entry and the balance after that grant" do
     perform_enqueued_jobs(only: SendWebhookJob) { result }
 
-    expect(organization.webhooks.pluck(:webhook_type, :object_id)).to match_array(
+    updates, entries = organization.webhooks.partition { it.webhook_type == "contract_wallet.updated" }
+    expect(entries.map { [it.webhook_type, it.object_id] }).to match_array(
       result.wallet_transactions.map { ["contract_wallet_transaction.created", it.id] }
     )
+    expect(updates.map { it.payload.dig("contract_wallet", "balance_cents") }).to match_array([10_000, 20_000, 30_000, 40_000])
+  end
+
+  [[], ["contract_wallet.updated"], ["contract_wallet_transaction.created"], nil].each do |events|
+    context "with endpoint event types #{events.inspect}" do
+      before { organization.webhook_endpoints.sole.update!(event_types: events) }
+
+      it "checks each subscription once across all four grants" do
+        statements = capture_sql { result }
+
+        expect(result.wallet_transactions.size).to eq(4)
+        expect(statements.grep(/FROM "webhook_endpoints"/).size).to eq(2)
+        expect(SendWebhookJob).to have_been_enqueued.exactly(4 * (events&.size || 2)).times
+      end
+    end
   end
 
   it "persists the granted entries" do

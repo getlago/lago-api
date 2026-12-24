@@ -37,7 +37,7 @@ module Taxes
         tax.fixed_charges_taxes.delete_all
         tax.rate_cards_taxes.delete_all
         tax.contracts_taxes.delete_all
-        tax.catalog_wallet_applied_taxes.delete_all
+        remove_wallet_taxes
 
         tax.deleted_at = Time.current
         tax.save!
@@ -51,6 +51,22 @@ module Taxes
     private
 
     attr_reader :tax
+
+    def remove_wallet_taxes
+      # Lock both the wallet and the link so a concurrent removal cannot report the same edit twice.
+      CatalogWallet.where(organization: tax.organization).joins(:applied_taxes)
+        .where(catalog_wallet_applied_taxes: {tax_id: tax.id})
+        .lock("FOR NO KEY UPDATE").find_in_batches do |wallets|
+          tax.catalog_wallet_applied_taxes.where(catalog_wallet: wallets).delete_all
+          now = Time.current
+          CatalogWallet.where(organization: tax.organization, id: wallets).touch_all(time: now) # rubocop:disable Rails/SkipsModelValidations
+          wallets.each { it.updated_at = now }
+          CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", *wallets)
+        end
+
+      # Also remove links on templates and discarded wallets.
+      tax.catalog_wallet_applied_taxes.delete_all
+    end
 
     def draft_invoice_ids
       @draft_invoice_ids ||= (
