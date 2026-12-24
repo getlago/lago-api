@@ -10,7 +10,6 @@ RSpec.describe RateCards::UpdateService do
   let(:params) { {name: "After", description: "new", billing_timing: "advance"} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     create_default(:billable_metric)
   }
 
@@ -81,7 +80,7 @@ RSpec.describe RateCards::UpdateService do
   it "publishes rate_card.updated to both channels" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.updated", rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(rate_card, "rate_card.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("rate_card.updated").with(rate_card).after_commit
   end
 
   context "when the update does not change persisted data" do
@@ -90,7 +89,7 @@ RSpec.describe RateCards::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.updated", rate_card)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(rate_card, "rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("rate_card.updated").with(rate_card).after_commit
     end
   end
 
@@ -103,7 +102,7 @@ RSpec.describe RateCards::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.updated", rate_card)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(rate_card, "rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("rate_card.updated").with(rate_card).after_commit
     end
   end
 
@@ -113,7 +112,7 @@ RSpec.describe RateCards::UpdateService do
     it "still schedules the pair for an unguarded direct service call" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card.updated", rate_card)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(rate_card, "rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("rate_card.updated").with(rate_card).after_commit
     end
   end
 

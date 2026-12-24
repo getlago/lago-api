@@ -34,7 +34,7 @@ RSpec.describe Entitlement::PrivilegeUpdateService do
         config: {"select_options" => %w[okta google entra_id]}
       )
       expect(Utils::ActivityLog).not_to have_produced("feature.updated")
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("plan.updated")
     end
   end
 
@@ -139,10 +139,8 @@ RSpec.describe Entitlement::PrivilegeUpdateService do
       it "produces one plan.updated activity log per kept plan" do
         result
         expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(entitlement.plan)
-        expect(Utils::ActivityLog).to have_received(:produce)
-          .with(other_entitlement.plan, "plan.updated", after_commit: true).once
-        expect(Utils::ActivityLog).not_to have_received(:produce)
-          .with(discarded_plan_entitlement.plan, "plan.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").with(other_entitlement.plan).after_commit.once
+        expect(Utils::ActivityLog).not_to have_produced("plan.updated").with(discarded_plan_entitlement.plan)
       end
 
       context "when params are empty" do

@@ -52,7 +52,7 @@ RSpec.describe Plans::NotifiesPlanUpdate do
     it "emits nothing" do
       expect(result).to be_success
       expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
       expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
@@ -63,7 +63,7 @@ RSpec.describe Plans::NotifiesPlanUpdate do
     it "emits nothing" do
       expect(result).to be_success
       expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
       expect(SendWebhookJob).not_to have_been_enqueued
     end
   end
@@ -74,7 +74,7 @@ RSpec.describe Plans::NotifiesPlanUpdate do
     it "emits nothing and does not raise" do
       expect(result).to be_success
       expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
       expect(SendWebhookJob).not_to have_been_enqueued
     end
   end

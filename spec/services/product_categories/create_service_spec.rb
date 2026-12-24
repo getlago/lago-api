@@ -15,8 +15,6 @@ RSpec.describe ProductCategories::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates a product_category" do
     expect { result }.to change(ProductCategory, :count).by(1)
 
@@ -30,11 +28,7 @@ RSpec.describe ProductCategories::CreateService do
 
   it "produces an activity log" do
     product_category = result.product_category
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      product_category,
-      "product_category.created",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("product_category.created").with(product_category).after_commit
   end
 
   it "enqueues a product_category.created webhook with the record after commit" do
@@ -49,7 +43,7 @@ RSpec.describe ProductCategories::CreateService do
     it "creates and publishes the category event" do
       expect { result }.to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, "product_category.created", any_args)
+      expect(Utils::ActivityLog).to have_produced("product_category.created").after_commit
     end
   end
 

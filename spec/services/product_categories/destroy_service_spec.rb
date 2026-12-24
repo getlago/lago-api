@@ -15,7 +15,6 @@ RSpec.describe ProductCategories::DestroyService, :capture_kafka_messages do
   let(:rate) { create(:rate_card_rate, organization:, rate_card:) }
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     next if product_category.nil?
 
     fixed_product
@@ -33,8 +32,8 @@ RSpec.describe ProductCategories::DestroyService, :capture_kafka_messages do
 
   it "publishes the legacy category event and activity arguments without child events" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_category.deleted", product_category)
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_category, "product_category.deleted", after_commit: true)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "product.deleted", any_args)
+    expect(Utils::ActivityLog).to have_produced("product_category.deleted").with(product_category).after_commit
+    expect(Utils::ActivityLog).not_to have_produced("product.deleted")
   end
 
   it "delivers legacy serialization after deleting the hierarchy", transaction: false do
@@ -56,8 +55,8 @@ RSpec.describe ProductCategories::DestroyService, :capture_kafka_messages do
     it "publishes only the category event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_category.deleted", product_category, any_args)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_category, "product_category.deleted", after_commit: true)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "product.deleted", any_args)
+      expect(Utils::ActivityLog).to have_produced("product_category.deleted").with(product_category).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("product.deleted")
     end
   end
 

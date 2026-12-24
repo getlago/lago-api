@@ -51,7 +51,7 @@ RSpec.describe Entitlement::ContractEntitlementValueUpdateService do
 
       expect(result).not_to be_success
       expect(contract_rows).to be_empty
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 

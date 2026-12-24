@@ -21,14 +21,6 @@ RSpec.describe RateCards::CreateService do
     }
   end
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "creates a rate card" do
     expect { result }.to change(RateCard, :count).by(1)
 
@@ -98,13 +90,7 @@ RSpec.describe RateCards::CreateService do
     end
 
     rate_card = result.rate_card
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      rate_card,
-      "rate_card.created",
-      after_commit: true
-    )
-    activity_call = activity_log_calls.find { |call| call[:args] == [rate_card, "rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
+    expect(Utils::ActivityLog).to have_produced("rate_card.created").with(rate_card).after_commit
   end
 
   context "with nested rates" do
@@ -143,20 +129,16 @@ RSpec.describe RateCards::CreateService do
 
     it "does not produce per-rate activity logs" do
       result
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card.updated", any_args)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card_rate.created", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
+      expect(Utils::ActivityLog).not_to have_produced("rate_card_rate.created")
     end
 
     it "only enqueues the parent rate_card.created event for nested rates" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
         expect(args).to eq(["rate_card.created", result.rate_card])
       end
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.rate_card,
-        "rate_card.created",
-        after_commit: true
-      )
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card_rate.created", any_args)
+      expect(Utils::ActivityLog).to have_produced("rate_card.created").with(result.rate_card).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("rate_card_rate.created")
     end
 
     context "when the first rate is in the past" do
@@ -227,11 +209,7 @@ RSpec.describe RateCards::CreateService do
         expect(args).to eq(["rate_card.created", result.rate_card])
       end
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.rate_card,
-        "rate_card.created",
-        after_commit: true
-      )
+      expect(Utils::ActivityLog).to have_produced("rate_card.created").with(result.rate_card).after_commit
     end
   end
 

@@ -52,7 +52,6 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
 
       before do
         other_value
-        allow(Utils::ActivityLog).to receive(:produce).and_call_original
       end
 
       it "discards the entitlement and its value, and keeps those of another catalog plan" do
@@ -77,8 +76,7 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
 
         values = [{privilege_code: privilege.code, value: entitlement_value.value}]
         deleted = Entitlement::Entitlement.with_discarded.find(entitlement.id)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.deleted", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(entitlement).after_commit.with_options(
           changes: {"values" => [values, nil]},
           activity_object: {
             lago_id: entitlement.id,
@@ -90,7 +88,7 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
             deleted_at: deleted.deleted_at.iso8601
           }
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when the entitlement was discarded since it was loaded" do
@@ -102,7 +100,7 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::NotFoundFailure)
           expect(result.error.resource).to eq("feature")
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -119,7 +117,7 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
           expect(result.error.resource).to eq("plan")
           expect(entitlement.reload).not_to be_discarded
           expect(entitlement_value.reload).not_to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end
@@ -201,7 +199,6 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
         let(:entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:) }
 
         it "answers success to the first of two concurrent deletes and not found to the second, with one event" do
-          allow(Utils::ActivityLog).to receive(:produce).and_call_original
           holder = hold_plan_lock(catalog_plan.id, model: CatalogPlan)
           locked.pop
 
@@ -215,8 +212,7 @@ RSpec.describe Entitlement::PlanEntitlementDestroyService do
           expect(results.reject(&:success?).sole.error.resource).to eq("feature")
           expect(Entitlement::Entitlement.where(id: entitlement.id)).not_to exist
           expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.deleted", entitlement, {values: anything}).once
-          expect(Utils::ActivityLog).to have_received(:produce)
-            .with(entitlement, "plan_entitlement.deleted", hash_including(after_commit: true)).once
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(entitlement).after_commit.once
         end
 
         it "waits for the catalog plan lock, then deletes the entitlement" do

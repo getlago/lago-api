@@ -10,8 +10,6 @@ RSpec.describe ProductCategories::UpdateService do
 
   let(:params) { {name: "After", description: "new", invoice_display_name: "Display"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the mutable attributes" do
     expect(result).to be_success
     expect(result.product_category.name).to eq("After")
@@ -52,7 +50,7 @@ RSpec.describe ProductCategories::UpdateService do
     update_result = described_class.call(product_category:, params: {name: "After"})
 
     expect(update_result).to be_success
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_category, "product_category.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_category.updated").with(product_category).after_commit
   end
 
   it "enqueues a product_category.updated webhook" do
@@ -65,7 +63,7 @@ RSpec.describe ProductCategories::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_category.updated", product_category)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_category, "product_category.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_category.updated").with(product_category).after_commit
     end
   end
 
@@ -75,7 +73,7 @@ RSpec.describe ProductCategories::UpdateService do
     it "updates and publishes the category event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_category.updated", product_category)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_category, "product_category.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_category.updated").with(product_category).after_commit
     end
   end
 

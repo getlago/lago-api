@@ -62,17 +62,16 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
 
   def expect_updated_events(before_render, after_render)
     expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract, "contract_entitlement.updated", after_commit: true,
+    expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
       activity_object: after_render,
       changes: {"values" => [before_render[:values], after_render[:values]]}
     ).once
-    expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+    expect(Utils::ActivityLog).to have_produced.once
   end
 
   def expect_no_event
     expect(sent_webhooks).to be_empty
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+    expect(Utils::ActivityLog).not_to have_produced
   end
 
   shared_examples "a not found" do |resource|
@@ -131,7 +130,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
           expect(result.error.resource).to eq("entitlement_value")
           # The first reset only.
           expect(sent_webhooks.size).to eq(1)
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
         end
       end
 
@@ -155,8 +154,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService do
         it "logs the change and sends no webhook" do
           expect(result).to be_success
           expect(sent_webhooks).to be_empty
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
             activity_object: plan_render,
             changes: {"values" => [before_render[:values], plan_render[:values]]}
           ).once

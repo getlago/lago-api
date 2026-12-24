@@ -812,7 +812,7 @@ RSpec.describe "migrations:prepaid_credit_rounding_correction" do # rubocop:disa
 
       expect(SendWebhookJob).not_to have_been_enqueued
       expect(Customers::RefreshWalletJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
       expect(UsageMonitoring::DispatchWalletAlertsService).not_to have_received(:call)
       expect(Customers::LockService).to have_received(:call).with(customer: invoice.customer, scope: :prepaid_credit)
     end

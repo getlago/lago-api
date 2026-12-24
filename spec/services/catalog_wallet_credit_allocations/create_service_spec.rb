@@ -37,7 +37,6 @@ describe CatalogWalletCreditAllocations::CreateService do
   before do
     create(:rate_card_rate, organization:, rate_card:, effective_from: rate_starts_at, billing_interval_unit: "month")
     create(:contract_rate_card, organization:, contract:, rate_card:, **card_dates)
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   it "creates the billing_cycle credit allocation" do
@@ -66,8 +65,7 @@ describe CatalogWalletCreditAllocations::CreateService do
   it "logs the creation" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce)
-      .with(result.credit_allocation, "contract_wallet_credit_allocation.created", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet_credit_allocation.created").with(result.credit_allocation).after_commit
   end
 
   it "locks the contract, then the wallet" do
@@ -93,7 +91,7 @@ describe CatalogWalletCreditAllocations::CreateService do
     it "creates the credit allocation without logging it" do
       expect(result).to be_success
       expect(result.credit_allocation).to be_persisted
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     it "enqueues no job" do
@@ -191,7 +189,7 @@ describe CatalogWalletCreditAllocations::CreateService do
 
           expect(result).not_to be_success
           expect(result.error.code).to eq("invalid_billing_schedule")
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end
@@ -206,7 +204,7 @@ describe CatalogWalletCreditAllocations::CreateService do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ValidationFailure)
       expect(result.error.messages).to eq({credit_amount: ["value_is_mandatory"]})
-      expect(Utils::ActivityLog).not_to have_received(:produce)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 
@@ -412,7 +410,7 @@ describe CatalogWalletCreditAllocations::CreateService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::ForbiddenFailure)
         expect(result.error.code).to eq("contract_not_live")
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
   end
@@ -479,8 +477,7 @@ describe CatalogWalletCreditAllocations::CreateService do
     it "logs the creation" do
       result
 
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(result.credit_allocation, "plan_wallet_credit_allocation.created", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("plan_wallet_credit_allocation.created").with(result.credit_allocation).after_commit
     end
 
     it "enqueues no job" do
@@ -516,7 +513,7 @@ describe CatalogWalletCreditAllocations::CreateService do
       it "creates the credit allocation without logging it" do
         expect(result).to be_success
         expect(result.credit_allocation).to be_persisted
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -543,7 +540,7 @@ describe CatalogWalletCreditAllocations::CreateService do
 
         expect(result).not_to be_success
         expect(result.error.messages).to eq({product_code: ["product_not_priced"]})
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -601,7 +598,7 @@ describe CatalogWalletCreditAllocations::CreateService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.error_code).to eq("plan_wallet_not_found")
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

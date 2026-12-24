@@ -9,7 +9,6 @@ RSpec.describe RateCardRates::UpdateService do
   let(:rate_card) { create(:rate_card, organization:) }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     create_default(:billable_metric)
   }
 
@@ -33,8 +32,8 @@ RSpec.describe RateCardRates::UpdateService do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
 
       rate = result.rate_card_rate
-      expect(Utils::ActivityLog).to have_received(:produce).with(rate, "rate_card_rate.updated", after_commit: true)
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "rate_card.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("rate_card_rate.updated").with(rate).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("rate_card.updated")
     end
 
     context "with graduated tiers" do
@@ -106,7 +105,7 @@ RSpec.describe RateCardRates::UpdateService do
       it "still schedules the pair for an unguarded direct service call" do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
         rate = result.rate_card_rate
-        expect(Utils::ActivityLog).to have_received(:produce).with(rate, "rate_card_rate.updated", after_commit: true)
+        expect(Utils::ActivityLog).to have_produced("rate_card_rate.updated").with(rate).after_commit
       end
     end
 
@@ -116,7 +115,7 @@ RSpec.describe RateCardRates::UpdateService do
       it "publishes both event channels" do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
         expect(result).to be_success
-        expect(Utils::ActivityLog).to have_received(:produce).with(rate_card_rate, "rate_card_rate.updated", after_commit: true)
+        expect(Utils::ActivityLog).to have_produced("rate_card_rate.updated").with(rate_card_rate).after_commit
       end
 
       it "does not replan the cards using the rate" do
@@ -215,7 +214,7 @@ RSpec.describe RateCardRates::UpdateService do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("rate_card_rate.updated", rate_card_rate)
         expect(result).to be_success
         expect(rate_card_rate.reload.effective_from).to eq(params[:effective_from].to_time.beginning_of_day)
-        expect(Utils::ActivityLog).to have_received(:produce).with(rate_card_rate, "rate_card_rate.updated", after_commit: true)
+        expect(Utils::ActivityLog).to have_produced("rate_card_rate.updated").with(rate_card_rate).after_commit
       end
 
       it "does not replan the cards using the rate" do

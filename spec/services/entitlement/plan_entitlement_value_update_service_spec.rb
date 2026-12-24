@@ -24,7 +24,6 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
     string_privilege
     select_privilege
     entitlement
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   def stored_value(privilege)
@@ -150,8 +149,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
           result
 
           # Values are rendered newest privilege first: the string privilege, then the integer one.
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            entitlement, "plan_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(
             changes: {
               "values" => [
                 [{privilege_code: "label", value: "gold"}, {privilege_code: "max", value: 10}],
@@ -160,7 +158,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
             },
             activity_object: hash_including(lago_id: entitlement.id)
           ).once
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
 
@@ -175,7 +173,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
           expect(result.entitlement).to eq(entitlement)
           expect(entitlement_value.reload.updated_at).to eq(entitlement_value.created_at)
           expect(entitlement.reload.updated_at).to eq(updated_at)
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
 
         context "with an integer sent for a string stored value" do
@@ -202,7 +200,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
         expect { result }.not_to have_enqueued_job(SendWebhookJob)
         expect(result).to be_success
         expect(stored_value(boolean_privilege)).to eq("t")
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -224,8 +222,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
         result
 
         # Values are rendered newest privilege first: the select, string, boolean then integer privileges.
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(
           changes: {
             "values" => [
               [{privilege_code: "label", value: "gold"}],
@@ -237,7 +234,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
             values: [{privilege_code: "label", value: "gold"}, {privilege_code: "max", value: 60}]
           )
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when activity logs are not available" do
@@ -246,7 +243,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
         it "sends the webhook and produces no activity log" do
           expect { result }
             .to have_enqueued_job_after_commit(SendWebhookJob).with("plan_entitlement.updated", entitlement).exactly(:once)
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -256,7 +253,7 @@ RSpec.describe Entitlement::PlanEntitlementValueUpdateService do
         it "sends nothing" do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
           expect(result).not_to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end
