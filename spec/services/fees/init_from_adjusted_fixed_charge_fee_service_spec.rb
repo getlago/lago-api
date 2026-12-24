@@ -205,6 +205,14 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
       end
     end
 
+    context "when the given properties differ from those of the fixed charge" do
+      let(:properties) { {"amount" => "10"} }
+
+      it "applies the given properties" do
+        expect(result.fee).to have_attributes(amount_cents: 5_000, unit_amount_cents: 1_000) # 5 * 10.00, not 5 * 20.00
+      end
+    end
+
     context "when the charge model fails" do
       let(:error_result) do
         ChargeModels::StandardService::Result.new.service_failure!(code: "error", message: "message")
@@ -219,6 +227,7 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         expect(result).to be_failure
         expect(result.error).to be_a(BaseService::ServiceFailure)
         expect(result.error.code).to eq("error")
+        expect(result.error.error_message).to eq("message")
         expect(result.fee).to be_nil
       end
     end
@@ -480,7 +489,8 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         fee_type: "fixed_charge",
         adjusted_units: true,
         adjusted_amount: false,
-        units: 15
+        units: 15,
+        grouped_by: {"cloud" => "aws"}
       )
     end
 
@@ -503,6 +513,7 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
     it "initializes a fee with the amount details and the period of the invoice" do
       expect(result.fee).to have_attributes(
         invoiceable_type: "FixedCharge",
+        grouped_by: {}, # the group of the adjusted fee is not copied
         total_aggregated_units: 15,
         taxes_amount_cents: 0,
         properties: {

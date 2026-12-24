@@ -167,6 +167,14 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
         end
       end
 
+      context "when the given properties differ from those of the charge" do
+        let(:properties) { {"amount" => "10"} }
+
+        it "applies the given properties" do
+          expect(init_service.call.fee).to have_attributes(amount_cents: 7000, unit_amount_cents: 1000) # 7 * 10.00, not 7 * 23.45
+        end
+      end
+
       context "when the charge is dynamic" do
         let(:charge) { create(:dynamic_charge, plan: subscription.plan, billable_metric: create(:sum_billable_metric, organization:)) }
 
@@ -509,6 +517,7 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
       expect(result.error).to be_a(BaseService::ServiceFailure)
       expect(result.error.code).to eq("error")
       expect(result.error.error_message).to eq("message")
+      expect(result.fee).to be_nil
     end
   end
 end
