@@ -629,6 +629,33 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
               expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
             end
 
+            context "with a coupon spread across the fees and a wallet limited to the billable metric" do
+              let(:applied_coupon) do
+                build(:applied_coupon, customer:, amount_cents: 1, amount_currency: plan.amount_currency)
+              end
+              let(:wallet) do
+                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0)
+              end
+
+              before { create(:wallet_target, wallet:, billable_metric:) }
+
+              it "applies whole cents of prepaid credit", transaction: false do
+                travel_to(timestamp) do
+                  result = described_class.call(customer:, subscriptions:, applied_coupons: [applied_coupon])
+
+                  expect(result).to be_success
+                  # The 1-cent coupon splits 6/2538 and 2532/2538 between the subscription and charge fees.
+                  expect(result.invoice.coupons_amount_cents).to eq(1)
+                  expect(result.invoice.fees.map(&:precise_coupons_amount_cents)).to all(satisfy { it != it.round })
+                  # The charge fee with its 50% tax, plus the 0.5 that reconciles the 3805.5 caps with the 3806 invoice
+                  # total, has a fraction of a cent: the wallet pays it rounded.
+                  expect(result.invoice.prepaid_credit_amount_cents).to eq(3797)
+                  # The subscription fee stays due: 3806 - 3797. A fractional credit would truncate it to 8.
+                  expect(result.invoice.total_amount_cents).to eq(9)
+                end
+              end
+            end
+
             context "with provider taxes on a charge split by grouped_by" do
               let(:integration) { create(:anrok_integration, organization:) }
               let(:endpoint) { "https://api.nango.dev/action/trigger" }
