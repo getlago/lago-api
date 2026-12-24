@@ -191,6 +191,24 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
           expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
         end
       end
+
+      context "when the request sends it without the Lago id" do
+        let(:integration_customers) do
+          [{integration_type: "fonoa", integration_code: fonoa_integration.code}]
+        end
+
+        it "keeps the Fonoa link and calls update job" do
+          service_call
+
+          expect(IntegrationCustomers::UpdateJob).to have_been_enqueued.with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            integration_customer: fonoa_customer
+          )
+          expect(IntegrationCustomers::CreateJob).not_to have_been_enqueued
+          expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+        end
+      end
     end
 
     context "when creating a Fonoa link" do
