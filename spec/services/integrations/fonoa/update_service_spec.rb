@@ -122,6 +122,32 @@ RSpec.describe Integrations::Fonoa::UpdateService do
           expect(integration.reload.code).to eq("fonoa")
         end
       end
+
+      context "when a concurrent request takes the code" do
+        before do
+          create(:anrok_integration, organization:, code: "fonoa1")
+          # The uniqueness validation ran before the concurrent request committed.
+          allow_any_instance_of(ActiveRecord::Validations::UniquenessValidator).to receive(:validate_each) # rubocop:disable RSpec/AnyInstance
+        end
+
+        it_behaves_like "a failure that keeps the stored integration", BaseService::ValidationFailure
+
+        it "answers value_already_exist on the code" do
+          expect(service_call.error.messages).to eq(code: ["value_already_exist"])
+          expect(integration.reload.code).to eq("fonoa")
+        end
+      end
+
+      context "with an API key that holds a line break" do
+        let(:update_args) { super().merge(api_key: "new-fonoa-key\n") }
+
+        it_behaves_like "a failure that keeps the stored integration", BaseService::ValidationFailure
+
+        it "answers invalid_api_key without calling Fonoa" do
+          expect(service_call.error.messages).to eq(api_key: ["invalid_api_key"])
+          expect(a_request(:post, calculations_url)).not_to have_been_made
+        end
+      end
     end
 
     context "without a new API key", :premium do
@@ -197,6 +223,19 @@ RSpec.describe Integrations::Fonoa::UpdateService do
       it "refuses the environment without calling Fonoa" do
         expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
         expect(a_request(:post, calculations_url)).not_to have_been_made
+      end
+
+      context "when the update keeps the test environment" do
+        let(:update_args) { {name: "Fonoa 1", lookup_enabled: true} }
+
+        it "saves the integration" do
+          expect(service_call).to be_success
+
+          integration.reload
+          expect(integration.name).to eq("Fonoa 1")
+          expect(integration.lookup_enabled).to be(true)
+          expect(integration.environment).to eq("test")
+        end
       end
 
       context "when the organization becomes a sandbox during the check" do
