@@ -2412,6 +2412,95 @@ RSpec.describe Invoices::CalculateFeesService do
       end
     end
 
+    context "with a coupon on two fees" do
+      let(:plan) { create(:plan, organization:, interval:, pay_in_advance:, trial_period:, amount_cents: 300) }
+      let(:fixed_charge) { nil }
+      let(:fixed_charge_event) { nil }
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 30, amount_currency: "EUR") }
+
+      before { applied_coupon }
+
+      it "splits the coupon between the fees in proportion to their amounts" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        settled_invoice = result.invoice.reload
+        expect(settled_invoice).to have_attributes(
+          fees_amount_cents: 400, # 300 (subscription) + 100 (charge)
+          coupons_amount_cents: 30,
+          sub_total_excluding_taxes_amount_cents: 370, # 400 - 30
+          taxes_amount_cents: 74, # 20 % of 370
+          sub_total_including_taxes_amount_cents: 444, # 370 + 74
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 444, # 370 + 74
+          payment_status: "pending"
+        )
+        # Coupon shares: 30 * 300 / 400 = 22.5 and 30 * 100 / 400 = 7.5
+        # Fee taxes: 20 % of (300 - 22.5) = 55.5, rounded 56, and 20 % of (100 - 7.5) = 18.5, rounded 19
+        # The fee taxes add up to 75 while the invoice tax is 74, because the invoice rounds the sum once.
+        expect(settled_invoice.fees.map { |fee| [fee.fee_type, fee.precise_coupons_amount_cents, fee.taxes_amount_cents] })
+          .to contain_exactly(["subscription", 22.5, 56], ["charge", 7.5, 19])
+        expect(applied_coupon.reload.status).to eq("terminated")
+      end
+    end
+
+    context "with a progressive billing credit and a coupon" do
+      let(:plan) { create(:plan, organization:, interval:, pay_in_advance:, trial_period:, amount_cents: 300) }
+      let(:fixed_charge) { nil }
+      let(:fixed_charge_event) { nil }
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 30, amount_currency: "EUR") }
+      let(:progressive_invoice) do
+        create(
+          :invoice,
+          :with_subscriptions,
+          customer:,
+          status: "finalized",
+          invoice_type: :progressive_billing,
+          subscriptions: [subscription],
+          fees_amount_cents: 40,
+          issuing_date: timestamp - 5.days,
+          created_at: timestamp - 5.days
+        )
+      end
+      let(:progressive_fee) { create(:charge_fee, amount_cents: 40, charge:, invoice: progressive_invoice) }
+
+      before do
+        progressive_invoice
+        progressive_fee
+        progressive_invoice.invoice_subscriptions.first.update!(
+          charges_from_datetime: progressive_invoice.issuing_date - 1.month,
+          charges_to_datetime: progressive_invoice.issuing_date,
+          timestamp: progressive_invoice.issuing_date
+        )
+        applied_coupon
+      end
+
+      it "splits the coupon on what the progressive billing credit leaves" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        settled_invoice = result.invoice.reload
+        expect(settled_invoice).to have_attributes(
+          fees_amount_cents: 400, # 300 (subscription) + 100 (charge)
+          progressive_billing_credit_amount_cents: 40,
+          coupons_amount_cents: 30,
+          sub_total_excluding_taxes_amount_cents: 330, # 400 - 40 - 30
+          taxes_amount_cents: 66, # 20 % of 330
+          sub_total_including_taxes_amount_cents: 396, # 330 + 66
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 396, # 330 + 66
+          payment_status: "pending"
+        )
+        # Coupon shares: 30 * 300 / (400 - 40) = 25 and 30 * (100 - 40) / (400 - 40) = 5
+        # The charge fee holds the progressive billing credit and its coupon share: 40 + 5 = 45
+        # Fee taxes: 20 % of (300 - 25) = 55 and 20 % of (100 - 45) = 11
+        expect(settled_invoice.fees.map { |fee| [fee.fee_type, fee.precise_coupons_amount_cents, fee.taxes_amount_cents] })
+          .to contain_exactly(["subscription", 25, 55], ["charge", 45, 11])
+      end
+    end
+
     # TODO: this should not be the case when we merge everything, as we're going to bill this case differently
     context "when subscription that is started" do
       let(:subscription) { create(:subscription, plan:, started_at:, customer:) }
