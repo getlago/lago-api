@@ -61,22 +61,9 @@ module Subscriptions
           ActivationRules::ResolveSubscriptionStatusService.call!(subscription:)
           subscription.update!(cancellation_reason: :payment_failed)
 
+          # The credits are read after the commit, not only enqueued after it.
           after_commit do
-            enqueue_recredit_jobs
-          end
-        end
-
-        def enqueue_recredit_jobs
-          invoice.credits.coupon_kind.find_each do |credit|
-            AppliedCoupons::RecreditJob.perform_later(credit)
-          end
-
-          invoice.credits.credit_note_kind.find_each do |credit|
-            CreditNotes::RecreditJob.perform_later(credit)
-          end
-
-          invoice.wallet_transactions.outbound.find_each do |wallet_transaction|
-            WalletTransactions::RecreditJob.perform_later(wallet_transaction)
+            ActivationRules::RecreditInvoiceService.call!(invoice:)
           end
         end
 

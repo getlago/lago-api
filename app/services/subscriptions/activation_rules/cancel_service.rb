@@ -53,7 +53,7 @@ module Subscriptions
         subscription.update!(cancellation_reason:)
 
         enqueue_psp_cancel(invoice)
-        enqueue_recredit_jobs(invoice)
+        RecreditInvoiceService.call!(invoice:)
       end
 
       # A tax provider failure leaves the invoice failed rather than open, and it still has
@@ -61,20 +61,6 @@ module Subscriptions
       # subscription that is no longer activating.
       def gating_invoice
         subscription.invoices.subscription.where(status: %i[open failed]).first
-      end
-
-      def enqueue_recredit_jobs(invoice)
-        invoice.credits.coupon_kind.find_each do |credit|
-          AppliedCoupons::RecreditJob.perform_after_commit(credit)
-        end
-
-        invoice.credits.credit_note_kind.find_each do |credit|
-          CreditNotes::RecreditJob.perform_after_commit(credit)
-        end
-
-        invoice.wallet_transactions.outbound.find_each do |wallet_transaction|
-          WalletTransactions::RecreditJob.perform_after_commit(wallet_transaction)
-        end
       end
 
       def enqueue_psp_cancel(invoice)
