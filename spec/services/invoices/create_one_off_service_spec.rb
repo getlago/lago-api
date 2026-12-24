@@ -392,6 +392,42 @@ RSpec.describe Invoices::CreateOneOffService do
       end
     end
 
+    context "when the customer has a coupon, a credit note and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 30, balance_amount_cents: 30) }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 1) }
+
+      before do
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies none of them" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 2800, # 1200 * 2 + 400
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 2800, # 1200 * 2 + 400
+          taxes_amount_cents: 560, # 20 % of 2800
+          sub_total_including_taxes_amount_cents: 3360, # 2800 + 560
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 3360, # 2800 + 560
+          payment_status: "pending",
+          status: "finalized"
+        )
+        expect(invoice.credits).to be_empty
+        expect(invoice.wallet_transactions).to be_empty
+        expect(applied_coupon.reload.status).to eq("active")
+        expect(credit_note.reload.balance_amount_cents).to eq(30)
+        expect(wallet.reload.balance_cents).to eq(100)
+      end
+    end
+
     context "with lago_premium", :premium do
       it "enqueues GenerateDocumentsJob with email true" do
         expect do
