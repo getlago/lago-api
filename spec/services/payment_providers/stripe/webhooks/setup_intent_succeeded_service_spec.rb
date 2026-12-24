@@ -110,6 +110,31 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::SetupIntentSucceededService d
           expect { webhook_service.call }.to change(PaymentMethod, :count).by(1)
         end
 
+        context "when the connection's Stripe account is not the customer's payment provider" do
+          let(:customer_stripe_provider) { create(:stripe_provider, organization:, code: "stripe_customer") }
+          let(:customer) do
+            create(:customer, organization:, payment_provider: "stripe", payment_provider_code: customer_stripe_provider.code)
+          end
+
+          it "calls Stripe with the account of the customer's payment provider" do
+            webhook_service.call
+
+            expect(Stripe::Customer).to have_received(:update)
+              .with(provider_customer_id, anything, {api_key: customer_stripe_provider.secret_key})
+          end
+
+          context "with multi_connection" do
+            let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+            it "calls Stripe with the account of the connection" do
+              webhook_service.call
+
+              expect(Stripe::Customer).to have_received(:update)
+                .with(provider_customer_id, anything, {api_key: stripe_provider.secret_key})
+            end
+          end
+        end
+
         it "create a customer payment_method with details" do
           result = webhook_service.call
 

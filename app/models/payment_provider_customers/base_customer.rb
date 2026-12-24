@@ -44,6 +44,14 @@ module PaymentProviderCustomers
 
     before_validation :set_code
 
+    def self.find_connection(customer:, payment_provider_id:)
+      if customer.organization.feature_flag_enabled?(:multi_connection)
+        find_by(customer_id: customer.id, payment_provider_id:)
+      else
+        find_by(customer_id: customer.id)
+      end
+    end
+
     def provider_payment_methods
       nil
     end

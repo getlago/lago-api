@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe PaymentProviderCustomers::WhopService do
-  let_it_be(:organization) { create(:organization) }
+  let_it_be(:organization, refind: true) { create(:organization) }
   let(:whop_provider) { create(:whop_provider, organization:, account_id: "biz_Lago1234567890", success_redirect_url: "https://example.com/done") }
   let(:customer) { create(:customer, organization:, currency: "USD", payment_provider: "whop", payment_provider_code: whop_provider.code) }
   let(:whop_customer) { create(:whop_customer, customer:, payment_provider: whop_provider, provider_customer_id:) }
@@ -138,6 +138,40 @@ RSpec.describe PaymentProviderCustomers::WhopService do
       it "returns a third party failure and sends an error webhook" do
         expect(result.error).to be_a(BaseService::ThirdPartyFailure)
         expect(SendWebhookJob).to have_been_enqueued.with("customer.payment_provider_error", customer, provider_error: hash_including(error_code: "403"))
+      end
+    end
+
+    context "when the connection's provider is not the customer's payment provider" do
+      let(:customer_whop_provider) { create(:whop_provider, organization:, account_id: "biz_Customer12345678") }
+      let(:customer) do
+        create(:customer, organization:, currency: "USD", payment_provider: "whop", payment_provider_code: customer_whop_provider.code)
+      end
+
+      it "creates the setup link in the account of the customer's payment provider" do
+        result
+
+        expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: hash_including(account_id: "biz_Customer12345678"))
+      end
+
+      context "with multi_connection" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "creates the setup link in the account of the connection's provider" do
+          result
+
+          expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: hash_including(account_id: "biz_Lago1234567890"))
+        end
+
+        context "when the customer also has a connection to its payment provider", skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
+          before { create(:whop_customer, customer:, payment_provider: customer_whop_provider, is_default: true) }
+
+          it "creates the setup link in the account of the given connection's provider" do
+            result
+
+            expect(WebMock).to have_requested(:post, checkout_configurations_url).once
+            expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: hash_including(account_id: "biz_Lago1234567890"))
+          end
+        end
       end
     end
   end

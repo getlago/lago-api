@@ -151,6 +151,41 @@ RSpec.describe PaymentProviderCustomers::CreateConnectionService do
       end
     end
 
+    context "when the customer already has a connection to another provider of the same type", skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:stripe_us_provider) { create(:stripe_provider, organization:, code: "stripe_us") }
+      let(:us_connection) do
+        create(
+          :stripe_customer,
+          organization:,
+          customer:,
+          payment_provider: stripe_us_provider,
+          provider_customer_id: "cus_us",
+          is_default: true
+        )
+      end
+      let(:params) do
+        {payment_provider: "stripe", payment_provider_code: "stripe_eu", code: "stripe_eu_connection", provider_customer_id: "cus_eu"}
+      end
+
+      before { us_connection }
+
+      it "creates a separate connection to the requested provider" do
+        expect { create_service.call }.to change(PaymentProviderCustomers::StripeCustomer, :count).by(1)
+
+        expect(result.payment_provider_customer).not_to eq(us_connection)
+        expect(result.payment_provider_customer).to have_attributes(
+          payment_provider: stripe_provider,
+          code: "stripe_eu_connection",
+          provider_customer_id: "cus_eu"
+        )
+      end
+
+      it "leaves the existing connection untouched" do
+        expect { create_service.call }.not_to change { us_connection.reload.attributes }
+      end
+    end
+
     context "when the customer already has payment provider settings" do
       let(:customer) do
         create(:customer, organization:, payment_provider: "adyen", payment_provider_code: "adyen_legacy")

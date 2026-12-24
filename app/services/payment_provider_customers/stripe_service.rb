@@ -82,7 +82,7 @@ module PaymentProviderCustomers
     def generate_checkout_url(stripe_customer, send_webhook: true)
       @stripe_customer = stripe_customer
       return result unless customer # NOTE: Customer is nil when deleted.
-      return result if customer.organization.webhook_endpoints.none? && send_webhook && payment_provider(customer)
+      return result if customer.organization.webhook_endpoints.none? && send_webhook && stripe_payment_provider
 
       unless payment_methods_require_setup?
         return result.single_validation_failure!(
@@ -155,7 +155,7 @@ module PaymentProviderCustomers
         stripe_create_payload,
         {
           api_key:,
-          idempotency_key: [customer.id, customer.updated_at.to_i].join("-")
+          idempotency_key: create_idempotency_key
         }
       )
     rescue ::Stripe::InvalidRequestError, ::Stripe::PermissionError => e
@@ -248,7 +248,12 @@ module PaymentProviderCustomers
     end
 
     def stripe_payment_provider
-      @stripe_payment_provider ||= payment_provider(customer)
+      @stripe_payment_provider ||= connection_payment_provider(stripe_customer)
+    end
+
+    def create_idempotency_key
+      key_owner = customer.organization.feature_flag_enabled?(:multi_connection) ? stripe_customer : customer
+      [key_owner.id, customer.updated_at.to_i].join("-")
     end
   end
 end

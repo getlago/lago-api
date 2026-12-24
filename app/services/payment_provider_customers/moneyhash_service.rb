@@ -134,7 +134,7 @@ module PaymentProviderCustomers
     end
 
     def moneyhash_payment_provider
-      @moneyhash_payment_provider ||= payment_provider(customer)
+      @moneyhash_payment_provider ||= connection_payment_provider(moneyhash_customer)
     end
 
     def create_moneyhash_customer

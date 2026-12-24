@@ -144,7 +144,7 @@ module PaymentProviderCustomers
     end
 
     def whop_payment_provider
-      @whop_payment_provider ||= payment_provider(customer)
+      @whop_payment_provider ||= connection_payment_provider(whop_customer)
     end
 
     def client

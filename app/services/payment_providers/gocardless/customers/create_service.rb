@@ -16,7 +16,7 @@ module PaymentProviders
         end
 
         def call
-          provider_customer = PaymentProviderCustomers::GocardlessCustomer.find_by(customer_id: customer.id)
+          provider_customer = PaymentProviderCustomers::GocardlessCustomer.find_connection(customer:, payment_provider_id:)
           provider_customer ||= PaymentProviderCustomers::GocardlessCustomer.new(
             customer_id: customer.id,
             payment_provider_id:,

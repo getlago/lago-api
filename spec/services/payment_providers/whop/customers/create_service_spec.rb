@@ -50,6 +50,21 @@ RSpec.describe PaymentProviders::Whop::Customers::CreateService do
         expect(PaymentProviderCustomers::WhopCreateJob).to have_been_enqueued.with(whop_customer)
       end
     end
+
+    context "when the customer only has a connection to another Whop provider", skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:customer) { create(:customer, organization:) }
+      let(:other_provider) { create(:whop_provider, organization:) }
+      let(:other_connection) { create(:whop_customer, customer:, payment_provider: other_provider, provider_customer_id: "mber_Old1234567890") }
+
+      before { other_connection }
+
+      it "does not update it" do
+        result
+
+        expect(other_connection.reload.provider_customer_id).to eq("mber_Old1234567890")
+      end
+    end
   end
 
   context "when nothing asks for a connection" do
