@@ -45,8 +45,7 @@ module Contracts
     # Connection overrides are resolved against the customer's connections when attached, inside the
     # transaction: this only checks their shape and the rollout flag. Returns a failed result or nil.
     def connections_failure
-      return if params[:connections].blank?
-      return result.forbidden_failure! unless organization.feature_flag_enabled?(:multi_connection)
+      return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
 
       validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
       return if validator.valid?

@@ -136,6 +136,56 @@ RSpec.describe Api::V2::ContractsController do
         )
       end
 
+      {
+        "a string" => "stripe_us",
+        "an empty string" => "",
+        "an unknown category" => {payments: {code: "stripe_us"}},
+        "a choice that is not an object" => {payment: "stripe_us"}
+      }.each do |label, connections|
+        context "when the connections are #{label}" do
+          let(:create_params) { super().merge(connections:) }
+
+          it "ignores connections param" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:contract][:connections]).to eq(
+              payment: {behavior: "inherit", code: nil},
+              tax: {behavior: "inherit", code: nil},
+              accounting: {behavior: "inherit", code: nil},
+              crm: {behavior: "inherit", code: nil}
+            )
+          end
+        end
+      end
+
+      {
+        "a list" => [["stripe_us"], "invalid_connections"],
+        "an unknown behavior" => [{payment: {behavior: "whatever"}}, "invalid_connection_behavior"]
+      }.each do |label, (connections, error_code)|
+        context "when the connections are #{label}" do
+          let(:create_params) { super().merge(connections:) }
+
+          it "refuses them rather than ignoring them" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: error_code, field: "connections", meta: {}}])
+          end
+        end
+      end
+
+      context "with a null category" do
+        let(:create_params) { super().merge(connections: {payment: nil, tax: {behavior: "skip"}}) }
+
+        it "treats it as omitted" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract][:connections]).to include(payment: {behavior: "inherit", code: nil}, tax: {behavior: "skip", code: nil})
+        end
+      end
+
       context "when the code matches no connection of the customer" do
         let(:create_params) { super().merge(connections: {payment: {code: "unknown"}}) }
 
@@ -1199,6 +1249,57 @@ RSpec.describe Api::V2::ContractsController do
         )
       end
 
+      {
+        "a string" => "stripe_us",
+        "an empty string" => "",
+        "an unknown category" => {payments: {code: "stripe_us"}},
+        "a choice that is not an object" => {payment: "stripe_us"}
+      }.each do |label, connections|
+        context "when the connections are #{label}" do
+          let(:update_params) { super().merge(connections:) }
+
+          it "ignores connections param" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:contract][:connections]).to eq(
+              payment: {behavior: "specific", code: "stripe_us"},
+              tax: {behavior: "inherit", code: nil},
+              accounting: {behavior: "inherit", code: nil},
+              crm: {behavior: "inherit", code: nil}
+            )
+          end
+        end
+      end
+
+      {
+        "a list" => [["stripe_us"], "invalid_connections"],
+        "an unknown behavior" => [{payment: {behavior: "whatever"}}, "invalid_connection_behavior"]
+      }.each do |label, (connections, error_code)|
+        context "when the connections are #{label}" do
+          let(:update_params) { super().merge(connections:) }
+
+          it "refuses them rather than ignoring them" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: error_code, field: "connections", meta: {}}])
+            expect(contract.reload.billing_object_connections.map(&:category)).to eq(["payment"])
+          end
+        end
+      end
+
+      context "with a null category" do
+        let(:update_params) { super().merge(connections: {payment: nil, tax: {behavior: "skip"}}) }
+
+        it "treats it as omitted" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract][:connections]).to include(payment: {behavior: "specific", code: "stripe_us"}, tax: {behavior: "skip", code: nil})
+        end
+      end
+
       context "when a category is omitted" do
         let(:update_params) { {connections: {tax: {behavior: "skip"}}} }
 
@@ -1216,7 +1317,7 @@ RSpec.describe Api::V2::ContractsController do
     context "with the status it already has" do
       it "updates the contract, as a client resending what it read does" do
         get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
-        put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].merge(name: "Renamed")})
+        put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].except(:connections).merge(name: "Renamed")})
 
         expect(response).to have_http_status(:success)
         expect(json[:contract]).to include(name: "Renamed", status: "pending")

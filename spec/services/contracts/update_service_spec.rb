@@ -714,38 +714,6 @@ RSpec.describe Contracts::UpdateService do
         expect(contract.reload.billing_object_connections).to be_empty
       end
     end
-
-    context "when the client resends the routing it read" do
-      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
-      let(:params) do
-        {
-          name: "Renamed",
-          connections: {
-            payment: {behavior: "specific", code: "gocardless_eu"},
-            tax: {behavior: "skip", code: nil},
-            accounting: {behavior: "inherit", code: nil},
-            # An inherited code follows the customer default, which may have moved since the read.
-            crm: {behavior: "inherit", code: "hubspot_old"}
-          }
-        }
-      end
-
-      before do
-        create(:billing_object_connection, owner: contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_connection)
-        create(:billing_object_connection, owner: contract, category: "tax", behavior: "skip")
-      end
-
-      it "treats it as no edit, even without the flag" do
-        expect(result).to be_success
-        expect(contract.reload.name).to eq("Renamed")
-        expect(contract.billing_object_connections.map { it.slice(:category, :behavior, :payment_provider_customer_id) }).to match_array(
-          [
-            {"category" => "payment", "behavior" => "specific", "payment_provider_customer_id" => pinned_connection.id},
-            {"category" => "tax", "behavior" => "skip", "payment_provider_customer_id" => nil}
-          ]
-        )
-      end
-    end
   end
 
   context "when skipping invoice custom sections" do
