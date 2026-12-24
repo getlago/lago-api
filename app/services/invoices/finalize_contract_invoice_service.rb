@@ -37,14 +37,10 @@ module Invoices
     def publish
       SendWebhookJob.perform_after_commit("invoice.created", invoice)
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.created")
-      Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+      Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: invoice.should_deliver_finalized_email?)
       Invoices::Payments::CreateService.call_async(invoice:)
       Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
       Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
-    end
-
-    def should_deliver_email?
-      License.premium? && invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
   end
 end
