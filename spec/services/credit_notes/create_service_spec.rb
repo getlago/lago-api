@@ -1370,5 +1370,36 @@ RSpec.describe CreditNotes::CreateService do
         end
       end
     end
+
+    context "when the items do not add up to a whole cent and there is no tax", :premium do
+      let(:invoice) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          currency: "EUR",
+          fees_amount_cents: 600,
+          total_amount_cents: 600,
+          payment_status: :succeeded,
+          version_number: 2
+        )
+      end
+      let(:fee1) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+      let(:fee2) { create(:fee, invoice:, amount_cents: 300, precise_amount_cents: 300, precise_coupons_amount_cents: 0) }
+      let(:items) { [{fee_id: fee1.id, amount_cents: 10.4}, {fee_id: fee2.id, amount_cents: 10.4}] }
+      let(:estimate) { CreditNotes::EstimateService.call(invoice:, items:).credit_note }
+      let(:credit_amount_cents) { estimate.credit_amount_cents }
+      let(:refund_amount_cents) { 0 }
+      let(:automatic) { false }
+      let(:create_default_applied_taxes) { false }
+
+      it "credits the amount the estimate returned" do
+        pending "the estimate and the create service round differently when there is no tax"
+
+        # The estimate keeps 20 (10 + 10), the create service adds one cent to reach (10.4 + 10.4).round = 21
+        expect(result).to be_success
+        expect(credit_note.total_amount_cents).to eq(estimate.total_amount_cents)
+      end
+    end
   end
 end
