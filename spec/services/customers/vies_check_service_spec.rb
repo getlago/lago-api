@@ -308,6 +308,71 @@ RSpec.describe Customers::ViesCheckService do
       end
     end
 
+    context "when the VAT number changes while the check is running" do
+      let(:new_tax_identification_number) { "IT99999999999" }
+
+      before do
+        create(:pending_vies_check, customer:, tax_identification_number:)
+      end
+
+      context "when the check succeeds" do
+        before do
+          allow_any_instance_of(Valvat).to receive(:exists?) do |valvat, **| # rubocop:disable RSpec/AnyInstance
+            if valvat.to_s == tax_identification_number
+              customer.update!(tax_identification_number: new_tax_identification_number)
+              customer.pending_vies_check.update!(tax_identification_number: new_tax_identification_number)
+            end
+            {country_code: "IT"}
+          end
+        end
+
+        it "discards the stale result" do
+          result = vies_check_service.call
+
+          expect(result.stale).to be true
+          expect(result.tax_code).to be_nil
+          expect(result.vies_check).to be_nil
+        end
+
+        it "keeps the pending check for the new VAT number" do
+          expect { vies_check_service.call }.not_to change(PendingViesCheck, :count)
+
+          expect(customer.reload.pending_vies_check.tax_identification_number).to eq(new_tax_identification_number)
+        end
+
+        it "does not send a webhook for the stale result" do
+          expect { vies_check_service.call }.not_to have_enqueued_job(SendWebhookJob)
+        end
+      end
+
+      context "when the check fails" do
+        before do
+          allow_any_instance_of(Valvat).to receive(:exists?) do |valvat, **| # rubocop:disable RSpec/AnyInstance
+            if valvat.to_s == tax_identification_number
+              customer.update!(tax_identification_number: new_tax_identification_number)
+              customer.pending_vies_check.update!(tax_identification_number: new_tax_identification_number)
+            end
+            raise Valvat::Timeout.new("Timeout", "dummy")
+          end
+        end
+
+        it "discards the stale failure without touching the pending check" do
+          result = vies_check_service.call
+
+          expect(result.stale).to be true
+          expect(result.pending_vies_check).to be_nil
+          expect(customer.reload.pending_vies_check).to have_attributes(
+            tax_identification_number: new_tax_identification_number,
+            attempts_count: 1
+          )
+        end
+
+        it "does not send a webhook for the stale failure" do
+          expect { vies_check_service.call }.not_to have_enqueued_job(SendWebhookJob)
+        end
+      end
+    end
+
     context "when VIES returns a fault Valvat does not map" do
       before do
         stub_request(:post, "https://ec.europa.eu/taxation_customs/vies/services/checkVatService")

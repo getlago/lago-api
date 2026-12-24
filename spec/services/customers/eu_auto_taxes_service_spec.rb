@@ -121,7 +121,7 @@ RSpec.describe Customers::EuAutoTaxesService do
           result = eu_tax_service.call
 
           expect(result.error.code).to eq("vies_check_pending")
-          expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer)
+          expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer, customer.tax_identification_number)
         end
       end
 
@@ -185,7 +185,7 @@ RSpec.describe Customers::EuAutoTaxesService do
       it "enqueues ViesCheckJob" do
         eu_tax_service.call
 
-        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer)
+        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer, customer.tax_identification_number)
       end
 
       it "returns a failure result with vies_check_pending code" do
@@ -405,7 +405,7 @@ RSpec.describe Customers::EuAutoTaxesService do
 
           expect(result).not_to be_success
           expect(result.error.code).to eq("vies_check_pending")
-          expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer)
+          expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer, customer.tax_identification_number)
         end
       end
 

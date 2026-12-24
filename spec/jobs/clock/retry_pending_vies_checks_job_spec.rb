@@ -27,7 +27,7 @@ describe Clock::RetryPendingViesChecksJob, job: true do
       it "enqueues a VIES check for the customer" do
         retry_job.perform_now
 
-        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer)
+        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer, pending_vies_check.tax_identification_number)
       end
     end
 
@@ -39,7 +39,7 @@ describe Clock::RetryPendingViesChecksJob, job: true do
       it "enqueues a VIES check for the customer" do
         retry_job.perform_now
 
-        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer)
+        expect(Customers::ViesCheckJob).to have_been_enqueued.with(customer, pending_vies_check.tax_identification_number)
       end
     end
 
