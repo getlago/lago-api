@@ -11,6 +11,8 @@ module Types
       argument :name, String, required: false
       # Optional: a plan-less contract prices through directly attached cards.
       argument :plan_code, String, required: false
+      # Not editable: only the current currency, or the new plan's when the plan changes, is accepted.
+      argument :currency, Types::CurrencyEnum, required: false
 
       argument :billing_anchor_date, GraphQL::Types::ISO8601Date, required: false
       argument :ended_at, GraphQL::Types::ISO8601DateTime, required: false

@@ -338,8 +338,9 @@ RSpec.describe V2::InvoiceSerializer do
     end
 
     it "adds the expansions after the invoice, in their declared order" do
-      expect(result.keys.last(6)).to eq(%w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details])
+      expect(result.keys.last(7)).to eq(%w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details applied_wallet_credits])
       expect(result["customer"]).to eq(JSON.parse(V2::CustomerSerializer.new(customer).serialize.to_json))
+      expect(result["applied_wallet_credits"]).to eq([])
     end
 
     it "serializes the fees in creation order with the flat v2 fee shape" do
@@ -472,9 +473,9 @@ RSpec.describe V2::InvoiceSerializer do
     context "with webhook: true" do
       subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
 
-      it "leaves the fees and the customer out" do
+      it "leaves the fees, customer and applied wallet credits out" do
         expect(result.keys.last(4)).to eq(%w[applied_taxes contracts applied_invoice_custom_sections error_details])
-        expect(result).not_to include("fees", "customer")
+        expect(result).not_to include("fees", "customer", "applied_wallet_credits")
       end
     end
   end

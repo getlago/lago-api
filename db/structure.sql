@@ -1171,8 +1171,8 @@ DROP INDEX IF EXISTS public.index_catalog_wallets_on_customer_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id_and_code;
 DROP INDEX IF EXISTS public.index_catalog_wallets_on_contract_id;
 DROP INDEX IF EXISTS public.index_catalog_wallets_by_cursor;
-DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_one_pending_ongoing_balance;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_wallet_and_external_id;
+DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_pending_ongoing_balance;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_organization_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_invoice_id;
 DROP INDEX IF EXISTS public.index_catalog_wallet_transactions_on_grant_occurrence;
@@ -3890,7 +3890,8 @@ CREATE TABLE public.contracts (
     payment_method_type public.contract_payment_method_type DEFAULT 'provider'::public.contract_payment_method_type NOT NULL,
     skip_invoice_custom_sections boolean DEFAULT false NOT NULL,
     code character varying,
-    awaiting_wallet_refresh boolean DEFAULT false NOT NULL
+    awaiting_wallet_refresh boolean DEFAULT false NOT NULL,
+    currency character varying
 );
 
 
@@ -11623,17 +11624,17 @@ CREATE INDEX index_catalog_wallet_transactions_on_organization_id ON public.cata
 
 
 --
+-- Name: index_catalog_wallet_transactions_on_pending_ongoing_balance; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_catalog_wallet_transactions_on_pending_ongoing_balance ON public.catalog_wallet_transactions USING btree (catalog_wallet_id) WHERE ((allocation_type = 'ongoing_balance'::public.catalog_wallet_transaction_allocation_type) AND (status = 'pending'::public.catalog_wallet_transaction_status));
+
+
+--
 -- Name: index_catalog_wallet_transactions_on_wallet_and_external_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX index_catalog_wallet_transactions_on_wallet_and_external_id ON public.catalog_wallet_transactions USING btree (catalog_wallet_id, external_id) WHERE (external_id IS NOT NULL);
-
-
---
--- Name: index_catalog_wallet_transactions_one_pending_ongoing_balance; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_catalog_wallet_transactions_one_pending_ongoing_balance ON public.catalog_wallet_transactions USING btree (catalog_wallet_id) WHERE ((allocation_type = 'ongoing_balance'::public.catalog_wallet_transaction_allocation_type) AND (status = 'pending'::public.catalog_wallet_transaction_status));
 
 
 --
@@ -20236,7 +20237,10 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261222161258'),
+('20261222161254'),
 ('20261221175203'),
+('20261221111941'),
 ('20261218101149'),
 ('20261218101148'),
 ('20261217122606'),

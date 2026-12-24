@@ -69,6 +69,12 @@ module Contracts
         return result.single_validation_failure!(field: :status, error_code: "value_is_invalid")
       end
 
+      # The rate cards depend on the currency, so it follows the status: only the current one is accepted.
+      # With a new plan, it is compared with the plan's once locked.
+      if params.key?(:currency) && !new_plan_requested? && params[:currency] != contract.currency
+        return result.single_validation_failure!(field: :currency, error_code: "value_is_invalid")
+      end
+
       unless Contract::LIVE_STATUSES.include?(contract.status)
         return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
       end
@@ -105,8 +111,13 @@ module Contracts
       end
 
       plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
-      # Waits for a deletion of the new plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
+      # Waits for a deletion of the new plan, which locks it FOR UPDATE. A change of its code or
+      # currency waits for this contract. Other contracts and plan edits do not.
       lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if plan_changed && catalog_plan
+
+      if params.key?(:currency) && new_plan_requested? && params[:currency] != catalog_plan.currency
+        return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
+      end
 
       previous_billing_anchor_date = contract.billing_anchor_date
       previous_started_at = contract.started_at
@@ -120,6 +131,9 @@ module Contracts
       if contract.editable?
         contract.billing_anchor_date = params[:billing_anchor_date] if params.key?(:billing_anchor_date)
         contract.started_at = started_at_in_customer_timezone if params[:started_at].present?
+        # Set before the plan, as a contract without a stored currency reads its plan's, and before the
+        # new plan's wallets are copied, as they must have the contract's currency.
+        contract.currency = catalog_plan&.currency || contract.currency if plan_changed
         contract.catalog_plan = catalog_plan if params.key?(:plan_code)
       end
       # Omitted or null keeps the taxes, and an empty list removes them.
@@ -213,12 +227,17 @@ module Contracts
       when :billing_anchor_date
         # A blank stored anchor falls back to the start date, which a form shows.
         [contract.billing_anchor_date, contract.effective_billing_anchor_date].exclude?(params[:billing_anchor_date]&.to_date)
-      when :status
-        # Reached only with the current status: update_contract refuses another one.
+      when :status, :currency
+        # Reached only with the current value: update_contract refuses another one.
         false
       else
         true
       end
+    end
+
+    # An unknown plan counts too, so that it is answered rather than the currency.
+    def new_plan_requested?
+      contract.editable? && params[:plan_code].present? && (catalog_plan.nil? || catalog_plan != contract.catalog_plan)
     end
 
     # The contract keeps its plan even once discarded, so a resend of the

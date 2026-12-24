@@ -38,7 +38,7 @@ module Invoices
     attr_reader :organization
 
     def invoices
-      @invoices ||= organization.invoices.where(status: :failed)
+      @invoices ||= organization.invoices.retryable_in_batch
     end
   end
 end
