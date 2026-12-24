@@ -85,6 +85,9 @@ RSpec::Matchers.define :have_produced do |activity_type = nil|
   end
 
   chain :with do |object|
+    # produce sends nothing for a nil record, and a nil @object means "any record".
+    raise ArgumentError, "have_produced.with expects a record, got nil" if object.nil?
+
     @object = object
   end
 
