@@ -37,6 +37,102 @@ RSpec.describe Api::V2::Customers::CheckoutUrlsController do
       end
     end
 
+    context "with a code without multi_connection" do
+      subject do
+        post_with_token(organization, "/api/v2/customers/#{customer.external_id}/checkout_url", {code: "unknown"})
+      end
+
+      let(:stripe_provider) { create(:stripe_provider, organization:) }
+
+      before do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider)
+        customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+
+        allow(::Stripe::Checkout::Session).to receive(:create).and_return({"url" => "https://example.com"})
+      end
+
+      it "ignores it and uses the customer's payment provider" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:checkout_url]).to include(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+      end
+    end
+
+    context "with multi_connection" do
+      subject do
+        post_with_token(organization, "/api/v2/customers/#{customer.external_id}/checkout_url", params)
+      end
+
+      let(:organization) { create(:organization, feature_flags: ["product_catalog", "multi_connection"]) }
+      let(:stripe_provider) { create(:stripe_provider, organization:) }
+      let(:gocardless_provider) { create(:gocardless_provider, organization:) }
+      let(:connection) do
+        create(:gocardless_customer, customer:, payment_provider: gocardless_provider, code: "gocardless_eu", is_default: false)
+      end
+      let(:default_connection) { create(:stripe_customer, customer:, payment_provider: stripe_provider, is_default: true) }
+      let(:params) { {} }
+
+      before do
+        default_connection
+        connection
+
+        allow(PaymentProviderCustomers::StripeService).to receive(:call)
+          .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "https://example.com" })
+        allow(PaymentProviderCustomers::GocardlessService).to receive(:call)
+          .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "https://gocardless.test" })
+      end
+
+      it "returns the checkout url of the default connection" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(
+          checkout_url: {
+            lago_customer_id: customer.id,
+            external_customer_id: customer.external_id,
+            payment_provider: "stripe",
+            payment_provider_code: stripe_provider.code,
+            checkout_url: "https://example.com"
+          }
+        )
+        expect(PaymentProviderCustomers::StripeService).to have_received(:call)
+          .with(:generate_checkout_url, default_connection, send_webhook: false)
+      end
+
+      context "with the code of a connection" do
+        let(:params) { {code: "gocardless_eu"} }
+
+        it "returns the checkout url of that connection" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json).to eq(
+            checkout_url: {
+              lago_customer_id: customer.id,
+              external_customer_id: customer.external_id,
+              payment_provider: "gocardless",
+              payment_provider_code: gocardless_provider.code,
+              checkout_url: "https://gocardless.test"
+            }
+          )
+          expect(PaymentProviderCustomers::GocardlessService).to have_received(:call)
+            .with(:generate_checkout_url, connection, send_webhook: false)
+        end
+      end
+
+      context "with an unknown code" do
+        let(:params) { {code: "unknown"} }
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("payment_provider_customer")
+          expect(PaymentProviderCustomers::StripeService).not_to have_received(:call)
+        end
+      end
+    end
+
     context "when Adyen refuses the payment link" do
       let(:adyen_provider) { create(:adyen_provider, organization:) }
       let(:adyen_client) { instance_double(Adyen::Client) }

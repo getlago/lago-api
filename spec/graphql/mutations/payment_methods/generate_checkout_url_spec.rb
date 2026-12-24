@@ -27,7 +27,8 @@ RSpec.describe Mutations::PaymentMethods::GenerateCheckoutUrl do
     create(
       :stripe_customer,
       customer_id: customer.id,
-      payment_provider: stripe_provider
+      payment_provider: stripe_provider,
+      is_default: true
     )
 
     customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
@@ -59,10 +60,15 @@ RSpec.describe Mutations::PaymentMethods::GenerateCheckoutUrl do
   end
 
   context "with multi_connection" do
-    let(:other_stripe_provider) { create(:stripe_provider, organization:) }
-    let(:connection) { create(:stripe_customer, customer:, payment_provider: other_stripe_provider, is_default: false) }
+    let(:gocardless_provider) { create(:gocardless_provider, organization:) }
+    let(:connection) { create(:gocardless_customer, customer:, payment_provider: gocardless_provider, is_default: false) }
 
-    before { organization.enable_feature_flag!(:multi_connection) }
+    before do
+      organization.enable_feature_flag!(:multi_connection)
+
+      allow(PaymentProviderCustomers::GocardlessService).to receive(:call)
+        .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "https://gocardless.test" })
+    end
 
     def execute(input)
       execute_graphql(
@@ -74,27 +80,35 @@ RSpec.describe Mutations::PaymentMethods::GenerateCheckoutUrl do
       )
     end
 
-    it "generates the checkout url with the requested connection's provider" do
+    it "generates the checkout url with the requested connection" do
       result = execute(paymentProviderCustomerId: connection.id)
 
-      expect(result["data"]["generateCheckoutUrl"]["checkoutUrl"]).to eq("https://example.com")
-      expect(::Stripe::Checkout::Session).to have_received(:create)
-        .with(anything, {api_key: other_stripe_provider.secret_key})
-    end
-
-    it "returns a validation error when no connection is requested" do
-      result = execute({})
-
-      expect_unprocessable_entity(result, details: {base: ["no_linked_payment_provider"]})
+      expect(result["data"]["generateCheckoutUrl"]["checkoutUrl"]).to eq("https://gocardless.test")
+      expect(PaymentProviderCustomers::GocardlessService).to have_received(:call)
+        .with(:generate_checkout_url, connection, send_webhook: false)
       expect(::Stripe::Checkout::Session).not_to have_received(:create)
     end
 
-    it "returns a validation error for a connection of another customer" do
+    it "generates the checkout url with the default connection when none is requested" do
+      result = execute({})
+
+      expect(result["data"]["generateCheckoutUrl"]["checkoutUrl"]).to eq("https://example.com")
+      expect(PaymentProviderCustomers::GocardlessService).not_to have_received(:call)
+    end
+
+    it "returns a not found error for a connection of another customer" do
       other_connection = create(:stripe_customer, customer: create(:customer, organization:), payment_provider: stripe_provider)
 
       result = execute(paymentProviderCustomerId: other_connection.id)
 
-      expect_unprocessable_entity(result, details: {base: ["no_linked_payment_provider"]})
+      expect_not_found(result)
+      expect(::Stripe::Checkout::Session).not_to have_received(:create)
+    end
+
+    it "returns a not found error for an unknown connection" do
+      result = execute(paymentProviderCustomerId: SecureRandom.uuid)
+
+      expect_not_found(result)
       expect(::Stripe::Checkout::Session).not_to have_received(:create)
     end
   end

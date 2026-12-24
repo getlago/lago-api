@@ -7,10 +7,20 @@ module Api
         serializable_with ::V2::Customers::CheckoutUrlSerializer, root: :checkout_url
 
         def create
-          result = ::Customers::GenerateCheckoutUrlService.call(customer:)
+          if customer.organization.feature_flag_enabled?(:multi_connection) && params[:code].present?
+            payment_provider_customer = customer.payment_connection(params[:code])
+          end
+
+          result = ::Customers::GenerateCheckoutUrlService.call(customer:, payment_provider_customer:)
 
           if result.success?
-            render_checkout_url(::V2::Customers::CheckoutUrlSerializer::CheckoutUrl.new(customer:, url: result.checkout_url))
+            render_checkout_url(
+              ::V2::Customers::CheckoutUrlSerializer::CheckoutUrl.new(
+                customer:,
+                url: result.checkout_url,
+                payment_provider: result.payment_provider
+              )
+            )
           else
             render_error_response(result)
           end

@@ -20,8 +20,8 @@ module Mutations
       def resolve(**args)
         customer = current_organization.customers.find_by(id: args[:customer_id])
 
-        if args[:payment_provider_customer_id].present?
-          payment_provider_customer = customer&.payment_provider_customers&.find_by(id: args[:payment_provider_customer_id])
+        if customer && args[:payment_provider_customer_id].present?
+          payment_provider_customer = customer.payment_provider_customers.find_by(id: args[:payment_provider_customer_id])
         end
 
         result = ::Customers::GenerateCheckoutUrlService.call(customer:, payment_provider_customer:)

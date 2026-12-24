@@ -1592,7 +1592,8 @@ RSpec.describe Api::V1::CustomersController do
       create(
         :stripe_customer,
         customer_id: customer.id,
-        payment_provider: stripe_provider
+        payment_provider: stripe_provider,
+        is_default: true
       )
 
       customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
@@ -1609,6 +1610,94 @@ RSpec.describe Api::V1::CustomersController do
       expect(response).to have_http_status(:success)
 
       expect(json[:customer][:checkout_url]).to eq("https://example.com")
+    end
+
+    context "when the customer is not found" do
+      subject do
+        post_with_token(organization, "/api/v1/customers/unknown/checkout_url", {code: "unknown"})
+      end
+
+      it "returns a not found error" do
+        subject
+
+        expect(response).to be_not_found_error("customer")
+      end
+    end
+
+    context "with a code without multi_connection" do
+      subject do
+        post_with_token(organization, "/api/v1/customers/#{customer.external_id}/checkout_url", {code: "unknown"})
+      end
+
+      it "ignores it and uses the customer's payment provider" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:customer]).to include(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+      end
+    end
+
+    context "with multi_connection" do
+      subject do
+        post_with_token(organization, "/api/v1/customers/#{customer.external_id}/checkout_url", params)
+      end
+
+      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      let(:gocardless_provider) { create(:gocardless_provider, organization:) }
+      let(:connection) do
+        create(:gocardless_customer, customer:, payment_provider: gocardless_provider, code: "gocardless_eu", is_default: false)
+      end
+      let(:params) { {} }
+
+      before do
+        connection
+
+        allow(PaymentProviderCustomers::GocardlessService).to receive(:call)
+          .and_return(BaseResult[:checkout_url].new.tap { |r| r.checkout_url = "https://gocardless.test" })
+      end
+
+      it "returns the checkout url of the default connection" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:customer]).to eq(
+          lago_customer_id: customer.id,
+          external_customer_id: customer.external_id,
+          payment_provider: "stripe",
+          payment_provider_code: stripe_provider.code,
+          checkout_url: "https://example.com"
+        )
+      end
+
+      context "with the code of a connection" do
+        let(:params) { {code: "gocardless_eu"} }
+
+        it "returns the checkout url of that connection" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:customer]).to eq(
+            lago_customer_id: customer.id,
+            external_customer_id: customer.external_id,
+            payment_provider: "gocardless",
+            payment_provider_code: gocardless_provider.code,
+            checkout_url: "https://gocardless.test"
+          )
+          expect(PaymentProviderCustomers::GocardlessService).to have_received(:call)
+            .with(:generate_checkout_url, connection, send_webhook: false)
+        end
+      end
+
+      context "with an unknown code" do
+        let(:params) { {code: "unknown"} }
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_not_found_error("payment_provider_customer")
+          expect(::Stripe::Checkout::Session).not_to have_received(:create)
+        end
+      end
     end
   end
 end
