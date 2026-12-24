@@ -7,57 +7,98 @@ module Scenarios
   class Lines
     Node = Struct.new(:line, :children)
 
-    # The data of a Psych.parse tree, as YAML.safe_load reads it with aliases allowed, and its lines, in one walk:
-    # Psych::Visitors::ToRuby and a second walk for the lines cost most of a load.
-    def self.load(tree)
-      class_loader = Psych::ClassLoader::Restricted.new([], [])
-      walk = Walk.new(Psych::ScalarScanner.new(class_loader), class_loader, {})
-      data, root = walk.call(tree.root, 1)
+    # The data of the YAML text, as YAML.safe_load reads it with aliases allowed, and its lines, built from the
+    # parser events: Psych's node tree and a walk over it cost most of a load.
+    def self.load(source, file = nil)
+      handler = Handler.new
+      Psych::Parser.new(handler).parse(source, file)
+      data, root = handler.result
       [data, new(root)]
     end
 
-    Walk = Struct.new(:scanner, :class_loader, :anchors) do
-      def call(node, line)
-        data, children = case node
-        when Psych::Nodes::Mapping then mapping(node)
-        when Psych::Nodes::Sequence
-          node.children.map { |item| call(item, item.start_line + 1) }.transpose.then { |pair| pair.empty? ? [[], []] : pair }
-        when Psych::Nodes::Scalar then [scalar(node), nil]
-        when Psych::Nodes::Alias
-          anchors.fetch(node.anchor) { raise Psych::AnchorNotDefined, node.anchor }
-        end
-        anchors[node.anchor] = [data, children] if node.respond_to?(:anchor) && node.anchor
-        [data, Node.new(line, children)]
+    class Handler < Psych::Handler
+      UNSET = Object.new.freeze
+      Frame = Struct.new(:data, :children, :line, :anchor, :key, :key_raw, :key_line, :merge)
+
+      attr_reader :result
+
+      def initialize
+        super
+        @class_loader = Psych::ClassLoader::Restricted.new([], [])
+        @scanner = Psych::ScalarScanner.new(@class_loader)
+        @stack = []
+        @anchors = {}
+        @line = 0
+      end
+
+      def event_location(start_line, _start_column, _end_line, _end_column)
+        @line = start_line
+      end
+
+      def start_mapping(anchor, _tag, _implicit, _style)
+        @stack << Frame.new({}, {}, @line + 1, anchor, UNSET)
+      end
+
+      def start_sequence(anchor, _tag, _implicit, _style)
+        @stack << Frame.new([], [], @line + 1, anchor)
+      end
+
+      def end_mapping
+        finish
+      end
+
+      def end_sequence
+        finish
+      end
+
+      def scalar(value, anchor, tag, plain, quoted, _style)
+        add(cast(value, tag, plain, quoted), nil, @line + 1, anchor, value, plain && value == "<<")
+      end
+
+      def alias(anchor)
+        data, children = @anchors.fetch(anchor) { raise Psych::AnchorNotDefined, anchor }
+        add(data, children, @line + 1, nil)
       end
 
       private
 
-      def mapping(node)
-        data = {}
-        children = {}
-        node.children.each_slice(2) do |key, value|
-          value_data, value_node = call(value, key.start_line + 1)
-          if key.is_a?(Psych::Nodes::Scalar) && key.plain && key.value == "<<" && value_data.is_a?(Hash)
-            data = value_data.merge(data)
-            children = value_node.children.merge(children)
-          else
-            name = call(key, key.start_line + 1).first
-            data[name] = value_data
-            children[name.is_a?(String) ? name : key.value] = value_node
-          end
-        end
-        [data, children]
+      def finish
+        frame = @stack.pop
+        add(frame.data, frame.children, frame.line, frame.anchor)
       end
 
-      def scalar(node)
-        raise Psych::DisallowedClass.new("load", node.tag) if node.tag && node.tag != "tag:yaml.org,2002:str"
-        return node.value if node.quoted || node.tag || !node.plain
-        return class_loader.symbolize(node.value[1..]) if node.value.match?(/\A:./)
+      # A mapping value is on the line of its key, a list item on its own line, the document on line 1.
+      def add(data, children, line, anchor, raw = nil, merge = false)
+        @anchors[anchor] = [data, children] if anchor
+        parent = @stack.last
+        if parent.nil?
+          @result ||= [data, Node.new(1, children)]
+        elsif parent.data.is_a?(Array)
+          parent.data << data
+          parent.children << Node.new(line, children)
+        elsif parent.key.equal?(UNSET)
+          parent.key, parent.key_raw, parent.key_line, parent.merge = data, raw, line, merge
+        else
+          if parent.merge && data.is_a?(Hash)
+            parent.data = data.merge(parent.data)
+            parent.children = children.merge(parent.children)
+          else
+            parent.data[parent.key] = data
+            parent.children[parent.key.is_a?(String) ? parent.key : parent.key_raw] = Node.new(parent.key_line, children)
+          end
+          parent.key = UNSET
+        end
+      end
 
-        scanner.tokenize(node.value)
+      def cast(value, tag, plain, quoted)
+        raise Psych::DisallowedClass.new("load", tag) if tag && tag != "tag:yaml.org,2002:str"
+        return value if quoted || tag || !plain
+        return @class_loader.symbolize(value[1..]) if value.start_with?(":") && value.size > 1
+
+        @scanner.tokenize(value)
       end
     end
-    private_constant :Walk
+    private_constant :Handler
 
     def initialize(root)
       @root = root
