@@ -48,6 +48,18 @@ RSpec.describe Invoices::SubscriptionService do
       allow(Invoices::TransitionToFinalStatusService).to receive(:call).and_call_original
     end
 
+    def sent_invoice_webhooks
+      enqueued_jobs(only: [SendWebhookJob])
+        .map { |job| ActiveJob::Arguments.deserialize(job[:args]) }
+        .select { |webhook_type, _| webhook_type.start_with?("invoice.") }
+    end
+
+    def sent_invoice_logs
+      ActivityLogRecorder.logs
+        .select { |log| log.activity_type.start_with?("invoice.") }
+        .map { |log| [log.activity_type, log.object, log.options[:after_commit]] }
+    end
+
     context "when no payment term is given and the subscription has its own term" do
       before { subscription.update!(payment_term: {term_type: "net", days: 60}) }
 
@@ -641,6 +653,16 @@ RSpec.describe Invoices::SubscriptionService do
         expect(result.invoice.version_number).to eq(4)
         expect(result.invoice).to be_pending
       end
+
+      it "announces nothing while the taxes are pending" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_pending
+        expect(result.invoice).to be_tax_pending
+        expect(sent_invoice_webhooks).to eq([])
+        expect(sent_invoice_logs).to eq([])
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
     end
 
     context "when periodic but no active subscriptions" do
@@ -780,6 +802,13 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Utils::ActivityLog).to have_produced("invoice.ready_to_finalize").after_commit.with(invoice)
       end
 
+      it "announces the draft, then that it is ready to finalize" do
+        invoice = invoice_service.call.invoice
+
+        expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice], ["invoice.ready_to_finalize", invoice]])
+        expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true], ["invoice.ready_to_finalize", invoice, true]])
+      end
+
       it "does not flag lifetime usage for refresh" do
         invoice_service.call
 
@@ -832,6 +861,13 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(Utils::ActivityLog).not_to have_produced("invoice.ready_to_finalize")
+        end
+
+        it "announces the draft only" do
+          invoice = invoice_service.call.invoice
+
+          expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice]])
+          expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true]])
         end
       end
     end
