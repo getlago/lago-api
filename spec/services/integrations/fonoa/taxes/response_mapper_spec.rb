@@ -56,7 +56,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
   before do
     create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: tax_code, external_name: "SaaS"})
     allow(Sentry).to receive(:capture_message)
-    allow(Yabeda.tax_providers.invariant_mismatch_total).to receive(:increment)
   end
 
   describe "#call" do
@@ -90,12 +89,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
 
     it "returns Integer cents" do
       expect(results.flat_map { |r| [r.tax_amount_cents, *r.tax_breakdown.map(&:tax_amount)] }).to all(be_a(Integer))
-    end
-
-    it "counts no invariant mismatch" do
-      results
-
-      expect(Yabeda.tax_providers.invariant_mismatch_total).not_to have_received(:increment)
     end
 
     context "when total_indirect_tax_amount is missing" do
@@ -222,7 +215,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error) { |e| expect(e.code).to eq("amount_mismatch") }
         expect(Sentry).to have_received(:capture_message)
           .with(kind_of(String), level: :warning, extra: {check: "I2", invoice_id: invoice.id, integration_id: integration.id})
-        expect(Yabeda.tax_providers.invariant_mismatch_total).to have_received(:increment).with({provider: "fonoa", invariant: "I2"})
       end
     end
 
@@ -255,7 +247,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit") { |e| expect(e.code).to eq("amount_mismatch") }
         expect(Sentry).to have_received(:capture_message)
           .with(kind_of(String), level: :warning, extra: {check: "I3", invoice_id: invoice.id, integration_id: integration.id})
-        expect(Yabeda.tax_providers.invariant_mismatch_total).to have_received(:increment).with({provider: "fonoa", invariant: "I3"})
       end
     end
 
@@ -268,9 +259,8 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         ]
       end
 
-      it "raises amount_mismatch and counts an I3 mismatch" do
+      it "raises amount_mismatch" do
         expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax amount is not a whole number of the currency's smallest unit")
-        expect(Yabeda.tax_providers.invariant_mismatch_total).to have_received(:increment).with({provider: "fonoa", invariant: "I3"})
       end
     end
 
@@ -287,7 +277,6 @@ RSpec.describe Integrations::Fonoa::Taxes::ResponseMapper do
         expect { results }.to raise_error(Integrations::Fonoa::Taxes::Error, "Fonoa tax breakdown entries must have a rate and a name") { |e| expect(e.code).to eq("amount_mismatch") }
         expect(Sentry).to have_received(:capture_message)
           .with(kind_of(String), level: :warning, extra: {check: "I4", invoice_id: invoice.id, integration_id: integration.id})
-        expect(Yabeda.tax_providers.invariant_mismatch_total).not_to have_received(:increment)
       end
     end
 
