@@ -278,5 +278,59 @@ RSpec.describe Subscriptions::ActivationRules::Payment::ResolveService do
         expect(WalletTransactions::RecreditJob).to have_been_enqueued.with(wallet_transaction)
       end
     end
+
+    context "when credits of every kind were consumed" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, organization:, status: :terminated) }
+      let(:coupon_credit) { create(:credit, invoice:, organization:, applied_coupon:) }
+      let(:credit_note) { create(:credit_note, customer:, organization:, invoice:, credit_status: :available) }
+      let(:credit_note_credit) { create(:credit_note_credit, invoice:, organization:, credit_note:) }
+      let(:wallet) { create(:wallet, customer:, organization:) }
+      let(:outbound_transaction) do
+        create(:wallet_transaction, wallet:, organization:, invoice:, transaction_type: :outbound)
+      end
+      let(:recorded_jobs) do
+        [SendWebhookJob, AppliedCoupons::RecreditJob, CreditNotes::RecreditJob, WalletTransactions::RecreditJob]
+      end
+
+      before do
+        outbound_transaction
+        credit_note_credit
+        coupon_credit
+        # Neither of these is given back.
+        create(:progressive_billing_invoice_credit, invoice:, organization:)
+        create(:wallet_transaction, wallet:, organization:, invoice:, transaction_type: :inbound)
+      end
+
+      it "recredits the coupon, then the credit note, then the wallet" do
+        result
+
+        jobs = enqueued_jobs
+          .select { recorded_jobs.include?(it[:job]) }
+          .map { [it[:job], *ActiveJob::Arguments.deserialize(it[:args])] }
+        expect(jobs).to eq([
+          [SendWebhookJob, "subscription.canceled", subscription],
+          [AppliedCoupons::RecreditJob, coupon_credit],
+          [CreditNotes::RecreditJob, credit_note_credit],
+          [WalletTransactions::RecreditJob, outbound_transaction]
+        ])
+      end
+    end
+
+    context "when a credit is added before the caller commits" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, organization:, status: :terminated) }
+      let(:credit) { create(:credit, invoice:, organization:, applied_coupon:) }
+
+      # Current behaviour: the credits are read after the commit, unlike in the cancel service.
+      it "recredits it after the commit" do
+        ApplicationRecord.transaction do
+          result
+          credit
+
+          expect(AppliedCoupons::RecreditJob).not_to have_been_enqueued
+        end
+
+        expect(AppliedCoupons::RecreditJob).to have_been_enqueued.with(credit)
+      end
+    end
   end
 end
