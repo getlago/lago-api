@@ -108,7 +108,7 @@ module Scenarios
   # `steps` holds the `setup` resources first, then the steps, each as
   # `{"action", "args", "options", "line", "label"}`.
   Scenario = Struct.new(:file, :description, :tags, :organization, :api_version, :steps, :setup_size, :pins,
-    :canary, :activity_logs, keyword_init: true)
+    :canary, :webhooks, :activity_logs, keyword_init: true)
 
   # Raised when a scenario file is invalid, before any request.
   class InvalidScenario < StandardError; end

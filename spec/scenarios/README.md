@@ -73,7 +73,8 @@ organization:
   feature_flags: [product_catalog]           # keys of app/config/feature_flags.yaml
   premium: true                              # License.premium? (default false)
   premium_integrations: [api_permissions]    # Organization::PREMIUM_INTEGRATIONS
-  webhook_endpoint: false                    # default true: one endpoint, see `webhooks`
+  webhook_endpoint: true                     # default: one endpoint when a step reads
+                                             # `webhooks`, none otherwise
   self_serve: true                           # self-serve enabled, as the shared context
                                              # "with self-serve enabled" does
   sandbox:                                   # a sandbox of the organization
@@ -320,5 +321,7 @@ A REST, `graphql`, action, `webhooks` or `activity_logs` step takes `expect: exp
 A scenario that finds a bug expects the correct behaviour and carries `pins: [BUG-PLANS-1]`, ids numbered per area (`BUG-<AREA>-<n>`, uppercase words joined by `-`, then a number); the first comment line names the bug. It runs as pending: RSpec reports it while it fails, and fails the run once it passes, so the pin is removed with the fix.
 
 ## Load errors
+
+A file under `spec/scenarios` is cached in `tmp/cache/scenarios`, keyed by its content, the runner's code, `actions.yml` and the app lists it checks names against, so a change to any of them loads it again. Delete the folder to drop the cache.
 
 A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step. Some keys of a step cannot go together, as listed with their reason in `CONFLICTING_KEYS` (spec/support/scenarios.rb): `error` with `expect`, `as` or `raw`, and `body` on a `get`.

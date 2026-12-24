@@ -11,42 +11,110 @@ module Scenarios
     NAME = /\A[a-z_][a-z0-9_]*\z/
     INDEX = /\$index\b/
 
-    # One Scenario per test of `tests`, or the one Scenario of a plain file.
-    def load_all(file)
-      data = YAML.safe_load_file(file, aliases: true)
-      return [load(file)] unless data.is_a?(Hash)
+    CACHE_DIR = File.expand_path("../../../tmp/cache/scenarios", __dir__)
+    CACHED_ROOT = File.expand_path("../../scenarios", __dir__)
 
-      tests = data["tests"].is_a?(Array) ? data["tests"].each_index.to_a : [nil]
-      tests.map { |test| load(file, test:) }
+    # One Scenario per test of `tests`, or the one Scenario of a plain file. The file is read and parsed once
+    # for all its tests. A file under spec/scenarios is cached in tmp/ by its content and the loader's inputs,
+    # since parsing and checking cost more than a millisecond.
+    def load_all(file)
+      source = File.read(file)
+      cache = cache_path(file, source)
+      cached = cache && read_cache(cache)
+      return cached if cached
+
+      scenarios = parse_all(file, source)
+      write_cache(cache, scenarios) if cache
+      scenarios
+    end
+
+    # The checks of the whole file and the shared setup run once, not once per test.
+    def parse_all(file, source)
+      source, data, lines = read(file, source)
+      invalid = invalid_for(file)
+      check_file(source, data, invalid)
+      setups = {}
+      tests = data.key?("tests") ? data["tests"].each_index.to_a : [nil]
+      tests.map { |test| build_test(file, data, lines, test, invalid, setups) }
     end
 
     def load(file, test: nil)
-      data = YAML.safe_load_file(file, aliases: true)
-      invalid = ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line}: #{message}" }
-      invalid.call("the file must start with a comment: what it checks and the code that decides it") \
-        unless File.foreach(file).first.to_s.start_with?("#")
+      source, data, lines = read(file)
+      invalid = invalid_for(file)
+      check_file(source, data, invalid)
+      test ||= 0 if data.key?("tests")
+      invalid.call("the file has no test #{test}") unless test.nil? || data["tests"][test]
+      build_test(file, data, lines, test, invalid, {})
+    end
+
+    def cache_path(file, source)
+      file = File.expand_path(file)
+      return unless file.start_with?("#{CACHED_ROOT}/")
+
+      File.join(CACHE_DIR, "#{Digest::SHA256.hexdigest("#{cache_version}\0#{file}\0#{source}")}.marshal")
+    end
+
+    def read_cache(path)
+      Marshal.load(File.binread(path)) # rubocop:disable Security/MarshalLoad
+    rescue Errno::ENOENT, TypeError, ArgumentError
+      nil
+    end
+
+    # Written to a temporary file then renamed, so that parallel runs never read half a file.
+    def write_cache(path, scenarios)
+      FileUtils.mkdir_p(CACHE_DIR)
+      temp = "#{path}.#{Process.pid}.tmp"
+      File.binwrite(temp, Marshal.dump(scenarios))
+      File.rename(temp, path)
+    rescue SystemCallError, TypeError
+      nil
+    end
+
+    # What a load depends on besides the file: the runner's code, the actions and the app lists it checks
+    # names against. A change to any of them builds every cached file again.
+    def cache_version
+      @cache_version ||= Digest::SHA256.hexdigest([ # rubocop:disable ThreadSafety/ClassInstanceVariable -- same value in every thread
+        *Dir[File.expand_path("../scenarios{.rb,/*.rb,/*.yml}", __dir__)].sort.map { File.read(it) },
+        FeatureFlag::DEFINITION.keys, Organization::PREMIUM_INTEGRATIONS, Permission::DATA.keys,
+        SendWebhookJob::WEBHOOK_SERVICES.keys, Clickhouse::ActivityLog::ACTIVITY_TYPES.values
+      ].join("\0"))
+    end
+
+    # The text of the file, its data as YAML.safe_load_file reads it (aliases allowed), and its line numbers,
+    # from one parse: the parse costs more than the rest of the load.
+    def read(file, source = File.read(file))
+      [source, *Lines.load(source, file)]
+    end
+
+    def invalid_for(file)
+      ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line}: #{message}" }
+    end
+
+    def check_file(source, data, invalid)
+      invalid.call("the file must start with a comment: what it checks and the code that decides it") unless source.start_with?("#")
       invalid.call("the file must hold a hash") unless data.is_a?(Hash)
       validate_top_level(data, invalid)
+    end
 
-      test ||= 0 if data.key?("tests")
-      invalid.call("the file has no test #{test}") unless test.nil? || data.fetch("tests", nil)&.[](test)
+    # `setups` keeps the checked setup steps of the file by interface, time and organization, for the tests
+    # that share them.
+    def build_test(file, data, lines, test, invalid, setups)
       base = test ? data["tests"][test] : data
       base_path = test ? ["tests", test] : []
-
-      lines = Lines.parse(file)
       api_version = base.fetch("api_version") { data.fetch("api_version", 1) }
       via = base.fetch("via") { data.fetch("via", nil) }
-      flow = base.fetch("steps", nil)
-      path = base_path + ["steps"]
-      resources = setup_resources(data, test)
-      prefix = test && "test #{test + 1}"
-      setup = start_steps(test ? base.fetch("at", data["at"]) : data["at"], lines, base_path, invalid, api_version) +
-        setup_steps(resources, lines, invalid, api_version)
-      steps = setup + flow_steps(flow, lines, path, invalid, api_version, via:, prefix:)
       organization = (data.fetch("organization", nil) || {}).merge((test && base["organization"]) || {})
-      steps = with_default_params(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
-      steps.each { |step| validate_step(step, organization, invalid) }
-      validate_references(steps, organization.key?("sandbox") ? %w[organization sandbox] : %w[organization], invalid)
+      organizations = organization.key?("sandbox") ? %w[organization sandbox] : %w[organization]
+      at_path = (test && base.key?("at")) ? base_path : []
+      own_setup = test if test && base.fetch("setup", nil)
+
+      setup, bound = setups[[at_path, api_version, organization, own_setup]] ||= begin
+        steps = start_steps(test ? base.fetch("at", data["at"]) : data["at"], lines, at_path, invalid, api_version) +
+          setup_steps(setup_resources(data, test), lines, invalid, api_version)
+        checked_steps(steps, Set.new(organizations), organization, invalid)
+      end
+      flow = flow_steps(base.fetch("steps", nil), lines, base_path + ["steps"], invalid, api_version, via:, prefix: test && "test #{test + 1}")
+      steps = setup + checked_steps(flow, bound, organization, invalid).first
 
       Scenario.new(
         file:,
@@ -58,8 +126,23 @@ module Scenarios
         setup_size: setup.size,
         pins: (test && base["pins"]) || data["pins"],
         canary: data["canary"],
+        webhooks: steps.any? { |step| step["action"] == "webhooks" },
         activity_logs: steps.any? { |step| step["action"] == "activity_logs" }
       )
+    end
+
+    # Expands the default params of the steps and checks them, from the names `bound` before them.
+    # Returns the steps and the names bound after them.
+    def checked_steps(steps, bound, organization, invalid)
+      steps = with_default_params(steps, bound.dup, invalid)
+      steps.each { |step| validate_step(step, organization, invalid) }
+      validate_references(steps, bound.dup, invalid)
+      after = bound.dup
+      steps.each do |step|
+        after << step["name"] if step["name"]
+        after << step["collect"].first if step["collect"]
+      end
+      [steps, after.freeze]
     end
 
     def validate_top_level(data, invalid)
@@ -452,8 +535,7 @@ module Scenarios
     # Every reference names an organization or a name bound by an earlier step.
     # An action step takes the `default_params` of its action that it leaves out, when their resource is
     # bound before it, and is expanded again with them.
-    def with_default_params(steps, organizations, invalid)
-      bound = Set.new(organizations)
+    def with_default_params(steps, bound, invalid)
       steps.map do |step|
         source = step.delete("alias")
         if source
@@ -473,8 +555,7 @@ module Scenarios
       invalid.call("#{step["label"]}: #{e.message}", step["line"])
     end
 
-    def validate_references(steps, organizations, invalid)
-      bound = Set.new(organizations)
+    def validate_references(steps, bound, invalid)
       steps.each do |step|
         at = ->(message) { invalid.call("#{step["label"]}: #{message}", step["line"]) }
         each_reference(step) do |reference|

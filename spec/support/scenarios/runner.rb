@@ -80,7 +80,8 @@ module Scenarios
       @scenario_deliveries = []
       @scenario_logs = []
       @scenario_cursors = {"webhooks" => 0, "activity_logs" => 0}
-      record_webhooks unless settings["webhook_endpoint"] == false
+      # The endpoint makes every request that sends a webhook slower: only a scenario that reads them gets it.
+      record_webhooks if settings.fetch("webhook_endpoint", scenario.webhooks)
       record_activity_logs if scenario.activity_logs
     end
 
