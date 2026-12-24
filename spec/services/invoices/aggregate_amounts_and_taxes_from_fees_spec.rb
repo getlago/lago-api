@@ -106,4 +106,54 @@ RSpec.describe Invoices::AggregateAmountsAndTaxesFromFees do
       end
     end
   end
+
+  context "with fee taxes already booked" do
+    let(:tax_10) { create(:tax, organization:, rate: 10) }
+
+    before do
+      fee1 = create(:charge_fee, :succeeded, invoice:, amount_cents: 333, taxes_amount_cents: 33)
+      fee2 = create(:charge_fee, :succeeded, invoice:, amount_cents: 667, taxes_amount_cents: 67)
+
+      create(:fee_applied_tax, fee: fee1, tax: tax_10, tax_rate: 10, amount_cents: 33)
+      create(:fee_applied_tax, fee: fee2, tax: tax_10, tax_rate: 10, amount_cents: 67)
+    end
+
+    it "sums the booked cents" do
+      result = described_class.call(invoice:)
+
+      expect(result).to be_success
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 1_000, # 333 + 667
+        taxes_amount_cents: 100, # 33 + 67
+        total_amount_cents: 1_100,
+        taxes_rate: 10.0
+      )
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[100, 1_000]])
+    end
+  end
+
+  context "with a rate that does not terminate" do
+    let(:tax_10) { create(:tax, organization:, rate: 10) }
+
+    before do
+      fee1 = create(:charge_fee, :succeeded, invoice:, amount_cents: 100, taxes_amount_cents: 7)
+      fee2 = create(:charge_fee, :succeeded, invoice:, amount_cents: 200, taxes_amount_cents: 13)
+
+      create(:fee_applied_tax, fee: fee1, tax: tax_10, tax_rate: 10, amount_cents: 7)
+      create(:fee_applied_tax, fee: fee2, tax: tax_10, tax_rate: 10, amount_cents: 13)
+    end
+
+    it "rounds the invoice rate to 2 decimals" do
+      result = described_class.call(invoice:)
+
+      expect(result).to be_success
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 300, # 100 + 200
+        taxes_amount_cents: 20, # 7 + 13
+        total_amount_cents: 320,
+        taxes_rate: 6.67 # 20 * 100 / 300 = 6.666..., rounded to 2 decimals
+      )
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[20, 300]])
+    end
+  end
 end

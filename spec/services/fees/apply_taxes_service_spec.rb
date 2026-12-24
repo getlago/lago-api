@@ -1014,5 +1014,30 @@ RSpec.describe Fees::ApplyTaxesService do
         end
       end
     end
+
+    context "with two taxes that each leave half a cent" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 250, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+      let(:tax_b) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before do
+        create(:customer_applied_tax, customer:, tax: tax_a)
+        create(:customer_applied_tax, customer:, tax: tax_b)
+      end
+
+      it "rounds each row alone and the fee total once" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13, 13]) # 250 * 5 / 100 = 12.5, rounded per row
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.5, 12.5])
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 25, # 12.5 + 12.5, rounded once
+          taxes_precise_amount_cents: 25.0,
+          taxes_rate: 10
+        )
+        expect(result.applied_taxes.sum(&:amount_cents)).to eq(26) # the rows exceed the fee total by one cent
+      end
+    end
   end
 end
