@@ -284,6 +284,93 @@ RSpec.describe Fees::FixedChargeService, :premium do
             end
           end
         end
+
+        context "with a negative number of units" do
+          let(:fixed_charge) do
+            create(:fixed_charge, plan: subscription.plan, charge_model: "standard", prorated: false, properties: {amount: "10"})
+          end
+          let(:event) do
+            build(
+              :fixed_charge_event,
+              organization:,
+              subscription:,
+              fixed_charge:,
+              timestamp: boundaries.charges_to_datetime - 2.days,
+              units: -5
+            )
+          end
+
+          # The model refuses negative units, so the row is written without validation
+          before { event.save!(validate: false) }
+
+          it "builds a zero fee and does not persist it" do
+            result = fixed_charge_service.call
+
+            expect(result).to be_success
+            expect(result.fee).to have_attributes(
+              id: nil,
+              units: 0,
+              total_aggregated_units: 0,
+              amount_cents: 0,
+              precise_amount_cents: 0,
+              unit_amount_cents: 0,
+              precise_unit_amount: 0
+            )
+          end
+
+          # The model amount is not negative here (graduated: 200 flat - 5 * 5 = 175, volume: no matching range, 0),
+          # so only the units show that the fee is negative
+          %i[graduated volume].each do |charge_model|
+            context "with a #{charge_model} charge model" do
+              let(:fixed_charge) { create(:fixed_charge, charge_model, plan: subscription.plan, prorated: false) }
+
+              it "builds a zero fee and does not persist it" do
+                result = fixed_charge_service.call
+
+                expect(result).to be_success
+                expect(result.fee).to have_attributes(
+                  id: nil,
+                  units: 0,
+                  total_aggregated_units: 0,
+                  amount_cents: 0,
+                  precise_amount_cents: 0,
+                  unit_amount_cents: 0,
+                  precise_unit_amount: 0
+                )
+              end
+            end
+          end
+        end
+
+        context "when the amount lands on half a cent" do
+          let(:fixed_charge) do
+            create(:fixed_charge, plan: subscription.plan, charge_model: "standard", prorated: false, properties: {amount: "0.335"})
+          end
+
+          before do
+            create(
+              :fixed_charge_event,
+              organization:,
+              subscription:,
+              fixed_charge:,
+              timestamp: boundaries.charges_to_datetime - 2.days,
+              units: 3
+            )
+          end
+
+          it "rounds the total up and truncates the unit cents" do
+            result = fixed_charge_service.call
+
+            expect(result).to be_success
+            expect(result.fee).to have_attributes(
+              units: 3,
+              amount_cents: 101, # 3 * 33.5 = 100.5
+              precise_amount_cents: 100.5,
+              unit_amount_cents: 33, # 33.5 truncated by the integer attribute
+              precise_unit_amount: BigDecimal("0.335")
+            )
+          end
+        end
       end
     end
 
