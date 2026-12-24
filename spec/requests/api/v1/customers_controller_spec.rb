@@ -732,6 +732,130 @@ RSpec.describe Api::V1::CustomersController do
         end
       end
 
+      context "with a Fonoa integration" do
+        let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", code: "my_tax"} }
+        let(:create_params) do
+          {external_id: SecureRandom.uuid, name: "Foo Bar", integration_customers: [fonoa_params]}
+        end
+
+        before { fonoa_integration }
+
+        it "links the customer to Fonoa with the given code and returns the link as type fonoa" do
+          expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+            integration_customer_params: fonoa_params,
+            integration: fonoa_integration,
+            customer: a_kind_of(Customer)
+          )
+          expect(response).to have_http_status(:success)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+          customer = organization.customers.find_by!(external_id: create_params[:external_id])
+          link = customer.integration_customers.sole
+          expect(link).to be_a(IntegrationCustomers::FonoaCustomer)
+          expect(customer.tax_customer).to eq(link)
+          expect(a_request(:any, /.*/)).not_to have_been_made
+
+          get_with_token(organization, "/api/v1/customers/#{customer.external_id}")
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:customer][:integration_customers]).to eq(
+            [
+              {
+                lago_id: link.id,
+                external_customer_id: nil,
+                type: "fonoa",
+                integration_code: "fonoa_prod",
+                code: "my_tax",
+                is_default: true,
+                category: "tax"
+              }
+            ]
+          )
+        end
+
+        context "when the item sends an external_customer_id" do
+          let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", external_customer_id: "fonoa-58"} }
+
+          it "links the customer to Fonoa and ignores the external id" do
+            subject
+
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+            customer = organization.customers.find_by!(external_id: create_params[:external_id])
+            expect(customer.integration_customers.sole).to have_attributes(
+              type: "IntegrationCustomers::FonoaCustomer",
+              external_customer_id: nil
+            )
+          end
+        end
+
+        context "when no Fonoa integration of the organization matches the integration code" do
+          let(:fonoa_integration) { create(:fonoa_integration, organization: create(:organization), code: "fonoa_prod") }
+
+          it "stores no link and returns the customer" do
+            expect { subject }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+
+            expect(response).to have_http_status(:success)
+            expect(IntegrationCustomers::FonoaCustomer.count).to eq(0)
+          end
+        end
+
+        context "when the customer has an Anrok link" do
+          let(:customer) { create(:customer, organization:) }
+          let(:anrok_customer) { create(:anrok_customer, customer:) }
+          let(:create_params) do
+            {
+              external_id: customer.external_id,
+              name: "Foo Bar",
+              integration_customers: [
+                {id: anrok_customer.id, integration_type: "anrok", integration_code: anrok_customer.integration.code},
+                fonoa_params
+              ]
+            }
+          end
+
+          it "answers success and fails the link job with tax_integration_exists" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect { perform_enqueued_jobs(only: IntegrationCustomers::CreateJob) }
+              .to raise_error(ActiveRecord::RecordInvalid, /tax_integration_exists/)
+            expect(customer.integration_customers.reload).to eq([anrok_customer])
+          end
+        end
+
+        context "when the customer has the Fonoa link" do
+          let(:customer) { create(:customer, organization:) }
+          let(:fonoa_customer) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
+          let(:fonoa_params) do
+            {id: fonoa_customer.id, integration_type: "fonoa", integration_code: "fonoa_prod"}
+          end
+          let(:create_params) do
+            {external_id: customer.external_id, name: "Foo Bar", integration_customers: [fonoa_params]}
+          end
+
+          before { fonoa_customer }
+
+          it "keeps the link without calling a provider" do
+            expect { subject }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+              integration_customer_params: fonoa_params,
+              integration: fonoa_integration,
+              integration_customer: fonoa_customer
+            )
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::UpdateJob)
+
+            expect(customer.integration_customers.reload).to eq([fonoa_customer])
+            expect(a_request(:any, /.*/)).not_to have_been_made
+          end
+        end
+      end
+
       context "when no QuickBooks integration of the organization matches the integration code" do
         let(:netsuite_params) do
           {integration_type: "netsuite", integration_code: "netsuite", external_customer_id: "ns-1", sync_with_provider: false}

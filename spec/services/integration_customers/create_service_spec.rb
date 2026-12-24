@@ -112,6 +112,68 @@ RSpec.describe IntegrationCustomers::CreateService do
       end
     end
 
+    context "with fonoa integration" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:integration_type) { "fonoa" }
+      let(:integration_code) { integration.code }
+      let(:subsidiary_id) { nil }
+      let(:sync_with_provider) { nil }
+
+      context "when customer external id is present" do
+        let(:external_customer_id) { "fonoa-58" }
+
+        it "links the customer without the external id and without calling Fonoa" do
+          expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
+
+          expect(service_call).to be_success
+          expect(service_call.integration_customer).to have_attributes(
+            external_customer_id: nil,
+            category: "tax",
+            is_default: true,
+            code: integration.code,
+            settings: {}
+          )
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+
+      context "when a code is provided" do
+        let(:external_customer_id) { nil }
+        let(:params) { {integration_type:, integration_code:, code: "my_tax"} }
+
+        it "links the customer with the given code" do
+          expect(service_call).to be_success
+          expect(service_call.integration_customer.reload.code).to eq("my_tax")
+        end
+      end
+
+      context "when neither sync with provider nor customer external id is present" do
+        let(:external_customer_id) { nil }
+
+        it "creates the link without calling Fonoa" do
+          expect { service_call }.to change(IntegrationCustomers::FonoaCustomer, :count).by(1)
+
+          expect(service_call.integration_customer).to have_attributes(
+            external_customer_id: nil,
+            category: "tax",
+            is_default: true,
+            settings: {}
+          )
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+
+      context "when sync with provider is true" do
+        let(:sync_with_provider) { true }
+        let(:external_customer_id) { nil }
+
+        it "creates the link without storing sync_with_provider" do
+          expect(service_call.integration_customer.reload).to have_attributes(external_customer_id: nil, settings: {})
+          expect(a_request(:any, /.*/)).not_to have_been_made
+        end
+      end
+    end
+
     context "with netsuite premium integration present", :premium do
       let(:integration_code) { integration.code }
       let(:external_customer_id) { nil }

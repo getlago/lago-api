@@ -167,6 +167,21 @@ RSpec.describe IntegrationCustomers::UpdateConnectionService do
       end
     end
 
+    context "with a fonoa connection" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:integration_customer) { create(:fonoa_customer, integration:, customer:) }
+      let(:params) { {code: "new_code", external_customer_id: "external-123"} }
+
+      it "succeeds and updates the code" do
+        expect(update_service.call).to be_success
+        expect(integration_customer.reload.code).to eq("new_code")
+      end
+
+      it "does not enqueue the update job" do
+        expect { update_service.call }.not_to have_enqueued_job(IntegrationCustomers::UpdateJob)
+      end
+    end
+
     context "when the customer is a partner account" do
       let_it_be(:customer) { create(:customer, organization:, account_type: "partner") }
       let(:params) { {code: "new_code", external_customer_id: "external-123"} }

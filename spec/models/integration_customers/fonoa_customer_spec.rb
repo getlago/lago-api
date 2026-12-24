@@ -29,8 +29,18 @@ RSpec.describe IntegrationCustomers::FonoaCustomer do
       fonoa_customer.lookup_validation_id = "validation_123"
     end
 
-    it "leaves out the tax ID check results" do
-      expect(fonoa_customer.public_settings).to eq("sync_with_provider" => true)
+    it "leaves out the tax ID check results and sync_with_provider" do
+      expect(fonoa_customer.public_settings).to eq({})
+    end
+  end
+
+  describe "#code" do
+    subject(:fonoa_customer) { create(:fonoa_customer, integration:) }
+
+    let(:integration) { create(:fonoa_integration, code: "fonoa_main") }
+
+    it "defaults to the integration code" do
+      expect(fonoa_customer.reload.code).to eq("fonoa_main")
     end
   end
 

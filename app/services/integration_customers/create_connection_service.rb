@@ -69,7 +69,7 @@ module IntegrationCustomers
     end
 
     def create_integration_customer?
-      sync_with_provider || params[:external_customer_id].present?
+      customer_type == "IntegrationCustomers::FonoaCustomer" || sync_with_provider || params[:external_customer_id].present?
     end
 
     def integration_customer_params
