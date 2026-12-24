@@ -173,6 +173,68 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Anrok do
           ]
         )
       end
+
+      context "when coupons leave fractional cents on the fees" do
+        let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 100.4) }
+        let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 200, precise_coupons_amount_cents: 0.4) }
+
+        it "rounds the subtotal of the charge" do
+          expect(fees_payload.sole["amount_cents"]).to eq(399)
+        end
+      end
+
+      context "when other lines share the leftover cents" do
+        let(:third_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:add_on_fees) do
+          create_list(:add_on_fee, 2, invoice:, amount_cents: 100, precise_coupons_amount_cents: 0.5)
+        end
+        let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 100, precise_coupons_amount_cents: 0.4) }
+        let(:grouped_fees) do
+          Integrations::Aggregator::Taxes::Invoices::ChargeFeeGroup.build([first_fee, second_fee, third_fee, *add_on_fees])
+        end
+
+        it "rounds the charge as one line, within one cent of its subtotal" do
+          amounts = fees_payload.to_h { |item| [item["item_id"], item["amount_cents"]] }
+
+          # Lines of 298.8, 99.5 and 99.5 add up to 497.8.
+          expect(amounts.values_at(charge.id, *add_on_fees.map(&:id))).to eq([299, 100, 99])
+        end
+      end
+    end
+
+    context "with coupons split across fees" do
+      subject(:amounts) do
+        described_class.new(integration:, customer:, invoice:, integration_customer:, fees:).body.sole["fees"]
+          .map { |item| item["amount_cents"] }
+      end
+
+      let(:organization) { create(:organization) }
+      let(:integration) { create(:anrok_integration, organization:) }
+      let(:customer) { create(:customer, organization:) }
+      let(:integration_customer) { create(:anrok_customer, integration:, customer:) }
+      let(:invoice) { create(:invoice, organization:, customer:, sub_total_excluding_taxes_amount_cents: 600) }
+      let(:fees) do
+        coupons.map { |coupon| create(:add_on_fee, invoice:, amount_cents: 300, precise_coupons_amount_cents: coupon) }
+      end
+
+      context "when the fee subtotals end in .333, .333 and .334" do
+        let(:coupons) { [99.667, 99.667, 100.666] }
+
+        it "sends line amounts that add up to the invoice subtotal" do
+          expect(amounts).to eq([200, 200, 200])
+          expect(amounts.sum).to eq(invoice.sub_total_excluding_taxes_amount_cents)
+        end
+      end
+
+      context "when the fee subtotals end in .667, .667 and .666" do
+        let(:coupons) { [99.333, 99.333, 101.334] }
+
+        it "sends line amounts that add up to the invoice subtotal" do
+          expect(amounts).to eq([201, 201, 198])
+          expect(amounts.sum).to eq(invoice.sub_total_excluding_taxes_amount_cents)
+        end
+      end
     end
 
     context "with a credit purchase fee" do

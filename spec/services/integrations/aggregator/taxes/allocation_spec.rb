@@ -69,6 +69,61 @@ RSpec.describe Integrations::Aggregator::Taxes::Allocation do
     end
   end
 
+  describe ".round_preserving_sum" do
+    subject(:rounded) { described_class.round_preserving_sum(amounts) }
+
+    context "when the fractional parts end in .333, .333 and .334" do
+      let(:amounts) { [100.333.to_d, 200.333.to_d, 300.334.to_d] }
+
+      it "adds up to the rounded sum" do
+        expect(rounded).to eq([100, 200, 301])
+      end
+    end
+
+    context "when the fractional parts end in .667, .667 and .666" do
+      let(:amounts) { [100.667.to_d, 200.667.to_d, 300.666.to_d] }
+
+      it "adds up to the rounded sum" do
+        expect(rounded).to eq([101, 201, 300])
+      end
+    end
+
+    context "when rescaling the amounts to their total would move a line by more than a cent" do
+      let(:amounts) { [24.25.to_d, 106.32.to_d, 4611.95.to_d] }
+
+      it "keeps every line at the floor or the ceiling of its amount" do
+        expect(rounded).to eq([24, 107, 4612])
+        expect(rounded.sum).to eq(4743)
+      end
+    end
+
+    context "when fractional parts tie" do
+      let(:amounts) { [0.5.to_d, 0.5.to_d, 0.5.to_d] }
+
+      it "gives the cents to the first lines" do
+        expect(rounded).to eq([1, 1, 0])
+      end
+    end
+
+    context "with a single amount" do
+      let(:amounts) { [10.5.to_d] }
+
+      it { is_expected.to eq([11]) }
+    end
+
+    context "with whole amounts" do
+      let(:amounts) { [100, 250.to_d, 0] }
+
+      it { is_expected.to eq([100, 250, 0]) }
+    end
+
+    context "without amounts" do
+      let(:amounts) { [] }
+
+      it { is_expected.to eq([]) }
+    end
+  end
+
   describe ".call" do
     context "when the figure divides evenly over the weights" do
       let(:total) { 90 }

@@ -60,11 +60,15 @@ module Integrations
             attr_reader :customer, :integration_customer, :invoice, :fees
 
             def item_amount(fee)
-              amount = fee.sub_total_excluding_taxes_amount_cents&.to_i&.fdiv(subunit_to_unit(fee))
+              amount = amounts_cents.fetch(fee).fdiv(subunit_to_unit(fee))
 
               amount *= -1 if invoice.voided?
 
               amount.to_s
+            end
+
+            def amounts_cents
+              @amounts_cents ||= round_line_amounts(fees)
             end
 
             def subunit_to_unit(fee)
