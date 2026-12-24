@@ -17,7 +17,12 @@ module Invoices
         return result.not_found_failure!(resource: "plan") unless plan
         return result unless PaymentTerms::ValidateService.new(result, payment_term: params[:payment_term]).valid?
 
-        result.subscriptions = [build_subscription]
+        subscription = build_subscription
+
+        connections_result = BillingObjectConnections::BuildForResourceService.call(resource: subscription, params:)
+        return result.fail_with_error!(connections_result.error) unless connections_result.success?
+
+        result.subscriptions = [subscription]
         result
       end
 
