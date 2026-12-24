@@ -16,9 +16,14 @@ module Scenarios
       [data, new(root)]
     end
 
+    # Builds the data and the lines from the parser events. The open collection lives in instance variables
+    # and a leaf's line is a bare Integer: these callbacks run for every scalar, so allocations count.
     class Handler < Psych::Handler
-      UNSET = Object.new.freeze
-      Frame = Struct.new(:data, :children, :line, :anchor, :key, :key_raw, :key_line, :merge)
+      NO_KEY = Object.new.freeze
+      STRING = Object.new.freeze
+      # The type of a plain scalar depends only on its text, and the same words come back in every file.
+      TOKENS = {}
+      TOKENS_LIMIT = 50_000
 
       attr_reader :result
 
@@ -36,11 +41,11 @@ module Scenarios
       end
 
       def start_mapping(anchor, _tag, _implicit, _style)
-        @stack << Frame.new({}, {}, @line + 1, anchor, UNSET)
+        push({}, {}, anchor)
       end
 
       def start_sequence(anchor, _tag, _implicit, _style)
-        @stack << Frame.new([], [], @line + 1, anchor)
+        push([], [], anchor)
       end
 
       def end_mapping
@@ -52,7 +57,8 @@ module Scenarios
       end
 
       def scalar(value, anchor, tag, plain, quoted, _style)
-        add(cast(value, tag, plain, quoted), nil, @line + 1, anchor, value, plain && value == "<<")
+        data = (tag || quoted || !plain) ? tagged(value, tag) : plain(value)
+        add(data, nil, @line + 1, anchor, value, plain && value == "<<")
       end
 
       def alias(anchor)
@@ -62,40 +68,66 @@ module Scenarios
 
       private
 
+      def push(data, children, anchor)
+        @stack << [@data, @children, @start, @anchor, @key, @key_raw, @key_line, @merge]
+        @data = data
+        @children = children
+        @start = @line + 1
+        @anchor = anchor
+        @key = NO_KEY
+      end
+
       def finish
-        frame = @stack.pop
-        add(frame.data, frame.children, frame.line, frame.anchor)
+        data, children, line, anchor = @data, @children, @start, @anchor
+        @data, @children, @start, @anchor, @key, @key_raw, @key_line, @merge = @stack.pop
+        add(data, children, line, anchor)
       end
 
       # A mapping value is on the line of its key, a list item on its own line, the document on line 1.
       def add(data, children, line, anchor, raw = nil, merge = false)
         @anchors[anchor] = [data, children] if anchor
-        parent = @stack.last
-        if parent.nil?
-          @result ||= [data, Node.new(1, children)]
-        elsif parent.data.is_a?(Array)
-          parent.data << data
-          parent.children << Node.new(line, children)
-        elsif parent.key.equal?(UNSET)
-          parent.key, parent.key_raw, parent.key_line, parent.merge = data, raw, line, merge
+        if @data.nil?
+          @result ||= [data, node(1, children)]
+        elsif @data.is_a?(Array)
+          @data << data
+          @children << node(line, children)
+        elsif @key.equal?(NO_KEY)
+          @key = data
+          @key_raw = raw
+          @key_line = line
+          @merge = merge
         else
-          if parent.merge && data.is_a?(Hash)
-            parent.data = data.merge(parent.data)
-            parent.children = children.merge(parent.children)
+          if @merge && data.is_a?(Hash)
+            @data = data.merge(@data)
+            @children = children.merge(@children)
           else
-            parent.data[parent.key] = data
-            parent.children[parent.key.is_a?(String) ? parent.key : parent.key_raw] = Node.new(parent.key_line, children)
+            @data[@key] = data
+            @children[@key.is_a?(String) ? @key : @key_raw] = node(@key_line, children)
           end
-          parent.key = UNSET
+          @key = NO_KEY
         end
       end
 
-      def cast(value, tag, plain, quoted)
-        raise Psych::DisallowedClass.new("load", tag) if tag && tag != "tag:yaml.org,2002:str"
-        return value if quoted || tag || !plain
-        return @class_loader.symbolize(value[1..]) if value.start_with?(":") && value.size > 1
+      def node(line, children)
+        children ? Node.new(line, children) : line
+      end
 
-        @scanner.tokenize(value)
+      def tagged(value, tag)
+        raise Psych::DisallowedClass.new("load", tag) if tag && tag != "tag:yaml.org,2002:str"
+
+        value
+      end
+
+      def plain(value)
+        token = TOKENS[value]
+        if token.nil?
+          return @class_loader.symbolize(value[1..]) if value.start_with?(":") && value.size > 1
+
+          token = @scanner.tokenize(value)
+          TOKENS.clear if TOKENS.size > TOKENS_LIMIT
+          token = TOKENS[value.dup.freeze] = token.is_a?(String) ? STRING : [token]
+        end
+        token.equal?(STRING) ? value : token.first
       end
     end
     private_constant :Handler
@@ -106,13 +138,14 @@ module Scenarios
 
     # The line of the value at `path`, or nil when the file has no such value.
     def at(*path)
-      path.reduce(@root) do |node, key|
-        children = node&.children
+      found = path.reduce(@root) do |node, key|
+        children = node.is_a?(Node) ? node.children : nil
         fits = (children.is_a?(Hash) && key.is_a?(String)) || (children.is_a?(Array) && key.is_a?(Integer))
         break nil unless fits
 
         children[key]
-      end&.line
+      end
+      found.is_a?(Node) ? found.line : found
     end
   end
 end
