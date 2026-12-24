@@ -30,6 +30,7 @@ module Types
       field :billing_entity, Types::BillingEntities::Object, null: true
       # Also exposed as the bare id, matching the subscription read side.
       field :billing_entity_id, ID, null: true
+      field :connections, [Types::Connections::Object], null: false, method: :connection_routing
       field :consolidate_invoice, Boolean, null: false
       field :currency, Types::CurrencyEnum, null: false,
         description: "The currency fees bill in, set at creation: the plan's when there is one, otherwise the requested one or the customer's"

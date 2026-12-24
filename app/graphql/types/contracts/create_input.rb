@@ -36,6 +36,7 @@ module Types
       # Payment settings: mirrors the subscription input; the payment method
       # scopes to the contract's customer.
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
+      argument :connections, Types::Connections::Input, required: false
     end
   end
 end
