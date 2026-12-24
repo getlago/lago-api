@@ -164,17 +164,6 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(invoice.reload.payment_status).to eq("pending")
       end
 
-      it "enqueues SendWebhookJob" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice)
-      end
-
-      it "produces an activity log" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
-      end
-
       it "enqueues Invoices::GenerateDocumentsJob" do
         expect { finalize_service.call }
           .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
@@ -224,36 +213,12 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         end
 
         context "when the billing entity does not send finalized invoices by email" do
-          let(:billing_entity) { create(:billing_entity, organization:, email_settings: []) }
+          let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["credit_note.created"]) }
 
           it "enqueues Invoices::GenerateDocumentsJob with email false" do
             expect { finalize_service.call }
               .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
           end
-        end
-      end
-
-      context "when customer has accounting integration" do
-        let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
-        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:) }
-
-        before { netsuite_customer }
-
-        it "enqueues Integrations::Aggregator::Invoices::CreateJob" do
-          expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob).with(invoice:)
-        end
-      end
-
-      context "when customer has hubspot integration" do
-        let(:hubspot_integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
-        let(:hubspot_customer) { create(:hubspot_customer, integration: hubspot_integration, customer:) }
-
-        before { hubspot_customer }
-
-        it "enqueues Integrations::Aggregator::Invoices::Hubspot::CreateJob" do
-          expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob).with(invoice:)
         end
       end
 
@@ -580,17 +545,6 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
       it "changes status from pending to finalized" do
         expect { finalize_service.call }
           .to change { invoice.reload.status }.from("pending").to("finalized")
-      end
-
-      it "enqueues SendWebhookJob with one_off webhook type" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.one_off_created", invoice)
-      end
-
-      it "produces an activity log with one_off action" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.one_off_created").with(invoice)
       end
 
       it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, log_after_commit: false do

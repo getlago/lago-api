@@ -364,18 +364,6 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:service_call) { finalize_service.call }
     end
 
-    it "enqueues a SendWebhookJob" do
-      expect do
-        finalize_service.call
-      end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
-    end
-
-    it "produces an activity log" do
-      described_class.call(invoice:)
-
-      expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
-    end
-
     it "enqueues GenerateDocumentsJob with email false" do
       expect do
         finalize_service.call

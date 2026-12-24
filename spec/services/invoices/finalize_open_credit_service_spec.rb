@@ -81,7 +81,7 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
 
     context "with the integrations of the customer" do
       let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: "credit", status: :open) }
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: "credit", status: :open, payment_status: :succeeded) }
 
       before do
         allow(invoice).to receive(:should_sync_invoice?).and_call_original
@@ -108,7 +108,7 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
       end
 
       context "when the billing entity does not send finalized invoices by email" do
-        before { invoice.billing_entity.update!(email_settings: []) }
+        before { invoice.billing_entity.update!(email_settings: ["credit_note.created"]) }
 
         it "enqueues GenerateDocumentsJob with email false" do
           result = described_class.call(invoice:)
