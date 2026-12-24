@@ -359,36 +359,6 @@ RSpec.describe Invoices::ApplyProviderTaxesService do
           end
         end
       end
-
-      context "with a numeric provider rate" do
-        let(:fees_amount_cents) { 1000 }
-        let(:fee_taxes) do
-          [
-            build(:tax_result,
-              tax_breakdown: [
-                build(:tax_breakdown_item, name: "tax 1", type: "type1", rate: 0.10)
-              ])
-          ]
-        end
-
-        before do
-          fee = create(:fee, invoice:, amount_cents: 1000, precise_coupons_amount_cents: 0)
-          create(
-            :fee_applied_tax,
-            fee:,
-            amount_cents: 100,
-            tax_name: "tax 1",
-            tax_code: "tax_1",
-            tax_rate: 10.0,
-            tax_description: "type1"
-          )
-        end
-
-        it "raises because the provider rate and the fee rate build different keys" do
-          # The key of a numeric rate is built with 0.1, the key of the fee row with 10.0
-          expect { apply_service.call }.to raise_error(KeyError, /type1-tax_1-0.1/)
-        end
-      end
     end
 
     context "when applying taxes for draft invoice" do

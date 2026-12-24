@@ -111,10 +111,11 @@ RSpec.describe Invoices::AggregateAmountsAndTaxesFromFees do
     let(:tax_10) { create(:tax, organization:, rate: 10) }
 
     before do
-      fee1 = create(:charge_fee, :succeeded, invoice:, amount_cents: 333, taxes_amount_cents: 33)
+      fee1 = create(:charge_fee, :succeeded, invoice:, amount_cents: 333, taxes_amount_cents: 34)
       fee2 = create(:charge_fee, :succeeded, invoice:, amount_cents: 667, taxes_amount_cents: 67)
 
-      create(:fee_applied_tax, fee: fee1, tax: tax_10, tax_rate: 10, amount_cents: 33)
+      # 34 is not what a recomputation from the rate gives (33.3 rounds to 33)
+      create(:fee_applied_tax, fee: fee1, tax: tax_10, tax_rate: 10, amount_cents: 34)
       create(:fee_applied_tax, fee: fee2, tax: tax_10, tax_rate: 10, amount_cents: 67)
     end
 
@@ -124,11 +125,11 @@ RSpec.describe Invoices::AggregateAmountsAndTaxesFromFees do
       expect(result).to be_success
       expect(invoice).to have_attributes(
         fees_amount_cents: 1_000, # 333 + 667
-        taxes_amount_cents: 100, # 33 + 67
-        total_amount_cents: 1_100, # 1_000 + 100
-        taxes_rate: 10.0 # 100 * 100 / 1_000
+        taxes_amount_cents: 101, # 34 + 67, the booked cents
+        total_amount_cents: 1_101, # 1_000 + 101
+        taxes_rate: 10.1 # 101 * 100 / 1_000
       )
-      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[100, 1_000]]) # [33 + 67, 333 + 667]
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[101, 1_000]]) # [34 + 67, 333 + 667]
     end
   end
 
