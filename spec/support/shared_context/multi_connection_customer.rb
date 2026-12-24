@@ -128,6 +128,32 @@ RSpec.shared_context "with connections GraphQL mutations" do
     GQL
   end
 
+  def set_default_payment_connection(connection)
+    result = graphql(<<~GQL, "customers:update", {input: {id: connection.id}})
+      mutation($input: SetPaymentProviderCustomerAsDefaultInput!) {
+        setPaymentProviderCustomerAsDefault(input: $input) { id }
+      }
+    GQL
+    expect(result["errors"]).to be_nil
+  end
+
+  def destroy_payment_connection(connection)
+    result = graphql(<<~GQL, "customers:update", {input: {id: connection.id}})
+      mutation($input: DestroyPaymentProviderCustomerInput!) {
+        destroyPaymentProviderCustomer(input: $input) { id }
+      }
+    GQL
+    expect(result["errors"]).to be_nil
+  end
+
+  def regenerate_invoice_mutation(input)
+    graphql(<<~GQL, "invoices:update", {input:})
+      mutation($input: RegenerateInvoiceInput!) {
+        regenerateFromVoided(input: $input) { id }
+      }
+    GQL
+  end
+
   # The GraphQL routing list, one entry per [category, behavior, code].
   def routing(*entries)
     entries.map { |category, behavior, code| {"category" => category, "behavior" => behavior, "code" => code} }

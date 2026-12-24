@@ -2,10 +2,11 @@
 
 require "rails_helper"
 
-# The connections snapshotted on subscription and credit invoices (invoice_connections) when they are created.
+# The connections snapshotted on subscription, contract and credit invoices (invoice_connections) when they are created.
 describe "Invoice connection snapshots with multi_connection enabled" do
   include_context "with multi connection customer"
   include_context "with billing object REST helpers"
+  include_context "with connections GraphQL mutations"
 
   let(:plan) { create(:plan, organization:, code: "monthly", interval: "monthly", amount_cents: 1_000, pay_in_advance: false) }
   let(:premium_plan) { create(:plan, organization:, code: "premium", interval: "monthly", amount_cents: 5_000, pay_in_advance: false) }
@@ -40,8 +41,7 @@ describe "Invoice connection snapshots with multi_connection enabled" do
 
       travel_to(Time.zone.parse("2024-02-10T10:00:00")) do
         update_subscription(subscription, {connections: {accounting: {code: "xero_eu"}, crm: {behavior: "skip"}}})
-        stripe.update!(is_default: false)
-        gocardless.update!(is_default: true)
+        set_default_payment_connection(gocardless)
       end
 
       travel_to(Time.zone.parse("2024-03-01T10:00:00")) do
@@ -62,8 +62,7 @@ describe "Invoice connection snapshots with multi_connection enabled" do
         subscribe(external_id: "sub_1")
         subscription = Subscription.find_by!(external_id: "sub_1")
 
-        stripe.update!(is_default: false)
-        gocardless.update!(is_default: true)
+        set_default_payment_connection(gocardless)
       end
 
       travel_to(Time.zone.parse("2024-02-01T10:00:00")) do
@@ -140,11 +139,12 @@ describe "Invoice connection snapshots with multi_connection enabled" do
         # Pinned to the customer default: same connections as an inheriting subscription.
         subscribe(external_id: "sub_pinned_default", connections: {payment: {code: "stripe_us"}})
         subscribe(external_id: "sub_gocardless", connections: {payment: {code: "gocardless_eu"}})
+        subscribe(external_id: "sub_xero", connections: {accounting: {code: "xero_eu"}})
         subscribe(external_id: "sub_no_crm", connections: {crm: {behavior: "skip"}})
       end
 
       travel_to(Time.zone.parse("2024-02-01T10:00:00")) do
-        expect { perform_billing }.to change(Invoice, :count).by(3)
+        expect { perform_billing }.to change(Invoice, :count).by(4)
 
         invoices = customer.invoices.includes(:subscriptions, invoice_connections: [:payment_provider_customer, :integration_customer])
         grouped = invoices.to_h { |invoice| [invoice.subscriptions.map(&:external_id).sort, snapshot(invoice)] }
@@ -152,9 +152,127 @@ describe "Invoice connection snapshots with multi_connection enabled" do
         expect(grouped).to eq(
           %w[sub_default sub_pinned_default] => {"payment" => stripe, "accounting" => netsuite, "crm" => salesforce},
           %w[sub_gocardless] => {"payment" => gocardless, "accounting" => netsuite, "crm" => salesforce},
+          %w[sub_xero] => {"payment" => stripe, "accounting" => xero, "crm" => salesforce},
           %w[sub_no_crm] => {"payment" => stripe, "accounting" => netsuite}
         )
-        expect(invoices.map(&:fees_amount_cents)).to contain_exactly(2_000, 1_000, 1_000)
+        expect(invoices.map(&:fees_amount_cents)).to contain_exactly(2_000, 1_000, 1_000, 1_000)
+      end
+    end
+  end
+
+  describe "pay-in-advance fixed charge invoices" do
+    let(:add_on) { create(:add_on, organization:) }
+    let(:fixed_charge) { create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "10"}, prorated: false, pay_in_advance: true) }
+
+    before { fixed_charge }
+
+    it "snapshots the subscription connections when a units change is billed immediately" do
+      travel_to(Time.zone.parse("2024-01-01T10:00:00")) do
+        subscribe(external_id: "sub_1", connections: {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}})
+      end
+
+      travel_to(Time.zone.parse("2024-01-05T10:00:00")) do
+        expect {
+          update_plan(plan, {fixed_charges: [{id: fixed_charge.id, units: 15, apply_units_immediately: true, properties: {amount: "10"}}]})
+        }.to change(Invoice, :count).by(1)
+
+        invoice = customer.invoices.order(:created_at).last
+        expect(invoice.fees.sole).to have_attributes(fee_type: "fixed_charge", amount_cents: 5_000) # (15 - 10) units * 10.00
+        expect(snapshot(invoice)).to eq("payment" => gocardless, "accounting" => netsuite)
+      end
+    end
+  end
+
+  describe "progressive billing invoices", :premium, transaction: false do
+    let(:metric) { create(:billable_metric, organization:, field_name: "total", aggregation_type: "sum_agg") }
+
+    before do
+      organization.update!(premium_integrations: ["progressive_billing"])
+      create(:standard_charge, plan:, billable_metric: metric, properties: {"amount" => "1"})
+      create(:usage_threshold, plan:, amount_cents: 20_000)
+    end
+
+    it "snapshots the subscription connections" do
+      travel_to(Time.zone.parse("2024-01-01T10:00:00")) do
+        subscribe(external_id: "sub_1", connections: {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}})
+      end
+
+      travel_to(Time.zone.parse("2024-01-05T10:00:00")) do
+        ingest_event(Subscription.find_by!(external_id: "sub_1"), metric, 250)
+
+        invoice = customer.invoices.sole
+        expect(invoice).to be_progressive_billing
+        expect(invoice.fees_amount_cents).to eq(25_000) # 250 units * 1.00
+        expect(snapshot(invoice)).to eq("payment" => gocardless, "accounting" => netsuite)
+      end
+    end
+  end
+
+  describe "regrouped paid fees invoices", :premium, transaction: false do
+    let(:metric) { create(:billable_metric, organization:, code: "calls", aggregation_type: "count_agg") }
+
+    before do
+      create(
+        :standard_charge,
+        plan:, billable_metric: metric, regroup_paid_fees: "invoice", pay_in_advance: true, invoiceable: false, properties: {amount: "10"}
+      )
+    end
+
+    it "regroups the fees of each subscription on an invoice with its own connections" do
+      travel_to(Time.zone.parse("2024-01-01T10:00:00")) do
+        subscribe(external_id: "sub_1", connections: {payment: {code: "gocardless_eu"}})
+        subscribe(external_id: "sub_2")
+      end
+
+      travel_to(Time.zone.parse("2024-01-05T10:00:00")) do
+        create_event({code: "calls", external_subscription_id: "sub_1"})
+        2.times { create_event({code: "calls", external_subscription_id: "sub_2"}) }
+        Fee.charge.find_each { |fee| update_fee(fee.id, {payment_status: "succeeded"}) }
+      end
+
+      travel_to(Time.zone.parse("2024-02-01T10:00:00")) do
+        perform_billing
+
+        # 1 call for sub_1 and 2 calls for sub_2, at 10.00 each.
+        invoices = customer.invoices.where(invoice_type: :advance_charges)
+        expect(invoices.map { [it.fees_amount_cents, snapshot(it)] }).to contain_exactly(
+          [1_000, {"payment" => gocardless, "accounting" => netsuite, "crm" => salesforce}],
+          [2_000, {"payment" => stripe, "accounting" => netsuite, "crm" => salesforce}]
+        )
+      end
+    end
+  end
+
+  describe "contract invoices" do
+    let(:feature_flags) { %w[multi_connection product_catalog] }
+    let(:customer) { create(:customer, organization:, external_id: "cust_multi", timezone: "UTC", currency: "EUR") }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:rate_card) do
+      create(:rate_card, organization:, product: create(:product, :fixed, organization:), currency: "EUR", billing_timing: "advance", proration: false)
+    end
+
+    before do
+      stub_pdf_generation
+      create(
+        :rate_card_rate,
+        organization:, rate_card:, effective_from: Time.zone.parse("2026-01-01T00:00:00"), rate_model: "standard",
+        rate_properties: {"amount" => "10"}, billing_interval_count: 1, billing_interval_unit: "month"
+      )
+      create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
+    end
+
+    it "snapshots the customer defaults on the invoice issued when a contract billed in advance starts" do
+      travel_to(Time.zone.parse("2026-01-15T10:00:00")) do
+        api_call do
+          post_with_token(organization, "/api/v2/contracts", {contract: {
+            external_customer_id: customer.external_id, external_id: "contract_1", code: "initial",
+            plan_code: catalog_plan.code, started_at: "2026-01-15T00:00:00Z"
+          }})
+        end
+
+        invoice = customer.invoices.sole
+        expect(invoice).to have_attributes(invoice_type: "contract", fees_amount_cents: 5_000) # 5 units * 10.00
+        expect(snapshot(invoice)).to eq("payment" => stripe, "accounting" => netsuite, "crm" => salesforce)
       end
     end
   end
@@ -287,6 +405,19 @@ describe "Invoice connection snapshots with multi_connection enabled" do
       expect(snapshot(first_invoice.reload)).to eq("payment" => gocardless, "accounting" => netsuite, "crm" => salesforce)
     end
 
+    # On a top-up rather than on a subscription, whose billing would call the tax provider.
+    it "snapshots the tax connection, unless the top-up skips it" do
+      anrok = create(:anrok_customer, customer:, integration: create(:anrok_integration, organization:), code: "anrok_main", is_default: true)
+      wallet = create_wallet(wallet_params, as: :model)
+
+      top_up(wallet, paid_credits: "5")
+      expect(snapshot(latest_credit_invoice)).to eq("payment" => stripe, "tax" => anrok, "accounting" => netsuite, "crm" => salesforce)
+
+      json = top_up(wallet, paid_credits: "6", connections: {tax: {behavior: "skip"}})
+      invoice = WalletTransaction.find(json[:wallet_transactions].sole[:lago_id]).invoice
+      expect(snapshot(invoice)).to eq("payment" => stripe, "accounting" => netsuite, "crm" => salesforce)
+    end
+
     describe "interval top-ups", :premium do
       it "resolves each category from the rule, then the wallet, then the customer" do
         wallet = nil
@@ -348,8 +479,7 @@ describe "Invoice connection snapshots with multi_connection enabled" do
             connections: {accounting: {code: "xero_eu"}},
             recurring_transaction_rules: [interval_rule(lago_id: rule.id, connections: {crm: {behavior: "inherit"}})]
           })
-          stripe.update!(is_default: false)
-          gocardless.update!(is_default: true)
+          set_default_payment_connection(gocardless)
         end
 
         travel_to(Time.zone.parse("2024-03-10T10:00:00")) do
@@ -447,8 +577,6 @@ describe "Invoice connection snapshots with multi_connection enabled" do
   end
 
   describe "through GraphQL" do
-    include_context "with connections GraphQL mutations"
-
     it "snapshots the subscription connections set through GraphQL" do
       subscription_id = nil
 
@@ -478,6 +606,24 @@ describe "Invoice connection snapshots with multi_connection enabled" do
       )["data"]["createCustomerWalletTransaction"]["collection"].sole["id"]
 
       expect(snapshot(WalletTransaction.find(transaction_id).invoice)).to eq("payment" => gocardless, "accounting" => xero, "crm" => salesforce)
+    end
+
+    it "keeps the connections of a voided subscription invoice when regenerating it", :premium do
+      travel_to(Time.zone.parse("2024-01-01T10:00:00")) do
+        subscribe(external_id: "sub_1", plan_code: advance_plan.code, connections: {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}})
+        subscription = Subscription.find_by!(external_id: "sub_1")
+        invoice = subscription.invoices.sole
+        void_invoice(invoice)
+        update_subscription(subscription, {connections: {payment: {behavior: "inherit"}, crm: {behavior: "inherit"}}})
+
+        result = regenerate_invoice_mutation(
+          voidedInvoiceId: invoice.id, fees: [{id: invoice.fees.sole.id, subscriptionId: subscription.id, units: 1, unitAmountCents: 15}]
+        )
+
+        regenerated = Invoice.find(result["data"]["regenerateFromVoided"]["id"])
+        expect(regenerated.voided_invoice_id).to eq(invoice.id)
+        expect(snapshot(regenerated)).to eq("payment" => gocardless, "accounting" => netsuite)
+      end
     end
   end
 end

@@ -7,6 +7,7 @@ require "rails_helper"
 describe "Connections management with multi_connection enabled" do
   include_context "with multi connection customer"
   include_context "with billing object REST helpers"
+  include_context "with connections GraphQL mutations"
 
   let(:plan) { create(:plan, organization:, code: "monthly", interval: "monthly", amount_cents: 1_000, pay_in_advance: false) }
   let(:premium_plan) { create(:plan, organization:, code: "premium", interval: "monthly", amount_cents: 5_000, pay_in_advance: false) }
@@ -60,8 +61,7 @@ describe "Connections management with multi_connection enabled" do
       subscribe(external_id: "sub_1")
       expect(fetch_subscription_json("sub_1")[:connections][:payment]).to eq("behavior" => "inherit", "code" => "stripe_us")
 
-      stripe.update!(is_default: false)
-      gocardless.update!(is_default: true)
+      set_default_payment_connection(gocardless)
 
       expect(fetch_subscription_json("sub_1")[:connections][:payment]).to eq("behavior" => "inherit", "code" => "gocardless_eu")
     end
@@ -73,6 +73,15 @@ describe "Connections management with multi_connection enabled" do
 
       expect(fetch_subscription_json("sub_1")[:connections][:accounting]).to eq("behavior" => "inherit", "code" => "netsuite_main")
       expect(BillingObjectConnection.where(owner_type: "Subscription")).to be_empty
+    end
+
+    it "removes the override when the pinned payment connection is destroyed" do
+      subscribe(external_id: "sub_1", connections: {payment: {code: "gocardless_eu"}})
+
+      destroy_payment_connection(gocardless)
+
+      expect(BillingObjectConnection.count).to eq(0)
+      expect(fetch_subscription_json("sub_1")[:connections][:payment]).to eq("behavior" => "inherit", "code" => "stripe_us")
     end
 
     it "refuses invalid connections without changing anything" do
@@ -339,8 +348,6 @@ describe "Connections management with multi_connection enabled" do
   end
 
   describe "GraphQL" do
-    include_context "with connections GraphQL mutations"
-
     it "creates, reads and updates the overrides of a subscription" do
       data = create_subscription_mutation(
         customerId: customer.id, planId: plan.id, externalId: "sub_1", billingTime: "calendar",

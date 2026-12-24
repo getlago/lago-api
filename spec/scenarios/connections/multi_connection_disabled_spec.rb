@@ -177,6 +177,29 @@ describe "Connections with multi_connection disabled" do
     end
   end
 
+  describe "threshold top-ups", :premium, transaction: false do
+    let(:usage_plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0, pay_in_advance: false) }
+    let(:metric) { create(:billable_metric, organization:, field_name: "total", aggregation_type: "sum_agg") }
+    let(:threshold_rule) { {trigger: "threshold", threshold_credits: "5", paid_credits: "20", granted_credits: "0"} }
+
+    before { create(:standard_charge, plan: usage_plan, billable_metric: metric, properties: {"amount" => "1"}) }
+
+    it "keeps topping up a wallet from a threshold rule with leftover overrides, without connections" do
+      wallet = create_wallet(wallet_params(granted_credits: "10", recurring_transaction_rules: [threshold_rule]), as: :model)
+      leftover_override(wallet.recurring_transaction_rules.sole, gocardless)
+
+      subscribe(external_id: "sub_1", plan_code: usage_plan.code)
+      # 6 credits of usage drop the ongoing balance from 10 to 4, below the threshold of 5.
+      create_event({code: metric.code, external_subscription_id: "sub_1", properties: {total: 6}})
+      perform_usage_update
+      recalculate_wallet_balances
+
+      transaction = wallet.wallet_transactions.where(source: "threshold").sole
+      expect(transaction.billing_object_connections).to be_empty
+      expect(transaction.invoice.invoice_connections).to be_empty
+    end
+  end
+
   it "starts snapshotting invoice connections once the flag is enabled" do
     subscription = nil
 

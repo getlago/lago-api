@@ -4,6 +4,7 @@ require "rails_helper"
 
 describe "One-off invoice connections with multi_connection enabled" do
   include_context "with multi connection customer"
+  include_context "with connections GraphQL mutations"
 
   let(:add_on) { create(:add_on, organization:, code: "setup", amount_cents: 3_000) }
 
@@ -106,8 +107,7 @@ describe "One-off invoice connections with multi_connection enabled" do
   it "keeps the snapshot when connections change after the invoice is issued" do
     invoice = create_invoice(connections: {payment: {code: "gocardless_eu"}, accounting: {code: "xero_eu"}})
 
-    stripe.update!(is_default: false)
-    gocardless.update!(is_default: true)
+    set_default_payment_connection(gocardless)
     salesforce.update!(is_default: false)
 
     expect(snapshot(invoice.reload)).to eq("payment" => gocardless, "accounting" => xero, "crm" => salesforce)
@@ -129,8 +129,6 @@ describe "One-off invoice connections with multi_connection enabled" do
   end
 
   describe "through GraphQL" do
-    include_context "with connections GraphQL mutations"
-
     def one_off_input(connections: nil, voided_invoice_id: nil)
       {
         customerId: customer.id,
@@ -159,8 +157,7 @@ describe "One-off invoice connections with multi_connection enabled" do
       expect(invoice).to be_voided
 
       # The customer defaults moving does not matter: the regenerated invoice keeps the voided one's connections.
-      stripe.update!(is_default: false)
-      gocardless.update!(is_default: true)
+      set_default_payment_connection(gocardless)
       salesforce.update!(is_default: false)
 
       regenerated_id = create_invoice_mutation(one_off_input(voided_invoice_id: invoice.id))["data"]["createInvoice"]["id"]
