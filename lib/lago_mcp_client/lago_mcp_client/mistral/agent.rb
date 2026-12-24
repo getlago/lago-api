@@ -3,12 +3,13 @@
 module LagoMcpClient
   module Mistral
     class Agent
-      # Finding a customer by name already takes one round, and everyday questions take about three.
-      MAX_ITERATIONS = 5
+      # Finding a customer by name can take two rounds, and everyday questions take three to five.
+      MAX_ITERATIONS = 6
       # Mistral refuses any new input while a function call of the conversation has no result.
       PENDING_CALLS_ERROR_CODE = 3001
-      TOOL_LIMIT_RESULT = "Not executed: the tool call limit of this answer was reached. " \
-        "Answer with the results you already have and say what is missing."
+      TOOL_LIMIT_RESULT = "Not executed: this answer has used all its rounds of tool calls, whatever the number of calls. " \
+        "Do not call any tool again in this answer, not even with fewer calls. Answer now with the results " \
+        "you already have, and say what is missing so the user can ask for it in a new message."
       MISSING_RESULT = "No result: the previous answer ended before this call returned. " \
         "Call the tool again if you still need it."
       UNTRUSTED_DATA_TAG_PATTERN = /<\s*\/?\s*untrusted_data[^<>]*>/i

@@ -429,7 +429,7 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
       let(:sent_inputs) { [] }
 
       before do
-        replies = (1..6).map { |n| tool_call_reply("call_#{n}a", "call_#{n}b") }
+        replies = (1..7).map { |n| tool_call_reply("call_#{n}a", "call_#{n}b") }
         stub_mistral_conversation(replies + [{"outputs" => [{"content" => "Partial answer"}]}], pending_calls, sent_inputs)
         allow(mcp_context).to receive(:process_tool_calls) do |calls|
           calls.map { |call| {tool_call_id: call["id"], content: '{"content":[{"text":"ok"}]}'} }
@@ -440,11 +440,11 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
         result = agent.chat(user_message) { |_chunk| nil }
 
         expect(result).to eq("Partial answer")
-        expect(mcp_context).to have_received(:process_tool_calls).exactly(5).times
+        expect(mcp_context).to have_received(:process_tool_calls).exactly(6).times
         expect(sent_inputs.last).to eq(
           [
-            {tool_call_id: "call_6a", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"},
-            {tool_call_id: "call_6b", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"}
+            {tool_call_id: "call_7a", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"},
+            {tool_call_id: "call_7b", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"}
           ]
         )
         expect(pending_calls).to be_empty
@@ -456,7 +456,7 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
       let(:pending_calls) { [] }
 
       before do
-        replies = (1..6).map { |n| tool_call_reply("call_#{n}") } + [tool_call_reply("call_7"), {"outputs" => [{"content" => "Next answer"}]}]
+        replies = (1..7).map { |n| tool_call_reply("call_#{n}") } + [tool_call_reply("call_8"), {"outputs" => [{"content" => "Next answer"}]}]
         stub_mistral_conversation(replies, pending_calls)
         allow(mcp_context).to receive(:process_tool_calls) do |calls|
           calls.map { |call| {tool_call_id: call["id"], content: '{"content":[{"text":"ok"}]}'} }
@@ -465,7 +465,7 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
 
       it "returns an empty answer and the next message still works" do
         expect(agent.chat(user_message) { |_chunk| nil }).to eq("")
-        expect(pending_calls).to eq(["call_7"])
+        expect(pending_calls).to eq(["call_8"])
 
         expect(agent.chat("Any news?") { |_chunk| nil }).to eq("Next answer")
         expect(pending_calls).to be_empty
