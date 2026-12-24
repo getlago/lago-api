@@ -1490,21 +1490,21 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         let(:stored_fee_attributes) do
           {
             invoice_display_name: "Old name",
-            units: 2,
-            amount_cents: 2002,
-            precise_amount_cents: 2002,
-            unit_amount_cents: 1001,
-            precise_unit_amount: BigDecimal("10.01")
+            units: 5,
+            amount_cents: 6173, # 5 * 1234.5 = 6172.5
+            precise_amount_cents: BigDecimal("6172.5"),
+            unit_amount_cents: 1235, # 1234.5 rounded half up
+            precise_unit_amount: BigDecimal("12.345")
           }
         end
 
-        it "multiplies the unit amount of the stored fee, not its total" do
+        it "multiplies the rounded unit amount of the stored fee, not its exact unit amount nor its total" do
           expect(adjusted_subscription_fee).to have_attributes(
             units: 3,
-            unit_amount_cents: 1001,
-            precise_unit_amount: BigDecimal("10.01"), # 1001 / 100
-            amount_cents: 3003, # 3 * 1001
-            precise_amount_cents: 3003 # 3 * 1001
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.35"), # 1235 / 100
+            amount_cents: 3705, # 3 * 1235, and not 3 * 1234.5 = 3703.5 rounded to 3704
+            precise_amount_cents: 3705 # 3 * 1235
           )
         end
       end
