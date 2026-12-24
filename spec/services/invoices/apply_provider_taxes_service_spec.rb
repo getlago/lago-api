@@ -386,7 +386,7 @@ RSpec.describe Invoices::ApplyProviderTaxesService do
 
         it "raises because the provider rate and the fee rate build different keys" do
           # The key of a numeric rate is built with 0.1, the key of the fee row with 10.0
-          expect { apply_service.call }.to raise_error(KeyError)
+          expect { apply_service.call }.to raise_error(KeyError, /type1-tax_1-0.1/)
         end
       end
     end

@@ -125,10 +125,10 @@ RSpec.describe Invoices::AggregateAmountsAndTaxesFromFees do
       expect(invoice).to have_attributes(
         fees_amount_cents: 1_000, # 333 + 667
         taxes_amount_cents: 100, # 33 + 67
-        total_amount_cents: 1_100,
-        taxes_rate: 10.0
+        total_amount_cents: 1_100, # 1_000 + 100
+        taxes_rate: 10.0 # 100 * 100 / 1_000
       )
-      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[100, 1_000]])
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[100, 1_000]]) # [33 + 67, 333 + 667]
     end
   end
 
@@ -150,10 +150,36 @@ RSpec.describe Invoices::AggregateAmountsAndTaxesFromFees do
       expect(invoice).to have_attributes(
         fees_amount_cents: 300, # 100 + 200
         taxes_amount_cents: 20, # 7 + 13
-        total_amount_cents: 320,
+        total_amount_cents: 320, # 300 + 20
         taxes_rate: 6.67 # 20 * 100 / 300 = 6.666..., rounded to 2 decimals
       )
-      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[20, 300]])
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] }).to eq([[20, 300]]) # [7 + 13, 100 + 200]
+    end
+  end
+
+  context "with booked cents that differ from a recomputation" do
+    let(:tax_a) { create(:tax, organization:, rate: 5) }
+    let(:tax_b) { create(:tax, organization:, rate: 5) }
+
+    before do
+      fee = create(:charge_fee, :succeeded, invoice:, amount_cents: 250, taxes_amount_cents: 25)
+
+      create(:fee_applied_tax, fee:, tax: tax_a, tax_rate: 5, amount_cents: 13)
+      create(:fee_applied_tax, fee:, tax: tax_b, tax_rate: 5, amount_cents: 13)
+    end
+
+    it "takes the booked fee total, not the sum of the rows" do
+      result = described_class.call(invoice:)
+
+      expect(result).to be_success
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 250,
+        taxes_amount_cents: 25, # the booked fee total, the rows add up to 13 + 13 = 26
+        total_amount_cents: 275, # 250 + 25
+        taxes_rate: 10.0 # 25 * 100 / 250
+      )
+      expect(invoice.applied_taxes.map { |tax| [tax.amount_cents, tax.fees_amount_cents] })
+        .to contain_exactly([13, 250], [13, 250])
     end
   end
 end
