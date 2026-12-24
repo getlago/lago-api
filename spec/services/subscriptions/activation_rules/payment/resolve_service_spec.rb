@@ -200,6 +200,26 @@ RSpec.describe Subscriptions::ActivationRules::Payment::ResolveService do
       end
     end
 
+    context "when every publish step runs" do
+      before do
+        create(:payment, payable: invoice, organization:, customer:, payable_payment_status: :succeeded)
+        create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:)
+      end
+
+      it_behaves_like "publishes an invoice in order", webhook: "invoice.created", steps: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Integrations::Aggregator::Taxes::Invoices::CreateJob,
+        PaymentProviders::UpdatePaymentReferenceJob
+      ] do
+        let(:publish_call) { described_class.call(subscription:, invoice:, payment_status:) }
+        let(:published_invoice) { invoice }
+      end
+    end
+
     context "when subscription is already active (idempotency)" do
       let(:subscription) { create(:subscription, organization:, customer:, plan:) }
 

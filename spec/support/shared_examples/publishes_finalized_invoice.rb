@@ -89,78 +89,91 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
     end
 
     if order
-      context "with both an accounting and a HubSpot integration" do
-        let(:publish_steps) { [] }
-        let(:transactions_at_steps) { [] }
+      jobs = [
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob
+      ]
+      steps = {
+        payment_last: [SendWebhookJob, Utils::ActivityLog, *jobs, Invoices::Payments::CreateService],
+        log_last: [SendWebhookJob, *jobs, Invoices::Payments::CreateService, Utils::ActivityLog],
+        no_payment: [SendWebhookJob, Utils::ActivityLog, *jobs]
+      }.fetch(order)
 
-        before do
-          accounting_integration = create(:netsuite_integration, organization:, sync_invoices: true)
-          create(:netsuite_customer, integration: accounting_integration, customer:)
-          hubspot_integration = create(:hubspot_integration, organization:, sync_invoices: true)
-          create(:hubspot_customer, integration: hubspot_integration, customer:)
-
-          allow(Invoices::Payments::CreateService).to receive(:call_async) do
-            record_publish_step(webhook, Invoices::Payments::CreateService)
-          end
-        end
-
-        # A log has no notification, so the logs sent since the previous step are added before the next one.
-        def record_publish_logs(webhook)
-          sent_logs = ActivityLogRecorder.logs.count { it.activity_type == webhook }
-          (sent_logs - publish_steps.count(Utils::ActivityLog)).times { publish_steps << Utils::ActivityLog }
-        end
-
-        # Records a job or the payment request, with the number of transactions open at that time.
-        def record_publish_step(webhook, step)
-          record_publish_logs(webhook)
-          publish_steps << step
-          transactions_at_steps << ApplicationRecord.connection.open_transactions
-        end
-
-        def record_publish_steps(webhook, &)
-          publish_jobs = [
-            SendWebhookJob,
-            Invoices::GenerateDocumentsJob,
-            Integrations::Aggregator::Invoices::CreateJob,
-            Integrations::Aggregator::Invoices::Hubspot::CreateJob
-          ]
-          recorder = lambda do |*, payload|
-            job = payload[:job]
-            next if publish_jobs.exclude?(job.class)
-            next if job.is_a?(SendWebhookJob) && job.arguments.first != webhook
-
-            record_publish_step(webhook, job.class)
-          end
-
-          # The setup of a host can publish another invoice.
-          ActivityLogRecorder.reset
-          result = ActiveSupport::Notifications.subscribed(recorder, "enqueue.active_job", &)
-          record_publish_logs(webhook)
-          result
-        end
-
-        it "publishes outside the transaction of the service, in order" do
-          open_transactions = ApplicationRecord.connection.open_transactions
-          result = record_publish_steps(webhook) { publish_call }
-          jobs = [
-            Invoices::GenerateDocumentsJob,
-            Integrations::Aggregator::Invoices::CreateJob,
-            Integrations::Aggregator::Invoices::Hubspot::CreateJob
-          ]
-          expected_steps = {
-            payment_last: [SendWebhookJob, Utils::ActivityLog, *jobs, Invoices::Payments::CreateService],
-            log_last: [SendWebhookJob, *jobs, Invoices::Payments::CreateService, Utils::ActivityLog],
-            no_payment: [SendWebhookJob, Utils::ActivityLog, *jobs]
-          }.fetch(order)
-
-          # A log sent inside the transaction comes before the webhook.
-          expect(publish_steps).to eq(expected_steps)
-          expect(transactions_at_steps).to all(eq(open_transactions))
-
-          logs = ActivityLogRecorder.logs.select { it.activity_type == webhook }
-          expect(logs.map { it.object.id }).to eq([result.invoice.id])
-        end
-      end
+      it_behaves_like "publishes an invoice in order", webhook:, steps:
     end
+  end
+end
+
+# Checks the full order of the publish steps, and which of them run inside a transaction of the service.
+# The host group defines `publish_call`, `organization` and `customer` as above, and `published_invoice` when
+# the result of the service has no invoice.
+# `steps` lists the job classes, `Utils::ActivityLog` for the log and `Invoices::Payments::CreateService` for the
+# payment request. A job other than the four standard ones is recorded only when it is in `steps`.
+# `in_transaction` lists the steps that run before the commit of the service.
+RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_transaction: []|
+  let(:publish_steps) { [] }
+  let(:transactions_at_steps) { [] }
+  let(:publish_webhook) { webhook }
+  let(:published_invoice) { publish_call.invoice }
+  let(:recorded_jobs) do
+    [
+      SendWebhookJob,
+      Invoices::GenerateDocumentsJob,
+      Integrations::Aggregator::Invoices::CreateJob,
+      Integrations::Aggregator::Invoices::Hubspot::CreateJob
+    ] | steps
+  end
+
+  before do
+    accounting_integration = create(:netsuite_integration, organization:, sync_invoices: true)
+    create(:netsuite_customer, integration: accounting_integration, customer:)
+    hubspot_integration = create(:hubspot_integration, organization:, sync_invoices: true)
+    create(:hubspot_customer, integration: hubspot_integration, customer:)
+
+    allow(Invoices::Payments::CreateService).to receive(:call_async) do
+      record_publish_step(Invoices::Payments::CreateService)
+    end
+  end
+
+  # A log has no notification, so the logs sent since the previous step are added before the next one.
+  def record_publish_logs
+    sent_logs = ActivityLogRecorder.logs.count { it.activity_type == publish_webhook }
+    (sent_logs - publish_steps.count(Utils::ActivityLog)).times { publish_steps << Utils::ActivityLog }
+  end
+
+  # Records a job or the payment request, with the number of transactions open at that time.
+  def record_publish_step(step)
+    record_publish_logs
+    publish_steps << step
+    transactions_at_steps << [step, ApplicationRecord.connection.open_transactions]
+  end
+
+  def record_publish_steps(&)
+    recorder = lambda do |*, payload|
+      job = payload[:job]
+      next if recorded_jobs.exclude?(job.class)
+      next if job.is_a?(SendWebhookJob) && job.arguments.first != publish_webhook
+
+      record_publish_step(job.class)
+    end
+
+    # The setup of a host can publish another invoice.
+    ActivityLogRecorder.reset
+    ActiveSupport::Notifications.subscribed(recorder, "enqueue.active_job", &)
+    record_publish_logs
+  end
+
+  it "publishes each step in order, inside or outside the transaction as expected" do
+    open_transactions = ApplicationRecord.connection.open_transactions
+    record_publish_steps { publish_call }
+    steps_in_transaction = transactions_at_steps.filter_map { |step, count| step if count > open_transactions }
+
+    # A log sent inside the transaction comes before the webhook.
+    expect(publish_steps).to eq(steps)
+    expect(steps_in_transaction).to eq(in_transaction)
+
+    logs = ActivityLogRecorder.logs.select { it.activity_type == webhook }
+    expect(logs.map { it.object.id }).to eq([published_invoice.id])
   end
 end

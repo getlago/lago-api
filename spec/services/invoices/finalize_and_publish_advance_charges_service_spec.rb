@@ -38,6 +38,19 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
       expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
     end
 
+    # Current behaviour: the job that records the manual payment is enqueued before the documents job.
+    it_behaves_like "publishes an invoice in order", webhook: "invoice.created", steps: [
+      SendWebhookJob,
+      Utils::ActivityLog,
+      Payments::ManualCreateJob,
+      Invoices::GenerateDocumentsJob,
+      Integrations::Aggregator::Invoices::CreateJob,
+      Integrations::Aggregator::Invoices::Hubspot::CreateJob
+    ] do
+      let(:publish_call) { described_class.call(invoice:) }
+      let(:published_invoice) { invoice }
+    end
+
     context "without enabled integrations" do
       let(:sync_invoice) { false }
       let(:sync_hubspot_invoice) { false }

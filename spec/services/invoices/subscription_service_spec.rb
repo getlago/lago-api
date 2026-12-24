@@ -571,6 +571,30 @@ RSpec.describe Invoices::SubscriptionService do
       end.to have_enqueued_job_after_commit(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, order: :payment_last do
+      let(:publish_call) { invoice_service.call }
+    end
+
+    context "when the activation of a subscription is billed" do
+      let(:invoicing_reason) { :subscription_starting }
+      let(:pay_in_advance) { true }
+
+      # Current behaviour: the payment is requested inside the transaction that holds the subscription lock, so
+      # before the other steps. Only its job waits for the commit.
+      it_behaves_like "publishes an invoice in order", webhook: "invoice.created", in_transaction: [Invoices::Payments::CreateService], steps: [
+        Invoices::Payments::CreateService,
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob
+      ] do
+        let(:publish_call) do
+          described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:, skip_charges: true)
+        end
+      end
+    end
+
     it "produces an activity log" do
       invoice = described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:).invoice
 

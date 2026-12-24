@@ -76,6 +76,18 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     end
   end
 
+  # Current behaviour: the payment is requested before the HubSpot job, and not last as in most other services.
+  # A contract invoice is not synced to accounting, even when the customer has an accounting integration.
+  it_behaves_like "publishes an invoice in order", webhook: "invoice.created", steps: [
+    SendWebhookJob,
+    Utils::ActivityLog,
+    Invoices::GenerateDocumentsJob,
+    Invoices::Payments::CreateService,
+    Integrations::Aggregator::Invoices::Hubspot::CreateJob
+  ] do
+    let(:publish_call) { described_class.call(invoice:) }
+  end
+
   context "with a premium license", :premium do
     it "notifies the customer" do
       result
