@@ -105,6 +105,19 @@ RSpec.describe BillingOperations::ComputeInvoiceService do
     end
   end
 
+  context "when the contract doesn't follow its plan, which has taxes" do
+    let(:contract) { create(:contract, organization:, customer:, billing_entity:, catalog_plan:, sync_from_plan: false, started_at:, ended_at:) }
+
+    before do
+      create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax: plan_tax)
+      create(:billing_entity_applied_tax, organization:, billing_entity:, tax: invoice_entity_tax)
+    end
+
+    it "takes no tax from the plan" do
+      expect_invoice_taxes(tax: invoice_entity_tax, cents_per_fee: 100) # 10% of $10.
+    end
+  end
+
   context "with different invoice and customer billing entities" do
     before do
       create(:billing_entity_applied_tax, organization:, billing_entity:, tax: invoice_entity_tax)

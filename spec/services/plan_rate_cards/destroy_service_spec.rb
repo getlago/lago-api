@@ -108,6 +108,15 @@ RSpec.describe PlanRateCards::DestroyService, :capture_kafka_messages do
     end
   end
 
+  context "when the plan's contracts don't follow it" do
+    before { create(:contract, catalog_plan:, organization:, sync_from_plan: false) }
+
+    it "removes the rate card" do
+      expect(result).to be_success
+      expect(plan_rate_card.reload).to be_discarded
+    end
+  end
+
   context "when the plan has contracts" do
     before { create(:contract, catalog_plan:, organization:) }
 

@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 module CatalogPlans
-  # Soft-deletes a catalog plan. A plan attached to contracts is frozen, so
+  # Soft-deletes a catalog plan. A plan that contracts follow is frozen, so
   # deletion is blocked the same way pricing edits are — its contracts must be
-  # migrated first. Otherwise its entitlements and their values are discarded,
+  # migrated first. A contract that doesn't follow it holds its own copies and
+  # keeps them. Otherwise its entitlements and their values are discarded,
   # its wallet templates and their credit allocations are removed before the
   # rate cards they name, and its plan rate cards (and their phases and
   # overrides) are torn down alongside it. Locks are taken in the order plan,
@@ -31,7 +32,7 @@ module CatalogPlans
 
       ActiveRecord::Base.transaction do
         lock_plan!(catalog_plan, lock: "FOR UPDATE")
-        result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error! if catalog_plan.attached_to_contracts?
+        result.single_validation_failure!(field: :plan, error_code: "plan_locked").raise_if_error! if catalog_plan.synced_to_contracts?
 
         discard_entitlements
         catalog_plan.wallets.to_a.each do |plan_wallet|

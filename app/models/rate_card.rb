@@ -98,13 +98,13 @@ class RateCard < ApplicationRecord
     errors.add(:regroup_paid_fees, :not_allowed_with_display_on_invoice) if display_on_invoice?
   end
 
-  # The card bills someone once it belongs to a catalog plan that has contracts
+  # The card bills someone once it belongs to a catalog plan that contracts follow
   # or is attached directly to a contract, canceled ones aside. From that point the billed timeline
   # freezes — card fields, active and past rates — and price changes go
   # through appended rates.
   def attached_to_subscriptions?
     contract_applied_rate_cards.joins(:contract).merge(Contract.not_canceled).exists? ||
-      Contract.not_canceled.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
+      Contract.not_canceled.synced_from_plan.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
   end
 
   def ordered_rates

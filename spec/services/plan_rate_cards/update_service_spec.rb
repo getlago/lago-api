@@ -94,6 +94,14 @@ RSpec.describe PlanRateCards::UpdateService do
     end
   end
 
+  context "when the plan's contracts don't follow it" do
+    before { create(:contract, catalog_plan:, organization:, sync_from_plan: false) }
+
+    it "updates the rate card" do
+      expect(result).to be_success
+    end
+  end
+
   context "when the plan has contracts" do
     before do
       create(:contract, catalog_plan:, organization:)

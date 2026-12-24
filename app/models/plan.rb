@@ -84,7 +84,7 @@ class Plan < ApplicationRecord
   end
 
   # A legacy plan is frozen once it has subscriptions. Catalog plans live in
-  # their own table and freeze on contracts (CatalogPlan#attached_to_contracts?).
+  # their own table and freeze on contracts (CatalogPlan#synced_to_contracts?).
   def attached_to_subscriptions?
     subscriptions.exists?
   end

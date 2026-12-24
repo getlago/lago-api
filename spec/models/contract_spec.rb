@@ -587,12 +587,48 @@ RSpec.describe Contract do
   end
 
   describe "#sync_from_plan?" do
-    it "is true for a contract with a plan" do
-      expect(build_stubbed(:contract, catalog_plan: build_stubbed(:catalog_plan)).sync_from_plan?).to be(true)
+    let(:catalog_plan) { build_stubbed(:catalog_plan) }
+
+    # Null is a contract created by a version older than the column.
+    [true, nil].each do |sync_from_plan|
+      it "is true for a contract with a plan and #{sync_from_plan.inspect}, which reads its plan" do
+        contract = build_stubbed(:contract, catalog_plan:, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: true, synced_plan: catalog_plan, synced_plan_id: catalog_plan.id)
+      end
     end
 
-    it "is false for a plan-less contract" do
-      expect(build_stubbed(:contract, catalog_plan: nil).sync_from_plan?).to be(false)
+    it "is false for a contract that doesn't follow its plan" do
+      contract = build_stubbed(:contract, catalog_plan:, sync_from_plan: false)
+
+      expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+    end
+
+    [true, false, nil].each do |sync_from_plan|
+      it "is false for a plan-less contract with #{sync_from_plan.inspect}" do
+        contract = build_stubbed(:contract, catalog_plan: nil, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+      end
+    end
+  end
+
+  describe "sync scopes" do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:synced) { [true, nil].map { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: it) } }
+    let(:not_synced) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:plan_less) { [false, nil].map { create(:contract, organization:, customer:, sync_from_plan: it) } }
+
+    before { [synced, not_synced, plan_less] }
+
+    describe ".synced_from_plan" do
+      it { expect(described_class.synced_from_plan).to match_array(synced) }
+    end
+
+    describe ".not_synced_from_plan" do
+      it { expect(described_class.not_synced_from_plan).to match_array([not_synced, *plan_less]) }
     end
   end
 

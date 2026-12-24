@@ -30,7 +30,7 @@ class PlanRateCard < ApplicationRecord
   validates :units, numericality: {greater_than_or_equal_to: 0}, allow_nil: true
 
   def edit_error_code
-    "plan_locked" if catalog_plan.attached_to_contracts?
+    "plan_locked" if catalog_plan.synced_to_contracts?
   end
 end
 

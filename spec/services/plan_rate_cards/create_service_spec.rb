@@ -208,6 +208,17 @@ RSpec.describe PlanRateCards::CreateService do
     end
   end
 
+  context "when the plan's contracts don't follow it" do
+    let(:contract) { create(:contract, catalog_plan:, organization:, sync_from_plan: false) }
+
+    before { contract }
+
+    it "adds the rate card to the plan only" do
+      expect(result).to be_success
+      expect(contract.applied_rate_cards).to be_empty
+    end
+  end
+
   context "when the plan has contracts" do
     before { create(:contract, catalog_plan:, organization:) }
 

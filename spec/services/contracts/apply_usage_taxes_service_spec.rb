@@ -83,6 +83,15 @@ describe Contracts::ApplyUsageTaxesService do
       expect(fees.map(&:taxes_amount_cents)).to eq([40, 40, 40]) # 20% of 200 each, not the billing entity's 10%.
     end
 
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+      it "applies the billing entity taxes, as the invoice does" do
+        expect(result).to be_success
+        expect(fees.map(&:taxes_amount_cents)).to eq([20, 20, 20]) # 10% of 200 each, not the plan's 20%.
+      end
+    end
+
     it "reads the catalog plan taxes once for all the fees" do
       arguments = {contract:, fees:, issuing_date:}
       statements = capture_sql { described_class.call(**arguments) }

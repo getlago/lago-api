@@ -138,6 +138,23 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
       end
     end
 
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+      let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
+
+      before do
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+        contract_entitlement
+      end
+
+      it "discards its copy and stores no removal, although the plan grants the feature" do
+        expect(result).to be_success
+        expect(contract_entitlement.reload).to be_discarded
+        expect(contract.entitlement_removals).to be_empty
+        expect(Entitlement::SubscriptionEntitlement.for_contract(contract)).to be_empty
+      end
+    end
+
     context "when only the contract grants the feature" do
       let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
       let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege: max, value: "20") }

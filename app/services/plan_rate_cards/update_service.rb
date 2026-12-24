@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module PlanRateCards
-  # Edits a plan's rate card entry. A plan with contracts is immutable:
+  # Edits a plan's rate card entry. A plan that contracts follow is immutable:
   # pricing changes go through a new plan and a contract migration.
   class UpdateService < BaseService
     Result = BaseResult[:plan_rate_card]
@@ -23,7 +23,7 @@ module PlanRateCards
       plan_rate_card.with_lock do
         return result.not_found_failure!(resource: "applied_rate_card") if plan_rate_card.discarded?
 
-        if plan_rate_card.catalog_plan.attached_to_contracts?
+        if plan_rate_card.catalog_plan.synced_to_contracts?
           return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
         end
 
