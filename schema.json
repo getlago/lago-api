@@ -19595,11 +19595,11 @@
               "deprecationReason": null
             },
             {
-              "name": "paymentMethod",
+              "name": "connections",
               "description": null,
               "type": {
                 "kind": "INPUT_OBJECT",
-                "name": "PaymentMethodReferenceInput",
+                "name": "ConnectionsInput",
                 "ofType": null
               },
               "defaultValue": null,
@@ -19607,11 +19607,11 @@
               "deprecationReason": null
             },
             {
-              "name": "connections",
+              "name": "paymentMethod",
               "description": null,
               "type": {
                 "kind": "INPUT_OBJECT",
-                "name": "ConnectionsInput",
+                "name": "PaymentMethodReferenceInput",
                 "ofType": null
               },
               "defaultValue": null,

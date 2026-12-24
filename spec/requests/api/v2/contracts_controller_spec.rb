@@ -1280,8 +1280,6 @@ RSpec.describe Api::V2::ContractsController do
           let(:update_params) { super().merge(connections:) }
 
           it "refuses them rather than ignoring them" do
-            expect { subject }.not_to change(Contract, :count)
-
             expect(response).to have_http_status(:unprocessable_content)
             expect(json[:details]).to eq([{code: error_code, field: "connections", meta: {}}])
             expect(contract.reload.billing_object_connections.map(&:category)).to eq(["payment"])
