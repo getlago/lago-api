@@ -31,11 +31,18 @@ module V2
         purchase_order_number: model.purchase_order_number,
         billing_anchor_date: format_date(model.billing_anchor_date),
         effective_billing_anchor_date: format_date(model.effective_billing_anchor_date),
-        skip_invoice_custom_sections: model.skip_invoice_custom_sections
+        skip_invoice_custom_sections: model.skip_invoice_custom_sections,
+        connections:
       }
     end
 
     private
+
+    def connections
+      model.connection_routing.index_by(&:category).transform_values do |routing|
+        {behavior: routing.behavior, code: routing.code}
+      end
+    end
 
     # As /applied_rate_cards lists them, with what each card renders.
     def applied_rate_cards
