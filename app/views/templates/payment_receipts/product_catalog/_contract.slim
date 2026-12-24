@@ -1,4 +1,4 @@
-h2.title-2.mb-24 class=('invoice-details-title' if several) = I18n.t('invoice.details', resource: ProductCatalogInvoiceHelper.contract_name(contract))
+h2.title-2.mb-24 class=('invoice-details-title' if several) = I18n.t('invoice.details', resource: contract.invoice_name)
 
 - ProductCatalogReceiptHelper.periods(fees, customer:).each_with_index do |period, index|
   .invoice-resume.overflow-auto class=('mt-24' if index.positive?)

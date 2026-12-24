@@ -103,21 +103,28 @@ RSpec.describe ProductCatalogInvoiceHelper do
     end
   end
 
-  describe ".contract_name" do
-    let(:catalog_plan) { create(:catalog_plan, organization:, name: "Growth", invoice_display_name: "Growth plan") }
-
-    it "prefers the contract name, then the plan's invoice display name, then the plan name" do
-      expect(described_class.contract_name(contract)).to eq("Platform")
-      expect(described_class.contract_name(build(:contract, organization:, customer:, name: nil, catalog_plan:))).to eq("Growth plan")
-      expect(described_class.contract_name(build(:contract, organization:, customer:, name: nil, catalog_plan: build(:catalog_plan, organization:, name: "Growth", invoice_display_name: nil)))).to eq("Growth")
-    end
-  end
-
   describe ".contract_blocks" do
     subject(:block) { described_class.contract_blocks(invoice).sole }
 
     it "titles the block with the contract, the invoice and the purchase order" do
       expect(block.title).to eq("Platform - Invoice INV-001 - PO-42")
+    end
+
+    context "with a contract without a plan or a name" do
+      let(:contract) { create(:contract, organization:, customer:, name: nil, code: "acme-annual", purchase_order_number: "PO-42") }
+
+      it "titles the block with the contract code" do
+        expect(block.title).to eq("acme-annual - Invoice INV-001 - PO-42")
+      end
+    end
+
+    context "with a plan-based contract without a name" do
+      let(:catalog_plan) { create(:catalog_plan, organization:, name: "Growth", invoice_display_name: "Growth plan") }
+      let(:contract) { create(:contract, organization:, customer:, name: nil, catalog_plan:, code: "acme-annual", purchase_order_number: "PO-42") }
+
+      it "titles the block with the plan" do
+        expect(block.title).to eq("Growth plan - Invoice INV-001 - PO-42")
+      end
     end
 
     it "groups by category, product and filter, sorted by name" do

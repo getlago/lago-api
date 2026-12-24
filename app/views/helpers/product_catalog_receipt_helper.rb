@@ -16,7 +16,7 @@ class ProductCatalogReceiptHelper
       )
       .to_a
 
-    fees.group_by(&:contract).sort_by { |contract, _| ProductCatalogInvoiceHelper.contract_name(contract).to_s.downcase }
+    fees.group_by(&:contract).sort_by { |contract, _| contract.invoice_name.to_s.downcase }
   end
 
   # Fixed products first, then metered ones, each sorted by title, and every true-up right

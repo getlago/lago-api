@@ -94,6 +94,23 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
     expect(rendered_text).to include("Platform details Fees from Oct 01, 2026 to Oct 31, 2026 Units Unit price Tax rate Amount Compute 280 €0.10 0.0% €28.00")
   end
 
+  context "when the contract has no plan and no name" do
+    let(:contract) { create(:contract, organization:, customer:, name: nil, code: "acme-annual") }
+
+    it "titles the details with the contract code" do
+      expect(rendered_text).to include("acme-annual details Fees from Oct 01, 2026 to Oct 31, 2026")
+    end
+  end
+
+  context "when the contract has a plan and no name" do
+    let(:contract) { create(:contract, organization:, customer:, name: nil, catalog_plan:, code: "acme-annual") }
+    let(:catalog_plan) { create(:catalog_plan, organization:, name: "Growth", invoice_display_name: "Growth plan") }
+
+    it "titles the details with the plan" do
+      expect(rendered_text).to include("Growth plan details Fees from Oct 01, 2026 to Oct 31, 2026")
+    end
+  end
+
   context "when the customer moved to another timezone after the card captured its own" do
     let(:customer) { create(:customer, organization:, name: "Pied Piper", timezone: "Europe/Paris") }
     let(:billing_timezone) { "America/New_York" }
@@ -233,6 +250,15 @@ RSpec.describe "templates/payment_receipts/product_catalog.slim" do
       expect(rendered_text).to include("Analytics details Fees from Oct 01, 2026 to Oct 31, 2026")
       expect(rendered_text).to include("Platform details Fees from Oct 01, 2026 to Oct 31, 2026")
       expect(rendered_text).to include("Total €12.00")
+    end
+
+    context "when the other contract has no plan and no name" do
+      let(:other_contract) { create(:contract, organization:, customer:, name: nil, code: "acme-annual") }
+
+      it "names it by its code in the summary and the details" do
+        expect(rendered_text).to include("Item Amount acme-annual €12.00 Platform €28.00")
+        expect(rendered_text).to include("acme-annual details Fees from Oct 01, 2026 to Oct 31, 2026")
+      end
     end
   end
 end

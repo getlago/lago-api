@@ -170,6 +170,12 @@ class Contract < ApplicationRecord
     super || catalog_plan&.currency || customer.currency || organization.default_currency
   end
 
+  # The contract's title on invoices, credit notes and receipts. A plan-less contract
+  # without a name falls back to its code, which every contract has.
+  def invoice_name
+    name.presence || catalog_plan&.invoice_display_name.presence || catalog_plan&.name.presence || code
+  end
+
   # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
   def update_awaiting_wallet_refresh!(value)
     update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations

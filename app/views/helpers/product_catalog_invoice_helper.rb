@@ -56,10 +56,6 @@ class ProductCatalogInvoiceHelper
     new(invoice).contract_blocks
   end
 
-  def self.contract_name(contract)
-    contract.name.presence || contract.catalog_plan&.invoice_display_name.presence || contract.catalog_plan&.name
-  end
-
   def self.period_label(fee)
     from_datetime, to_datetime = fee.properties.values_at("from_datetime", "to_datetime")
 
@@ -379,10 +375,6 @@ class ProductCatalogInvoiceHelper
 
   def contract_title(contract)
     purchase_order_number = invoice.purchase_order_number.presence || contract.purchase_order_number
-    [contract_name(contract), "#{invoice.document_invoice_name} #{invoice.number}", purchase_order_number.presence].compact.join(" - ")
-  end
-
-  def contract_name(contract)
-    self.class.contract_name(contract)
+    [contract.invoice_name, "#{invoice.document_invoice_name} #{invoice.number}", purchase_order_number.presence].compact.join(" - ")
   end
 end
