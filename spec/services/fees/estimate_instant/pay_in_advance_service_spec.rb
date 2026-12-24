@@ -204,8 +204,39 @@ RSpec.describe Fees::EstimateInstant::PayInAdvanceService do
           total_amount_cents: 67,
           precise_amount: BigDecimal("0.665"),
           precise_total_amount: BigDecimal("0.665"),
-          # 67 / 2, in cents. The serializer of a real fee gives this field in currency units (0.335).
+          # 67 / 2. The API reference documents this field in cents for an estimate, while a real fee
+          # gives it in currency units (0.335).
           precise_unit_amount: BigDecimal("33.5")
+        )
+      end
+    end
+
+    context "with pricing unit on the charge" do
+      let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "10"}) }
+      let(:properties) { {billable_metric.field_name => 1} }
+      let(:pricing_unit) { create(:pricing_unit, organization:) }
+
+      before do
+        create(
+          :applied_pricing_unit,
+          organization:,
+          pricing_unit:,
+          conversion_rate: 0.5,
+          pricing_unitable: charge
+        )
+      end
+
+      # Current behaviour, not a contract: the conversion rate is ignored, while a real pay in advance fee gets
+      # 500 cents (10 pricing units * 0.5). A fix changes this example.
+      it "returns the pricing unit amount without converting it" do
+        expect(subject.call.fees.sole).to include(
+          units: 1,
+          amount_cents: 1000, # 1 * 10 pricing units, read as 10 EUR
+          total_amount_cents: 1000,
+          amount_currency: "EUR",
+          precise_amount: 10,
+          precise_total_amount: 10,
+          precise_unit_amount: 1000 # 1000 / 1, in cents
         )
       end
     end

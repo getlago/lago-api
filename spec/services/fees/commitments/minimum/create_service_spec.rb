@@ -98,14 +98,14 @@ RSpec.describe Fees::Commitments::Minimum::CreateService do
       end
 
       context "when the fees of the period have distinct rounded and precise amounts" do
-        before { create(:fee, invoice:, subscription:, amount_cents: 333, precise_amount_cents: "333.4") }
+        before { create_list(:fee, 2, invoice:, subscription:, amount_cents: 333, precise_amount_cents: "333.4") }
 
         it "takes the unit amount from the rounded total" do
           expect(service_call.fee.reload).to have_attributes(
-            amount_cents: 667, # 1000 - 333
-            precise_amount_cents: BigDecimal("666.6"), # 1000 - 333.4
-            unit_amount_cents: 667, # from the rounded total
-            precise_unit_amount: BigDecimal("6.67") # 667 / 100, not 6.666
+            amount_cents: 334, # 1000 - 2 * 333, not 333.2 rounded to 333
+            precise_amount_cents: BigDecimal("333.2"), # 1000 - 2 * 333.4
+            unit_amount_cents: 334, # from the rounded total
+            precise_unit_amount: BigDecimal("3.34") # 334 / 100, not 3.332
           )
         end
       end

@@ -363,6 +363,7 @@ RSpec.describe Fees::CreateTrueUpService do
     context "when prorated" do
       let(:used_amount_cents) { 200 }
       let(:used_precise_amount_cents) { 200.0 }
+      let(:charges_duration) { 31 }
 
       let(:fee) do
         create(
@@ -375,7 +376,7 @@ RSpec.describe Fees::CreateTrueUpService do
             "to_datetime" => DateTime.parse("2022-08-15 23:59:59"),
             "charges_from_datetime" => DateTime.parse("2022-08-01 00:00:00"),
             "charges_to_datetime" => DateTime.parse("2022-08-15 23:59:59"),
-            "charges_duration" => 31
+            "charges_duration" => charges_duration
           }
         )
       end
@@ -387,6 +388,20 @@ RSpec.describe Fees::CreateTrueUpService do
           expect(result.true_up_fee).to have_attributes(
             amount_cents: 284, # (1000 / 31.0 * 15) - 200
             precise_amount_cents: 283.8709677419355
+          )
+        end
+      end
+
+      context "when the total lands on half a cent" do
+        let(:charge) { create(:standard_charge, plan:, min_amount_cents: 1001) }
+        let(:charges_duration) { 30 }
+
+        it "rounds the total half up" do
+          expect(result.true_up_fee).to have_attributes(
+            amount_cents: 301, # (1001 / 30.0 * 15) - 200 = 300.5, 300 with half even
+            precise_amount_cents: BigDecimal("300.5"),
+            unit_amount_cents: 301, # from the rounded total
+            precise_unit_amount: BigDecimal("3.005") # 300.5 / 100, from the precise total
           )
         end
       end
