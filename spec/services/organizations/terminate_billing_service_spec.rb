@@ -63,6 +63,27 @@ RSpec.describe Organizations::TerminateBillingService do
       expect(active_contract.reload).to be_terminated
       expect(wallet.reload).to be_terminated
     end
+
+    context "with a plan paid in advance" do
+      let(:plan) { create(:plan, :pay_in_advance, organization:, amount_cents: 31_00) }
+      let(:active_subscription) do
+        create(:subscription, customer:, plan:, started_at: Time.zone.parse("2026-03-05"), on_termination_credit_note: :refund)
+      end
+
+      before do
+        invoice = create(:invoice, customer:, organization:, payment_status: :succeeded, total_amount_cents: 31_00,
+          total_paid_amount_cents: 31_00, fees_amount_cents: 31_00)
+        create(:fee, invoice:, subscription: active_subscription, fee_type: :subscription, amount_cents: 31_00)
+      end
+
+      it "creates no credit note" do
+        travel_to(Time.zone.parse("2026-03-10")) do
+          expect { result }.not_to change(CreditNote, :count)
+
+          expect(active_subscription.reload).to be_terminated
+        end
+      end
+    end
   end
 
   it "leaves other organizations alone" do

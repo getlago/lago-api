@@ -111,6 +111,7 @@ describe Clock::RetryFailedInvoicesJob, job: true do
           described_class.perform_now
 
           expect(Invoices::RetryService).to have_received(:call).once.with(invoice: failed_invoice)
+          expect(Invoices::RetryService).not_to have_received(:call).with(invoice: paused_invoice)
         end
       end
 

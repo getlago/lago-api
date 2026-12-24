@@ -46,6 +46,19 @@ RSpec.describe DunningCampaigns::BulkProcessService do
         .with(customer)
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      before do
+        invoice_1
+        organization.update!(activation_status: :deactivated, deactivation_reason: :fraud, deactivated_at: Time.current)
+      end
+
+      it "does not enqueue a ProcessCustomerJob" do
+        expect { described_class.call }.not_to have_enqueued_job(DunningCampaigns::ProcessCustomerJob)
+      end
+    end
+
     context "when customer eligibility changes after dispatch" do
       let(:dunning_campaign) { create :dunning_campaign, organization:, max_attempts: 1 }
       let(:dunning_campaign_threshold) do
@@ -68,6 +81,18 @@ RSpec.describe DunningCampaigns::BulkProcessService do
             .and not_change { customer.reload.last_dunning_campaign_attempt_at }
           expect(DunningCampaigns::ProcessAttemptJob).not_to have_been_enqueued
           expect(SendWebhookJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the organization is deactivated" do
+        include_context "with self-serve enabled"
+
+        before { organization.update!(activation_status: :deactivated, deactivation_reason: :fraud, deactivated_at: Time.current) }
+
+        it "does not process the customer" do
+          expect { perform_enqueued_jobs(only: DunningCampaigns::ProcessCustomerJob) }
+            .not_to change { customer.reload.dunning_currency_attempts }
+          expect(DunningCampaigns::ProcessAttemptJob).not_to have_been_enqueued
         end
       end
 

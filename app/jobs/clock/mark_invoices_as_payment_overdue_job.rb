@@ -8,6 +8,7 @@ module Clock
       Invoice
         .finalized
         .not_payment_succeeded
+        .without_paused_billing
         .where(payment_overdue: false)
         .where(payment_dispute_lost_at: nil)
         .where(payment_due_date: ...Time.current)

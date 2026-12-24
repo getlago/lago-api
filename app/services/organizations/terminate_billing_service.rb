@@ -2,10 +2,10 @@
 
 module Organizations
   # Ends everything that bills for an organization pending deletion: its subscriptions, billed now so their final
-  # invoices are issued (none when a deactivation paused its billing), its contracts, then its wallets, whose recurring
-  # top-ups would bill again. Each record is terminated through its own service, and a failure, failed result or
-  # exception, does not stop the others: the run fails or raises with the first error once all were tried, and a rerun
-  # only finds what is still live.
+  # invoices are issued (no invoice nor credit note when a deactivation paused its billing), its contracts, then its
+  # wallets, whose recurring top-ups would bill again. Each record is terminated through its own service, and a failure,
+  # failed result or exception, does not stop the others: the run fails or raises with the first error once all were
+  # tried, and a rerun only finds what is still live.
   class TerminateBillingService < BaseService
     Result = BaseResult
 
@@ -44,7 +44,7 @@ module Organizations
     attr_reader :organization, :failures
 
     def termination_options
-      organization.billing_paused? ? {on_termination_invoice: :skip} : {}
+      organization.billing_paused? ? {on_termination_invoice: :skip, on_termination_credit_note: :skip} : {}
     end
 
     def attempt
