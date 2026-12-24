@@ -60,11 +60,8 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
     context "when finalized" do
       let(:finalized) { true }
 
-      it "adds the invoice id and number" do
-        expected_body[:transaction] = expected_body[:transaction].merge(
-          id: invoice.id,
-          description: "lago_invoice:#{invoice.id} LAGO-001"
-        )
+      it "adds the invoice id, without the number set later by the finalization" do
+        expected_body[:transaction] = expected_body[:transaction].merge(id: invoice.id)
         expect(body).to eq(expected_body)
       end
     end
