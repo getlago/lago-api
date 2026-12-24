@@ -86,9 +86,11 @@ module Integrations
         raise TransientError, "Fonoa did not answer #{method.upcase} #{path}: #{e.class.name}", cause: nil
       end
 
-      # Fonoa counts calls per API key. Over the cap, the call is not sent and the jobs retry it later.
+      # Fonoa counts calls per API key, with a lower limit on the demo host. Over the cap, the call is not sent
+      # and the jobs retry it later.
       def throttle!
-        return if Throttling.for(:fonoa).check(:client, Digest::SHA2.hexdigest(integration.api_key))
+        limits = (integration.base_url == Integrations::FonoaIntegration::BASE_URLS.fetch("test")) ? :fonoa_test : :fonoa
+        return if Throttling.for(limits).check(:client, Digest::SHA2.hexdigest(integration.api_key))
 
         raise BaseService::ThrottlingError.new(provider_name: PROVIDER_NAME)
       end

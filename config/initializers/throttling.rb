@@ -67,10 +67,17 @@ Throttling.limits = {
       period: 1
     }
   },
-  fonoa: { # Rate limit: 100 requests per second per API key in production, 30 on the demo host
-    # 90 keeps a margin under the production limit. On the demo host, Fonoa answers 429 first, which the jobs retry too.
+  fonoa: { # Rate limit: 100 requests per second per API key in production
+    # Lago counts per fixed second and Fonoa over a moving second, so a cap of N can send 2N calls within one second
+    # around a window boundary. Half the limit keeps two adjacent windows under it. A 429 is still retried.
     secondly: {
-      limit: 90,
+      limit: 50,
+      period: 1
+    }
+  },
+  fonoa_test: { # Rate limit: 50 requests per second per API key on the demo host, halved for the same reason
+    secondly: {
+      limit: 25,
       period: 1
     }
   },

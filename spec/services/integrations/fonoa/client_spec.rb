@@ -510,34 +510,64 @@ RSpec.describe Integrations::Fonoa::Client do
       stub_request(:get, calculation_url).to_return(status: 200, body: stored_calculation_body, headers: json_headers)
     end
 
-    it "refuses the 91st call within one second without sending it" do
+    it "refuses the 26th call within one second on the demo host without sending it" do
       freeze_time do
-        90.times { expect(client.calculate(payload)).to be_success }
+        25.times { expect(client.calculate(payload)).to be_success }
 
         expect { client.get_calculation(calculation_id) }.to raise_error(BaseService::ThrottlingError) do |error|
           expect(error.provider_name).to eq("fonoa")
         end
       end
 
-      expect(WebMock).to have_requested(:post, calculations_url).times(90)
+      expect(WebMock).to have_requested(:post, calculations_url).times(25)
       expect(WebMock).not_to have_requested(:get, calculation_url)
+    end
+
+    context "with a production integration" do
+      let(:integration) { build(:fonoa_integration, settings: {environment: "production", lookup_enabled: false}) }
+      let(:base_url) { "https://api.fonoa.com" }
+
+      it "refuses the 51st call within one second" do
+        freeze_time do
+          50.times { expect(client.calculate(payload)).to be_success }
+
+          expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
+        end
+
+        expect(WebMock).to have_requested(:post, calculations_url).times(50)
+      end
+    end
+
+    context "with a production integration of a sandbox organization" do
+      let(:organization) { build(:organization) }
+      let(:integration) { build(:fonoa_integration, organization:, settings: {environment: "production", lookup_enabled: false}) }
+
+      before { allow(organization).to receive(:sandbox?).and_return(true) }
+
+      it "uses the demo host limit" do
+        freeze_time do
+          25.times { client.calculate(payload) }
+
+          expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
+        end
+      end
     end
 
     it "accepts calls again in the next second" do
       travel_to(Time.zone.parse("2026-12-24T10:00:00Z")) do
-        90.times { client.calculate(payload) }
+        25.times { client.calculate(payload) }
       end
 
       travel_to(Time.zone.parse("2026-12-24T10:00:01Z")) do
         expect(client.calculate(payload)).to be_success
       end
 
-      expect(WebMock).to have_requested(:post, calculations_url).times(91)
+      expect(WebMock).to have_requested(:post, calculations_url).times(26)
     end
 
     it "counts each API key on its own" do
       freeze_time do
-        90.times { client.calculate(payload) }
+        25.times { client.calculate(payload) }
 
         expect(described_class.new(integration: other_integration).calculate(payload)).to be_success
         expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
@@ -545,7 +575,7 @@ RSpec.describe Integrations::Fonoa::Client do
     end
 
     it "keys the count on a digest of the API key" do
-      throttle = Throttling.for(:fonoa)
+      throttle = Throttling.for(:fonoa_test)
       allow(throttle).to receive(:check).and_call_original
 
       client.calculate(payload)
@@ -582,7 +612,7 @@ RSpec.describe Integrations::Fonoa::Client do
     end
 
     it "tags a call refused by the throttle" do
-      allow(Throttling).to receive(:for).with(:fonoa).and_return(instance_double(Throttling::Base, check: false))
+      allow(Throttling).to receive(:for).with(:fonoa_test).and_return(instance_double(Throttling::Base, check: false))
 
       expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
       expect(Sentry).to have_received(:set_tags)
