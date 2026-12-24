@@ -4,6 +4,11 @@ module Credits
   class AllocatePrepaidCreditsByWalletsService < BaseService
     Result = BaseResult[:wallet_transactions, :billable_metric_amounts]
 
+    # Coupon and credit note amounts are stored with 5 decimals, so fees that add up to a whole cent
+    # can miss it by a few hundred-thousandths. A wallet that rounds less than this above its share
+    # does not pay above its fees.
+    SHARE_ROUNDING_TOLERANCE = BigDecimal("0.001")
+
     def initialize(invoice:)
       @invoice = invoice
 
@@ -108,7 +113,7 @@ module Credits
         rounded_cents = capped_amount(allocation, running_total.round - already_paid, already_paid)
         amounts = [rounded_cents, *rounded_amounts(allocations, index + 1, already_paid + rounded_cents)]
 
-        if rounded_cents > allocation[:share]
+        if rounded_cents - allocation[:share] > SHARE_ROUNDING_TOLERANCE
           floored_cents = capped_amount(allocation, running_total.floor - already_paid, already_paid)
           if floored_cents != rounded_cents
             floored_amounts = [floored_cents, *rounded_amounts(allocations, index + 1, already_paid + floored_cents)]
