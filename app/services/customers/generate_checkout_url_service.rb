@@ -2,11 +2,11 @@
 
 module Customers
   class GenerateCheckoutUrlService < BaseService
-    Result = BaseResult
+    Result = BaseResult[:checkout_url, :payment_provider]
 
-    def initialize(customer:)
+    def initialize(customer:, payment_provider_customer: nil)
       @customer = customer
-      @provider_customer = customer&.provider_customer
+      @payment_provider_customer = payment_provider_customer
 
       super
     end
@@ -14,14 +14,21 @@ module Customers
     def call
       return result.not_found_failure!(resource: "customer") if customer.blank?
 
-      if provider_customer.blank?
-        return result.single_validation_failure!(
-          error_code: "no_linked_payment_provider"
-        )
+      if payment_provider_customer && payment_provider_customer.customer_id != customer.id
+        return result.not_found_failure!(resource: "payment_provider_customer")
       end
 
-      PaymentProviderCustomers::Factory.for(provider_customer)
+      if provider_customer.blank?
+        return result.single_validation_failure!(error_code: "no_linked_payment_provider")
+      end
+
+      url_result = PaymentProviderCustomers::Factory.for(provider_customer)
         .call(:generate_checkout_url, provider_customer, send_webhook: false)
+      return result.fail_with_error!(url_result.error) unless url_result.success?
+
+      result.checkout_url = url_result.checkout_url
+      result.payment_provider = provider_customer.payment_provider
+      result
     # The provider services raise these for the checkout URL jobs, which retry on them. A request
     # answers them at once.
     rescue ::Adyen::AdyenError => e
@@ -34,6 +41,16 @@ module Customers
 
     private
 
-    attr_reader :customer, :provider_customer
+    attr_reader :customer, :payment_provider_customer
+
+    def provider_customer
+      @provider_customer ||=
+        if customer.organization.feature_flag_enabled?(:multi_connection)
+          connection = payment_provider_customer || customer.payment_connection
+          connection unless connection&.manual?
+        else
+          customer.provider_customer
+        end
+    end
   end
 end
