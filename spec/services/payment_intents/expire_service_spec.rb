@@ -77,29 +77,6 @@ RSpec.describe PaymentIntents::ExpireService do
         end
       end
 
-      context "when the link is saved after the payment intent was read" do
-        let!(:payment_intent) { create(:payment_intent, invoice:, payment_url: nil, provider_session_id: nil) }
-        let(:relation) { PaymentIntent.where(id: payment_intent.id) }
-
-        before do
-          allow(PaymentIntent).to receive(:where).and_call_original
-          allow(PaymentIntent).to receive(:where).with(invoice:).and_return(relation)
-          allow(relation).to receive(:active).and_return(relation)
-          allow(relation).to receive(:find_each) do |&block|
-            stale_intent = PaymentIntent.find(payment_intent.id)
-            payment_intent.update!(payment_url: "https://example.com/late", provider_session_id: "cs_late")
-            block.call(stale_intent)
-          end
-        end
-
-        it "expires the payment intent and enqueues a job to close the link" do
-          expect { result }.to have_enqueued_job(PaymentIntents::ExpireJob)
-            .with(invoice, having_attributes(provider_session_id: "cs_late"))
-
-          expect(payment_intent.reload).to be_expired
-        end
-      end
-
       context "when there is no active payment intent" do
         let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123") }
 

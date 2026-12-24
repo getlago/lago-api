@@ -55,8 +55,6 @@ module WalletTransactions
           next false if open_payment
 
           invoice.closed!
-          # A link created since the ones above were expired
-          PaymentIntents::InvalidateService.call!(invoice:)
           true
         end
         next unless closed
