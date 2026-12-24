@@ -268,6 +268,37 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#connection_snapshot" do
+    subject(:contract) { create(:contract) }
+
+    let(:default_payment) { create(:stripe_customer, customer: contract.customer, is_default: true) }
+    let(:pinned_payment) { create(:gocardless_customer, customer: contract.customer) }
+
+    before { default_payment }
+
+    it "inherits the default connections of its customer" do
+      expect(contract.connection_snapshot).to eq("payment" => default_payment)
+    end
+
+    context "with a pinned override" do
+      before do
+        create(:billing_object_connection, owner: contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_payment)
+      end
+
+      it "uses the pinned connection" do
+        expect(contract.reload.connection_snapshot).to eq("payment" => pinned_payment)
+      end
+    end
+
+    context "with a skipped category" do
+      before { create(:billing_object_connection, owner: contract, category: "payment", behavior: "skip") }
+
+      it "leaves the category out" do
+        expect(contract.reload.connection_snapshot).to eq({})
+      end
+    end
+  end
+
   describe "#payment_method" do
     it "persists an optional payment method" do
       payment_method = create(:payment_method, organization: contract.organization, customer: contract.customer)

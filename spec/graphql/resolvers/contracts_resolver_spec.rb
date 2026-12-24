@@ -304,4 +304,42 @@ RSpec.describe Resolvers::ContractsResolver do
       expect(plans.map { it["metadata"] }).to eq(plans.map { [{"key" => "tier", "value" => it["code"]}] })
     end
   end
+
+  context "when the connections are requested for several contracts" do
+    let(:query) do
+      <<~GQL
+        query {
+          contracts(limit: 10) {
+            collection { id connections { category behavior code } }
+          }
+        }
+      GQL
+    end
+    let(:pinned_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+
+    before do
+      create(:stripe_customer, customer:, code: "stripe_default", is_default: true)
+      create(:billing_object_connection, owner: active_contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_connection)
+      create(:billing_object_connection, owner: pending_contract, category: "tax", behavior: "skip")
+    end
+
+    it "reports the routing of each contract, loading it in one query per table" do
+      sql = capture_sql { execution }
+
+      expect(sql.grep(/FROM "billing_object_connections"/).size).to eq(1)
+      expect(sql.grep(/FROM "payment_provider_customers"/).size).to eq(2) # the overrides' pinned ones, then the customers'
+      expect(sql.grep(/FROM "integration_customers"/).size).to eq(1) # the customers' only: no override pins one
+
+      routing = execution["data"]["contracts"]["collection"].to_h do |contract|
+        [contract["id"], contract["connections"].to_h { [it["category"], it.except("category")] }]
+      end
+      expect(routing[active_contract.id]["payment"]).to eq("behavior" => "specific", "code" => "gocardless_eu")
+      expect(routing[pending_contract.id]).to eq(
+        "payment" => {"behavior" => "inherit", "code" => nil}, # another customer, without connections
+        "tax" => {"behavior" => "skip", "code" => nil},
+        "accounting" => {"behavior" => "inherit", "code" => nil},
+        "crm" => {"behavior" => "inherit", "code" => nil}
+      )
+    end
+  end
 end

@@ -49,6 +49,12 @@ RSpec.describe Webhooks::Contracts::CanceledService do
           "terminated_at" => nil,
           "canceled_at" => contract.canceled_at.iso8601,
           "skip_invoice_custom_sections" => true,
+          "connections" => {
+            "payment" => {"behavior" => "inherit", "code" => nil},
+            "tax" => {"behavior" => "inherit", "code" => nil},
+            "accounting" => {"behavior" => "inherit", "code" => nil},
+            "crm" => {"behavior" => "inherit", "code" => nil}
+          },
           "created_at" => contract.created_at.iso8601,
           "updated_at" => contract.updated_at.iso8601,
           "taxes" => [],

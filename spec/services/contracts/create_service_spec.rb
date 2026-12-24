@@ -997,6 +997,51 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  context "with connections" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog multi_connection]) }
+    let(:stripe_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
+    let(:params) { super().merge(connections: {payment: {code: "stripe_us"}, tax: {behavior: "skip"}}) }
+
+    before { stripe_connection }
+
+    it "stores the overrides on the contract" do
+      expect(result).to be_success
+      expect(result.contract.billing_object_connections.order(:category).map { it.slice(:category, :behavior, :payment_provider_customer_id) }).to eq(
+        [
+          {"category" => "payment", "behavior" => "specific", "payment_provider_customer_id" => stripe_connection.id},
+          {"category" => "tax", "behavior" => "skip", "payment_provider_customer_id" => nil}
+        ]
+      )
+    end
+
+    context "when the code matches no connection of the customer" do
+      let(:params) { super().merge(connections: {payment: {code: "unknown"}}) }
+
+      it "fails with connection_not_found and creates no contract" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+      end
+    end
+
+    context "when the choice is malformed" do
+      let(:params) { super().merge(connections: {payment: {code: "stripe_us", behavior: "skip"}}) }
+
+      it "fails with invalid_connection_choice and creates no contract" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages[:connections]).to eq(["invalid_connection_choice"])
+      end
+    end
+
+    context "when the multi_connection flag is disabled" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+      it "refuses the contract" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      end
+    end
+  end
+
   context "when the optional settings are omitted" do
     it "keeps the column defaults and inherits the billing entity" do
       expect(result.contract).to have_attributes(

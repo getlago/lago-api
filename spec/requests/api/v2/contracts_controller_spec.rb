@@ -11,7 +11,7 @@ RSpec.describe Api::V2::ContractsController do
     %i[
       lago_id external_id code lago_customer_id external_customer_id name plan_code sync_from_plan currency status
       consolidate_invoice purchase_order_number billing_anchor_date effective_billing_anchor_date started_at
-      ended_at terminated_at canceled_at skip_invoice_custom_sections created_at updated_at
+      ended_at terminated_at canceled_at skip_invoice_custom_sections connections created_at updated_at
     ]
   end
 
@@ -108,6 +108,53 @@ RSpec.describe Api::V2::ContractsController do
         get_with_token(organization, "/api/v2/contracts/contract-1", {expands: %w[invoice_custom_sections]})
 
         expect(json[:contract][:invoice_custom_sections].pluck(:lago_id)).to eq([section.id])
+      end
+    end
+
+    context "with connections" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog multi_connection]) }
+      let(:create_params) do
+        super().merge(
+          connections: {payment: {code: "stripe_us"}, tax: {behavior: "skip"}, accounting: {code: "netsuite_us"}, crm: {behavior: "inherit"}}
+        )
+      end
+
+      before do
+        create(:stripe_customer, customer:, code: "stripe_us")
+        create(:netsuite_customer, customer:, code: "netsuite_us")
+      end
+
+      it "stores the choice of every category and returns the routing" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract][:connections]).to eq(
+          payment: {behavior: "specific", code: "stripe_us"},
+          tax: {behavior: "skip", code: nil},
+          accounting: {behavior: "specific", code: "netsuite_us"},
+          crm: {behavior: "inherit", code: nil}
+        )
+      end
+
+      context "when the code matches no connection of the customer" do
+        let(:create_params) { super().merge(connections: {payment: {code: "unknown"}}) }
+
+        it "returns a validation error without creating a contract" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "connection_not_found", field: "connections", meta: {}}])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+        it "refuses the contract" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:forbidden)
+        end
       end
     end
 
@@ -351,6 +398,30 @@ RSpec.describe Api::V2::ContractsController do
       let(:create_filtered_record) { ->(created_at) { create(:contract, organization:, customer:, created_at:) } }
     end
 
+    context "with connections on several contracts" do
+      let(:other_customer) { create(:customer, organization:) }
+      let(:other_contract) { create(:contract, organization:, customer: other_customer, catalog_plan:) }
+
+      before do
+        create(:stripe_customer, customer:, code: "stripe_default", is_default: true)
+        pinned_connection = create(:stripe_customer, customer: other_customer, code: "stripe_us")
+        create(:billing_object_connection, owner: other_contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_connection)
+        create(:billing_object_connection, owner: contract, category: "tax", behavior: "skip")
+      end
+
+      it "returns the routing of each contract without a query per contract" do
+        statements = capture_sql { subject }
+
+        expect(json[:contracts].to_h { [it[:lago_id], it[:connections].slice(:payment, :tax)] }).to eq(
+          contract.id => {payment: {behavior: "inherit", code: "stripe_default"}, tax: {behavior: "skip", code: nil}},
+          other_contract.id => {payment: {behavior: "specific", code: "stripe_us"}, tax: {behavior: "inherit", code: nil}}
+        )
+        expect(statements.grep(/FROM "billing_object_connections"/).size).to eq(1)
+        expect(statements.grep(/FROM "payment_provider_customers"/).size).to eq(2) # the overrides' pinned one, then the customers'
+        expect(statements.grep(/FROM "integration_customers"/).size).to eq(1) # the customers' only: no override pins one
+      end
+    end
+
     context "with a pending contract" do
       let!(:pending_contract) { create(:contract, :pending, organization:, customer:) }
 
@@ -500,6 +571,12 @@ RSpec.describe Api::V2::ContractsController do
           terminated_at: nil,
           canceled_at: nil,
           skip_invoice_custom_sections: false,
+          connections: {
+            payment: {behavior: "inherit", code: nil},
+            tax: {behavior: "inherit", code: nil},
+            accounting: {behavior: "inherit", code: nil},
+            crm: {behavior: "inherit", code: nil}
+          },
           created_at: contract.created_at.iso8601(6),
           updated_at: contract.updated_at.iso8601(6)
         )
@@ -1094,6 +1171,45 @@ RSpec.describe Api::V2::ContractsController do
         expect(response).to have_http_status(:unprocessable_content)
         expect(json[:details]).to eq([{code: "value_is_invalid", field: "status", meta: {}}])
         expect(contract.reload.name).not_to eq("Renamed")
+      end
+    end
+
+    context "with connections" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog multi_connection]) }
+      let(:update_params) do
+        {connections: {payment: {behavior: "inherit"}, tax: {behavior: "skip"}, accounting: {code: "netsuite_us"}, crm: {code: "hubspot_us"}}}
+      end
+      let(:pinned_connection) { create(:stripe_customer, customer:, code: "stripe_us") }
+
+      before do
+        create(:netsuite_customer, customer:, code: "netsuite_us")
+        create(:hubspot_customer, customer:, code: "hubspot_us")
+        create(:billing_object_connection, owner: contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_connection)
+      end
+
+      it "applies the choice of every category and returns the routing" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract][:connections]).to eq(
+          payment: {behavior: "inherit", code: nil},
+          tax: {behavior: "skip", code: nil},
+          accounting: {behavior: "specific", code: "netsuite_us"},
+          crm: {behavior: "specific", code: "hubspot_us"}
+        )
+      end
+
+      context "when a category is omitted" do
+        let(:update_params) { {connections: {tax: {behavior: "skip"}}} }
+
+        it "keeps its stored choice" do
+          subject
+
+          expect(json[:contract][:connections]).to include(
+            payment: {behavior: "specific", code: "stripe_us"},
+            tax: {behavior: "skip", code: nil}
+          )
+        end
       end
     end
 
