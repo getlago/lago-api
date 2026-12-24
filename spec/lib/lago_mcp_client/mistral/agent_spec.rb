@@ -19,8 +19,9 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
   end
 
   # Models the Mistral rule: a conversation with function calls that have no result refuses any other input.
-  def stub_mistral_conversation(replies, pending_calls)
+  def stub_mistral_conversation(replies, pending_calls, sent_inputs = [])
     allow(mistral_client).to receive(:append_to_conversation) do |inputs:, **_args, &_block|
+      sent_inputs << inputs
       answered = inputs.select { |input| input[:type] == "function.result" }.map { |input| input[:tool_call_id] }
       missing = pending_calls - answered
 
@@ -419,6 +420,84 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
         expect(mcp_context).to have_received(:process_tool_calls).exactly(3).times
         expect(pending_calls).to be_empty
         expect { agent.chat("And last month?") { |_chunk| nil } }.not_to raise_error
+      end
+    end
+
+    context "when the model asks for tools after the limit" do
+      let(:conversation_id) { "conv_past_limit" }
+      let(:pending_calls) { [] }
+      let(:sent_inputs) { [] }
+
+      before do
+        replies = (1..6).map { |n| tool_call_reply("call_#{n}a", "call_#{n}b") }
+        stub_mistral_conversation(replies + [{"outputs" => [{"content" => "Partial answer"}]}], pending_calls, sent_inputs)
+        allow(mcp_context).to receive(:process_tool_calls) do |calls|
+          calls.map { |call| {tool_call_id: call["id"], content: '{"content":[{"text":"ok"}]}'} }
+        end
+      end
+
+      it "answers the calls past the limit as not executed and returns the answer that follows" do
+        result = agent.chat(user_message) { |_chunk| nil }
+
+        expect(result).to eq("Partial answer")
+        expect(mcp_context).to have_received(:process_tool_calls).exactly(5).times
+        expect(sent_inputs.last).to eq(
+          [
+            {tool_call_id: "call_6a", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"},
+            {tool_call_id: "call_6b", result: described_class::TOOL_LIMIT_RESULT, type: "function.result", object: "entry"}
+          ]
+        )
+        expect(pending_calls).to be_empty
+      end
+    end
+
+    context "when an earlier turn left calls without a result" do
+      let(:conversation_id) { "conv_stuck" }
+      let(:pending_calls) { %w[call_1 call_2] }
+      let(:sent_inputs) { [] }
+
+      before do
+        stub_mistral_conversation([{"outputs" => [{"content" => "Here is the plan."}]}], pending_calls, sent_inputs)
+      end
+
+      it "sends the missing results with the user message and returns the answer" do
+        result = agent.chat(user_message) { |_chunk| nil }
+
+        expect(result).to eq("Here is the plan.")
+        expect(sent_inputs).to eq(
+          [
+            [{role: "user", content: user_message}],
+            [
+              {tool_call_id: "call_1", result: described_class::MISSING_RESULT, type: "function.result", object: "entry"},
+              {tool_call_id: "call_2", result: described_class::MISSING_RESULT, type: "function.result", object: "entry"},
+              {role: "user", content: user_message}
+            ]
+          ]
+        )
+        expect(pending_calls).to be_empty
+      end
+    end
+
+    context "when appending the user message fails for another reason" do
+      let(:conversation_id) { "conv_other_error" }
+
+      {
+        "another 400 error" => [400, {message: "Invalid input", type: "invalid_request_error", code: 3000}.to_json],
+        "a 400 code 3001 without call ids" => [400, {message: "Function results are missing", code: 3001}.to_json],
+        "a server error" => [500, "Internal Server Error"]
+      }.each do |description, (status, body)|
+        context "with #{description}" do
+          before do
+            allow(mistral_client).to receive(:append_to_conversation)
+              .and_raise(LagoMcpClient::Mistral::ApiError.new(status, body))
+          end
+
+          it "raises the error without a retry" do
+            expect { agent.chat(user_message) { |_chunk| nil } }
+              .to raise_error(LagoMcpClient::Mistral::ApiError, /#{Regexp.escape(body)}/)
+            expect(mistral_client).to have_received(:append_to_conversation).once
+          end
+        end
       end
     end
 
