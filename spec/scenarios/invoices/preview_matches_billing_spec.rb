@@ -467,4 +467,37 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       )
     end
   end
+
+  # Current behaviour, not a contract: the two true-ups differ by the fee of the recurring charge. The preview deducts
+  # every fee of the previewed invoice. The invoice deducts this fee from the previous period only, and there is none.
+  context "with a minimum commitment and a recurring charge paid in advance" do
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
+    let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "1"}) }
+
+    before { create(:commitment, :minimum_commitment, plan:, amount_cents: 100_000) }
+
+    it "previews a smaller true-up than the billed one" do
+      counts = record_counts
+      preview = preview_invoice
+
+      expect(record_counts).to eq(counts)
+
+      invoice = bill_invoice
+
+      expect(comparable_amounts(preview)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25], # 25 units carried into April * 100, taxed 20%
+          ["commitment", 87_500, 17_500, 1], # 100_000 - 10_000 - 2_500, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
+      )
+      expect(comparable_amounts(invoice)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25],
+          ["commitment", 90_000, 18_000, 1], # 100_000 - 10_000, taxed 20%
+          ["subscription", 10_000, 2_000, 1]
+        ]
+      )
+    end
+  end
 end
