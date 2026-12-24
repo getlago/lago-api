@@ -324,4 +324,115 @@ RSpec.describe Fees::Commitments::Minimum::CalculatePreviewFeeService do
       end
     end
   end
+
+  context "when compared with the invoiced true-up" do
+    let(:plan) { create(:plan, organization:, interval: :monthly, pay_in_advance: false, amount_cents: 10_000) }
+    let(:subscription) do
+      create(:subscription, customer:, plan:, billing_time: :calendar, started_at: from_datetime, subscription_at: from_datetime, **termination)
+    end
+    let(:termination) { {} }
+    let(:commitment_amount_cents) { 100_000 }
+    let(:from_datetime) { DateTime.parse("2024-03-01T00:00:00") }
+    let(:to_datetime) { DateTime.parse("2024-03-31T23:59:59") }
+    let(:billing_time) { DateTime.parse("2024-04-01T10:00:00") }
+    let(:preview_fees_amount_cents) { 10_000 }
+    let(:preview_fees_precise_amount_cents) { 10_000.to_d }
+
+    let(:billed_invoice) { create(:invoice, customer:, organization:) }
+    let(:billed_invoice_subscription) do
+      create(:invoice_subscription, subscription:, invoice: billed_invoice, from_datetime:, to_datetime:, timestamp: billing_time)
+    end
+    let(:billed_subscription_fee) do
+      create(
+        :fee,
+        subscription:,
+        invoice: billed_invoice,
+        amount_cents: preview_fees_amount_cents,
+        precise_amount_cents: preview_fees_precise_amount_cents
+      )
+    end
+    let(:billed_true_up) do
+      Commitments::Minimum::CalculateTrueUpFeeService.new_instance(invoice_subscription: billed_invoice_subscription).call
+    end
+
+    before do
+      create(:commitment, :minimum_commitment, plan:, amount_cents: commitment_amount_cents)
+      billed_invoice_subscription
+      billed_subscription_fee
+    end
+
+    context "when the prorated commitment lands on half a cent" do
+      let(:commitment_amount_cents) { 1_001 }
+      let(:from_datetime) { DateTime.parse("2024-04-16T00:00:00") }
+      let(:to_datetime) { DateTime.parse("2024-04-30T23:59:59") }
+      let(:billing_time) { DateTime.parse("2024-05-01T10:00:00") }
+      let(:preview_fees_amount_cents) { 100 }
+      let(:preview_fees_precise_amount_cents) { BigDecimal("100.4") }
+
+      it "rounds the commitment up on both sides" do
+        # 1_001 * 15 / 30 = 500.5, rounded to 501
+        expect(result.fee.amount_cents).to eq(401) # 501 - 100
+        expect(result.fee.precise_amount_cents).to eq(BigDecimal("400.6")) # 501 - 100.4
+        expect(billed_true_up.amount_cents).to eq(401)
+        expect(billed_true_up.precise_amount_cents).to eq(BigDecimal("400.6"))
+      end
+    end
+
+    context "when the subscription is terminated during the period" do
+      let(:billing_time) { DateTime.parse("2024-03-20T10:00:00") }
+      let(:to_datetime) { billing_time }
+      let(:termination) { {status: :terminated, terminated_at: billing_time} }
+      let(:preview_fees_amount_cents) { 6_452 } # 10_000 * 20 / 31
+      let(:preview_fees_precise_amount_cents) { 6_452.to_d }
+
+      it "prorates the commitment up to the termination on both sides" do
+        # 100_000 * 20 / 31 = 64_516.13, minus 6_452
+        expect(result.fee.amount_cents).to eq(58_064)
+        expect(billed_true_up.amount_cents).to eq(58_064)
+      end
+    end
+
+    context "when the subscription is terminated on the first day after the period" do
+      let(:billing_time) { DateTime.parse("2024-04-01T00:00:00") }
+      let(:termination) { {status: :terminated, terminated_at: billing_time} }
+
+      it "counts more days in the preview than in the invoice" do
+        # Current behaviour, not a contract: 1 March to 1 April is 32 days, over the 30 days of April.
+        expect(result.fee.amount_cents).to eq(96_667) # 100_000 * 32 / 30 = 106_666.67, minus 10_000
+        expect(billed_true_up.amount_cents).to eq(90_000) # 31 days of 31: 100_000 - 10_000
+      end
+    end
+
+    context "when the first invoice has a recurring charge paid in advance" do
+      let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
+      let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:) }
+      let(:preview_fees_amount_cents) { 13_000 } # 10_000 subscription + 3_000 charge
+      let(:preview_fees_precise_amount_cents) { 13_000.to_d }
+      let(:billed_subscription_fee) do
+        create(:fee, subscription:, invoice: billed_invoice, amount_cents: 10_000, precise_amount_cents: 10_000)
+      end
+
+      before do
+        create(
+          :charge_fee,
+          subscription:,
+          invoice: billed_invoice,
+          charge:,
+          pay_in_advance: false,
+          amount_cents: 3_000,
+          precise_amount_cents: 3_000,
+          properties: {
+            "charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+            "charges_to_datetime" => "2024-03-31T23:59:59.000Z"
+          }
+        )
+      end
+
+      it "deducts the charge from the true-up in the preview only" do
+        # Current behaviour, not a contract: the invoice reads this fee from the previous period only.
+        expect(result.fee.amount_cents).to eq(87_000) # 100_000 - 13_000
+        expect(billed_true_up.amount_cents).to eq(90_000) # 100_000 - 10_000
+      end
+    end
+  end
 end
