@@ -120,6 +120,68 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
         )
       end
     end
+
+    context "when the unit amount has a fraction of a cent" do
+      let(:fixed_charge) do
+        create(:fixed_charge, plan: subscription.plan, charge_model: "standard", properties: {amount: "0.336"})
+      end
+      let(:adjusted_fee) do
+        create(
+          :adjusted_fee,
+          fee: fixed_charge_fee,
+          invoice:,
+          subscription:,
+          fixed_charge:,
+          properties: {},
+          fee_type: "fixed_charge",
+          adjusted_units: true,
+          adjusted_amount: false,
+          units: BigDecimal("2.8125")
+        )
+      end
+
+      it "truncates the unit cents and rounds the total" do
+        expect(result.fee).to have_attributes(
+          units: BigDecimal("2.8125"),
+          amount_cents: 95, # 2.8125 * 33.6 = 94.5
+          precise_amount_cents: 94.5,
+          unit_amount_cents: 33, # 33.6 truncated by the integer column
+          precise_unit_amount: BigDecimal("0.336")
+        )
+      end
+    end
+
+    context "when the fixed charge is discarded" do
+      before do
+        adjusted_fee
+        fixed_charge.discard!
+        adjusted_fee.reload
+      end
+
+      # Current behavior: only an invoice regenerated from a voided one can use a discarded fixed charge
+      it "raises an error" do
+        expect { result }.to raise_error(NotImplementedError, "Chargeable: NilClass is not implemented")
+      end
+
+      context "when the invoice is regenerated from a voided one" do
+        let(:voided_invoice) { create(:invoice, :voided) }
+        let(:invoice) do
+          create(:invoice, :draft, customer: voided_invoice.customer, voided_invoice_id: voided_invoice.id)
+        end
+
+        it "initializes a fee with the discarded fixed charge" do
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(
+            invoice:,
+            fixed_charge:,
+            invoiceable: fixed_charge,
+            units: 5,
+            amount_cents: 10_000, # 5 units * 2000
+            unit_amount_cents: 2_000
+          )
+        end
+      end
+    end
   end
 
   context "with adjusted amount" do
@@ -258,6 +320,35 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
           precise_unit_amount: 3.5,
           events_count: 0,
           payment_status: "pending"
+        )
+      end
+    end
+
+    context "when the unit amount has a fraction of a cent" do
+      let(:adjusted_fee) do
+        create(
+          :adjusted_fee,
+          fee: fixed_charge_fee,
+          invoice:,
+          subscription:,
+          fixed_charge:,
+          properties:,
+          fee_type: "fixed_charge",
+          adjusted_units: false,
+          adjusted_amount: true,
+          units: 3,
+          unit_amount_cents: 34,
+          unit_precise_amount_cents: BigDecimal("33.5")
+        )
+      end
+
+      it "rounds the unit cents and the total" do
+        expect(result.fee).to have_attributes(
+          units: 3,
+          amount_cents: 101, # 3 * 33.5 = 100.5
+          precise_amount_cents: 100.5,
+          unit_amount_cents: 34, # 33.5 rounded, the units branch truncates
+          precise_unit_amount: BigDecimal("0.335")
         )
       end
     end

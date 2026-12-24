@@ -904,6 +904,70 @@ RSpec.describe Fees::SubscriptionService do
           end
         end
       end
+
+      context "when the prorated amount lands on half a cent" do
+        let(:started_at) { Time.zone.parse("2022-04-16 00:00:00") }
+        let(:plan) { create(:plan, organization:, amount_cents: 101, amount_currency: "EUR") }
+
+        it "rounds the amount up and derives the unit amounts from the rounded cents" do
+          result = fees_subscription_service.call
+
+          expect(result.fee).to have_attributes(
+            amount_cents: 51, # 101 * 15 / 30 = 50.5, April 16 to April 30 is 15 days out of 30
+            precise_amount_cents: 50.5,
+            unit_amount_cents: 51,
+            precise_unit_amount: BigDecimal("0.51") # 51 / 100, not 0.505
+          )
+        end
+      end
+
+      context "when the trial ends on the UTC day of the period end, for a customer behind UTC" do
+        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let(:plan) { create(:plan, organization:, amount_cents: 3100, amount_currency: "EUR", trial_period: 30) }
+
+        # January 2022 in New York ends on 2022-02-01 at 04:59:59 UTC
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: started_at.in_time_zone("America/New_York").beginning_of_day.utc,
+            to_datetime: Time.zone.parse("2022-02-01 04:59:59.999"),
+            charges_from_datetime: started_at,
+            charges_to_datetime: Time.zone.parse("2022-02-01 04:59:59.999"),
+            charges_duration: 31,
+            timestamp: Time.zone.parse("2022-02-01 12:00:00").to_i
+          )
+        end
+
+        context "when the trial ends before the period end" do
+          let(:started_at) { Time.zone.parse("2022-01-02 02:00:00") }
+
+          it "bills the last day of the period" do
+            result = fees_subscription_service.call
+
+            # The trial ends on 2022-02-01 at 02:00 UTC, January 31 at 21:00 in New York
+            expect(result.fee).to have_attributes(
+              amount_cents: 100, # 1 day * 3100 / 31
+              precise_amount_cents: 100.0,
+              unit_amount_cents: 100
+            )
+          end
+        end
+
+        context "when the trial ends after the period end" do
+          let(:started_at) { Time.zone.parse("2022-01-02 15:00:00") }
+
+          it "creates a fee with zero amount" do
+            result = fees_subscription_service.call
+
+            # The trial ends on 2022-02-01 at 15:00 UTC, February 1 at 10:00 in New York.
+            # Its UTC date starts before the period end, so the zero comes from the day count: -10 hours is 0 day.
+            expect(result.fee).to have_attributes(
+              amount_cents: 0,
+              precise_amount_cents: 0.0,
+              unit_amount_cents: 0
+            )
+          end
+        end
+      end
     end
 
     context "when plan is yearly" do
