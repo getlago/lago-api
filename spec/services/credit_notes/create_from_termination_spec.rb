@@ -1183,6 +1183,7 @@ RSpec.describe CreditNotes::CreateFromTermination do
       let(:tax_rate) { 4 }
       let(:second_tax) { create(:tax, organization:, rate: 12) }
 
+      # The invoice and fee totals hold only the first tax: a paid amount here needs totals with both taxes.
       before do
         create(:fee_applied_tax, fee: subscription_fee, tax: second_tax, tax_rate: 12)
         create(:invoice_applied_tax, invoice:, tax: second_tax, tax_rate: 12)
@@ -1211,11 +1212,13 @@ RSpec.describe CreditNotes::CreateFromTermination do
         let(:coupon_amount) { 9_93 }
 
         # Current behaviour: the rounding adjustment ignores the offset and stores the total as a refund.
-        it "computes the offset from the precise sub total and taxes" do
+        it "keeps the offset and stores the adjusted total as a refund" do
           # Item 1500, coupon share 993 / 2 = 496.5, base 1003.5
           # Taxes 40.14 (4%) + 120.42 (12%) = 160.56
           # Total 1500 - 496.5 + 160.56 = 1164.06, and not 1004 + 161 = 1165
-          expect(create_service.call.credit_note).to have_attributes(
+          credit_note = create_service.call.credit_note
+
+          expect(credit_note).to have_attributes(
             offset_amount_cents: 11_64,
             refund_amount_cents: 11_65,
             credit_amount_cents: 0,
@@ -1223,6 +1226,7 @@ RSpec.describe CreditNotes::CreateFromTermination do
             taxes_amount_cents: 1_61,
             precise_taxes_amount_cents: BigDecimal("160.56")
           )
+          expect(credit_note.invoice_settlements.sole.amount_cents).to eq(11_64) # the offset, not the total
         end
       end
     end

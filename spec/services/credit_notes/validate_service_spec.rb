@@ -94,7 +94,7 @@ RSpec.describe CreditNotes::ValidateService do
     end
 
     context "when the precise total of the items lands on half a cent" do
-      let(:precise_taxes_amount_cents) { 2.5 } # 10 + 2.5 = 12.5, compared as 13
+      let(:precise_taxes_amount_cents) { BigDecimal("2.5") } # 10 + 2.5 = 12.5, compared as 13
 
       context "when the amount is one cent above the rounded total" do
         let(:credit_amount_cents) { 14 }
