@@ -70,6 +70,23 @@ RSpec.describe Mutations::Invoices::GeneratePaymentUrl do
     end
   end
 
+  context "when the invoice is a credit purchase waiting for its payment" do
+    let(:invoice) { create(:invoice, customer:, organization:, status: :open, invoice_type: :credit_purchase) }
+
+    it "returns not found without creating a link" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {invoiceId: invoice.id}}
+      )
+
+      expect_not_found(result)
+      expect(Invoices::Payments::GeneratePaymentUrlService).not_to have_received(:call)
+    end
+  end
+
   context "when service returns an error" do
     let(:service_result) do
       result = Invoices::Payments::GeneratePaymentUrlService::Result.new
@@ -94,6 +111,24 @@ RSpec.describe Mutations::Invoices::GeneratePaymentUrl do
         result:,
         message: "Unprocessable Entity"
       )
+    end
+
+    context "when the invoice changed while its link was being created" do
+      let(:service_result) do
+        Invoices::Payments::GeneratePaymentUrlService::Result.new.lock_acquisition_failure!(message: "the invoice changed")
+      end
+
+      it "asks for a retry" do
+        result = execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {invoiceId: invoice.id}}
+        )
+
+        expect_graphql_error(result:, message: "lock_acquisition_failed")
+      end
     end
 
     context "when error is ThirdPartyFailure" do

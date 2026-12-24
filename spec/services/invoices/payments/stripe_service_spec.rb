@@ -294,6 +294,27 @@ RSpec.describe Invoices::Payments::StripeService do
       end.to have_enqueued_job(SendWebhookJob).with("payment.succeeded", Payment)
     end
 
+    context "when the invoice has an active payment intent" do
+      let(:payment) { create(:payment, payable: invoice, provider_payment_id: "ch_123456", amount_cents: 120) }
+      let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+
+      before { payment_intent }
+
+      it "expires the payment intent and enqueues a job to close its session" do
+        expect do
+          described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            status: "succeeded",
+            stripe_payment:
+          )
+        end.to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+
+        expect(invoice.reload.total_paid_amount_cents).to eq(120)
+        expect(payment_intent.reload).to be_expired
+      end
+    end
+
     it_behaves_like "syncs payment" do
       let(:service_call) do
         described_class.call(

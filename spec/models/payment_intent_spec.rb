@@ -116,4 +116,17 @@ RSpec.describe PaymentIntent do
       expect(subject).to contain_exactly scoped
     end
   end
+
+  describe "#expire_now!" do
+    let(:payment_intent) { create(:payment_intent) }
+
+    it "expires the intent and takes it out of the reuse window" do
+      freeze_time do
+        payment_intent.expire_now!
+
+        expect(payment_intent.reload).to have_attributes(status: "expired", expires_at: Time.current)
+        expect(described_class.non_expired).not_to include(payment_intent)
+      end
+    end
+  end
 end

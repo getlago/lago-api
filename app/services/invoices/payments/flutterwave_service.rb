@@ -65,7 +65,7 @@ module Invoices
 
       def create_checkout_session
         body = {
-          amount: Money.from_cents(invoice.total_amount_cents, invoice.currency).to_f,
+          amount: Money.from_cents(invoice.total_due_amount_cents, invoice.currency).to_f,
           tx_ref: invoice.id,
           currency: invoice.currency.upcase,
           redirect_url: success_redirect_url,

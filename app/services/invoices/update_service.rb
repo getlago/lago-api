@@ -94,6 +94,7 @@ module Invoices
         end
 
         invoice.save!
+        PaymentIntents::InvalidateService.call!(invoice:) if payment_link_outdated?
 
         Invoices::Metadata::UpdateService.call(invoice:, params: params[:metadata]) if params[:metadata]
       end
@@ -110,7 +111,6 @@ module Invoices
         handle_payment_gated_activation(params[:payment_status])
         handle_credit_purchase_payment
         update_fees_payment_status
-        expire_open_checkout_urls(old_payment_status)
         cancel_open_provider_payment(old_payment_status)
         if old_payment_status != params[:payment_status] && invoice.visible?
           deliver_webhook
@@ -120,13 +120,9 @@ module Invoices
       update_hubspot_invoice if invoice.should_update_hubspot_invoice?
     end
 
-    # when the invoice is settled, cancel any still-open hosted checkout session
-    def expire_open_checkout_urls(old_payment_status)
-      return unless invoice.payment_succeeded?
-      return if old_payment_status.to_s == "succeeded"
-      return unless PaymentIntent.active.exists?(invoice:)
-
-      PaymentIntents::ExpireJob.perform_after_commit(invoice)
+    def payment_link_outdated?
+      invoice.saved_change_to_total_paid_amount_cents? ||
+        (invoice.saved_change_to_payment_status? && invoice.payment_succeeded?)
     end
 
     # when the invoice is settled outside the provider (manual payment, credit note, payment request),

@@ -107,6 +107,118 @@ RSpec.describe PaymentIntents::FetchService do
         end
       end
 
+      context "when the invoice changes while its link is being created" do
+        let(:invoice) { create(:invoice, total_amount_cents: 1000, total_paid_amount_cents: 0) }
+        let(:same_invoice) { Invoice.find(invoice.id) }
+        let(:expire_jobs) { 1 }
+        let(:late_intent) { PaymentIntent.find_by(provider_session_id: "cs_late") }
+
+        def link(session_id)
+          generate_payment_url_result.class.new.tap do |r|
+            r.payment_url = "https://example.com/#{session_id}"
+            r.provider_session_id = session_id
+          end
+        end
+
+        shared_examples "a link refused as outdated" do
+          it "expires the link, enqueues a job to close it, and asks for a retry" do
+            result = nil
+            expect { result = described_class.call(invoice:) }.to have_enqueued_job(PaymentIntents::ExpireJob)
+              .with(invoice, having_attributes(provider_session_id: "cs_late")).exactly(expire_jobs).times
+
+            expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+            expect(late_intent).to be_expired
+            expect(PaymentIntent.non_expired.where(id: late_intent.id)).to be_empty
+          end
+        end
+
+        context "with a change saved after the request loaded the invoice" do
+          before do
+            invoice
+            allow(payment_provider_service).to receive(:call!).and_return(link("cs_late"))
+          end
+
+          context "when it is a partial payment" do
+            before { Invoices::UpdateService.call!(invoice: same_invoice, params: {total_paid_amount_cents: 400}) }
+
+            it_behaves_like "a link refused as outdated"
+
+            it "creates a new link on the next request" do
+              described_class.call(invoice:)
+              allow(payment_provider_service).to receive(:call!).and_return(link("cs_new"))
+
+              expect(described_class.call(invoice: same_invoice.reload).payment_intent)
+                .to have_attributes(status: "active", payment_url: "https://example.com/cs_new")
+            end
+          end
+
+          context "when it marks the invoice as paid without a paid amount" do
+            before { Invoices::UpdateService.call!(invoice: same_invoice, params: {payment_status: "succeeded"}) }
+
+            it_behaves_like "a link refused as outdated"
+          end
+
+          context "when it voids the invoice" do
+            before { Invoices::VoidService.call!(invoice: same_invoice) }
+
+            it_behaves_like "a link refused as outdated"
+          end
+        end
+
+        context "with a partial payment saved while the provider answers" do
+          # The change enqueues one before the session id is known, the late link enqueues the other.
+          let(:expire_jobs) { 2 }
+
+          before do
+            allow(payment_provider_service).to receive(:call!) do
+              Invoices::UpdateService.call!(invoice: same_invoice, params: {total_paid_amount_cents: 400})
+              link("cs_late")
+            end
+          end
+
+          it_behaves_like "a link refused as outdated"
+        end
+
+        context "with an offset settlement saved while the provider answers" do
+          # The change enqueues one before the session id is known, the late link enqueues the other.
+          let(:expire_jobs) { 2 }
+
+          before do
+            allow(payment_provider_service).to receive(:call!) do
+              credit_note = create(:credit_note, invoice: same_invoice, customer: invoice.customer, status: :finalized,
+                total_amount_cents: 400, offset_amount_cents: 400)
+              InvoiceSettlements::CreateService.call!(
+                invoice: same_invoice, amount_cents: 400, amount_currency: "EUR", source_credit_note: credit_note
+              )
+              link("cs_late")
+            end
+          end
+
+          it_behaves_like "a link refused as outdated"
+        end
+
+        context "with a newer link created while the provider answers" do
+          let(:expire_jobs) { 2 }
+          let(:newer_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_new") }
+
+          before do
+            allow(payment_provider_service).to receive(:call!) do
+              PaymentIntents::InvalidateService.call!(invoice: same_invoice)
+              newer_intent
+              link("cs_late")
+            end
+          end
+
+          it_behaves_like "a link refused as outdated"
+
+          it "keeps the newer link" do
+            described_class.call(invoice:)
+
+            expect(newer_intent.reload).to have_attributes(status: "active", provider_session_id: "cs_new")
+          end
+        end
+      end
+
       context "when a concurrent request creates the active intent first" do
         let(:non_expired) { instance_double(ActiveRecord::Relation) }
         let(:database_error) { PG::UniqueViolation.new("duplicate value") }

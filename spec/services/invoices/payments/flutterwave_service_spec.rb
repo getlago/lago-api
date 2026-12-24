@@ -294,6 +294,20 @@ RSpec.describe Invoices::Payments::FlutterwaveService do
       end
     end
 
+    context "when the invoice is partially paid" do
+      let(:invoice) do
+        create(:invoice, organization:, customer:, total_amount_cents: 50_000, total_paid_amount_cents: 20_000, currency: "USD", number: "INV-001")
+      end
+
+      it "sends the amount still due" do
+        described_class.call(:generate_payment_url, invoice, payment_intent)
+
+        expect(http_client).to have_received(:post_with_response) do |body, _headers|
+          expect(body[:amount]).to eq(300.0) # (50_000 total - 20_000 paid) / 100
+        end
+      end
+    end
+
     context "when HTTP client raises an error" do
       let(:http_error) { LagoHttpClient::HttpError.new(500, "Connection failed", "https://api.example.com") }
 

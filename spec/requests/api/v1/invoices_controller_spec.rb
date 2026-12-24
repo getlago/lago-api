@@ -1524,6 +1524,36 @@ RSpec.describe Api::V1::InvoicesController do
         expect(response).to have_http_status(:not_found)
       end
     end
+
+    context "when the invoice is a credit purchase waiting for its payment" do
+      let(:invoice) { create(:invoice, customer:, organization:, status: :open, invoice_type: :credit_purchase) }
+
+      it "returns not found without creating a link" do
+        subject
+
+        expect(response).to have_http_status(:not_found)
+        expect(::Stripe::Checkout::Session).not_to have_received(:create)
+        expect(PaymentIntent.where(invoice:)).to be_empty
+      end
+    end
+
+    context "when the invoice is partly paid while its link is being created" do
+      let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 1_000) }
+
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:create) do
+          Invoices::UpdateService.call!(invoice: Invoice.find(invoice.id), params: {total_paid_amount_cents: 400})
+          {"url" => "https://example.com", "id" => "cs_late"}
+        end
+      end
+
+      it "asks for a retry" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(status: 422, error: "Unprocessable Entity", code: "lock_acquisition_failed")
+      end
+    end
   end
 
   describe "POST /api/v1/invoices/:id/x402_payment_url", :premium do
