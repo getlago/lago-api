@@ -357,7 +357,7 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
     end
 
     context "with a coupon" do
-      let(:applied_coupon) { create(:applied_coupon, customer:, amount_cents: 10, amount_currency: "EUR") }
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 10, amount_currency: "EUR") }
 
       before { applied_coupon }
 
@@ -368,13 +368,13 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
         invoice = result.invoice.reload
         expect(invoice).to have_attributes(
           fees_amount_cents: 100,
-          coupons_amount_cents: 10,
+          coupons_amount_cents: 10, # whole coupon of 10
           sub_total_excluding_taxes_amount_cents: 90, # 100 fee - 10 coupon
           taxes_amount_cents: 18, # 20 % of (100 fee - 10 coupon)
           sub_total_including_taxes_amount_cents: 108, # 90 + 18 tax
           credit_notes_amount_cents: 0,
           prepaid_credit_amount_cents: 0,
-          total_amount_cents: 108,
+          total_amount_cents: 108, # 90 + 18 tax
           payment_status: "pending",
           status: "finalized"
         )
@@ -384,7 +384,7 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
     end
 
     context "with a credit note" do
-      let(:credit_note) { create(:credit_note, customer:, credit_amount_cents: 30, balance_amount_cents: 30) }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 30, balance_amount_cents: 30) }
 
       before { credit_note }
 
@@ -396,10 +396,10 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
         expect(invoice).to have_attributes(
           fees_amount_cents: 100,
           coupons_amount_cents: 0,
-          sub_total_excluding_taxes_amount_cents: 100,
+          sub_total_excluding_taxes_amount_cents: 100, # 100 fee, no coupon
           taxes_amount_cents: 20, # 20 % of 100 fee
           sub_total_including_taxes_amount_cents: 120, # 100 + 20 tax
-          credit_notes_amount_cents: 30,
+          credit_notes_amount_cents: 30, # whole balance of 30
           prepaid_credit_amount_cents: 0,
           total_amount_cents: 90, # 120 - 30 credit note
           payment_status: "pending",
@@ -422,11 +422,11 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
         expect(invoice).to have_attributes(
           fees_amount_cents: 100,
           coupons_amount_cents: 0,
-          sub_total_excluding_taxes_amount_cents: 100,
+          sub_total_excluding_taxes_amount_cents: 100, # 100 fee, no coupon
           taxes_amount_cents: 20, # 20 % of 100 fee
           sub_total_including_taxes_amount_cents: 120, # 100 + 20 tax
           credit_notes_amount_cents: 0,
-          prepaid_credit_amount_cents: 50,
+          prepaid_credit_amount_cents: 50, # whole balance of 50
           total_amount_cents: 70, # 120 - 50 wallet
           payment_status: "pending",
           status: "finalized"
@@ -436,9 +436,9 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
     end
 
     context "with a coupon, a credit note and a wallet" do
-      let(:applied_coupon) { create(:applied_coupon, customer:, amount_cents: 10, amount_currency: "EUR") }
-      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 50, credits_balance: 50) }
-      let(:credit_note) { create(:credit_note, customer:, credit_amount_cents: 30, balance_amount_cents: 30) }
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 10, amount_currency: "EUR") }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 30, balance_amount_cents: 30) }
 
       before do
         applied_coupon
@@ -453,20 +453,20 @@ RSpec.describe Invoices::ProgressiveBilling::UsageThresholdService, transaction:
         invoice = result.invoice.reload
         expect(invoice).to have_attributes(
           fees_amount_cents: 100,
-          coupons_amount_cents: 10,
+          coupons_amount_cents: 10, # whole coupon of 10
           sub_total_excluding_taxes_amount_cents: 90, # 100 fee - 10 coupon
           taxes_amount_cents: 18, # 20 % of (100 fee - 10 coupon)
           sub_total_including_taxes_amount_cents: 108, # 90 + 18 tax
-          credit_notes_amount_cents: 30,
-          prepaid_credit_amount_cents: 50,
-          total_amount_cents: 28, # 108 - 30 credit note - 50 wallet
-          payment_status: "pending",
+          credit_notes_amount_cents: 30, # whole balance of 30
+          prepaid_credit_amount_cents: 78, # 108 - 30 credit note
+          total_amount_cents: 0, # 108 - 30 credit note - 78 wallet
+          payment_status: "succeeded",
           status: "finalized"
         )
         expect(applied_coupon.reload.status).to eq("terminated")
         expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(10)
         expect(credit_note.reload.balance_amount_cents).to eq(0) # 30 - 30
-        expect(wallet.reload.balance_cents).to eq(0) # 50 - 50
+        expect(wallet.reload.balance_cents).to eq(22) # 100 - 78
       end
     end
 
