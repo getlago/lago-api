@@ -20,9 +20,8 @@ module PaymentProviderCustomers
     def call
       return result if params_list.nil? || customer.nil?
 
-      # TEMPORARY: the array carries a single connection until multi-connection support ships;
-      # reject more than one so the feature is consumed incrementally.
-      if params_list.size > 1
+      # Several connections per customer are a multi_connection feature.
+      if params_list.size > 1 && !customer.organization.feature_flag_enabled?(:multi_connection)
         return result.single_validation_failure!(
           field: :payment_provider_customers,
           error_code: "only_one_connection_allowed"

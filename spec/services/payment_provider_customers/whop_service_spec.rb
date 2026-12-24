@@ -161,6 +161,17 @@ RSpec.describe PaymentProviderCustomers::WhopService do
 
           expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: hash_including(account_id: "biz_Lago1234567890"))
         end
+
+        context "when the customer also has a connection to its payment provider" do
+          before { create(:whop_customer, customer:, payment_provider: customer_whop_provider, is_default: true) }
+
+          it "creates the setup link in the account of the given connection's provider" do
+            result
+
+            expect(WebMock).to have_requested(:post, checkout_configurations_url).once
+            expect(WebMock).to have_requested(:post, checkout_configurations_url).with(body: hash_including(account_id: "biz_Lago1234567890"))
+          end
+        end
       end
     end
   end

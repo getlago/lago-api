@@ -427,6 +427,14 @@ RSpec.describe PaymentProviderCustomers::MoneyhashService do
         it "sends the API key of the connection's provider" do
           expect(api_key_header).to eq(moneyhash_provider.api_key)
         end
+
+        context "when the customer also has a connection to its payment provider" do
+          before { create(:moneyhash_customer, customer:, payment_provider: customer_moneyhash_provider, is_default: true) }
+
+          it "sends the API key of the given connection's provider" do
+            expect(api_key_header).to eq(moneyhash_provider.api_key)
+          end
+        end
       end
     end
   end

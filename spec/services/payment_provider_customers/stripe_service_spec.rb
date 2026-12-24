@@ -195,14 +195,32 @@ RSpec.describe PaymentProviderCustomers::StripeService do
       end
     end
 
-    it "creates the stripe customer with an idempotency key of the connection" do
+    it "creates the stripe customer with an idempotency key of the customer" do
       allow(Stripe::Customer).to receive(:create)
         .and_return(Stripe::Customer.new(id: "cus_123456"))
 
       described_class.call(:create, stripe_customer)
 
       expect(Stripe::Customer).to have_received(:create)
-        .with(anything, hash_including(idempotency_key: "#{stripe_customer.id}-#{customer.updated_at.to_i}"))
+        .with(anything, hash_including(idempotency_key: "#{customer.id}-#{customer.updated_at.to_i}"))
+    end
+
+    context "with multi_connection" do
+      let(:stripe_customer) do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: nil)
+      end
+
+      before { organization.enable_feature_flag!(:multi_connection) }
+
+      it "creates the stripe customer with an idempotency key of the connection" do
+        allow(Stripe::Customer).to receive(:create)
+          .and_return(Stripe::Customer.new(id: "cus_123456"))
+
+        described_class.call(:create, stripe_customer)
+
+        expect(Stripe::Customer).to have_received(:create)
+          .with(anything, hash_including(idempotency_key: "#{stripe_customer.id}-#{customer.updated_at.to_i}"))
+      end
     end
 
     context "when the connection's Stripe account is not the customer's payment provider" do
@@ -231,6 +249,22 @@ RSpec.describe PaymentProviderCustomers::StripeService do
 
           expect(Stripe::Customer).to have_received(:create)
             .with(anything, hash_including(api_key: stripe_provider.secret_key))
+        end
+
+        context "when the customer also has a connection to its payment provider" do
+          before do
+            create(:stripe_customer, customer:, payment_provider: customer_stripe_provider, provider_customer_id: "cus_default", is_default: true)
+          end
+
+          it "creates the stripe customer in the account of the given connection" do
+            result = described_class.call(:create, stripe_customer)
+
+            expect(Stripe::Customer).to have_received(:create).once
+            expect(Stripe::Customer).to have_received(:create)
+              .with(anything, hash_including(api_key: stripe_provider.secret_key))
+            expect(result.stripe_customer).to eq(stripe_customer)
+            expect(result.stripe_customer.provider_customer_id).to eq("cus_123456")
+          end
         end
       end
     end
