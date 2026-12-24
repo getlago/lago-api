@@ -865,13 +865,43 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           let(:record) { create(:invoice, organization:, customer: create(:customer, organization:), invoice_type: :contract) }
           let(:activity_type) { "invoice.created" }
 
-          it "serializes the v2 body its webhooks send" do
+          it "serializes the v2 body its webhooks send, with its applied wallet credits" do
             produce
 
-            expected = V2::InvoiceSerializer.new(record, includes: V2::InvoiceSerializer.webhook_includes).serialize
+            webhook_body = V2::InvoiceSerializer.new(record, webhook: true).serialize
+            expect(webhook_body).not_to include(:applied_wallet_credits)
+            expected = webhook_body.merge(applied_wallet_credits: [])
             expect(produced_payload[:activity_object]).to eq(JSON.parse(expected.to_json, symbolize_names: true))
             expect(produced_payload[:activity_object]).to include(:contracts)
             expect(produced_payload[:activity_object]).not_to include(:subscriptions, :billing_periods, :fees)
+          end
+
+          context "when a contract wallet paid it" do
+            let(:wallet) do
+              create(:catalog_wallet, organization:, customer: record.customer, code: "api_credits", tax_application: :tax_on_consumption)
+            end
+            let(:debit) { create(:catalog_wallet_transaction, :invoice_application, organization:, invoice: record, catalog_wallet: wallet) }
+
+            before do
+              {0 => 1_250, 5_000 => 4_000}.each do |purchase_amount_cents, credit_amount_cents|
+                funding = create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, purchase_amount_cents:)
+                create(:catalog_wallet_consumption, organization:, inbound_transaction: funding, outbound_transaction: debit, fee: nil,
+                  credit_amount_cents:)
+              end
+            end
+
+            it "splits the applied credits between free and purchased" do
+              produce
+
+              expect(produced_payload[:activity_object][:applied_wallet_credits]).to eq([{
+                lago_wallet_id: wallet.id,
+                wallet_code: "api_credits",
+                tax_application: "tax_on_consumption",
+                free_credit_amount: "12.50",
+                purchased_credit_amount: "40.00",
+                total_credit_amount: "52.50"
+              }])
+            end
           end
         end
 
