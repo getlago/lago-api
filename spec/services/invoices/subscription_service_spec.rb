@@ -1321,6 +1321,14 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Invoices::Payments::CreateService).to have_received(:call_async)
       end
 
+      it "keeps the subscription gated when there is an amount to pay" do
+        result = invoice_service.call
+
+        expect(result.invoice.total_amount_cents).to eq(120) # 100 + 20 % of 100
+        expect(subscription.activation_rules.payment.sole).to be_pending
+        expect(subscription.reload).to be_incomplete
+      end
+
       context "when invoice total is zero" do
         let(:plan) { create(:plan, interval: "monthly", pay_in_advance: true, amount_cents: 0) }
         let(:rule) { subscription.activation_rules.payment.sole }
@@ -1335,6 +1343,59 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(subscription.reload).to be_active
+        end
+
+        it "finalizes the invoice and publishes it as a regular invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            payment_status: "succeeded",
+            total_amount_cents: 0
+          )
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+        end
+
+        context "when the customer has a grace period" do
+          let(:customer) { create(:customer, organization:, billing_entity:, invoice_grace_period: 3) }
+
+          # Current behaviour: the grace period is skipped only while the subscription is gated.
+          it "activates the subscription and leaves the invoice in draft" do
+            result = invoice_service.call
+
+            expect(result.invoice.reload).to be_draft
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the gated subscription is not the first one" do
+          let(:active_subscription) do
+            create(:subscription, plan:, customer:, organization: customer.organization,
+              subscription_at: started_at.to_date, started_at:, created_at: started_at)
+          end
+          let(:subscriptions) { [active_subscription, subscription] }
+
+          it "activates the gated subscription" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the activation fails" do
+          before { allow(Subscriptions::ActivateService).to receive(:call!).and_raise(StandardError, "boom") }
+
+          it "returns the error and keeps the rule pending" do
+            result = invoice_service.call
+
+            expect(result).to be_failure
+            expect(result.error.message).to eq("boom")
+            expect(rule.reload).to be_pending
+            expect(subscription.reload).to be_incomplete
+          end
         end
       end
 
