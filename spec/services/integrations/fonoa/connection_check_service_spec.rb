@@ -60,18 +60,6 @@ RSpec.describe Integrations::Fonoa::ConnectionCheckService do
     end
   end
 
-  ["fonoa-key\n", "fonoa-key\r\n", "fonoa\tkey"].each do |api_key|
-    context "when the API key holds the control character of #{api_key.inspect}" do
-      let(:integration) { build(:fonoa_integration, organization:, secrets: {api_key:}.to_json) }
-
-      it "answers invalid_api_key without calling Fonoa" do
-        expect(result).not_to be_success
-        expect(result.error.messages).to eq({api_key: ["invalid_api_key"]})
-        expect(WebMock).not_to have_requested(:any, /fonoa/)
-      end
-    end
-  end
-
   context "when Fonoa accepts the key but refuses the sample line" do
     let(:status) { 400 }
     let(:body) { {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json }

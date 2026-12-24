@@ -20,11 +20,6 @@ module Integrations
       end
 
       def call
-        # The key goes in an HTTP header, which cannot hold a line break or another control character.
-        if integration.api_key.to_s.match?(/[[:cntrl:]]/)
-          return result.single_validation_failure!(field: :api_key, error_code: "invalid_api_key")
-        end
-
         calculation = Client.new(integration:).calculate(payload)
 
         # A 400 comes after Fonoa accepted the key: it refuses the sample line, which the account may not support.

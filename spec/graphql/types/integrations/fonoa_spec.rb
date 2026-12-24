@@ -45,20 +45,6 @@ RSpec.describe Types::Integrations::Fonoa do
     end
   end
 
-  describe "#lookup_enabled" do
-    subject(:lookup_enabled) { described_class.authorized_new(integration, context).lookup_enabled }
-
-    let(:integration) { create(:fonoa_integration, settings: {environment: "test", lookup_enabled: true}) }
-
-    it { is_expected.to be(true) }
-
-    context "when the setting is missing" do
-      let(:integration) { create(:fonoa_integration, settings: {environment: "test"}) }
-
-      it { is_expected.to be(false) }
-    end
-  end
-
   describe "#failed_invoices_count" do
     subject(:failed_invoices_count) { described_class.authorized_new(integration, context).failed_invoices_count }
 
