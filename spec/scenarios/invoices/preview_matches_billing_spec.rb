@@ -105,6 +105,14 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
     [Invoice.count, Credit.count, WalletTransaction.count, Fee.count, InvoiceSubscription.count, Invoice::AppliedTax.count]
   end
 
+  def comparable_dates(invoice)
+    if invoice.is_a?(Invoice)
+      [invoice.issuing_date.iso8601, invoice.payment_due_date.iso8601]
+    else
+      invoice.values_at(:issuing_date, :payment_due_date)
+    end
+  end
+
   context "with a plan and a usage charge" do
     it "bills the previewed amounts" do
       counts = record_counts
@@ -169,6 +177,228 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
         ]
       )
       expect(invoice).to be_finalized
+    end
+  end
+
+  # Current behaviour, not a contract: the preview ignores a coupon limited to a billable metric.
+  context "with a coupon limited to a billable metric" do
+    before do
+      travel_to(Time.zone.parse("2026-03-01T00:00:00")) do
+        coupon = create(:coupon, organization:, amount_cents: 1_000, limited_billable_metrics: true)
+        create(:coupon_billable_metric, coupon:, billable_metric:)
+        create(:applied_coupon, customer:, coupon:, amount_cents: 1_000)
+      end
+    end
+
+    it "applies the coupon on the billed invoice only" do
+      preview = preview_invoice
+      invoice = bill_invoice
+
+      expect(comparable_amounts(preview)[:totals]).to include(
+        coupons_amount_cents: 0,
+        taxes_amount_cents: 2_500, # 12_500 * 20%
+        total_amount_cents: 15_000 # 12_500 + 2_500
+      )
+      expect(comparable_amounts(invoice)[:totals]).to include(
+        coupons_amount_cents: 1_000,
+        taxes_amount_cents: 2_300, # 11_500 * 20%
+        total_amount_cents: 13_800 # 11_500 + 2_300
+      )
+      expect(comparable_amounts(invoice)[:fees]).to eq(
+        [
+          ["charge", 2_500, 300, 25], # taxes (2_500 - 1_000 whole coupon) * 20%
+          ["subscription", 10_000, 2_000, 1] # no coupon share
+        ]
+      )
+    end
+  end
+
+  # Current behaviour, not a contract: the base of the second coupon is the gross fees in the preview, and the fees
+  # after the first coupon on the invoice.
+  context "with a percentage coupon after another coupon, both limited to the plan" do
+    before do
+      travel_to(Time.zone.parse("2026-03-01T00:00:00")) do
+        coupon = create(:coupon, organization:, amount_cents: 1_000, limited_plans: true)
+        create(:coupon_plan, coupon:, plan:)
+        create(:applied_coupon, customer:, coupon:, amount_cents: 1_000)
+      end
+
+      # Coupons apply by creation date, so the second one is created later.
+      travel_to(Time.zone.parse("2026-03-02T00:00:00")) do
+        coupon = create(
+          :coupon,
+          organization:,
+          coupon_type: "percentage",
+          percentage_rate: 10,
+          amount_cents: nil,
+          amount_currency: nil,
+          limited_plans: true
+        )
+        create(:coupon_plan, coupon:, plan:)
+        create(:applied_coupon, customer:, coupon:, percentage_rate: 10, amount_cents: nil, amount_currency: nil)
+      end
+    end
+
+    it "previews a larger discount than the billed one" do
+      preview = preview_invoice
+      invoice = bill_invoice
+
+      expect(comparable_amounts(preview)[:totals]).to include(
+        coupons_amount_cents: 2_250, # 1_000 + 12_500 * 10%
+        sub_total_excluding_taxes_amount_cents: 10_250, # 12_500 - 2_250
+        taxes_amount_cents: 2_070, # from the fees: (12_500 - 1_000 - 1_150) * 20%, not 10_250 * 20%
+        total_amount_cents: 12_320 # 10_250 + 2_070
+      )
+      expect(comparable_amounts(invoice)[:totals]).to include(
+        coupons_amount_cents: 2_150, # 1_000 + (12_500 - 1_000) * 10%
+        sub_total_excluding_taxes_amount_cents: 10_350, # 12_500 - 2_150
+        taxes_amount_cents: 2_070, # 10_350 * 20%
+        total_amount_cents: 12_420 # 10_350 + 2_070
+      )
+    end
+  end
+
+  context "with fixed charges paid in advance and in arrears" do
+    let(:advance_fixed_charge) do
+      create(
+        :fixed_charge,
+        :pay_in_advance,
+        organization:,
+        plan:,
+        add_on: create(:add_on, organization:),
+        units: 3,
+        properties: {amount: "10"}
+      )
+    end
+    let(:arrears_fixed_charge) do
+      create(
+        :fixed_charge,
+        organization:,
+        plan:,
+        add_on: create(:add_on, organization:),
+        units: 2,
+        properties: {amount: "7"}
+      )
+    end
+    # Created through the API, which emits the fixed charge units and bills the first invoice on 1 March.
+    let(:subscription) do
+      advance_fixed_charge
+      arrears_fixed_charge
+
+      create_subscription(
+        {
+          external_customer_id: customer.external_id,
+          external_id: "sub_fixed_charges",
+          plan_code: plan.code,
+          billing_time: "calendar"
+        },
+        as: :model
+      )
+    end
+    let(:billed_fees) do
+      [
+        ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+        ["fixed_charge", 1_400, 280, 2], # March, 2 units * 700, taxed 20%
+        ["fixed_charge", 3_000, 600, 3], # April, 3 units * 1_000, taxed 20%
+        ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
+      ]
+    end
+
+    def bill_invoice
+      travel_to(Time.zone.parse("2026-04-01T01:00:00")) { perform_billing }
+
+      expect(customer.invoices.subscription.count).to eq(2)
+      customer.invoices.subscription.order(:created_at).last
+    end
+
+    it "bills the previewed amounts and dates" do
+      preview = preview_invoice
+      invoice = bill_invoice
+
+      expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
+      expect(comparable_amounts(invoice)[:fees]).to eq(billed_fees)
+      expect(invoice.total_amount_cents).to eq(20_280) # 16_900 + 3_380 taxes
+      expect(comparable_dates(preview)).to eq(comparable_dates(invoice))
+      expect(comparable_dates(invoice)).to eq(["2026-04-01", "2026-04-01"])
+    end
+
+    # Current behaviour, not a contract: after the starting invoice of a plan paid in advance, the preview leaves out
+    # the fixed charges paid in arrears.
+    context "when the plan is paid in advance" do
+      let(:plan) { create(:plan, :pay_in_advance, organization:, amount_cents: 10_000) }
+
+      it "bills the fixed charge paid in arrears that the preview leaves out" do
+        preview = preview_invoice
+        invoice = bill_invoice
+
+        expect(comparable_amounts(preview)[:fees]).to eq(billed_fees - [["fixed_charge", 1_400, 280, 2]])
+        expect(preview[:total_amount_cents]).to eq(18_600) # 15_500 + 3_100 taxes
+        expect(comparable_amounts(invoice)[:fees]).to eq(billed_fees)
+        expect(invoice.total_amount_cents).to eq(20_280) # 16_900 + 3_380 taxes
+      end
+    end
+  end
+
+  # Current behaviour, not a contract: the preview does not deduct the usage already billed by progressive billing.
+  context "with a progressive billing invoice in the period" do
+    let(:organization) do
+      create(:organization, webhook_url: nil, email_settings: [], premium_integrations: ["preview", "progressive_billing"])
+    end
+
+    before do
+      travel_to(Time.zone.parse("2026-03-01T00:00:00")) { create(:usage_threshold, plan:, amount_cents: 4_000) }
+      travel_to(Time.zone.parse("2026-03-10T00:00:00")) { ingest_event(subscription, billable_metric, 15) }
+      travel_to(Time.zone.parse("2026-03-20T00:00:00")) { ingest_event(subscription, billable_metric, 10) }
+    end
+
+    it "deducts the progressive billing credit on the billed invoice only" do
+      expect(customer.invoices.progressive_billing.sole.fees_amount_cents).to eq(4_000) # (25 + 15) units * 100
+
+      preview = preview_invoice
+      invoice = bill_invoice
+
+      expect(preview[:progressive_billing_credit_amount_cents]).to eq(0)
+      expect(comparable_amounts(preview)[:totals]).to include(
+        fees_amount_cents: 15_000, # 10_000 + 50 units * 100
+        taxes_amount_cents: 3_000, # 15_000 * 20%
+        total_amount_cents: 18_000 # 15_000 + 3_000
+      )
+      expect(invoice.progressive_billing_credit_amount_cents).to eq(4_000)
+      expect(comparable_amounts(invoice)[:totals]).to include(
+        fees_amount_cents: 15_000,
+        taxes_amount_cents: 2_200, # (15_000 - 4_000) * 20%
+        total_amount_cents: 13_200 # 11_000 + 2_200
+      )
+    end
+  end
+
+  # Current behaviour, not a contract: the preview uses the grace period of the billing entity of the customer, the
+  # invoice uses the one of the subscription.
+  context "with a subscription on another billing entity that has a grace period" do
+    let(:billing_entity) do
+      create(:billing_entity, organization:, invoice_grace_period: 3, payment_term: {term_type: "net", days: 30})
+    end
+    let(:subscription) do
+      create(
+        :subscription,
+        customer:,
+        plan:,
+        billing_entity:,
+        billing_time: :calendar,
+        started_at: Time.zone.parse("2026-03-01T00:00:00"),
+        subscription_at: Time.zone.parse("2026-03-01T00:00:00"),
+        activated_at: Time.zone.parse("2026-03-01T00:00:00")
+      )
+    end
+
+    it "previews earlier dates than the billed ones" do
+      preview = preview_invoice
+      invoice = bill_invoice
+
+      expect(invoice).to be_draft
+      expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
+      expect(comparable_dates(preview)).to eq(["2026-04-01", "2026-05-01"]) # no grace period, then 30 days
+      expect(comparable_dates(invoice)).to eq(["2026-04-04", "2026-05-04"]) # 3 days of grace period, then 30 days
     end
   end
 
