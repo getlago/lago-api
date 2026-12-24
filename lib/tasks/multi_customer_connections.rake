@@ -36,8 +36,8 @@ namespace :multi_customer_connections do
     end
   end
 
-  desc "Snapshot on existing invoices the default connections of their customer, " \
-    "skipping invoices whose customer has no connection. Run after backfill_connections. " \
+  desc "Snapshot on existing invoices the connections they were paid or synced through, " \
+    "or else the default connections of their customer. Run after backfill_connections. " \
     "Usage: rake multi_customer_connections:backfill_invoice_connections[organization_id] " \
     "(omit organization_id to run for every organization). DRY_RUN=false to persist, " \
     "BATCH_SIZE to tune the size of both the customer and the invoice batches."
