@@ -184,7 +184,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(result.invoice).to eq(invoice)
       end
 
-      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false do
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false, order: :payment_last do
         let(:publish_call) { finalize_service.call }
       end
 
