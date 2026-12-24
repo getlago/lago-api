@@ -1020,6 +1020,78 @@ RSpec.describe Fees::FixedChargeService, :premium do
           )
         end
       end
+
+      context "when the adjusted fee starts on another day" do
+        let(:properties) do
+          {
+            fixed_charges_from_datetime: boundaries.fixed_charges_from_datetime + 1.day,
+            fixed_charges_to_datetime: boundaries.fixed_charges_to_datetime
+          }
+        end
+
+        it "ignores the adjusted fee" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 10, amount_cents: 30_000) # 10 units * 31_000 cents * 3/31 days
+        end
+      end
+
+      context "when the adjusted fee ends on another day" do
+        let(:properties) do
+          {
+            fixed_charges_from_datetime: boundaries.fixed_charges_from_datetime,
+            fixed_charges_to_datetime: boundaries.fixed_charges_to_datetime - 1.day
+          }
+        end
+
+        it "ignores the adjusted fee" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 10, amount_cents: 30_000) # 10 units * 31_000 cents * 3/31 days
+        end
+      end
+
+      context "when the adjusted fee has another fee type" do
+        let(:adjusted_fee) do
+          create(
+            :adjusted_fee,
+            invoice:,
+            subscription:,
+            fixed_charge:,
+            properties:,
+            fee_type: :subscription,
+            adjusted_units: true,
+            adjusted_amount: false,
+            units: 5
+          )
+        end
+
+        it "ignores the adjusted fee" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 10, amount_cents: 30_000) # 10 units * 31_000 cents * 3/31 days
+        end
+      end
+
+      context "when the adjusted fee stores the same period with another UTC offset" do
+        # 2022-03-17T00:00:00.000Z and 2022-03-31T23:59:59.999Z
+        let(:properties) do
+          {
+            fixed_charges_from_datetime: "2022-03-17T02:00:00.000+02:00",
+            fixed_charges_to_datetime: "2022-04-01T01:59:59.999+02:00"
+          }
+        end
+
+        it "applies the adjusted fee" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 5, amount_cents: 155_000) # 5 units * 31_000 cents
+        end
+      end
     end
   end
 end

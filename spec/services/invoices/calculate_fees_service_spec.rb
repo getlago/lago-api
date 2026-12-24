@@ -185,7 +185,7 @@ RSpec.describe Invoices::CalculateFeesService do
           it "queries AdjustedFee and applies the adjusted fee" do
             invoice_service.call
 
-            expect(AdjustedFee).to have_received(:matching_charge_boundaries)
+            expect(AdjustedFee).to have_received(:matching_charge_boundaries).at_least(:once)
             expect(Fees::ChargeService).to have_received(:call!)
               .with(hash_including(options: have_attributes(skip_adjusted_fees: false)))
           end

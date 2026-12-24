@@ -12,6 +12,58 @@ RSpec.describe AdjustedFee do
     end
   end
 
+  describe "Scopes" do
+    let_it_be(:invoice) { create(:invoice) }
+    let_it_be(:subscription) { create(:subscription, customer: invoice.customer) }
+
+    let(:from_datetime) { Time.zone.parse("2022-03-01") }
+    let(:to_datetime) { Time.zone.parse("2022-03-31").end_of_day }
+    let(:attributes) { {invoice:, subscription:, fee: nil} }
+
+    describe ".matching_charge_boundaries" do
+      let(:boundaries) do
+        BillingPeriodBoundaries.new(
+          from_datetime: nil,
+          to_datetime: nil,
+          charges_from_datetime: from_datetime,
+          charges_to_datetime: to_datetime,
+          charges_duration: 31,
+          timestamp: nil
+        )
+      end
+      let(:properties) { {charges_from_datetime: from_datetime, charges_to_datetime: to_datetime} }
+      let(:matching_fee) { create(:adjusted_fee, **attributes, fee_type: :charge, properties:) }
+
+      before do
+        matching_fee
+        create(:adjusted_fee, **attributes, fee_type: :charge, properties: properties.merge(charges_from_datetime: from_datetime + 1.day))
+        create(:adjusted_fee, **attributes, fee_type: :charge, properties: properties.merge(charges_to_datetime: to_datetime - 1.day))
+        create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties:)
+      end
+
+      it "returns the charge adjusted fees of the period" do
+        expect(described_class.matching_charge_boundaries(boundaries)).to contain_exactly(matching_fee)
+      end
+
+      context "when the boundaries have no charge period" do
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime:,
+            to_datetime:,
+            charges_from_datetime: nil,
+            charges_to_datetime: nil,
+            charges_duration: nil,
+            timestamp: nil
+          )
+        end
+
+        it "returns nothing" do
+          expect(described_class.matching_charge_boundaries(boundaries)).to be_empty
+        end
+      end
+    end
+  end
+
   describe "ADJUSTED_FEE_TYPES" do
     it { expect(described_class::ADJUSTED_FEE_TYPES).to eq(%i[adjusted_units adjusted_amount]) }
   end

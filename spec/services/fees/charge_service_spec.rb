@@ -1620,6 +1620,78 @@ RSpec.describe Fees::ChargeService, :premium do
             )
           end
         end
+
+        context "when the adjusted fee starts on another day" do
+          let(:properties) do
+            {
+              charges_from_datetime: boundaries.charges_from_datetime + 1.day,
+              charges_to_datetime: boundaries.charges_to_datetime
+            }
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee ends on another day" do
+          let(:properties) do
+            {
+              charges_from_datetime: boundaries.charges_from_datetime,
+              charges_to_datetime: boundaries.charges_to_datetime - 1.day
+            }
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee has another fee type" do
+          let(:adjusted_fee) do
+            create(
+              :adjusted_fee,
+              invoice:,
+              subscription:,
+              charge:,
+              properties:,
+              fee_type: :subscription,
+              adjusted_units: true,
+              adjusted_amount: false,
+              units: 3
+            )
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee stores the same period with another UTC offset" do
+          # 2022-03-15T00:00:00.000Z and 2022-03-31T23:59:59.999Z
+          let(:properties) do
+            {
+              charges_from_datetime: "2022-03-15T02:00:00.000+02:00",
+              charges_to_datetime: "2022-04-01T01:59:59.999+02:00"
+            }
+          end
+
+          it "applies the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees.sole).to have_attributes(units: 3, amount_cents: 6_000) # 3 units * 2_000 cents
+          end
+        end
       end
 
       context "with true-up fee" do
