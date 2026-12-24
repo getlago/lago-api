@@ -192,5 +192,65 @@ RSpec.describe Fees::EstimateInstant::PayInAdvanceService do
         expect(result.error.error_code).to eq("subscription_not_found")
       end
     end
+
+    context "when the total has a fraction of a cent" do
+      let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "0.3325"}) }
+      let(:properties) { {billable_metric.field_name => 2} }
+
+      it "derives the unit amount from the rounded total" do
+        expect(subject.call.fees.sole).to include(
+          units: 2,
+          amount_cents: 67, # 2 * 33.25 = 66.5, rounded half up
+          total_amount_cents: 67,
+          precise_amount: BigDecimal("0.665"),
+          precise_total_amount: BigDecimal("0.665"),
+          # 67 / 2, in cents. The serializer of a real fee gives this field in currency units (0.335).
+          precise_unit_amount: BigDecimal("33.5")
+        )
+      end
+    end
+
+    context "when the event has zero units and the charge a fixed amount" do
+      let(:charge) { create(:percentage_charge, :pay_in_advance, plan:, billable_metric:, properties: {rate: "10", fixed_amount: "2"}) }
+      let(:properties) { {billable_metric.field_name => 0} }
+
+      # Current behaviour: the unit amount divides by zero, while a real pay in advance fee gets 0.
+      it "returns the fixed amount with an infinite unit amount" do
+        expect(subject.call.fees.sole).to include(units: 0, amount_cents: 200, precise_unit_amount: BigDecimal("Infinity"))
+      end
+    end
+
+    context "when the event has negative units" do
+      let(:properties) { {billable_metric.field_name => -2} }
+
+      # Current behaviour: the units of the event are returned, not the units of the estimate (0).
+      it "returns the negative units with a zero amount" do
+        expect(subject.call.fees.sole).to include(units: -2, amount_cents: 0, precise_amount: 0, precise_unit_amount: 0)
+      end
+    end
+
+    context "when compared with the serialized fee" do
+      let(:fee) { create(:charge_fee, invoice: nil, subscription:, charge:, pay_in_advance: true) }
+
+      it "has the keys listed here, all known by the serializer" do
+        estimate = subject.call.fees.sole
+        serialized = V1::FeeSerializer.new(fee).serialize
+
+        expect(estimate.keys).to match_array(%i[
+          lago_id lago_charge_id lago_charge_filter_id lago_invoice_id lago_true_up_fee_id lago_true_up_parent_fee_id
+          lago_subscription_id external_subscription_id lago_customer_id external_customer_id item pay_in_advance invoiceable
+          amount_cents amount_currency precise_amount precise_total_amount taxes_amount_cents taxes_precise_amount taxes_rate
+          total_amount_cents total_amount_currency units description precise_unit_amount precise_coupons_amount_cents
+          progressive_billing_credit_amount_cents events_count payment_status created_at succeeded_at failed_at refunded_at
+          amount_details event_transaction_id
+        ])
+        expect(estimate[:item].keys).to match_array(%i[
+          type code name description invoice_display_name filters filter_invoice_display_name lago_item_id item_type grouped_by
+        ])
+        # One direction only: the serializer can have keys that the estimate does not return.
+        expect(serialized.keys).to include(*estimate.keys)
+        expect(serialized[:item].keys).to include(*estimate[:item].keys)
+      end
+    end
   end
 end

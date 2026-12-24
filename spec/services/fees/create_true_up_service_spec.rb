@@ -326,6 +326,38 @@ RSpec.describe Fees::CreateTrueUpService do
           )
         end
       end
+
+      context "with distinct rounded and precise usage" do
+        let(:used_precise_amount_cents) { BigDecimal("700.25") }
+
+        it "takes the totals from the rounded usage and the unit amount from the precise usage" do
+          expect(result.true_up_fee.pricing_unit_usage).to have_attributes(
+            amount_cents: 300, # 1000 - 700
+            precise_amount_cents: 300, # also from the rounded usage, not 299.75
+            unit_amount_cents: 299, # 1000 - 700.25 = 299.75, truncated by the integer column
+            precise_unit_amount: BigDecimal("2.9975")
+          )
+          expect(result.true_up_fee).to have_attributes(
+            amount_cents: 75, # 300 * 0.25
+            precise_amount_cents: 75,
+            unit_amount_cents: 74, # 299 * 0.25 = 74.75, truncated
+            precise_unit_amount: BigDecimal("0.7475")
+          )
+        end
+      end
+    end
+
+    context "with distinct rounded and precise usage" do
+      let(:used_precise_amount_cents) { BigDecimal("700.25") }
+
+      it "keeps the rounded and the precise totals apart" do
+        expect(result.true_up_fee).to have_attributes(
+          amount_cents: 300, # 1000 - 700
+          precise_amount_cents: BigDecimal("299.75"), # 1000 - 700.25
+          unit_amount_cents: 300,
+          precise_unit_amount: BigDecimal("2.9975") # from the precise total
+        )
+      end
     end
 
     context "when prorated" do

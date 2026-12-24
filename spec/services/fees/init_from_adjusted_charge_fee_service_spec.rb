@@ -98,6 +98,30 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
           conversion_rate: 10
         )
       end
+
+      context "when the amounts have a fraction of a cent" do
+        let(:charge) { create(:standard_charge, plan: subscription.plan, billable_metric:, properties: {amount: "0.336"}) }
+        let(:adjusted_fee) do
+          create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_units: true, adjusted_amount: false, units: "0.3125")
+        end
+
+        it "converts the rounded total and the truncated unit amount of the pricing unit" do
+          fee = init_service.call.fee
+
+          expect(fee.pricing_unit_usage).to have_attributes(
+            amount_cents: 11, # 0.3125 * 33.6 = 10.5, rounded half up
+            precise_amount_cents: BigDecimal("10.5"),
+            unit_amount_cents: 33, # 33.6 truncated by the integer column
+            precise_unit_amount: BigDecimal("0.336")
+          )
+          expect(fee).to have_attributes(
+            amount_cents: 110, # 11 * 10
+            precise_amount_cents: 110, # 11 * 10, from the rounded total and not 10.5 * 10
+            unit_amount_cents: 330, # 33 * 10, from the truncated unit amount
+            precise_unit_amount: BigDecimal("3.3")
+          )
+        end
+      end
     end
 
     context "when adjusted fee's charge has no pricing unit associated" do
@@ -124,6 +148,38 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
           payment_status: "pending",
           pricing_unit_usage: nil
         )
+      end
+
+      context "when the amounts have a fraction of a cent" do
+        let(:charge) { create(:standard_charge, plan: subscription.plan, billable_metric:, properties: {amount: "0.336"}) }
+        let(:adjusted_fee) do
+          create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_units: true, adjusted_amount: false, units: "0.3125")
+        end
+
+        it "rounds the total and truncates the unit amount" do
+          expect(init_service.call.fee).to have_attributes(
+            units: BigDecimal("0.3125"),
+            amount_cents: 11, # 0.3125 * 33.6 = 10.5, rounded half up
+            precise_amount_cents: BigDecimal("10.5"),
+            unit_amount_cents: 33, # 33.6 truncated by the integer column
+            precise_unit_amount: BigDecimal("0.336")
+          )
+        end
+      end
+
+      context "when the charge is dynamic" do
+        let(:charge) { create(:dynamic_charge, plan: subscription.plan, billable_metric: create(:sum_billable_metric, organization:)) }
+
+        # A dynamic price comes from the events, and an adjustment has none.
+        it "keeps the units with a zero amount" do
+          expect(init_service.call.fee).to have_attributes(
+            units: 7,
+            amount_cents: 0,
+            precise_amount_cents: 0,
+            unit_amount_cents: 0,
+            precise_unit_amount: 0
+          )
+        end
       end
     end
   end
@@ -183,6 +239,29 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
           precise_unit_amount: 2.00,
           conversion_rate: 0.5
         )
+      end
+
+      context "when the amounts have a fraction of a cent" do
+        let(:adjusted_fee) do
+          create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_amount: true, units: 3, unit_precise_amount_cents: "33.5")
+        end
+
+        it "truncates the unit amount of the pricing unit" do
+          fee = init_service.call.fee
+
+          expect(fee.pricing_unit_usage).to have_attributes(
+            amount_cents: 101, # 3 * 33.5 = 100.5, rounded half up
+            precise_amount_cents: BigDecimal("100.5"),
+            unit_amount_cents: 33, # 33.5 truncated, while the branch without pricing unit rounds it to 34
+            precise_unit_amount: BigDecimal("0.335")
+          )
+          expect(fee).to have_attributes(
+            amount_cents: 51, # 101 * 0.5 = 50.5, rounded half up
+            precise_amount_cents: BigDecimal("50.5"),
+            unit_amount_cents: 16, # 33 * 0.5 = 16.5, truncated
+            precise_unit_amount: BigDecimal("0.165")
+          )
+        end
       end
     end
 
@@ -245,6 +324,65 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
             payment_status: "pending"
           )
         end
+      end
+
+      context "when the amounts have a fraction of a cent" do
+        let(:adjusted_fee) do
+          create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_amount: true, units: 3, unit_precise_amount_cents: "33.5")
+        end
+
+        it "rounds the total and the unit amount" do
+          expect(init_service.call.fee).to have_attributes(
+            amount_cents: 101, # 3 * 33.5 = 100.5, rounded half up, not 3 * 34
+            precise_amount_cents: BigDecimal("100.5"),
+            unit_amount_cents: 34, # 33.5 rounded half up, while adjusted units truncate it
+            precise_unit_amount: BigDecimal("0.335")
+          )
+        end
+      end
+    end
+  end
+
+  context "with a discarded charge filter" do
+    let(:charge_filter) { create(:charge_filter, charge:) }
+    let(:adjusted_fee) do
+      create(
+        :adjusted_fee,
+        invoice:,
+        subscription:,
+        charge:,
+        charge_filter:,
+        fee_type: :charge,
+        adjusted_units: true,
+        adjusted_amount: false,
+        units: 7
+      )
+    end
+
+    before do
+      adjusted_fee
+      charge_filter.discard!
+      adjusted_fee.reload # drops the loaded charge and filter
+    end
+
+    it "initializes a fee without the filter" do
+      expect(init_service.call.fee).to have_attributes(charge_id: charge.id, charge_filter_id: nil, amount_cents: 16415) # 7 * 2345
+    end
+
+    context "when the invoice replaces a voided one and the charge is discarded too" do
+      let(:invoice) { create(:invoice, status: :draft, voided_invoice_id: create(:invoice, :voided).id) }
+
+      before do
+        charge.discard!
+        adjusted_fee.reload
+      end
+
+      it "initializes a fee with the discarded charge and filter" do
+        expect(init_service.call.fee).to have_attributes(
+          charge_id: charge.id,
+          charge_filter_id: charge_filter.id,
+          amount_cents: 16415 # 7 * 2345
+        )
       end
     end
   end
