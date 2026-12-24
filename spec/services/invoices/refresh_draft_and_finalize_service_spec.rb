@@ -342,6 +342,10 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:service_call) { finalize_service.call }
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false do
+      let(:publish_call) { finalize_service.call }
+    end
+
     it_behaves_like "applies invoice_custom_sections" do
       let(:service_call) { finalize_service.call }
     end
@@ -395,6 +399,23 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
 
       finalize_service.call
       expect(Invoices::Payments::CreateService).to have_received(:call_async)
+    end
+
+    context "when the refreshed invoice is worth zero and the customer skips zero amount invoices" do
+      let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+      let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0) }
+      let(:standard_charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "0"}) }
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = finalize_service.call
+
+        expect(result.invoice).to be_closed
+        expect(result.invoice.fees_amount_cents).to eq(0)
+        expect(SendWebhookJob).not_to have_been_enqueued
+        expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
     end
 
     context "when invoice does not exist" do

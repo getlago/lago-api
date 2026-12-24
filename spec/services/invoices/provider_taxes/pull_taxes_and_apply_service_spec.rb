@@ -955,6 +955,10 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         let(:service_call) { pull_taxes_service.call }
       end
 
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+        let(:publish_call) { pull_taxes_service.call }
+      end
+
       it "enqueues a SendWebhookJob" do
         expect do
           pull_taxes_service.call
@@ -1060,6 +1064,27 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             expect(result.invoice.total_amount_cents).to eq(3_350)
             expect(result.invoice.credits.count).to eq(0)
           end
+        end
+      end
+
+      context "when the invoice is a one-off with a payment method and no automatic payment" do
+        let(:payment_method) { create(:payment_method, organization:, customer:) }
+
+        before do
+          invoice.update!(invoice_type: :one_off, payment_method:, skip_automatic_payment: true)
+          allow(Invoices::Payments::CreateService).to receive(:call_async)
+        end
+
+        # Current behaviour: unlike the one-off creation and VIES services, this service sends
+        # `invoice.created` and ignores both the payment method and `skip_automatic_payment`.
+        it "sends invoice.created and requests a payment without the payment method" do
+          result = pull_taxes_service.call
+
+          expect(result.invoice).to be_finalized
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.one_off_created", Invoice)
+          expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::Payments::CreateService).to have_received(:call_async).with(invoice: result.invoice).once
         end
       end
 
@@ -1371,6 +1396,22 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result).to be_success
           expect(result.invoice).to have_attributes(status: "draft", total_amount_cents: 0)
           expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the customer skips zero amount invoices" do
+        let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+        it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+          result = pull_taxes_service.call
+
+          expect(result.invoice).to be_closed
+          expect(SendWebhookJob).not_to have_been_enqueued
+          expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+          expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
         end
       end
     end

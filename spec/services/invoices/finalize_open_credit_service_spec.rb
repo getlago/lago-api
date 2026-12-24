@@ -78,5 +78,44 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
         expect(result.error.error_code).to eq("invoice_not_found")
       end
     end
+
+    context "with the integrations of the customer" do
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: "credit", status: :open) }
+
+      before do
+        allow(invoice).to receive(:should_sync_invoice?).and_call_original
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false do
+        let(:publish_call) { described_class.call(invoice:) }
+      end
+
+      it "requests no payment, as the invoice is already paid" do
+        result = described_class.call(invoice:)
+
+        expect(result.invoice).to be_finalized
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
+    context "with lago_premium", :premium do
+      it "enqueues GenerateDocumentsJob with email true" do
+        result = described_class.call(invoice:)
+
+        expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(invoice: result.invoice, notify: true)
+      end
+
+      context "when the billing entity does not send finalized invoices by email" do
+        before { invoice.billing_entity.update!(email_settings: []) }
+
+        it "enqueues GenerateDocumentsJob with email false" do
+          result = described_class.call(invoice:)
+
+          expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(invoice: result.invoice, notify: false)
+        end
+      end
+    end
   end
 end
