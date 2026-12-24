@@ -252,7 +252,10 @@ module Fees
         next if fee.nil?
 
         if adjusted.nil? || amount_result.units == fee.units
-          build_breakdowns_for_fee(fee:, breakdowns_by_group:)
+          fee.build_presentation_breakdowns(
+            breakdowns_by_group[fee.grouped_by] || [],
+            organization_id: metered_item.organization_id
+          )
         end
 
         fee
@@ -267,18 +270,6 @@ module Fees
       return nil if adjusted.nil? || adjusted.adjusted_display_name?
 
       adjusted
-    end
-
-    def build_breakdowns_for_fee(fee:, breakdowns_by_group:)
-      grouped_by = fee.grouped_by
-
-      (breakdowns_by_group[grouped_by] || []).map do |breakdown|
-        fee.presentation_breakdowns.build(
-          presentation_by: breakdown[:groups],
-          units: breakdown[:value],
-          organization_id: metered_item.organization_id
-        )
-      end
     end
 
     def breakdowns_by_grouped_by(breakdowns, charge_model_result)

@@ -263,6 +263,17 @@ class Fee < ApplicationRecord
     @presentation_breakdowns_displayed_in_invoice = rows.map { |values, units| PresentationBreakdown.new(fee: self, presentation_by: values.to_h, units:) }
   end
 
+  # Takes the {groups:, value:} hashes of an aggregation result. The records are saved with the fee.
+  def build_presentation_breakdowns(breakdowns, organization_id:)
+    breakdowns.each do |breakdown|
+      presentation_breakdowns.build(
+        presentation_by: breakdown[:groups],
+        units: breakdown[:value],
+        organization_id:
+      )
+    end
+  end
+
   def basic_rate_percentage?
     return false unless charge?
     return false unless charge.percentage?

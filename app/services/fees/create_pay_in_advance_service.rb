@@ -115,13 +115,9 @@ module Fees
         pricing_unit_usage: amount.pricing_unit_usage
       )
 
-      build_breakdowns_for_fee(
-        fee:,
-        selected_metered_item:,
-        presentation_breakdowns: remove_formated_grouped_by_keys(
-          aggregation_result.pay_in_advance_breakdowns,
-          selected_metered_item:
-        )
+      fee.build_presentation_breakdowns(
+        remove_formated_grouped_by_keys(aggregation_result.pay_in_advance_breakdowns, selected_metered_item:),
+        organization_id: selected_metered_item.organization_id
       )
 
       fee
@@ -157,16 +153,6 @@ module Fees
       return if estimate
 
       result.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
-    end
-
-    def build_breakdowns_for_fee(fee:, selected_metered_item:, presentation_breakdowns:)
-      presentation_breakdowns.each do |breakdown|
-        fee.presentation_breakdowns.build(
-          presentation_by: breakdown[:groups],
-          units: breakdown[:value],
-          organization_id: selected_metered_item.organization_id
-        )
-      end
     end
 
     def cache_aggregation_result(selected_metered_item:, aggregation_result:)
