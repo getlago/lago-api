@@ -499,6 +499,97 @@ RSpec.describe Integrations::Fonoa::Client do
     end
   end
 
+  describe "throttling" do
+    let(:calculations_url) { "#{base_url}/tax/v2/calculations" }
+    let(:other_integration) { build(:fonoa_integration, settings: {environment: "test", lookup_enabled: false}) }
+
+    # The test cache stores nothing, so the counts need a real store.
+    before do
+      allow(Throttling).to receive(:storage).and_return(ActiveSupport::Cache::MemoryStore.new)
+      stub_request(:post, calculations_url).to_return(status: 200, body: calculation_body, headers: json_headers)
+      stub_request(:get, calculation_url).to_return(status: 200, body: stored_calculation_body, headers: json_headers)
+    end
+
+    it "refuses the 91st call within one second without sending it" do
+      freeze_time do
+        90.times { expect(client.calculate(payload)).to be_success }
+
+        expect { client.get_calculation(calculation_id) }.to raise_error(BaseService::ThrottlingError) do |error|
+          expect(error.provider_name).to eq("fonoa")
+        end
+      end
+
+      expect(WebMock).to have_requested(:post, calculations_url).times(90)
+      expect(WebMock).not_to have_requested(:get, calculation_url)
+    end
+
+    it "accepts calls again in the next second" do
+      travel_to(Time.zone.parse("2026-12-24T10:00:00Z")) do
+        90.times { client.calculate(payload) }
+      end
+
+      travel_to(Time.zone.parse("2026-12-24T10:00:01Z")) do
+        expect(client.calculate(payload)).to be_success
+      end
+
+      expect(WebMock).to have_requested(:post, calculations_url).times(91)
+    end
+
+    it "counts each API key on its own" do
+      freeze_time do
+        90.times { client.calculate(payload) }
+
+        expect(described_class.new(integration: other_integration).calculate(payload)).to be_success
+        expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
+      end
+    end
+
+    it "keys the count on a digest of the API key" do
+      throttle = Throttling.for(:fonoa)
+      allow(throttle).to receive(:check).and_call_original
+
+      client.calculate(payload)
+
+      expect(throttle).to have_received(:check).with(:client, Digest::SHA2.hexdigest(api_key))
+    end
+  end
+
+  describe "Sentry tags" do
+    let(:integration) { create(:fonoa_integration, settings: {environment: "test", lookup_enabled: false}) }
+    let(:calculations_url) { "#{base_url}/tax/v2/calculations" }
+
+    before { allow(Sentry).to receive(:set_tags) }
+
+    it "tags a calculation with its endpoint and the integration, and nothing else" do
+      stub_request(:post, calculations_url).to_return(status: 503, body: "")
+
+      expect { client.calculate(payload) }.to raise_error(Integrations::Fonoa::TransientError)
+      expect(Sentry).to have_received(:set_tags)
+        .with(fonoa_endpoint: "POST /tax/v2/calculations", integration_id: integration.id)
+    end
+
+    it "tags a commit and a read with the path without the calculation id" do
+      stub_request(:post, "#{calculation_url}/commit").to_return(status: 202, body: "")
+      stub_request(:get, calculation_url).to_return(status: 200, body: stored_calculation_body, headers: json_headers)
+
+      client.commit(calculation_id, timestamp: Time.current)
+      client.get_calculation(calculation_id)
+
+      expect(Sentry).to have_received(:set_tags)
+        .with(fonoa_endpoint: "POST /tax/v2/calculations/{id}/commit", integration_id: integration.id)
+      expect(Sentry).to have_received(:set_tags)
+        .with(fonoa_endpoint: "GET /tax/v2/calculations/{id}", integration_id: integration.id)
+    end
+
+    it "tags a call refused by the throttle" do
+      allow(Throttling).to receive(:for).with(:fonoa).and_return(instance_double(Throttling::Base, check: false))
+
+      expect { client.calculate(payload) }.to raise_error(BaseService::ThrottlingError)
+      expect(Sentry).to have_received(:set_tags)
+        .with(fonoa_endpoint: "POST /tax/v2/calculations", integration_id: integration.id)
+    end
+  end
+
   describe "logging" do
     let(:log) { StringIO.new }
     let(:calculations_url) { "#{base_url}/tax/v2/calculations" }

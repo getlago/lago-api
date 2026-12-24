@@ -7,6 +7,8 @@ module Integrations
       # Amounts are checked before anything is mapped: a refused answer never reaches the invoice.
       class ResponseMapper
         ROUNDING_MESSAGE = "Fonoa tax amount is not a whole number of the currency's smallest unit"
+        # I2 (net total) and I3 (rounding) check the amounts. The other checks guard the shape of the answer.
+        COUNTED_INVARIANTS = %w[I2 I3].freeze
 
         def initialize(payload:, calculation:)
           @payload = payload
@@ -86,6 +88,10 @@ module Integrations
         end
 
         def refuse!(check, message)
+          if COUNTED_INVARIANTS.include?(check)
+            Yabeda.tax_providers.invariant_mismatch_total.increment({provider: Client::PROVIDER_NAME, invariant: check})
+          end
+
           Sentry.capture_message(
             "Fonoa calculation refused",
             level: :warning,

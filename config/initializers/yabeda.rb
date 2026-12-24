@@ -103,6 +103,10 @@ Yabeda.configure do
     counter :draft_tax_rates_cache_total,
       comment: "Draft tax requests that accept cached rates, by what answered them: the rates (hit), the exact cache (exact), the provider after a missing rate (miss), or the provider because a line can't be priced from rates (skipped)",
       tags: %i[provider outcome]
+    # Tags are bounded by the provider list and the invariant names.
+    counter :invariant_mismatch_total,
+      comment: "Tax provider answers refused because their amounts break an invariant (I2: net total, I3: rounding)",
+      tags: %i[provider invariant]
   end
 
   # Cursor pagination of the v2 lists. Tags are bounded by the paginated tables and the error

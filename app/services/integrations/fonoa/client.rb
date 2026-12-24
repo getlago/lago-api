@@ -13,6 +13,10 @@ module Integrations
 
       PROVIDER_NAME = "fonoa"
       CALCULATIONS_PATH = "/tax/v2/calculations"
+      # Sentry tag values: the path without the calculation id, so that the tag stays a short list.
+      CALCULATE_ENDPOINT = "POST #{CALCULATIONS_PATH}"
+      COMMIT_ENDPOINT = "POST #{CALCULATIONS_PATH}/{id}/commit"
+      GET_CALCULATION_ENDPOINT = "GET #{CALCULATIONS_PATH}/{id}"
       OPEN_TIMEOUT = 5
       READ_TIMEOUT = 30
       TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S%:z"
@@ -36,7 +40,7 @@ module Integrations
       end
 
       def calculate(payload)
-        request(:post, CALCULATIONS_PATH, body: payload)
+        request(:post, CALCULATIONS_PATH, endpoint: CALCULATE_ENDPOINT, body: payload)
       end
 
       # Fonoa answers 202 and applies the commit later: the caller reads the calculation back.
@@ -44,6 +48,7 @@ module Integrations
         request(
           :post,
           "#{calculation_path(calculation_id)}/commit",
+          endpoint: COMMIT_ENDPOINT,
           body: {timestamp: timestamp.strftime(TIMESTAMP_FORMAT)},
           calculation_lookup: true,
           accepted_without_body: true
@@ -51,15 +56,19 @@ module Integrations
       end
 
       def get_calculation(calculation_id)
-        request(:get, calculation_path(calculation_id), calculation_lookup: true)
+        request(:get, calculation_path(calculation_id), endpoint: GET_CALCULATION_ENDPOINT, calculation_lookup: true)
       end
 
       private
 
       attr_reader :integration
 
-      def request(method, path, body: nil, calculation_lookup: false, accepted_without_body: false)
+      def request(method, path, endpoint:, body: nil, calculation_lookup: false, accepted_without_body: false)
         result = Result.new
+        # Never the API key or the body: the body holds customer data.
+        Sentry.set_tags(fonoa_endpoint: endpoint, integration_id: integration.id)
+        throttle!
+
         response = send_request(method, path, body)
         return result if accepted_without_body && response.code.to_i == 202
         return unexpected_body(result, response.code) if response.body.blank?
@@ -75,6 +84,13 @@ module Integrations
         unexpected_body(result, response.code)
       rescue *CONNECTION_ERRORS => e
         raise TransientError, "Fonoa did not answer #{method.upcase} #{path}: #{e.class.name}", cause: nil
+      end
+
+      # Fonoa counts calls per API key. Over the cap, the call is not sent and the jobs retry it later.
+      def throttle!
+        return if Throttling.for(:fonoa).check(:client, Digest::SHA2.hexdigest(integration.api_key))
+
+        raise BaseService::ThrottlingError.new(provider_name: PROVIDER_NAME)
       end
 
       def send_request(method, path, body)
