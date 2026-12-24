@@ -6,6 +6,7 @@ module CreditNotes
       Result = BaseResult[:credit_note, :refund]
 
       include Customers::PaymentProviderFinder
+      include CreditNotes::Refunds::MissingRefund
 
       INVALID_PAYMENT_METHOD_ERROR = "charge_not_refundable"
       CHARGE_DISPUTED_ERROR = "charge_disputed"
@@ -71,7 +72,7 @@ module CreditNotes
 
       def update_status(organization_id:, provider_refund_id:, status:, metadata: {})
         refund = Refund.find_by(provider_refund_id:, organization_id:)
-        return handle_missing_refund(organization_id, metadata) unless refund
+        return handle_missing_refund(organization_id, metadata, resource: "stripe_refund") unless refund
 
         result.refund = refund
         @credit_note = result.credit_note = refund.credit_note
@@ -253,16 +254,6 @@ module CreditNotes
         credit_note.refund_status = status
         credit_note.refunded_at = Time.current if credit_note.succeeded?
         credit_note.save!
-      end
-
-      def handle_missing_refund(organization_id, metadata)
-        # NOTE: Refund was not initiated by lago
-        return result unless metadata&.key?(:lago_invoice_id)
-
-        # NOTE: Invoice does not belong to this lago organization
-        return result unless Invoice.find_by(id: metadata[:lago_invoice_id], organization_id:)
-
-        result.not_found_failure!(resource: "stripe_refund")
       end
 
       def stripe_payment_provider
