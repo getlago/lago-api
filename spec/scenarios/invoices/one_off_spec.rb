@@ -109,4 +109,63 @@ describe "One-off invoices" do
       end
     end
   end
+
+  describe "connections" do
+    let(:organization) { create(:organization, webhook_url: false, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:) }
+    let(:addon) { create(:add_on, organization:, amount_cents: 10_000) }
+    let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+    let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+    let(:netsuite) { create(:netsuite_customer, customer:, code: "netsuite_main", is_default: true) }
+
+    before do
+      stripe
+      gocardless
+      netsuite
+    end
+
+    def create_invoice_with_connections(connections, **kwargs)
+      api_call(**kwargs) do
+        post_with_token(organization, "/api/v1/invoices", {
+          invoice: {
+            external_customer_id: customer.external_id,
+            currency: "EUR",
+            fees: [{add_on_code: addon.code, units: 1, unit_amount_cents: addon.amount_cents}],
+            connections:
+          }.compact
+        })
+      end
+    end
+
+    it "snapshots each invoice's connections when it is created" do
+      # Without connections, the invoice snapshots the customer defaults.
+      default_invoice = Invoice.find(create_invoice_with_connections(nil)[:invoice][:lago_id])
+      expect(default_invoice.invoice_connections).to match_array([
+        have_attributes(category: "payment", payment_provider_customer_id: stripe.id),
+        have_attributes(category: "accounting", integration_customer_id: netsuite.id)
+      ])
+
+      # Requested connections win, a skipped category gets no connection.
+      routed_invoice = Invoice.find(
+        create_invoice_with_connections({payment: {code: "gocardless_eu"}, accounting: {behavior: "skip"}})[:invoice][:lago_id]
+      )
+      expect(routed_invoice.invoice_connections).to contain_exactly(
+        have_attributes(category: "payment", payment_provider_customer_id: gocardless.id)
+      )
+
+      # An unknown code is refused and creates no invoice.
+      expect { create_invoice_with_connections({payment: {code: "unknown"}}, raise_on_error: false) }
+        .not_to change(Invoice, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+
+      # The customer moving its default does not touch the snapshots already taken.
+      stripe.update!(is_default: false)
+      gocardless.update!(is_default: true)
+
+      expect(default_invoice.reload.payment_connection).to have_attributes(payment_provider_customer_id: stripe.id)
+      expect(Invoice.find(create_invoice_with_connections(nil)[:invoice][:lago_id]).payment_connection)
+        .to have_attributes(payment_provider_customer_id: gocardless.id)
+    end
+  end
 end

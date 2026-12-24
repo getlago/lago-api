@@ -4,7 +4,7 @@ module Invoices
   class CreateOneOffService < BaseService
     Result = BaseResult[:invoice, :payment_method]
 
-    def initialize(customer:, currency:, fees:, timestamp:, skip_psp: false, voided_invoice_id: nil, payment_method_params: nil, invoice_custom_section: {}, billing_entity_id: nil, billing_entity_code: nil, purchase_order_number: nil, with_discarded_add_ons: false, payment_term: nil)
+    def initialize(customer:, currency:, fees:, timestamp:, skip_psp: false, voided_invoice_id: nil, payment_method_params: nil, invoice_custom_section: {}, billing_entity_id: nil, billing_entity_code: nil, purchase_order_number: nil, with_discarded_add_ons: false, payment_term: nil, connections: nil)
       @customer = customer
       @currency = currency || customer&.currency
       @fees = fees
@@ -18,6 +18,7 @@ module Invoices
       @purchase_order_number = purchase_order_number
       @with_discarded_add_ons = with_discarded_add_ons
       @payment_term = payment_term
+      @connections = connections
 
       super(nil)
     end
@@ -34,6 +35,11 @@ module Invoices
       return result.not_found_failure!(resource: "add_on") unless add_ons.count == add_on_identifiers.count
       return result unless valid_payment_method?
       return result unless PaymentTerms::ValidateService.new(result, payment_term:).valid?
+      return result.forbidden_failure! if connections.present? && !organization.feature_flag_enabled?(:multi_connection)
+      return result unless valid_connections?
+
+      snapshot_result = resolve_connection_snapshot
+      return result.fail_with_error!(snapshot_result.error) if snapshot_result.failure?
 
       resolve_billing_entity
       return result unless result.success?
@@ -100,7 +106,9 @@ module Invoices
     private
 
     attr_accessor :timestamp, :currency, :customer, :fees, :invoice, :skip_psp, :voided_invoice_id, :payment_method_params, :invoice_custom_section
-    attr_reader :billing_entity_id, :billing_entity_code, :billing_entity, :purchase_order_number, :with_discarded_add_ons, :payment_term
+    attr_reader :billing_entity_id, :billing_entity_code, :billing_entity, :purchase_order_number, :with_discarded_add_ons, :payment_term, :connections
+
+    delegate :organization, to: :customer
 
     def create_generating_invoice
       invoice_result = Invoices::CreateGeneratingService.call(
@@ -110,6 +118,7 @@ module Invoices
         datetime: Time.zone.at(timestamp),
         billing_entity:,
         purchase_order_number:,
+        connections: invoice_connections,
         **invoice_payment_term
       )
       invoice_result.raise_if_error!
@@ -125,6 +134,40 @@ module Invoices
       else
         {payment_term: PaymentTerm.from_h(payment_term), payment_term_source: "invoice"}
       end
+    end
+
+    def valid_connections?
+      validator = BillingObjectConnections::ValidateService.new(result, connections:)
+      return true if validator.valid?
+
+      result.validation_failure!(errors: {connections: validator.error_codes})
+      false
+    end
+
+    def resolve_connection_snapshot
+      snapshot_result = BillingObjectConnections::ResolveConnectionSnapshotService.call(customer:, params: {connections:})
+
+      if snapshot_result.success?
+        @connection_snapshot = snapshot_result.connection_snapshot
+      end
+
+      snapshot_result
+    end
+
+    # Without requested connections, an invoice regenerated from a voided one keeps the voided
+    # invoice's connections, as Invoices::RegenerateFromVoidedService does.
+    def invoice_connections
+      if connections.nil? && voided_invoice
+        voided_invoice.invoice_connections.to_h { [it.category, it.connection] }
+      else
+        @connection_snapshot
+      end
+    end
+
+    def voided_invoice
+      return @voided_invoice if defined?(@voided_invoice)
+
+      @voided_invoice = voided_invoice_id.present? ? customer.invoices.find_by(id: voided_invoice_id) : nil
     end
 
     def resolve_billing_entity

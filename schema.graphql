@@ -2289,7 +2289,8 @@ type ConnectionRouting {
 }
 
 """
-Per-object connection routing, one choice per category. An omitted category keeps whatever is stored
+Per-object connection routing, one choice per category. An omitted category
+keeps the stored choice, or the customer default on create
 """
 input ConnectionsInput {
   accounting: ConnectionChoiceInput
@@ -4879,6 +4880,7 @@ input CreateInvoiceInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  connections: ConnectionsInput
   currency: CurrencyEnum
   customerId: ID!
   fees: [FeeInput!]!
@@ -8773,6 +8775,7 @@ input FetchDraftInvoiceTaxesInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  connections: ConnectionsInput
   currency: CurrencyEnum
   customerId: ID!
   fees: [FeeInput!]!
