@@ -2,7 +2,7 @@
 
 module Contracts
   # Shared resolution, validation and assignment of a contract's billing entity,
-  # invoicing and payment settings for the create and update services. Expects
+  # invoicing, payment and connection settings for the create and update services. Expects
   # the host to expose `organization`, `customer`, `params` and `result`.
   module SettingsResolvable
     extend ActiveSupport::Concern
@@ -40,6 +40,17 @@ module Contracts
       return result unless PaymentMethods::ValidateService.new(result, payment_method: params[:payment_method]).valid?
 
       nil
+    end
+
+    # Connection overrides are resolved against the customer's connections when attached, inside the
+    # transaction: this only checks their shape and the rollout flag. Returns a failed result or nil.
+    def connections_failure
+      return result.forbidden_failure! if params[:connections].present? && !organization.feature_flag_enabled?(:multi_connection)
+
+      validator = BillingObjectConnections::ValidateService.new(result, connections: params[:connections])
+      return if validator.valid?
+
+      result.validation_failure!(errors: {connections: validator.error_codes})
     end
 
     # Applies the provided settings to a contract. Omitted values keep the

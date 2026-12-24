@@ -662,6 +662,60 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  context "with connections" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog multi_connection]) }
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+    let(:default_connection) { create(:stripe_customer, customer:, code: "stripe_default", is_default: true) }
+    let(:pinned_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+    let(:params) { {connections: {payment: {code: "gocardless_eu"}}} }
+
+    before do
+      default_connection
+      pinned_connection
+    end
+
+    it "pins the connection on an active contract, as an administrative field" do
+      expect(result).to be_success
+      expect(contract.reload.billing_object_connections.sole).to have_attributes(
+        category: "payment",
+        behavior: "specific",
+        payment_provider_customer_id: pinned_connection.id
+      )
+    end
+
+    context "when the category goes back to inherit" do
+      let(:params) { {connections: {payment: {behavior: "inherit"}}} }
+
+      before do
+        create(:billing_object_connection, owner: contract, category: "payment", behavior: "specific", payment_provider_customer: pinned_connection)
+      end
+
+      it "removes the override" do
+        expect(result).to be_success
+        expect(contract.reload.billing_object_connections).to be_empty
+      end
+    end
+
+    context "when the code matches no connection of the customer" do
+      let(:params) { {name: "Renamed", connections: {payment: {code: "unknown"}}} }
+
+      it "fails with connection_not_found and changes nothing" do
+        expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+        expect(contract.reload.name).not_to eq("Renamed")
+        expect(contract.billing_object_connections).to be_empty
+      end
+    end
+
+    context "when the multi_connection flag is disabled" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+      it "refuses the edit" do
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(contract.reload.billing_object_connections).to be_empty
+      end
+    end
+  end
+
   context "when skipping invoice custom sections" do
     let(:params) { {invoice_custom_section: {skip_invoice_custom_sections: true}} }
 

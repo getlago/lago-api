@@ -33,6 +33,7 @@ module Types
       argument :tax_codes, [String], required: false
       # Payment settings: mirrors the subscription input; the payment method
       # scopes to the contract's customer.
+      argument :connections, Types::Connections::Input, required: false
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
     end
   end

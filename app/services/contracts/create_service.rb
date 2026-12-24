@@ -59,6 +59,10 @@ module Contracts
         return failure
       end
 
+      if (failure = connections_failure)
+        return failure
+      end
+
       started_at = params[:started_at].present? ? started_at_in_customer_timezone : Time.current
 
       ActiveRecord::Base.transaction do
@@ -101,6 +105,7 @@ module Contracts
           Customers::UpdateCurrencyService.call!(customer:, currency: contract.currency)
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
           Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
+          BillingObjectConnections::AttachToResourceService.call!(resource: contract, params:)
 
           if contract.catalog_plan
             # Activation initializes the clocks itself when the contract is due.

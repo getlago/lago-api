@@ -2310,6 +2310,7 @@ type Contract {
   billingEntityId: ID
   canceledAt: ISO8601DateTime
   code: String
+  connections: [ConnectionRouting!]!
   consolidateInvoice: Boolean!
   createdAt: ISO8601DateTime!
 
@@ -4360,6 +4361,7 @@ input CreateContractInput {
   """
   clientMutationId: String
   code: String!
+  connections: ConnectionsInput
   consolidateInvoice: Boolean
   currency: CurrencyEnum
   endedAt: ISO8601DateTime
@@ -19039,6 +19041,7 @@ input UpdateContractInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+  connections: ConnectionsInput
   consolidateInvoice: Boolean
   currency: CurrencyEnum
   endedAt: ISO8601DateTime

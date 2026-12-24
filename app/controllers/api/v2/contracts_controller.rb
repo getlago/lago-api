@@ -79,7 +79,13 @@ module Api
         )
 
         if result.success?
-          render_contracts(result.contracts.includes(:catalog_plan, customer: :billing_entity))
+          render_contracts(
+            result.contracts.includes(
+              :catalog_plan,
+              billing_object_connections: %i[payment_provider_customer integration_customer],
+              customer: %i[billing_entity payment_provider_customers integration_customers]
+            )
+          )
         else
           render_error_response(result)
         end
@@ -108,7 +114,13 @@ module Api
           :ended_at,
           :consolidate_invoice,
           :purchase_order_number,
-          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
+          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}],
+          connections: [
+            payment: [:behavior, :code],
+            tax: [:behavior, :code],
+            accounting: [:behavior, :code],
+            crm: [:behavior, :code]
+          ]
         )
 
         keep_tax_codes(keep_scalars(permitted))
@@ -128,7 +140,13 @@ module Api
           :ended_at,
           :consolidate_invoice,
           :purchase_order_number,
-          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
+          invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}],
+          connections: [
+            payment: [:behavior, :code],
+            tax: [:behavior, :code],
+            accounting: [:behavior, :code],
+            crm: [:behavior, :code]
+          ]
         )
 
         keep_tax_codes(keep_scalars(permitted))

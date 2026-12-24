@@ -125,6 +125,32 @@ RSpec.describe Mutations::Contracts::Update do
     end
   end
 
+  context "with connections" do
+    let(:mutation) do
+      <<-GQL
+        mutation($input: UpdateContractInput!) {
+          updateContract(input: $input) {
+            id
+            connections { category behavior code }
+          }
+        }
+      GQL
+    end
+    let(:input) { {id: contract.id, connections: {payment: {code: "stripe_us"}}} }
+
+    before do
+      organization.enable_feature_flag!(:multi_connection)
+      create(:stripe_customer, customer:, code: "stripe_us")
+    end
+
+    it "pins the connection and returns the routing" do
+      connections = execution["data"]["updateContract"]["connections"]
+
+      expect(connections.find { it["category"] == "payment" }).to eq("category" => "payment", "behavior" => "specific", "code" => "stripe_us")
+      expect(contract.reload.billing_object_connections.sole.category).to eq("payment")
+    end
+  end
+
   context "when skipping invoice custom sections" do
     let(:input) { {id: contract.id, invoiceCustomSection: {skipInvoiceCustomSections: true}} }
 

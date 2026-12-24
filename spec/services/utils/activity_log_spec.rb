@@ -836,6 +836,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               terminated_at: nil,
               canceled_at: nil,
               skip_invoice_custom_sections: false,
+              connections: {
+                payment: {behavior: "inherit", code: nil},
+                tax: {behavior: "inherit", code: nil},
+                accounting: {behavior: "inherit", code: nil},
+                crm: {behavior: "inherit", code: nil}
+              },
               created_at: timestamp,
               updated_at: timestamp,
               taxes: [vat_v2_payload]
