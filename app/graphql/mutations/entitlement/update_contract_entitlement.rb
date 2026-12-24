@@ -10,10 +10,10 @@ module Mutations
       REQUIRED_PERMISSION = "contracts:update"
 
       graphql_name "UpdateContractEntitlement"
-      description "Sets the whole value set of one feature on a contract: a privilege left out no longer applies"
+      description "Sets the whole value set of one feature on a contract: a null value removes the plan value, a privilege left out goes back to the plan value"
 
       argument :contract_id, ID, required: true
-      argument :entitlement, Types::Entitlement::EntitlementInput, required: true
+      argument :entitlement, Types::Entitlement::ContractEntitlementInput, required: true
 
       type Types::Entitlement::ContractEntitlementObject
 
@@ -35,7 +35,8 @@ module Mutations
         result = ::Entitlement::ContractEntitlementUpdateService.call(
           contract:,
           entitlements_params: {feature_code => privilege_params},
-          partial: false
+          partial: false,
+          require_applied_features: true
         )
 
         result.success? ? result.entitlements.find { it.code == feature_code } : result_error(result)

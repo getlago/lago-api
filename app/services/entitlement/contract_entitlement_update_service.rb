@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
 module Entitlement
-  # Merges an entitlements map into the overrides of a contract. By default (GraphQL), a value equal to the catalog
-  # plan value drops the override, as on v1 subscriptions; with `pinned: true` (REST), it is kept as a contract value.
-  # With `partial: false` (GraphQL), each feature of the map takes exactly the values sent: a privilege left out no
-  # longer applies to the contract. REST keeps merging. With `require_applied_features: true`, a feature of the map
-  # that does not apply to the contract is not found, checked under the locks rather than granted back. With
+  # Merges an entitlements map into the overrides of a contract. Every value sent is kept as a contract value, even
+  # one equal to the catalog plan value, so it no longer follows a plan change.
+  # With `partial: false` (GraphQL), each feature of the map takes exactly the values sent: a privilege left out goes
+  # back to the plan value, or is dropped when the plan does not set it, and a null value removes the plan value
+  # (value_is_mandatory when the plan does not set it). REST keeps merging. With `require_applied_features: true`, a
+  # feature of the map that does not apply to the contract is not found, checked under the locks rather than granted
+  # back. With
   # `require_unapplied_features: true`, a feature of the map that already applies to the contract (a plan feature not
   # removed, or a contract row) is refused with value_already_exist on feature, under the same locks.
   class ContractEntitlementUpdateService < BaseService
@@ -22,7 +24,6 @@ module Entitlement
       contract:,
       entitlements_params:,
       partial: true,
-      pinned: false,
       require_applied_features: false,
       require_unapplied_features: false
     )
@@ -33,7 +34,6 @@ module Entitlement
       @contract = contract
       @entitlements_params = entitlements_params.to_h.with_indifferent_access
       @partial = partial
-      @pinned = pinned
       @require_applied_features = require_applied_features
       @require_unapplied_features = require_unapplied_features
       super
@@ -76,7 +76,7 @@ module Entitlement
 
     private
 
-    attr_reader :contract, :entitlements_params, :partial, :pinned, :require_applied_features,
+    attr_reader :contract, :entitlements_params, :partial, :require_applied_features,
       :require_unapplied_features, :features_by_code
     delegate :organization, to: :contract
     alias_method :partial?, :partial
@@ -136,8 +136,7 @@ module Entitlement
           plan_entitlement: plan_entitlements_by_feature_id[feature.id],
           sub_entitlement: contract_entitlements_by_feature_id[feature.id],
           path:,
-          partial:,
-          pinned:
+          partial:
         )
       end
     end
@@ -165,8 +164,7 @@ module Entitlement
     end
 
     # The effective entitlements of the contract (catalog plan ones, plus contract rows, minus removals) and the
-    # effective values of each, by feature code. Without `pinned`, an override equal to the plan value is not a row of
-    # its own.
+    # effective values of each, by feature code.
     def contract_counts(entitlements)
       {entitlements: entitlements.size, values: entitlements.to_h { [it.code, it.privileges.size] }}
     end

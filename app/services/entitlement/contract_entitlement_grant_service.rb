@@ -27,7 +27,6 @@ module Entitlement
       result.entitlement = ContractEntitlementUpdateService.call!(
         contract:,
         entitlements_params: {feature_code => items.to_h { [it[:privilege_code], it[:value]] }},
-        pinned: true,
         require_unapplied_features: true
       ).entitlements.find { it.code == feature_code }
       result

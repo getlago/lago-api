@@ -39,7 +39,6 @@ module Entitlement
       ContractEntitlementUpdateService.call!(
         contract:,
         entitlements_params: {feature_code => {privilege_code => value}},
-        pinned: true,
         require_applied_features: true
       ).entitlements.find { it.code == feature_code }
     end

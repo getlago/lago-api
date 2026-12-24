@@ -3,9 +3,16 @@
 require "rails_helper"
 
 describe "Override the entitlements of a contract through API v2" do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url:) }
+  let(:webhook_url) { "https://webhooks.example.com/lago" }
+  let(:webhooks_sent) { [] }
 
   before do
+    stub_request(:post, webhook_url).with do |request|
+      webhooks_sent << JSON.parse(request.body).with_indifferent_access
+      true
+    end.and_return(status: 200)
+
     create_or_update_customer({external_id: "cust", currency: "USD"})
 
     create_feature("seats", [{code: "max", value_type: "integer"}, {code: "admins", value_type: "integer"}])
@@ -136,5 +143,144 @@ describe "Override the entitlements of a contract through API v2" do
     remove_contract_feature("storage")
     expect(contract_entitlements.keys).to match_array(%w[seats sso])
     expect(plan_values).to eq(plan_only.merge("seats" => {"max" => 20, "admins" => 4}))
+  end
+
+  describe "the same changes through REST and GraphQL" do
+    include GraphQLHelper
+
+    let(:membership) { create(:membership, organization:) }
+
+    before do
+      api_call do
+        post_with_token(organization, "/api/v2/contracts", {contract: {
+          external_id: "ctr_gql", code: "default", external_customer_id: "cust", plan_code: "pro", started_at: Time.current.iso8601
+        }})
+      end
+      webhooks_sent.clear
+    end
+
+    def graphql_mutation(name, privileges_by_feature)
+      feature_code, privileges = privileges_by_feature.first
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: "contracts:update",
+        query: <<~GQL,
+          mutation($input: #{name.camelize}Input!) {
+            #{name.camelize(:lower)}(input: $input) { code }
+          }
+        GQL
+        variables: {input: {
+          contractId: Contract.find_by!(external_id: "ctr_gql").id,
+          entitlement: {featureCode: feature_code, privileges: privileges.map { |code, value| {privilegeCode: code.to_s, value: value&.to_s} }}
+        }}
+      )
+      expect(result["errors"]).to be_nil
+      perform_all_enqueued_jobs
+    end
+
+    # Sets the whole value set of one feature: a privilege left out goes back to the plan value.
+    def update_through_graphql(feature_code, privileges)
+      graphql_mutation("update_contract_entitlement", feature_code => privileges)
+    end
+
+    def grant_through_graphql(feature_code, privileges)
+      graphql_mutation("create_contract_entitlement", feature_code => privileges)
+    end
+
+    def rendered(external_id)
+      json = api_call { get_with_token(organization, "/api/v2/contracts/#{external_id}/entitlements") }
+      json[:contract_entitlements].map { it.except(:lago_contract_id) }
+    end
+
+    # The contract entitlement webhooks sent since the last call, per contract.
+    def entitlement_webhooks
+      sent = webhooks_sent.select { it[:webhook_type].start_with?("contract_entitlement.") }
+      webhooks_sent.clear
+
+      %w[ctr ctr_gql].index_with do |external_id|
+        contract_id = Contract.find_by!(external_id:).id
+        sent.select { it[:contract_entitlement][:lago_contract_id] == contract_id }.map { it[:webhook_type] }
+      end
+    end
+
+    def expect_same_contracts(webhook_types)
+      expect(rendered("ctr_gql")).to eq(rendered("ctr"))
+      expect(entitlement_webhooks).to eq("ctr" => webhook_types, "ctr_gql" => webhook_types)
+    end
+
+    it "gives the same contract entitlements and sends the same webhooks" do
+      # Pin a value.
+      set_contract_value("seats", "max", 50)
+      update_through_graphql("seats", {max: 50})
+      expect_same_contracts(["contract_entitlement.updated"])
+      expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [50, 10, "contract"], "admins" => [2, 2, "plan"]}])
+
+      # Pin a value equal to the plan value.
+      set_contract_value("seats", "admins", 2)
+      update_through_graphql("seats", {max: 50, admins: 2})
+      expect_same_contracts(["contract_entitlement.updated"])
+      expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [50, 10, "contract"], "admins" => [2, 2, "contract"]}])
+
+      # Remove a plan value.
+      set_contract_value("seats", "admins", nil)
+      update_through_graphql("seats", {max: 50, admins: nil})
+      expect_same_contracts(["contract_entitlement.updated"])
+      expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [50, 10, "contract"], "admins" => [nil, 2, "contract"]}])
+
+      # Removing it again changes nothing and sends nothing. REST answers not found on the removed privilege.
+      set_contract_value("seats", "admins", nil, raise_on_error: false)
+      expect(response).to have_http_status(:not_found)
+      update_through_graphql("seats", {max: 50, admins: nil})
+      expect_same_contracts([])
+
+      # Reset a pinned value: REST deletes it, GraphQL leaves it out.
+      reset_contract_value("seats", "max")
+      update_through_graphql("seats", {admins: nil})
+      expect_same_contracts(["contract_entitlement.updated"])
+      expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [10, 10, "plan"], "admins" => [nil, 2, "contract"]}])
+
+      # Grant a feature the plan lacks.
+      grant_contract_feature("storage", {tier: "large"})
+      grant_through_graphql("storage", {tier: "large"})
+      expect_same_contracts(["contract_entitlement.created"])
+      expect(contract_entitlements["storage"]).to eq(["contract", {"tier" => ["large", nil, "contract"]}])
+
+      # Pin a value again, then change the plan: the pinned value stays, an unpinned one follows the plan.
+      set_contract_value("seats", "max", 30)
+      update_through_graphql("seats", {max: 30, admins: nil})
+      expect_same_contracts(["contract_entitlement.updated"])
+
+      set_plan_value("seats", "max", 20)
+      set_plan_value("sso", "domains", "c.com")
+      expect(rendered("ctr_gql")).to eq(rendered("ctr"))
+      expect(contract_entitlements.slice("seats", "sso")).to eq(
+        "seats" => ["plan", {"max" => [30, 20, "contract"], "admins" => [nil, 2, "contract"]}],
+        "sso" => ["plan", {"domains" => ["c.com", "c.com", "plan"]}]
+      )
+    end
+
+    it "returns a pinned and a removed plan value to the plan with an empty privilege list" do
+      set_contract_value("seats", "admins", 5)
+      set_contract_value("seats", "max", nil)
+      update_through_graphql("seats", {admins: 5, max: nil})
+      expect(rendered("ctr_gql")).to eq(rendered("ctr"))
+      # REST sends one webhook per value written, GraphQL one for the whole value set.
+      expect(entitlement_webhooks).to eq(
+        "ctr" => ["contract_entitlement.updated"] * 2, "ctr_gql" => ["contract_entitlement.updated"]
+      )
+      expect(contract_entitlements["seats"]).to eq(["plan", {"max" => [nil, 10, "contract"], "admins" => [5, 2, "contract"]}])
+
+      reset_contract_value("seats", "admins")
+      reset_contract_value("seats", "max")
+      update_through_graphql("seats", {})
+      expect(rendered("ctr_gql")).to eq(rendered("ctr"))
+      expect(rendered("ctr_gql").find { it[:feature_code] == "seats" }).to eq(
+        "feature_code" => "seats", "source" => "plan", "values" => [
+          {"privilege_code" => "admins", "value" => 2, "plan_value" => 2, "source" => "plan"},
+          {"privilege_code" => "max", "value" => 10, "plan_value" => 10, "source" => "plan"}
+        ]
+      )
+    end
   end
 end
