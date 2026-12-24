@@ -346,6 +346,20 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:publish_call) { finalize_service.call }
     end
 
+    it "sends the log and requests the payment after the commit" do
+      result = nil
+
+      ApplicationRecord.transaction do
+        result = finalize_service.call
+
+        expect(Utils::ActivityLog).not_to have_produced("invoice.created")
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+
+      expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+      expect(Invoices::Payments::CreateService).to have_received(:call_async).once
+    end
+
     it_behaves_like "applies invoice_custom_sections" do
       let(:service_call) { finalize_service.call }
     end
@@ -406,7 +420,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0) }
       let(:standard_charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "0"}) }
 
-      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+      it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
         result = finalize_service.call
 
         expect(result.invoice).to be_closed

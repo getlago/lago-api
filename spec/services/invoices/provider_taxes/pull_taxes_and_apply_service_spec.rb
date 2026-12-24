@@ -1404,7 +1404,7 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
 
         before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
 
-        it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
           result = pull_taxes_service.call
 
           expect(result.invoice).to be_closed

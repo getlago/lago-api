@@ -199,6 +199,24 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         let(:publish_call) { finalize_service.call }
       end
 
+      context "when the service runs in an outer transaction" do
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+        it "sends the log and requests the payment after the commit" do
+          result = nil
+
+          ApplicationRecord.transaction do
+            result = finalize_service.call
+
+            expect(Utils::ActivityLog).not_to have_produced("invoice.created")
+            expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+          end
+
+          expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::Payments::CreateService).to have_received(:call_async).once
+        end
+      end
+
       context "with lago_premium", :premium do
         it "enqueues Invoices::GenerateDocumentsJob with email true" do
           expect { finalize_service.call }
@@ -343,7 +361,7 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
 
           before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
 
-          it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+          it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
             result = finalize_service.call
 
             expect(result.invoice).to be_closed

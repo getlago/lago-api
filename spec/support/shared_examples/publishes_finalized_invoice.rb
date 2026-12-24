@@ -64,6 +64,7 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
           .to enqueue_matcher(Integrations::Aggregator::Invoices::CreateJob, after_commit)
           .with(hash_including(invoice: Invoice))
         expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
+        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
       end
     end
 
@@ -80,6 +81,7 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
           .to enqueue_matcher(Integrations::Aggregator::Invoices::Hubspot::CreateJob, after_commit)
           .with(hash_including(invoice: Invoice))
         expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
+        expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
       end
     end
   end
