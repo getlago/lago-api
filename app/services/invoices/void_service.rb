@@ -94,7 +94,7 @@ module Invoices
     # an open provider payment keeps collecting after the void, e.g. a Stripe bank transfer intent
     # still receives the customer's next wire
     def cancel_open_provider_payment
-      payment = invoice.payments.where(payable_payment_status: %w[pending processing]).first
+      payment = invoice.open_provider_payment
 
       if payment
         PaymentProviders::CancelPaymentJob.perform_after_commit(payment)

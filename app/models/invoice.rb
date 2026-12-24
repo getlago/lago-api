@@ -520,6 +520,12 @@ class Invoice < ApplicationRecord
         .first
   end
 
+  # At most one: a partial unique index covers the open provider payments of an invoice, and manual and
+  # x402 payments are created as succeeded
+  def open_provider_payment
+    payments.where(payable_payment_status: %w[pending processing]).first
+  end
+
   # Credit invoices have a single credit-type fee linked to the wallet transaction
   def prepaid_credit_fee
     fees.first

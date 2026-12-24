@@ -3315,6 +3315,72 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#open_provider_payment" do
+    subject(:open_provider_payment) { invoice.open_provider_payment }
+
+    let(:invoice) { create(:invoice, organization:) }
+
+    context "without payments" do
+      it "returns nil" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
+    context "with settled payments only" do
+      before do
+        create(:payment, payable: invoice, payable_payment_status: "failed")
+        create(:payment, payable: invoice, payable_payment_status: "succeeded")
+      end
+
+      it "ignores the settled payments" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
+    context "with a pending payment" do
+      let(:payment) { create(:payment, payable: invoice, payable_payment_status: "pending") }
+
+      before { payment }
+
+      it "returns the pending payment" do
+        expect(open_provider_payment).to eq(payment)
+      end
+
+      context "when it fails after a first read" do
+        before do
+          invoice.payments.load
+          invoice.open_provider_payment
+          Payment.find(payment.id).update!(payable_payment_status: "failed")
+        end
+
+        it "reads the current status" do
+          expect(open_provider_payment).to be_nil
+        end
+      end
+    end
+
+    context "with a processing payment" do
+      let(:payment) { create(:payment, payable: invoice, payable_payment_status: "processing") }
+
+      before { payment }
+
+      it "returns the processing payment" do
+        expect(open_provider_payment).to eq(payment)
+      end
+    end
+
+    context "with an open payment on a payment request covering the invoice" do
+      let(:payment_request) { create(:payment_request, customer: invoice.customer, invoices: [invoice]) }
+
+      before { create(:payment, payable: payment_request, payable_payment_status: "pending") }
+
+      # Current behaviour: only the payments attached to the invoice itself are read.
+      it "ignores the payment of the request" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+  end
+
   describe "#available_to_credit_amount_cents" do
     context "with created fee" do
       before do
