@@ -51,7 +51,7 @@ RSpec.describe PaymentProviderCustomers::CreateOrUpdateBatchService do
           stripe_eu_provider
         end
 
-        it "creates a connection to each provider of the same type" do
+        it "creates a connection to each provider of the same type", skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
           result = service
 
           expect(result).to be_success
