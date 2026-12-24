@@ -457,6 +457,31 @@ RSpec.describe Subscriptions::CreateService do
           override = Subscription::FixedChargeUnitsOverride.find_by(subscription:, fixed_charge:)
           expect(override.units).to eq(25)
         end
+
+        context "when the same fixed charge is listed twice" do
+          let(:params) do
+            {
+              external_customer_id:,
+              plan_code:,
+              name:,
+              external_id:,
+              billing_time:,
+              subscription_at:,
+              subscription_id:,
+              plan_overrides: {
+                fixed_charges: [{id: fixed_charge.id, units: 25}, {id: fixed_charge.id, units: 30}]
+              }
+            }
+          end
+
+          it "keeps the last units value" do
+            result = create_service.call
+
+            expect(result).to be_success
+            overrides = Subscription::FixedChargeUnitsOverride.where(subscription: result.subscription, fixed_charge:)
+            expect(overrides.pluck(:units)).to eq([30])
+          end
+        end
       end
 
       context "when plan_overrides carries a fixed_charges change beyond units" do
@@ -1346,6 +1371,46 @@ RSpec.describe Subscriptions::CreateService do
             end
           end
 
+          context "when plan_overrides is a units-only fixed_charges payload" do
+            let(:fixed_charge) { create(:fixed_charge, plan:, units: 5) }
+            let(:params) do
+              {
+                external_customer_id:,
+                plan_code:,
+                name:,
+                external_id:,
+                billing_time:,
+                subscription_at:,
+                subscription_id:,
+                plan_overrides: {
+                  fixed_charges: [{id: fixed_charge.id, units: 9}]
+                }
+              }
+            end
+
+            before { fixed_charge }
+
+            it "requires premium" do
+              allow(Subscriptions::PlanUpgradeService).to receive(:call!).and_call_original
+
+              result = create_service.call
+
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::ForbiddenFailure)
+              expect(result.error.code).to eq("feature_unavailable")
+              expect(Subscriptions::PlanUpgradeService).not_to have_received(:call!)
+              expect(subscription.reload).to be_active
+            end
+
+            context "with premium license", :premium do
+              it "upgrades the subscription" do
+                result = create_service.call
+
+                expect(result).to be_success
+              end
+            end
+          end
+
           context "when current subscription is pending" do
             before { subscription.pending! }
 
@@ -1787,6 +1852,46 @@ RSpec.describe Subscriptions::CreateService do
               expect(result).not_to be_success
               expect(result.error).to be_a(BaseService::ValidationFailure)
               expect(result.error.messages).to eq({billing_time: ["value_is_invalid"]})
+            end
+          end
+
+          context "when plan_overrides is a units-only fixed_charges payload" do
+            let(:fixed_charge) { create(:fixed_charge, plan:, units: 5) }
+            let(:params) do
+              {
+                external_customer_id:,
+                plan_code:,
+                name:,
+                external_id:,
+                billing_time:,
+                subscription_at:,
+                subscription_id:,
+                plan_overrides: {
+                  fixed_charges: [{id: fixed_charge.id, units: 9}]
+                }
+              }
+            end
+
+            before { fixed_charge }
+
+            it "requires premium" do
+              allow(Subscriptions::PlanDowngradeService).to receive(:call!).and_call_original
+
+              result = create_service.call
+
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::ForbiddenFailure)
+              expect(result.error.code).to eq("feature_unavailable")
+              expect(Subscriptions::PlanDowngradeService).not_to have_received(:call!)
+              expect(subscription.reload).to be_active
+            end
+
+            context "with premium license", :premium do
+              it "downgrades the subscription" do
+                result = create_service.call
+
+                expect(result).to be_success
+              end
             end
           end
         end
