@@ -12,6 +12,18 @@ module Integrations
               .flat_map { |charge_fees| charge_fees.one? ? charge_fees : new(fees: charge_fees) }
           end
 
+          # Whole cents per payload item, adding up to the rounded subtotal of all its fees.
+          # A group gets the sum of its fees' cents, so splitting its taxes back stays consistent.
+          def self.amounts_cents(items)
+            fees = items.flat_map { |item| item.is_a?(self) ? item.fees : [item] }
+            rounded = Allocation.round_preserving_sum(fees.map(&:sub_total_excluding_taxes_amount_cents))
+            fee_cents = fees.zip(rounded).to_h.compare_by_identity
+
+            items
+              .index_with { |item| item.is_a?(self) ? item.fees.sum { fee_cents.fetch(it) } : fee_cents.fetch(item) }
+              .compare_by_identity
+          end
+
           def initialize(fees:)
             @fees = fees
           end

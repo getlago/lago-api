@@ -42,6 +42,37 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::ChargeFeeGroup do
     end
   end
 
+  describe ".amounts_cents" do
+    subject(:amounts) { described_class.amounts_cents(items) }
+
+    let(:coupon1) { 100.4.to_d }
+    let(:coupon2) { 200.4.to_d }
+    let(:add_on_fee) do
+      build_stubbed(:add_on_fee, invoice:, amount_cents: 500, precise_amount_cents: 500,
+        precise_coupons_amount_cents: 199.2.to_d)
+    end
+    let(:items) { described_class.build([fee1, fee2, add_on_fee]) }
+
+    it "sends the sum of the allocated fee amounts for a grouped charge" do
+      group, add_on = items
+
+      # Fees of 199.6, 499.6 and 300.8 allocate to 200, 499 and 301.
+      expect(amounts[group]).to eq(699)
+      expect(amounts[add_on]).to eq(301)
+      expect(amounts.values.sum).to eq(1000)
+    end
+
+    context "with unsaved fees" do
+      let(:fee1) { build(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 0.5.to_d) }
+      let(:fee2) { build(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 0.5.to_d) }
+      let(:items) { [fee1, fee2] }
+
+      it "keeps one amount per fee" do
+        expect(amounts.values_at(fee1, fee2)).to eq([300, 299])
+      end
+    end
+  end
+
   describe "the payload interface" do
     let(:charge) { create(:standard_charge) }
 
