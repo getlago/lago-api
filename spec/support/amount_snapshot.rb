@@ -5,7 +5,7 @@
 module AmountSnapshot
   MODELS = %w[
     Invoice Fee Credit Invoice::AppliedTax Fee::AppliedTax
-    CreditNote CreditNoteItem CreditNote::AppliedTax WalletTransaction
+    CreditNote CreditNoteItem CreditNote::AppliedTax WalletTransaction Wallet AppliedCoupon
   ].freeze
   LABEL_COLUMNS = %w[
     currency status invoice_type fee_type payment_status tax_status
@@ -13,6 +13,8 @@ module AmountSnapshot
   ].freeze
   NUMERIC_TYPES = %i[integer decimal float].freeze
   EXCLUDED_COLUMNS = %w[lock_version].freeze
+  # A generated prefix ends with four characters of a random id: see Organization.document_number_prefix_for.
+  GENERATED_NUMBER_PREFIX = /\A.{0,3}-[0-9A-F]{4}-/
   # Read once at load: some specs stub ENV, and a read from a hook would hit their stub.
   PATH = ENV["LAGO_AMOUNT_SNAPSHOT"].presence
 
@@ -38,17 +40,38 @@ module AmountSnapshot
     example.metadata[:file_path].include?("/spec/scenarios/")
   end
 
-  def rows(model)
+  def rows(model, records = model.unscoped)
     names = columns(model)
-    model.unscoped.map { |record|
-      record.attributes.slice(*names).transform_values { |v| v.is_a?(BigDecimal) ? v.to_s("F") : v }
+    records.map { |record|
+      values = record.attributes.slice(*names).transform_values { |v| v.is_a?(BigDecimal) ? v.to_s("F") : v }
+      values.merge(derived_values(record))
     }.sort_by(&:to_json)
+  end
+
+  def derived_values(record)
+    case record
+    when Invoice
+      # Nested, as nothing else names an invoice the same way in two runs: ids are random and drafts share a number.
+      {"fees" => rows(Fee, Fee.unscoped.where(invoice_id: record.id))}
+    when AppliedCoupon
+      # As in AppliedCoupons::AmountService: a percentage or repeated coupon has no remaining amount.
+      limited = record.once? && record.coupon&.fixed_amount?
+      {"remaining_amount_cents" => (record.remaining_amount if limited)}
+    else
+      {}
+    end
+  end
+
+  # Not in the invoice rows: which invoice gets which number can depend on the order of random ids.
+  def invoice_numbers
+    Invoice.unscoped.pluck(:number).map { |number| number.sub(GENERATED_NUMBER_PREFIX, "") }.sort
   end
 
   def line(example)
     {
       example: example.full_description,
       file: example.metadata[:file_path],
+      invoice_numbers:,
       records: MODELS.index_with { |name| rows(name.constantize) }
     }.to_json
   end
