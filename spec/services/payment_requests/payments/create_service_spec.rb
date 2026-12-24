@@ -81,6 +81,39 @@ RSpec.describe PaymentRequests::Payments::CreateService do
         .and_return(service_result)
     end
 
+    context "when an invoice is paid by hand while the provider refuses the charge", :premium do
+      let(:service_result) do
+        provider_class::Result.new.tap do |r|
+          r.payment = instance_double(Payment, payable_payment_status: "failed")
+        end
+      end
+
+      before do
+        payment_request.invoices.load
+        allow(provider_service).to receive(:call!) do
+          Payments::ManualCreateService.call!(
+            organization:, params: {invoice_id: invoice_1.id, amount_cents: 200, reference: "wire-1"}
+          )
+          service_result
+        end
+      end
+
+      {"v1" => :subscription, "v2" => :contract}.each do |version, invoice_type|
+        context "with #{version} invoices" do
+          let(:invoice_1) do
+            create(:invoice, organization:, customer:, invoice_type:, total_amount_cents: 200, currency: "USD", ready_for_payment_processing: true)
+          end
+
+          it "keeps the paid invoice paid and fails the other one" do
+            create_service.call
+
+            expect(invoice_1.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
+            expect(invoice_2.reload).to have_attributes(payment_status: "failed", total_paid_amount_cents: 0)
+          end
+        end
+      end
+    end
+
     context "with adyen payment provider" do
       let(:provider) { "adyen" }
       let(:payment_provider) { create(:adyen_provider, code: payment_provider_code, organization:) }
