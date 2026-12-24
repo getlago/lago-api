@@ -14,6 +14,34 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
     "#{described_class::UNTRUSTED_DATA_NOTICE}\n<untrusted_data_#{nonce}>\n#{text}\n</untrusted_data_#{nonce}>"
   end
 
+  def tool_call_reply(*ids)
+    {"outputs" => [], "tool_calls" => ids.map { |id| {"id" => id, "type" => "function", "function" => {"name" => "get_customer", "arguments" => "{}"}} }}
+  end
+
+  # Models the Mistral rule: a conversation with function calls that have no result refuses any other input.
+  def stub_mistral_conversation(replies, pending_calls)
+    allow(mistral_client).to receive(:append_to_conversation) do |inputs:, **_args, &_block|
+      answered = inputs.select { |input| input[:type] == "function.result" }.map { |input| input[:tool_call_id] }
+      missing = pending_calls - answered
+
+      if inputs.any? { |input| input[:type] != "function.result" } && missing.any?
+        body = {
+          object: "Error",
+          message: "Cannot append other inputs while function results are still missing. " \
+            "Provide function results first for: [#{missing.map { |id| "'#{id}'" }.join(", ")}]",
+          type: "invalid_request_error",
+          code: 3001
+        }.to_json
+        raise LagoMcpClient::Mistral::ApiError.new(400, body)
+      end
+
+      pending_calls.replace(missing)
+      reply = replies.shift || {"outputs" => [{"content" => "Done"}]}
+      pending_calls.concat(Array(reply["tool_calls"]).map { |call| call["id"] })
+      reply
+    end
+  end
+
   before do
     allow(LagoMcpClient::Mistral::Client).to receive(:new).and_return(mistral_client)
     allow(LagoMcpClient::RunContext).to receive(:new).with(client: mcp_client).and_return(mcp_context)
@@ -362,6 +390,35 @@ RSpec.describe LagoMcpClient::Mistral::Agent do
         expect(sent_inputs.last).to eq(
           [{tool_call_id: "call_3", result: wrapped("Plan text", nonces.last), type: "function.result", object: "entry"}]
         )
+      end
+    end
+
+    context "when the model asks for tools in three rounds" do
+      let(:conversation_id) { "conv_three_rounds" }
+      let(:pending_calls) { [] }
+
+      before do
+        stub_mistral_conversation(
+          [
+            tool_call_reply("call_1"),
+            tool_call_reply("call_2"),
+            tool_call_reply("call_3"),
+            {"outputs" => [{"content" => "The current usage is 10 EUR."}]}
+          ],
+          pending_calls
+        )
+        allow(mcp_context).to receive(:process_tool_calls) do |calls|
+          calls.map { |call| {tool_call_id: call["id"], content: '{"content":[{"text":"ok"}]}'} }
+        end
+      end
+
+      it "runs every round, answers every call and returns the final answer" do
+        result = agent.chat(user_message) { |_chunk| nil }
+
+        expect(result).to eq("The current usage is 10 EUR.")
+        expect(mcp_context).to have_received(:process_tool_calls).exactly(3).times
+        expect(pending_calls).to be_empty
+        expect { agent.chat("And last month?") { |_chunk| nil } }.not_to raise_error
       end
     end
 
