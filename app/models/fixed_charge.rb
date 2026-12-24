@@ -11,6 +11,8 @@ class FixedCharge < ApplicationRecord
     volume: "volume"
   }.freeze
 
+  CASCADED_ATTRIBUTES = %w[code charge_model properties units].freeze
+
   self.discard_column = :deleted_at
 
   enum :charge_model, CHARGE_MODELS
@@ -50,6 +52,22 @@ class FixedCharge < ApplicationRecord
     charge_model == fixed_charge.charge_model &&
       properties == fixed_charge.properties &&
       units == fixed_charge.units
+  end
+
+  def cascaded_attributes_changed?(old_attrs)
+    attributes.slice(*CASCADED_ATTRIBUTES) != old_attrs.slice(*CASCADED_ATTRIBUTES)
+  end
+
+  # A cascade writes the code to every live child, customized or not.
+  def outdated_children?(cascade_params)
+    return false if cascade_params[:code].blank?
+    return false if cascade_params[:charge_model].to_s != charge_model
+
+    children.where(charge_model:)
+      .where.not(code: cascade_params[:code])
+      .joins(plan: :subscriptions)
+      .where(subscriptions: {status: %w[active pending]})
+      .exists?
   end
 
   def effective_units_for(subscription)

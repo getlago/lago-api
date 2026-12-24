@@ -251,6 +251,56 @@ RSpec.describe FixedCharge do
     end
   end
 
+  describe "#outdated_children?" do
+    subject { fixed_charge.outdated_children?(cascade_params) }
+
+    let(:organization) { create(:organization) }
+    let(:add_on) { create(:add_on, organization:) }
+    let(:plan) { create(:plan, organization:) }
+    let(:child_plan) { create(:plan, organization:, parent: plan) }
+    let(:fixed_charge) { create(:fixed_charge, plan:, organization:, add_on:, code: "setup") }
+    let(:cascade_params) { {code: "setup", charge_model: "standard"} }
+    let(:child_code) { "old_setup" }
+    let(:subscription_status) { :active }
+
+    before do
+      create(:subscription, plan: child_plan, status: subscription_status)
+      create(:fixed_charge, plan: child_plan, organization:, add_on:, parent: fixed_charge, code: child_code, units: 99)
+    end
+
+    it { is_expected.to be(true) }
+
+    context "when the child has the same code" do
+      let(:child_code) { "setup" }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the subscription of the child is pending" do
+      let(:subscription_status) { :pending }
+
+      it { is_expected.to be(true) }
+    end
+
+    context "when the subscription of the child is terminated" do
+      let(:subscription_status) { :terminated }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the cascade does not send a code" do
+      let(:cascade_params) { {charge_model: "standard"} }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "when the cascade does not send a charge model" do
+      let(:cascade_params) { {code: "setup"} }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#parent_or_self" do
     context "when the fixed charge has a parent" do
       let(:parent) { create(:fixed_charge) }
