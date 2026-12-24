@@ -153,8 +153,8 @@ class Customer < ApplicationRecord
   has_one :fonoa_customer, class_name: "IntegrationCustomers::FonoaCustomer"
   has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
   has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
-  has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
-  has_one :salesforce_customer, class_name: "IntegrationCustomers::SalesforceCustomer"
+  has_one :hubspot_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::HubspotCustomer"
+  has_one :salesforce_customer, -> { order(:created_at, :id) }, class_name: "IntegrationCustomers::SalesforceCustomer"
   has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
 
   has_one :default_payment_method, -> { where(is_default: true) }, class_name: "PaymentMethod"
@@ -468,6 +468,10 @@ class Customer < ApplicationRecord
       connection = default_connection(category)
       snapshot[category] = connection if connection
     end
+  end
+
+  def legacy_crm_customer(type)
+    integration_customers.where(type: type.name).order(:created_at, :id).first
   end
 
   def address_changed?
