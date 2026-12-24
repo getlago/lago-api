@@ -1,0 +1,21 @@
+# Two privileges with the same code are refused before any write with
+# `privilege.code: [value_is_duplicated]` in `error_details`
+# (Entitlement::FeatureCreateService#call). The step expects another code for
+# that field.
+kind: flow
+description: fails on API error details with another code
+canary:
+  guards: '`error:` compares the details'
+  fails_with: '"details" => {"privilege.code" => ["value_is_duplicated"]}'
+
+steps:
+  - post: features
+    body:
+      feature:
+        code: seats
+        name: Seats
+        privileges: [{ code: max, value_type: integer }, { code: max, value_type: integer }]
+    error:
+      status: 422
+      code: validation_errors
+      details: { privilege.code: [value_is_invalid] }

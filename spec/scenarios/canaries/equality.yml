@@ -1,0 +1,14 @@
+# Any other value is compared with equality, type included: the integer 10 is
+# not the string "10".
+kind: flow
+description: fails on a value of the same text and another type
+canary:
+  guards: equality compares the type of the value
+  fails_with: 'Actual:   {"value" => 10}'
+
+setup:
+  privilege: { type: value, value: { value: 10 } }
+
+steps:
+  - expect:
+      $privilege: { value: "10" }

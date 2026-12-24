@@ -1,0 +1,536 @@
+# Named actions for scenario steps (spec/scenarios/README.md, "Actions").
+#
+# A REST action takes `name`, `method`, `path`, and optionally `root`,
+# `response_root`, `raw_response` and `api_version`. Its step arguments become
+# the body, under `root` when it is given, or the query string of a `get` or
+# `delete`. The step gives the value under `response_root` of the response, or
+# under `root` when the action has no `response_root`; `raw_response: true`
+# gives the whole response. `:name` in the path takes the argument `name`. A
+# path under /api/ is kept as it is; any other path is relative to
+# `api_version`, or to the api_version of the scenario.
+#
+# A name can have one REST action per `api_version`: a step runs the one of
+# its scenario, or the one its `api_version:` option names. A name with a
+# single action runs it in any scenario.
+#
+# A GraphQL action takes `name` and `graphql`, the query. Each step argument
+# is a variable of the query, or all of them together are the one variable
+# named by `variable`. A name can have one GraphQL action next to its REST
+# actions: a step runs the REST action, and the GraphQL one with
+# `via: graphql`.
+#
+# Any action takes `default_params`: arguments, each a reference such as
+# `$subscription.external_id`. A step that leaves one out gets it when the
+# resource of its reference (`subscription`) is bound before the step.
+
+# Index (a spec checks that it lists every action, in order)
+#
+# Features
+#   create_feature                             v1 v2 graphql  POST /features
+#   get_features                               v1 v2          GET /features
+#   get_feature                                v1 v2 graphql  GET /features/:code
+#   update_feature                             v1 v2          PUT /features/:code
+#   delete_feature                             v1 v2          DELETE /features/:code
+#   create_feature_privilege                   v2             POST /features/:feature_code/privileges
+#   get_feature_privileges                     v2             GET /features/:feature_code/privileges
+#   get_feature_privilege                      v2             GET /features/:feature_code/privileges/:code
+#   update_feature_privilege                   v2             PUT /features/:feature_code/privileges/:code
+#   delete_feature_privilege                   v1 v2          DELETE /features/:feature_code/privileges/:code
+#
+# Plan entitlements
+#   grant_plan_entitlement                     v1 v2          POST /plans/:code/entitlements
+#   update_plan_entitlements                   v1             PATCH /plans/:code/entitlements
+#   get_plan_entitlements                      v1 v2          GET /plans/:code/entitlements
+#   get_plan_entitlement                       v1 v2          GET /plans/:code/entitlements/:feature_code
+#   update_plan_entitlement_value              v2             PUT /plans/:code/entitlements/:feature_code/values/:privilege_code
+#   delete_plan_entitlement                    v1 v2          DELETE /plans/:code/entitlements/:feature_code
+#   delete_plan_entitlement_value              v2             DELETE /plans/:code/entitlements/:feature_code/values/:privilege_code
+#   delete_plan_entitlement_privilege          v1             DELETE /plans/:code/entitlements/:feature_code/privileges/:privilege_code
+#
+# Contracts and their entitlements
+#   create_contract                            v2             POST /contracts
+#   update_contract                            v2             PUT /contracts/:external_id
+#   get_contract                               v2             GET /contracts/:external_id
+#   delete_contract                            v2             DELETE /contracts/:external_id
+#   grant_contract_entitlement                 v2             POST /contracts/:external_id/entitlements
+#   get_contract_entitlements                  v2 graphql     GET /contracts/:external_id/entitlements
+#   get_contract_entitlement                   v2             GET /contracts/:external_id/entitlements/:feature_code
+#   update_contract_entitlement_value          v2             PUT /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+#   delete_contract_entitlement                v2             DELETE /contracts/:external_id/entitlements/:feature_code
+#   delete_contract_entitlement_value          v2             DELETE /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+#   update_contract_entitlement                graphql        GraphQL only
+#
+# Subscription entitlements (v1)
+#   get_subscription_entitlements              v1             GET /subscriptions/:external_id/entitlements
+#   update_subscription_entitlements           v1             PATCH /subscriptions/:external_id/entitlements
+#   delete_subscription_entitlement            v1             DELETE /subscriptions/:external_id/entitlements/:feature_code
+#   delete_subscription_entitlement_privilege  v1             DELETE /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
+#
+# Plan charges
+#   update_plan_charge                         v1             PUT /plans/:plan_code/charges/:code
+#
+# Events
+#   ingest_event                               v1             POST /events
+#
+# Invoices
+#   get_invoices                               v1             GET /invoices
+#   get_invoice                                v1             GET /invoices/:lago_id
+#   refresh_invoice                            v1             PUT /invoices/:lago_id/refresh
+#   finalize_invoice                           v1             PUT /invoices/:lago_id/finalize
+#   void_invoice                               v1             POST /invoices/:lago_id/void
+
+# Features
+
+- name: create_feature
+  method: post
+  path: /features
+  root: feature
+  api_version: 1
+
+- name: create_feature
+  method: post
+  path: /features
+  root: feature
+  api_version: 2
+
+- name: create_feature
+  variable: input
+  graphql: |
+    mutation($input: CreateFeatureInput!) {
+      createFeature(input: $input) {
+        id code name description privilegesCount
+        privileges { code name valueType config { selectOptions } }
+      }
+    }
+
+- name: get_features
+  method: get
+  path: /features
+  response_root: features
+  api_version: 1
+
+- name: get_features
+  method: get
+  path: /features
+  response_root: features
+  api_version: 2
+
+- name: get_feature
+  method: get
+  path: /features/:code
+  response_root: feature
+  api_version: 1
+  default_params:
+    code: $feature.code
+
+- name: get_feature
+  method: get
+  path: /features/:code
+  response_root: feature
+  api_version: 2
+  default_params:
+    code: $feature.code
+
+- name: get_feature
+  default_params:
+    code: $feature.code
+  graphql: |
+    query($code: String!) {
+      feature(code: $code) {
+        id code name description privilegesCount
+        privileges { code name valueType config { selectOptions } }
+      }
+    }
+
+- name: update_feature
+  method: put
+  path: /features/:code
+  root: feature
+  api_version: 1
+  default_params:
+    code: $feature.code
+
+- name: update_feature
+  method: put
+  path: /features/:code
+  root: feature
+  api_version: 2
+  default_params:
+    code: $feature.code
+
+- name: delete_feature
+  method: delete
+  path: /features/:code
+  response_root: feature
+  api_version: 1
+  default_params:
+    code: $feature.code
+
+- name: delete_feature
+  method: delete
+  path: /features/:code
+  response_root: feature
+  api_version: 2
+  default_params:
+    code: $feature.code
+
+- name: create_feature_privilege
+  method: post
+  path: /features/:feature_code/privileges
+  root: privilege
+  api_version: 2
+  default_params:
+    feature_code: $feature.code
+
+- name: get_feature_privileges
+  method: get
+  path: /features/:feature_code/privileges
+  response_root: privileges
+  api_version: 2
+  default_params:
+    feature_code: $feature.code
+
+- name: get_feature_privilege
+  method: get
+  path: /features/:feature_code/privileges/:code
+  response_root: privilege
+  api_version: 2
+  default_params:
+    feature_code: $feature.code
+
+- name: update_feature_privilege
+  method: put
+  path: /features/:feature_code/privileges/:code
+  root: privilege
+  api_version: 2
+  default_params:
+    feature_code: $feature.code
+
+- name: delete_feature_privilege
+  method: delete
+  path: /features/:feature_code/privileges/:code
+  response_root: feature
+  api_version: 1
+  default_params:
+    feature_code: $feature.code
+
+- name: delete_feature_privilege
+  method: delete
+  path: /features/:feature_code/privileges/:code
+  response_root: privilege
+  api_version: 2
+  default_params:
+    feature_code: $feature.code
+
+
+# Plan entitlements: v1 grants several features under `entitlements`.
+
+- name: grant_plan_entitlement
+  method: post
+  path: /plans/:code/entitlements
+  root: entitlements
+  api_version: 1
+  default_params:
+    code: $plan.code
+
+- name: grant_plan_entitlement
+  method: post
+  path: /plans/:code/entitlements
+  root: entitlement
+  response_root: plan_entitlement
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+
+- name: update_plan_entitlements
+  method: patch
+  path: /plans/:code/entitlements
+  root: entitlements
+  api_version: 1
+  default_params:
+    code: $plan.code
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  response_root: entitlements
+  api_version: 1
+  default_params:
+    code: $plan.code
+
+- name: get_plan_entitlements
+  method: get
+  path: /plans/:code/entitlements
+  response_root: plan_entitlements
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+
+- name: get_plan_entitlement
+  method: get
+  path: /plans/:code/entitlements/:feature_code
+  response_root: entitlement
+  api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
+
+- name: get_plan_entitlement
+  method: get
+  path: /plans/:code/entitlements/:feature_code
+  response_root: plan_entitlement
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
+
+- name: update_plan_entitlement_value
+  method: put
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  response_root: plan_entitlement
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
+
+- name: delete_plan_entitlement
+  method: delete
+  path: /plans/:code/entitlements/:feature_code
+  response_root: entitlement
+  api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
+
+- name: delete_plan_entitlement
+  method: delete
+  path: /plans/:code/entitlements/:feature_code
+  response_root: plan_entitlement
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
+
+- name: delete_plan_entitlement_value
+  method: delete
+  path: /plans/:code/entitlements/:feature_code/values/:privilege_code
+  response_root: plan_entitlement
+  api_version: 2
+  default_params:
+    code: $catalog_plan.code
+    feature_code: $feature.code
+
+- name: delete_plan_entitlement_privilege
+  method: delete
+  path: /plans/:code/entitlements/:feature_code/privileges/:privilege_code
+  response_root: entitlement
+  api_version: 1
+  default_params:
+    code: $plan.code
+    feature_code: $feature.code
+
+
+# Contracts and their entitlements
+
+- name: create_contract
+  method: post
+  path: /contracts
+  root: contract
+  api_version: 2
+  default_params:
+    external_customer_id: $customer.external_id
+    plan_code: $catalog_plan.code
+
+- name: update_contract
+  method: put
+  path: /contracts/:external_id
+  root: contract
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+
+- name: get_contract
+  method: get
+  path: /contracts/:external_id
+  response_root: contract
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+
+- name: delete_contract
+  method: delete
+  path: /contracts/:external_id
+  response_root: contract
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+
+- name: grant_contract_entitlement
+  method: post
+  path: /contracts/:external_id/entitlements
+  root: entitlement
+  response_root: contract_entitlement
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+
+- name: get_contract_entitlements
+  method: get
+  path: /contracts/:external_id/entitlements
+  response_root: contract_entitlements
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+
+- name: get_contract_entitlements
+  default_params:
+    contractId: $contract.lago_id
+  graphql: |
+    query($contractId: ID!) {
+      contractEntitlements(contractId: $contractId) { collection { code privileges { code value } } }
+    }
+
+- name: get_contract_entitlement
+  method: get
+  path: /contracts/:external_id/entitlements/:feature_code
+  response_root: contract_entitlement
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
+
+- name: update_contract_entitlement_value
+  method: put
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  response_root: contract_entitlement
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
+
+- name: delete_contract_entitlement
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code
+  response_root: contract_entitlement
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
+
+- name: delete_contract_entitlement_value
+  method: delete
+  path: /contracts/:external_id/entitlements/:feature_code/values/:privilege_code
+  response_root: contract_entitlement
+  api_version: 2
+  default_params:
+    external_id: $contract.external_id
+    feature_code: $feature.code
+
+- name: update_contract_entitlement
+  default_params:
+    contractId: $contract.lago_id
+  graphql: |
+    mutation($contractId: ID!, $entitlement: EntitlementInput!) {
+      updateContractEntitlement(input: {contractId: $contractId, entitlement: $entitlement}) {
+        code privileges { code value }
+      }
+    }
+
+
+# Subscription entitlements (v1)
+
+- name: get_subscription_entitlements
+  method: get
+  path: /subscriptions/:external_id/entitlements
+  response_root: entitlements
+  api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+
+- name: update_subscription_entitlements
+  method: patch
+  path: /subscriptions/:external_id/entitlements
+  root: entitlements
+  api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+
+- name: delete_subscription_entitlement
+  method: delete
+  path: /subscriptions/:external_id/entitlements/:feature_code
+  response_root: entitlements
+  api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+    feature_code: $feature.code
+
+- name: delete_subscription_entitlement_privilege
+  method: delete
+  path: /subscriptions/:external_id/entitlements/:feature_code/privileges/:privilege_code
+  response_root: entitlements
+  api_version: 1
+  default_params:
+    external_id: $subscription.external_id
+    feature_code: $feature.code
+
+# Plan charges
+
+- name: update_plan_charge
+  method: put
+  path: /plans/:plan_code/charges/:code
+  root: charge
+  api_version: 1
+  default_params:
+    plan_code: $plan.code
+
+# Events
+
+- name: ingest_event
+  method: post
+  path: /events
+  root: event
+  api_version: 1
+  default_params:
+    external_subscription_id: $subscription.external_id
+
+# Invoices
+
+- name: get_invoices
+  method: get
+  path: /invoices
+  response_root: invoices
+  api_version: 1
+  default_params:
+    external_customer_id: $customer.external_id
+
+- name: get_invoice
+  method: get
+  path: /invoices/:lago_id
+  response_root: invoice
+  api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
+
+- name: refresh_invoice
+  method: put
+  path: /invoices/:lago_id/refresh
+  response_root: invoice
+  api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
+
+- name: finalize_invoice
+  method: put
+  path: /invoices/:lago_id/finalize
+  response_root: invoice
+  api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id
+
+- name: void_invoice
+  method: post
+  path: /invoices/:lago_id/void
+  response_root: invoice
+  api_version: 1
+  default_params:
+    lago_id: $invoice.lago_id

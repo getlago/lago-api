@@ -1,0 +1,16 @@
+# `~exact` applies to every nested hash: the privilege has a `value_type` the
+# expected privilege does not list.
+kind: flow
+description: fails on a key the exact hash does not list, in a nested hash
+canary:
+  guards: '`~exact:` checks that the hash and the hashes nested in it have no other key'
+  fails_with: '"value_type" => "integer"'
+
+setup:
+  feature:
+    type: value
+    value: { code: seats, privileges: [{ code: max, value_type: integer }] }
+
+steps:
+  - expect:
+      $feature: { ~exact: { code: seats, privileges: [{ code: max }] } }

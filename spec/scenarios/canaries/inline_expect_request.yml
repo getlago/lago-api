@@ -1,0 +1,12 @@
+# `expect` next to a REST step compares the response of that step: the
+# feature is named `storage`, not `Storage`.
+kind: flow
+description: fails on a REST response that does not match the inline expectation
+canary:
+  guards: '`expect` next to a REST step compares its response'
+  fails_with: 'The result of step 1 (post) does not match'
+
+steps:
+  - post: features
+    body: { feature: { code: storage, name: storage } }
+    expect: { code: storage, name: Storage }

@@ -1,0 +1,13 @@
+# `~not` rejects the value it names.
+kind: flow
+description: fails on the value a not expectation excludes
+canary:
+  guards: '`~not` rejects the excluded value'
+  fails_with: 'Actual:   "pending"'
+
+setup:
+  status: { type: value, value: pending }
+
+steps:
+  - expect:
+      $status: { ~not: pending }

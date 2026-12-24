@@ -1,0 +1,16 @@
+# `~length` counts the items of a list: a list of 2 items does not have a
+# length of 1, even when `~match` would accept it.
+kind: flow
+description: fails on a list of another length
+canary:
+  guards: '`~length` checks the number of items'
+  fails_with: '"~length" => 2'
+
+setup:
+  privileges: { type: value, value: [{ code: a }, { code: b }] }
+
+steps:
+  - expect:
+      $privileges:
+        ~length: 1
+        ~match: { ~unordered: [{ code: a }, { code: b }] }

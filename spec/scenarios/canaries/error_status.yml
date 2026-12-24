@@ -1,0 +1,11 @@
+# GET /api/v1/features/missing answers 404 (Api::V1::FeaturesController#show).
+# The step expects 422.
+kind: flow
+description: fails on an API error with another status
+canary:
+  guards: '`error:` checks the HTTP status'
+  fails_with: 'Actual:   {"status" => 404}'
+
+steps:
+  - get: features/missing
+    error: { status: 422 }

@@ -1,0 +1,13 @@
+# `~decimal` compares the value of a numeric string: 1550.5 is not 1550.
+kind: flow
+description: fails on a numeric string of another value
+canary:
+  guards: '`~decimal:` compares the value of a numeric string'
+  fails_with: 'Actual:   {"units" => "1550.5"}'
+
+setup:
+  usage: { type: value, value: { units: "1550.5" } }
+
+steps:
+  - expect:
+      $usage: { units: { ~decimal: 1550 } }

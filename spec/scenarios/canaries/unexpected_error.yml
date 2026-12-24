@@ -1,0 +1,9 @@
+# GET /api/v1/features/missing answers 404, and the step has no `error:`.
+kind: flow
+description: fails on an API error the step does not expect
+canary:
+  guards: a request that answers 4xx fails a step without `error:`
+  fails_with: 'GET /api/v1/features/missing answered 404'
+
+steps:
+  - get: features/missing

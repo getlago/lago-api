@@ -1,0 +1,14 @@
+# `~exact` needs every key it lists in the actual hash: `description` is not
+# there.
+kind: flow
+description: fails on a key the exact hash lists and the actual hash does not have
+canary:
+  guards: '`~exact:` checks that every listed key is present'
+  fails_with: '"description" => "<missing>"'
+
+setup:
+  feature: { type: value, value: { code: seats, name: Seats } }
+
+steps:
+  - expect:
+      $feature: { ~exact: { code: seats, name: Seats, description: null } }
