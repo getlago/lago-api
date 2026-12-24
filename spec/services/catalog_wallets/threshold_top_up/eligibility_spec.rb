@@ -505,6 +505,15 @@ describe CatalogWallets::ThresholdTopUp::Eligibility do
           expect(eligibility.due?).to be(true)
         end
 
+        context "with a revenue-share partner account", :premium do
+          let(:organization) { create(:organization, premium_integrations: %w[revenue_share]) }
+          let(:customer_attributes) { {account_type: "partner"} }
+
+          it "does not start a payment-gated top-up" do
+            expect(eligibility.due?).to be(false)
+          end
+        end
+
         context "with a credit allocation that does not wait for payment" do
           let(:invoice_requires_successful_payment) { false }
 

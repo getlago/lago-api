@@ -76,8 +76,7 @@ module CatalogWallets
         customer.error_details.tax_error.exists?
       end
 
-      # Without a provider, leave the purchase pending like a manual top-up. With a configured
-      # provider, check the customer's payment setup as Invoices::Payments::CreateService does.
+      # Match manual top-ups only when no provider is configured; keep the existing guard for incomplete payment setup.
       def payment_setup_blocks_top_up?
         return true if customer.partner_account?
         return false if customer.payment_provider.blank?
