@@ -83,11 +83,7 @@ module Invoices
       gated = invoice.subscriptions.find(&:payment_gated?)
       return unless gated
 
-      Subscriptions::ActivationRules::Payment::EvaluateService.call!(
-        rule: gated.activation_rules.payment.sole,
-        status: :satisfied
-      )
-      Subscriptions::ActivationRules::ResolveSubscriptionStatusService.call!(subscription: gated)
+      Subscriptions::ActivationRules::Payment::SatisfyForZeroAmountService.call!(subscription: gated)
     end
 
     def customer
