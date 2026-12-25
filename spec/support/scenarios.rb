@@ -53,6 +53,10 @@ end
 # The extensions that do not have their own file yet.
 require_relative "scenarios/legacy"
 
+%w[env organizations].each do |file|
+  require_relative "scenarios/#{file}"
+end
+
 # The order matters for the hooks: the organization exists before the recorders that need it start.
 Scenarist.configure(:lago, root: Scenarios::ROOT) do |config|
   api_keys = Scenarios::ApiKeys.new
