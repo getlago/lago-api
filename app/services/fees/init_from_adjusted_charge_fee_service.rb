@@ -35,7 +35,9 @@ module Fees
 
     def amount_attributes
       if charge.applied_pricing_unit
-        pricing_unit_usage.to_fiat_currency_cents(currency)
+        pricing_unit_usage
+          .to_fiat_currency_cents(currency)
+          .slice(:amount_cents, :precise_amount_cents, :unit_amount_cents, :precise_unit_amount)
       else
         super
       end
