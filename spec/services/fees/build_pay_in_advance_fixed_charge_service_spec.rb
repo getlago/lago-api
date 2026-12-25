@@ -52,6 +52,36 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee.units).to eq(10)
       expect(result.fee.amount_cents).to eq(10_000) # 10 units * $10 = $100
     end
+
+    context "when the subscription has its own billing entity" do
+      let(:billing_entity) { create(:billing_entity, organization:) }
+      let(:subscription) do
+        create(
+          :subscription,
+          organization:,
+          customer:,
+          plan:,
+          billing_entity:,
+          status: :active,
+          started_at: Time.zone.parse("2024-03-01")
+        )
+      end
+
+      it "assigns the billing entity of the subscription" do
+        expect(billing_entity).not_to eq(organization.default_billing_entity)
+        expect(result.fee.billing_entity_id).to eq(billing_entity.id)
+      end
+    end
+
+    context "when the plan is in USD" do
+      let(:customer) { create_default(:customer, organization:, currency: "USD") }
+      let(:plan) { create(:plan, organization:, interval: "monthly", pay_in_advance: true, amount_currency: "USD") }
+
+      it "creates the fee in the currency of the plan" do
+        expect(result.fee.amount_currency).to eq("USD")
+        expect(result.fee.amount_cents).to eq(10_000) # 10 units * $10 = $100
+      end
+    end
   end
 
   context "when units increase (delta is positive)" do
