@@ -177,7 +177,7 @@ module Invoices
 
         unless invoice.draft?
           invoice.issuing_date = @contract_issuing_date || @purchase_issuing_date || invoice.issuing_date_on_finalization
-          invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+          invoice.assign_payment_due_date
         end
 
         Invoices::ComputeAmountsFromFees.call!(invoice:, provider_taxes:)

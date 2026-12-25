@@ -580,6 +580,11 @@ class Invoice < ApplicationRecord
   # Assigns without saving: the caller saves the invoice with its other changes.
   def assign_finalization_dates
     self.issuing_date = issuing_date_on_finalization
+    assign_payment_due_date
+  end
+
+  # Follows the issuing date the caller has set, and does not save either.
+  def assign_payment_due_date
     self.payment_due_date = snapshotted_payment_term.due_date_for(issuing_date)
   end
 

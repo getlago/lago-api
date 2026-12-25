@@ -28,7 +28,7 @@ module Invoices
         invoice.issuing_date += issuing_date_adjustment - previous.issuing_date_adjustment
         invoice.expected_finalization_date += grace_period - previous.grace_period
       end
-      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+      invoice.assign_payment_due_date
     end
 
     private

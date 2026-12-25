@@ -4272,6 +4272,35 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#assign_payment_due_date" do
+    subject(:assign_due_date) do
+      # 2026-03-11T05:00Z is 2026-03-10T22:00 in Los Angeles (UTC-7)
+      travel_to(Time.utc(2026, 3, 11, 5)) { invoice.assign_payment_due_date }
+    end
+
+    let(:customer) { create(:customer, organization:, timezone: "America/Los_Angeles") }
+    let(:invoice) do
+      create(:invoice, organization:, customer:, issuing_date: Date.new(2026, 3, 8),
+        payment_due_date: Date.new(2026, 3, 8), payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+    end
+
+    it "computes the due date from the issuing date of the invoice, not from the current day" do
+      assign_due_date
+
+      expect(invoice).to have_attributes(
+        issuing_date: Date.new(2026, 3, 8),
+        payment_due_date: Date.new(2026, 4, 7) # 2026-03-08 + net 30 days
+      )
+    end
+
+    it "does not save the invoice" do
+      assign_due_date
+
+      expect(invoice).to have_changes_to_save
+      expect(invoice.reload.payment_due_date).to eq(Date.new(2026, 3, 8))
+    end
+  end
+
   describe "#payment_term_label" do
     it "labels the snapshotted term against the invoice issuing date" do
       invoice = build(
