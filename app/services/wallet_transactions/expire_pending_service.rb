@@ -12,6 +12,9 @@ module WalletTransactions
   # 3DS challenge, the bank transfer, the payment link): a late payment would otherwise take
   # money for a failed top-up. A payment that is actually moving (a card charge processing,
   # a direct debit settling) is left to finish.
+  #
+  # A top-up of a terminated wallet expires at once, without waiting for its payment: credits
+  # settled there could no longer be used, voided or refunded (Wallets::TerminateService).
   class ExpirePendingService < BaseService
     Result = BaseResult[:wallet_transaction]
 
@@ -75,7 +78,7 @@ module WalletTransactions
       wallet_transaction.inbound? &&
         wallet_transaction.pending? &&
         wallet_transaction.invoice_requires_successful_payment? &&
-        wallet_transaction.created_at <= (paid_by_hand? ? PAID_BY_HAND_TIMEOUT : TIMEOUT).ago
+        (wallet_terminated? || wallet_transaction.created_at <= (paid_by_hand? ? PAID_BY_HAND_TIMEOUT : TIMEOUT).ago)
     end
 
     # Same order as PaymentMethods::DetermineService#determine_credit_payment_method: the top-up's own
@@ -168,7 +171,13 @@ module WalletTransactions
       false
     end
 
+    def wallet_terminated?
+      wallet_transaction.wallet.terminated?
+    end
+
     def waiting_for_wire?(intent)
+      return false if wallet_terminated?
+
       intent.payment_method_type == "customer_balance" &&
         wallet_transaction.created_at > BANK_TRANSFER_TIMEOUT.ago
     end
