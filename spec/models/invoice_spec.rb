@@ -4239,6 +4239,37 @@ RSpec.describe Invoice do
         )
       end
     end
+
+    context "when a recurring contract invoice was created in another timezone than the customer's" do
+      subject(:assign_dates) { travel_to(Time.utc(2026, 2, 4, 12)) { invoice.assign_finalization_dates } }
+
+      let(:invoice) do
+        create(:invoice, :pending, organization:, customer:, invoice_type: :contract, timezone: "America/Los_Angeles",
+          issuing_date: Date.new(2026, 1, 31), payment_due_date: Date.new(2026, 3, 2),
+          payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+      end
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:contract) { create(:contract, organization:, customer:) }
+
+      before do
+        # Both instants are on 2026-02-01 in Los Angeles (UTC-8): 00:00 and 18:00
+        create(:billing_operation, organization:, invoice:, reason: :periodic_continuation,
+          contract_rate_card: create(:contract_rate_card, organization:, contract:),
+          billing_at: Time.utc(2026, 2, 1, 8), target_cycle_started_at: Time.utc(2026, 2, 1, 8),
+          processed_at: Time.utc(2026, 2, 2, 2))
+      end
+
+      it "issues the invoice on the processing day in the invoice's timezone" do
+        assign_dates
+
+        expect(invoice).to have_attributes(
+          issuing_date: Date.new(2026, 2, 1),
+          payment_due_date: Date.new(2026, 3, 3) # 2026-02-01 + net 30 days
+        )
+      end
+    end
   end
 
   describe "#payment_term_label" do
