@@ -3,7 +3,7 @@
 require_relative "../../gems/scenarist/lib/scenarist"
 %w[
   adapters/rspec http http/rails_session graphql jobs time_travel time_travel/active_support_clock
-  recorded_calls recorded_calls/webmock catalog
+  recorded_calls recorded_calls/webmock catalog builders
 ].each { |file| require_relative "../../gems/scenarist/lib/scenarist/#{file}" }
 
 # Declarative scenarios: a YAML file under spec/scenarios describes examples, and Scenarist
