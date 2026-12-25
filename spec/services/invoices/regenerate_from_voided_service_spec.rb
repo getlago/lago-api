@@ -808,7 +808,15 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
-    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last do
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last,
+      before_commit: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Invoices::Payments::CreateService
+      ] do
       let(:publish_call) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) }
     end
 

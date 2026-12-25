@@ -88,7 +88,14 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
         allow(Invoices::Payments::CreateService).to receive(:call_async)
       end
 
-      it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false, order: :no_payment do
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false, order: :no_payment,
+        before_commit: [
+          SendWebhookJob,
+          Utils::ActivityLog,
+          Invoices::GenerateDocumentsJob,
+          Integrations::Aggregator::Invoices::CreateJob,
+          Integrations::Aggregator::Invoices::Hubspot::CreateJob
+        ] do
         let(:publish_call) { described_class.call(invoice:) }
       end
 

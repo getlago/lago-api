@@ -955,7 +955,15 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         let(:service_call) { pull_taxes_service.call }
       end
 
-      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last do
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last,
+        before_commit: [
+          SendWebhookJob,
+          Utils::ActivityLog,
+          Invoices::GenerateDocumentsJob,
+          Integrations::Aggregator::Invoices::CreateJob,
+          Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+          Invoices::Payments::CreateService
+        ] do
         let(:publish_call) { pull_taxes_service.call }
       end
 

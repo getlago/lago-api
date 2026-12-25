@@ -6,7 +6,9 @@
 # `order` adds an example on the full order of the steps and on the transaction of the service: `:payment_last`,
 # `:log_last` when the activity log comes after the payment, or `:no_payment` for a service that requests no payment.
 # `payment: false` only leaves out the "requests a payment" example, so it can go with `order: :payment_last`.
-RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit: false, payment: true, log_after_commit: after_commit, order: nil|
+# `before_commit`, used with `order`, is passed to "publishes an invoice in order".
+# Progressive billing leaves it out: `Idempotency.transaction` refuses to run inside another transaction.
+RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit: false, payment: true, log_after_commit: after_commit, order: nil, before_commit: nil|
   def enqueue_matcher(job, after_commit)
     after_commit ? have_enqueued_job_after_commit(job) : have_enqueued_job(job)
   end
@@ -100,7 +102,7 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
         no_payment: [SendWebhookJob, Utils::ActivityLog, *jobs]
       }.fetch(order)
 
-      it_behaves_like "publishes an invoice in order", webhook:, steps:
+      it_behaves_like "publishes an invoice in order", webhook:, steps:, before_commit:
     end
   end
 end
@@ -111,7 +113,9 @@ end
 # `steps` lists the job classes, `Utils::ActivityLog` for the log and `Invoices::Payments::CreateService` for the
 # payment request. Every job of `recorded_jobs` is recorded, so one that is missing from `steps` fails the example.
 # `in_transaction` lists the steps that run before the commit of the service.
-RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_transaction: []|
+# `before_commit` adds an example that calls the service inside a transaction of the caller. It lists the steps that run
+# before the commit of that transaction: `[]` for a service that defers every step.
+RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_transaction: [], before_commit: nil|
   let(:publish_steps) { [] }
   let(:transactions_at_steps) { [] }
   let(:publish_webhook) { webhook }
@@ -175,5 +179,20 @@ RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_t
 
     logs = ActivityLogRecorder.logs.select { it.activity_type == webhook }
     expect(logs.map { it.object.id }).to eq([published_invoice.id])
+  end
+
+  if before_commit
+    it "runs only the expected steps before the commit of the caller" do
+      result = nil
+      steps_before_commit = nil
+
+      ApplicationRecord.transaction do
+        result = record_publish_steps { publish_call }
+        steps_before_commit = publish_steps.dup
+      end
+
+      expect(result).to be_success
+      expect(steps_before_commit).to eq(before_commit)
+    end
   end
 end
