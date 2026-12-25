@@ -571,6 +571,38 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
           expect(applied_coupon.reload.status).to eq("active") # 200 left of 900
         end
       end
+
+      context "with a coupon smaller than what the progressive billing credit leaves" do
+        let(:fees_params) do
+          [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 1}]
+        end
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 250, amount_currency: "EUR") }
+
+        before do
+          tax
+          applied_coupon
+        end
+
+        it "adds the coupon to the progressive billing credit and taxes what is left" do
+          invoice = regenerate_result.invoice.reload
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 1000, # 10 units * 1.00
+            progressive_billing_credit_amount_cents: 300,
+            coupons_amount_cents: 250,
+            sub_total_excluding_taxes_amount_cents: 450, # 1000 - 300 - 250
+            taxes_amount_cents: 90, # 20 % of 450
+            total_amount_cents: 540, # 450 + 90
+            payment_status: "pending"
+          )
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 550, # 300 progressive billing credit + 250 * (1000 - 300) / 700 coupon
+            taxes_amount_cents: 90 # 20 % of (1000 - 550)
+          )
+          expect(applied_coupon.reload.status).to eq("terminated")
+        end
+      end
     end
 
     describe "invoice_subscriptions duplication" do

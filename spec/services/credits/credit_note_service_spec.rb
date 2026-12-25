@@ -170,6 +170,23 @@ RSpec.describe Credits::CreditNoteService do
         expect(fee2.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("111.5")) # 100 - 7.5 + 19
         expect(credit_note2.reload.balance_amount_cents).to eq(156) # 500 - 344
       end
+
+      context "when the last credit note is smaller than what is left" do
+        let(:credit_note2) { create(:credit_note, customer:, total_amount_cents: 200, credit_amount_cents: 200, balance_amount_cents: 200) }
+
+        # Current behaviour: the fees owe 445 for an invoice of 444, so the shares add up to 300.67568 for credits of 300.
+        it "splits each credit note by what the previous one leaves on each fee" do
+          result = credit_service.call
+
+          expect(result.credits.map { |credit| [credit.credit_note, credit.amount_cents] })
+            .to eq([[credit_note1, 100], [credit_note2, 200]])
+          # First credit: 100 * 333.5 / 444 = 75.11261, then 75.11261 + 200 * (333.5 - 75.11261) / (444 - 100)
+          expect(fee1.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("225.33784"))
+          # First credit: 100 * 111.5 / 444 = 25.11261, then 25.11261 + 200 * (111.5 - 25.11261) / (444 - 100)
+          expect(fee2.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("75.33784"))
+          expect(credit_note2.reload.balance_amount_cents).to eq(0) # 200 - 200
+        end
+      end
     end
 
     it "creates credits in the database" do
