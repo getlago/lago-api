@@ -193,7 +193,15 @@ RSpec.describe Invoices::PaidCreditService do
       end.to have_enqueued_job(SendWebhookJob)
     end
 
-    it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", payment: false, order: :payment_last do
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", order: :payment_last,
+      before_commit: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Invoices::Payments::CreateService
+      ] do
       let(:publish_call) { invoice_service.call }
     end
 
