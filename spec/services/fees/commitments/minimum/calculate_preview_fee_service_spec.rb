@@ -409,6 +409,7 @@ RSpec.describe Fees::Commitments::Minimum::CalculatePreviewFeeService do
       let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
       let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:) }
       # The preview service passes the charge fee in its total. This example gives that total directly.
+      # The fee created when the event is received is left out: the invoice preview scenario covers the real total.
       let(:preview_fees_amount_cents) { 13_000 } # 10_000 subscription + 3_000 charge
       let(:preview_fees_precise_amount_cents) { 13_000.to_d }
       let(:billed_subscription_fee) do
