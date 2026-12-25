@@ -69,7 +69,7 @@ module Fees
     def amount_result
       return @amount_result if defined?(@amount_result)
 
-      # Built before the pricing structure is read, so a missing charge keeps raising the same error.
+      # Built before the pricing structure is read: a missing usage charge raises on `dynamic?`, not in `PricingStructure`.
       aggregation_result = build_aggregation_result
 
       @amount_result = ChargeModels::Factory
