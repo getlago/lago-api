@@ -40,6 +40,15 @@ module Integrations
         :allocated_amount_cents
       ) do
         def initialize(allocated_amount_cents: nil, **) = super
+
+        # The rate is left out: the services that apply taxes convert it themselves.
+        def applied_tax_attributes
+          {
+            tax_description: type,
+            tax_code: name.parameterize(separator: "_"),
+            tax_name: name
+          }
+        end
       end
     end
   end

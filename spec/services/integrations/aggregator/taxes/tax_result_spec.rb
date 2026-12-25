@@ -68,4 +68,25 @@ RSpec.describe Integrations::Aggregator::Taxes::TaxResult do
       end
     end
   end
+
+  describe Integrations::Aggregator::Taxes::TaxResult::TaxBreakdownItem do
+    describe "#applied_tax_attributes" do
+      subject(:attributes) { item.applied_tax_attributes }
+
+      let(:item) { build(:tax_breakdown_item, name: "GST/HST", type:, rate: "0.10", tax_amount: 990) }
+      let(:type) { "tax" }
+
+      it "returns the text fields of an applied tax, without the rate" do
+        expect(attributes).to eq(tax_description: "tax", tax_code: "gst_hst", tax_name: "GST/HST")
+      end
+
+      context "when the provider gives no type" do
+        let(:type) { nil }
+
+        it "returns no description" do
+          expect(attributes).to eq(tax_description: nil, tax_code: "gst_hst", tax_name: "GST/HST")
+        end
+      end
+    end
+  end
 end
