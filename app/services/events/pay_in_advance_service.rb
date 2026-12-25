@@ -15,10 +15,9 @@ module Events
       return result if all_already_processed?
 
       # NOTE: Temporary condition to support both Postgres and Clickhouse (via kafka)
+      # An event saved in Postgres is always billed here, even if the organization has since
+      # switched to Clickhouse: events-processor skips it, as it was produced with api_post_processed.
       if kafka_producer_enabled?
-        # NOTE: when clickhouse, ignore event coming from postgres (Rest API)
-        return result if event.id.present? && event.organization.clickhouse_events_store?
-
         # NOTE: without clickhouse, ignore events coming from kafka
         return result if event.id.nil? && !event.organization.clickhouse_events_store?
       end
