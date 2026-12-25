@@ -194,20 +194,36 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       preview = preview_invoice
       invoice = bill_invoice
 
-      expect(comparable_amounts(preview)[:totals]).to include(
-        coupons_amount_cents: 0,
-        taxes_amount_cents: 2_500, # 12_500 * 20%
-        total_amount_cents: 15_000 # 12_500 + 2_500
+      expect(comparable_amounts(preview)).to eq(
+        totals: {
+          fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+          coupons_amount_cents: 0, # coupon ignored
+          sub_total_excluding_taxes_amount_cents: 12_500, # 12_500 - 0
+          taxes_amount_cents: 2_500, # 12_500 * 20%
+          sub_total_including_taxes_amount_cents: 15_000, # 12_500 + 2_500
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 15_000 # 12_500 fees + 2_500 taxes
+        },
+        fees: [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
       )
-      expect(comparable_amounts(invoice)[:totals]).to include(
-        coupons_amount_cents: 1_000,
-        taxes_amount_cents: 2_300, # 11_500 * 20%
-        total_amount_cents: 13_800 # 11_500 + 2_300
-      )
-      expect(comparable_amounts(invoice)[:fees]).to eq(
-        [
-          ["charge", 2_500, 300, 25], # taxes (2_500 - 1_000 whole coupon) * 20%
-          ["subscription", 10_000, 2_000, 1] # no coupon share
+      expect(comparable_amounts(invoice)).to eq(
+        totals: {
+          fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+          coupons_amount_cents: 1_000, # fixed coupon
+          sub_total_excluding_taxes_amount_cents: 11_500, # 12_500 - 1_000
+          taxes_amount_cents: 2_300, # 11_500 * 20%
+          sub_total_including_taxes_amount_cents: 13_800, # 11_500 + 2_300
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 13_800 # 11_500 after coupon + 2_300 taxes
+        },
+        fees: [
+          ["charge", 2_500, 300, 25], # 25 units * 100, taxes (2_500 - 1_000 whole coupon) * 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, no coupon share, taxed 20%
         ]
       )
     end
@@ -243,17 +259,43 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       preview = preview_invoice
       invoice = bill_invoice
 
-      expect(comparable_amounts(preview)[:totals]).to include(
-        coupons_amount_cents: 2_250, # 1_000 + 12_500 * 10%
-        sub_total_excluding_taxes_amount_cents: 10_250, # 12_500 - 2_250
-        taxes_amount_cents: 2_070, # from the fees: (12_500 - 1_000 - 1_150) * 20%, not 10_250 * 20%
-        total_amount_cents: 12_320 # 10_250 + 2_070
+      expect(comparable_amounts(preview)).to eq(
+        totals: {
+          fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+          coupons_amount_cents: 2_250, # 1_000 + 12_500 gross fees * 10%
+          sub_total_excluding_taxes_amount_cents: 10_250, # 12_500 - 2_250
+          # From the fees, not 10_250 * 20%. The second coupon is 1_250, but each fee takes its share on its amount net of
+          # the first coupon: 1_250 * (12_500 - 1_000) / 12_500 = 1_150 is deducted from the fees.
+          taxes_amount_cents: 2_070, # (12_500 - 1_000 - 1_150) * 20%
+          sub_total_including_taxes_amount_cents: 12_320, # 10_250 + 2_070
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 12_320 # 10_250 after coupons + 2_070 taxes
+        },
+        fees: [
+          # coupon shares: first 1_000 * 2_500 / 12_500 = 200, second 1_250 * (2_500 - 200) / 12_500 = 230
+          ["charge", 2_500, 414, 25], # 25 units * 100, taxes (2_500 - 200 - 230) * 20%
+          # coupon shares: first 1_000 * 10_000 / 12_500 = 800, second 1_250 * (10_000 - 800) / 12_500 = 920
+          ["subscription", 10_000, 1_656, 1] # 31 days of 31, taxes (10_000 - 800 - 920) * 20%
+        ]
       )
-      expect(comparable_amounts(invoice)[:totals]).to include(
-        coupons_amount_cents: 2_150, # 1_000 + (12_500 - 1_000) * 10%
-        sub_total_excluding_taxes_amount_cents: 10_350, # 12_500 - 2_150
-        taxes_amount_cents: 2_070, # 10_350 * 20%
-        total_amount_cents: 12_420 # 10_350 + 2_070
+      expect(comparable_amounts(invoice)).to eq(
+        totals: {
+          fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+          coupons_amount_cents: 2_150, # 1_000 + (12_500 - 1_000) * 10%
+          sub_total_excluding_taxes_amount_cents: 10_350, # 12_500 - 2_150
+          taxes_amount_cents: 2_070, # 10_350 * 20%
+          sub_total_including_taxes_amount_cents: 12_420, # 10_350 + 2_070
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 12_420 # 10_350 after coupons + 2_070 taxes
+        },
+        fees: [
+          # coupon shares: first 1_000 * 2_500 / 12_500 = 200, second 1_150 * (2_500 - 200) / 11_500 = 230
+          ["charge", 2_500, 414, 25], # 25 units * 100, taxes (2_500 - 200 - 230) * 20%
+          # coupon shares: first 1_000 * 10_000 / 12_500 = 800, second 1_150 * (10_000 - 800) / 11_500 = 920
+          ["subscription", 10_000, 1_656, 1] # 31 days of 31, taxes (10_000 - 800 - 920) * 20%
+        ]
       )
     end
   end
@@ -295,13 +337,25 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
         as: :model
       )
     end
-    let(:billed_fees) do
-      [
-        ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
-        ["fixed_charge", 1_400, 280, 2], # March, 2 units * 700, taxed 20%
-        ["fixed_charge", 3_000, 600, 3], # April, 3 units * 1_000, taxed 20%
-        ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
-      ]
+    let(:billed_amounts) do
+      {
+        totals: {
+          fees_amount_cents: 16_900, # 10_000 subscription + 2_500 charge + 1_400 and 3_000 fixed charges
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 16_900, # 16_900 - 0
+          taxes_amount_cents: 3_380, # 16_900 * 20%
+          sub_total_including_taxes_amount_cents: 20_280, # 16_900 + 3_380
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 20_280 # 16_900 fees + 3_380 taxes
+        },
+        fees: [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          ["fixed_charge", 1_400, 280, 2], # March, 2 units * 700, taxed 20%
+          ["fixed_charge", 3_000, 600, 3], # April, 3 units * 1_000, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
+        ]
+      }
     end
 
     def bill_invoice
@@ -316,8 +370,7 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       invoice = bill_invoice
 
       expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
-      expect(comparable_amounts(invoice)[:fees]).to eq(billed_fees)
-      expect(invoice.total_amount_cents).to eq(20_280) # 16_900 + 3_380 taxes
+      expect(comparable_amounts(invoice)).to eq(billed_amounts)
       expect(comparable_dates(preview)).to eq(comparable_dates(invoice))
       expect(comparable_dates(invoice)).to eq(["2026-04-01", "2026-04-01"])
     end
@@ -332,16 +385,40 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
         invoice = bill_invoice
         starting_invoice = customer.invoices.subscription.order(:created_at).first
 
-        expect(comparable_amounts(starting_invoice)[:fees]).to eq(
-          [
+        expect(comparable_amounts(starting_invoice)).to eq(
+          totals: {
+            fees_amount_cents: 13_000, # 10_000 subscription + 3_000 fixed charge
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 13_000, # 13_000 - 0
+            taxes_amount_cents: 2_600, # 13_000 * 20%
+            sub_total_including_taxes_amount_cents: 15_600, # 13_000 + 2_600
+            credit_notes_amount_cents: 0,
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 15_600 # 13_000 fees + 2_600 taxes
+          },
+          fees: [
             ["fixed_charge", 3_000, 600, 3], # March, 3 units * 1_000, taxed 20%, no fixed charge paid in arrears
             ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
           ]
         )
-        expect(comparable_amounts(preview)[:fees]).to eq(billed_fees - [["fixed_charge", 1_400, 280, 2]])
-        expect(preview[:total_amount_cents]).to eq(18_600) # 15_500 + 3_100 taxes
-        expect(comparable_amounts(invoice)[:fees]).to eq(billed_fees)
-        expect(invoice.total_amount_cents).to eq(20_280) # 16_900 + 3_380 taxes
+        expect(comparable_amounts(preview)).to eq(
+          totals: {
+            fees_amount_cents: 15_500, # 10_000 subscription + 2_500 charge + 3_000 fixed charge
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 15_500, # 15_500 - 0
+            taxes_amount_cents: 3_100, # 15_500 * 20%
+            sub_total_including_taxes_amount_cents: 18_600, # 15_500 + 3_100
+            credit_notes_amount_cents: 0,
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 18_600 # 15_500 fees + 3_100 taxes
+          },
+          fees: [
+            ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+            ["fixed_charge", 3_000, 600, 3], # April, 3 units * 1_000, taxed 20%, no fixed charge paid in arrears
+            ["subscription", 10_000, 2_000, 1] # full month, taxed 20%
+          ]
+        )
+        expect(comparable_amounts(invoice)).to eq(billed_amounts)
       end
     end
   end
@@ -365,16 +442,38 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       invoice = bill_invoice
 
       expect(preview[:progressive_billing_credit_amount_cents]).to eq(0)
-      expect(comparable_amounts(preview)[:totals]).to include(
-        fees_amount_cents: 15_000, # 10_000 + 50 units * 100
-        taxes_amount_cents: 3_000, # 15_000 * 20%
-        total_amount_cents: 18_000 # 15_000 + 3_000
+      expect(comparable_amounts(preview)).to eq(
+        totals: {
+          fees_amount_cents: 15_000, # 10_000 subscription + (25 + 15 + 10) units * 100
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 15_000, # 15_000 - 0
+          taxes_amount_cents: 3_000, # 15_000 * 20%
+          sub_total_including_taxes_amount_cents: 18_000, # 15_000 + 3_000
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 18_000 # 15_000 fees + 3_000 taxes
+        },
+        fees: [
+          ["charge", 5_000, 1_000, 50], # 50 units * 100, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
       )
       expect(invoice.progressive_billing_credit_amount_cents).to eq(4_000)
-      expect(comparable_amounts(invoice)[:totals]).to include(
-        fees_amount_cents: 15_000,
-        taxes_amount_cents: 2_200, # (15_000 - 4_000) * 20%
-        total_amount_cents: 13_200 # 11_000 + 2_200
+      expect(comparable_amounts(invoice)).to eq(
+        totals: {
+          fees_amount_cents: 15_000, # 10_000 subscription + (25 + 15 + 10) units * 100
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 11_000, # 15_000 - 4_000 progressive billing credit
+          taxes_amount_cents: 2_200, # 11_000 * 20%
+          sub_total_including_taxes_amount_cents: 13_200, # 11_000 + 2_200
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 13_200 # 11_000 after credit + 2_200 taxes
+        },
+        fees: [
+          ["charge", 5_000, 200, 50], # 50 units * 100, taxes (5_000 - 4_000 progressive billing credit) * 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
       )
     end
   end
@@ -404,10 +503,23 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
 
       expect(invoice).to be_draft
       expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
-      expect(comparable_amounts(invoice)[:totals]).to include(
-        fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
-        taxes_amount_cents: 2_500, # 12_500 * 20%
-        total_amount_cents: 15_000 # 12_500 + 2_500
+      # Current behaviour, not a contract: the billing entity of the subscription has no tax, and the invoice carries the
+      # 20% tax of the billing entity of the customer.
+      expect(comparable_amounts(invoice)).to eq(
+        totals: {
+          fees_amount_cents: 12_500, # 10_000 subscription + 25 units * 100
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 12_500, # 12_500 - 0
+          taxes_amount_cents: 2_500, # 12_500 * 20%
+          sub_total_including_taxes_amount_cents: 15_000, # 12_500 + 2_500
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 15_000 # 12_500 fees + 2_500 taxes
+        },
+        fees: [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
       )
       expect(comparable_dates(preview)).to eq(["2026-04-01", "2026-05-01"]) # no grace period, then 30 days
       expect(comparable_dates(invoice)).to eq(["2026-04-04", "2026-05-04"]) # 3 days of grace period, then 30 days
