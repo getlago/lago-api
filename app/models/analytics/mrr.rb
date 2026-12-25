@@ -246,12 +246,12 @@ module Analytics
           ),
           weekly AS (
             SELECT
-              DATE_TRUNC('month', issuing_date) - interval '1 month' * generate_series(0, 0, -1) AS month,
+              DATE_TRUNC('month', issuing_date) AS month,
               currency,
               (SUM(amount_cents) / COUNT(*)) * 4.33 AS amount_cents
             FROM invoice_details
             WHERE plan_interval = 'weekly'
-            GROUP BY month, currency
+            GROUP BY month, currency, subscription_id
           ),
           sub_monthly AS (
             SELECT
