@@ -1,0 +1,14 @@
+# The library is plain Ruby: the cops of the Rails application that hosts it do not apply to it.
+inherit_from: ../../.rubocop.yml
+
+Rails:
+  Enabled: false
+
+ThreadSafety:
+  Enabled: false
+
+Lago:
+  Enabled: false
+
+RSpec/SpecFilePathFormat:
+  Enabled: false

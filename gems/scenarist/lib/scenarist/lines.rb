@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Scenarios
+module Scenarist
   # The line numbers of a scenario file, by path: `lines.at("steps", 2)` is the
   # line of the third step, `lines.at("setup", "plan")` the line of the `plan`
   # resource. A mapping entry is on the line of its key, a list item on its own.

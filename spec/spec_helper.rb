@@ -89,8 +89,6 @@ RSpec.configure do |config|
   config.include AdminHelper, type: :request
   config.include ApiHelper, type: :request
   config.include ScenariosHelper
-  config.include Scenarios::Runner, :scenario
-  config.extend Scenarios::ClassMethods, :scenario
   config.include LicenseHelper
   config.include PdfHelper
   config.include InvoiceEmailHelper, type: :mailer
