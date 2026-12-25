@@ -1,9 +1,5 @@
 # frozen_string_literal: true
 
-# Temporary: the extensions of the scenario runner that do not have their own file yet.
-# The library code among them is plain Ruby, and several files are joined here.
-# rubocop:disable Rails, Lint/DuplicateRequire
-
 module Scenarios
   # The rules of the Lago scenario files:
   # - a file says `kind: flow`, and starts with a comment: what it checks and the code that decides it;
@@ -30,4 +26,3 @@ module Scenarios
     end
   end
 end
-# rubocop:enable Rails, Lint/DuplicateRequire

@@ -50,10 +50,7 @@ module Scenarios
   end
 end
 
-# The extensions that do not have their own file yet.
-require_relative "scenarios/legacy"
-
-%w[env organizations api_keys interfaces members billing webhooks activity_logs].each do |file|
+%w[env organizations api_keys interfaces members billing webhooks activity_logs policies].each do |file|
   require_relative "scenarios/#{file}"
 end
 
