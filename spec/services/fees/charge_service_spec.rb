@@ -1692,6 +1692,28 @@ RSpec.describe Fees::ChargeService, :premium do
             expect(result.fees.sole).to have_attributes(units: 3, amount_cents: 6_000) # 3 units * 2_000 cents
           end
         end
+
+        context "when the adjusted fee belongs to another charge" do
+          before { adjusted_fee.update!(charge: create(:standard_charge, plan: subscription.plan, billable_metric:)) }
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee belongs to another subscription" do
+          before { adjusted_fee.update!(subscription: create(:subscription, customer:)) }
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
       end
 
       context "with true-up fee" do

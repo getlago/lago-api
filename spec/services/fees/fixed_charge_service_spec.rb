@@ -1092,6 +1092,40 @@ RSpec.describe Fees::FixedChargeService, :premium do
           expect(result.fee).to have_attributes(units: 5, amount_cents: 155_000) # 5 units * 31_000 cents
         end
       end
+
+      context "when the fixed charge period differs from the subscription period" do
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: Time.zone.parse("2022-04-01"),
+            to_datetime: Time.zone.parse("2022-04-30").end_of_day,
+            charges_from_datetime: Time.zone.parse("2022-03-17"),
+            charges_to_datetime: Time.zone.parse("2022-03-31").end_of_day,
+            fixed_charges_from_datetime: Time.zone.parse("2022-03-17"),
+            fixed_charges_to_datetime: Time.zone.parse("2022-03-31").end_of_day,
+            timestamp: Time.zone.parse("2022-04-01"),
+            charges_duration: 31,
+            fixed_charges_duration: 31
+          )
+        end
+
+        it "applies the adjusted fee of the fixed charge period" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 5, amount_cents: 155_000) # 5 units * 31_000 cents
+        end
+      end
+
+      context "when the adjusted fee belongs to another fixed charge" do
+        before { adjusted_fee.update!(fixed_charge: create(:fixed_charge, plan: subscription.plan)) }
+
+        it "ignores the adjusted fee" do
+          result = fixed_charge_service.call
+
+          expect(result).to be_success
+          expect(result.fee).to have_attributes(units: 10, amount_cents: 30_000) # 10 units * 31_000 cents * 3/31 days
+        end
+      end
     end
   end
 end

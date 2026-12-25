@@ -61,6 +61,33 @@ RSpec.describe AdjustedFee do
           expect(described_class.matching_charge_boundaries(boundaries)).to be_empty
         end
       end
+
+      context "when the boundaries are in another time zone" do
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: nil,
+            to_datetime: nil,
+            charges_from_datetime: from_datetime.in_time_zone("America/New_York"),
+            charges_to_datetime: to_datetime.in_time_zone("America/New_York"),
+            charges_duration: 31,
+            timestamp: nil
+          )
+        end
+
+        it "returns the charge adjusted fees of the same instants" do
+          expect(described_class.matching_charge_boundaries(boundaries)).to contain_exactly(matching_fee)
+        end
+      end
+
+      context "when an adjusted fee ends one hour earlier on the same day" do
+        before do
+          create(:adjusted_fee, **attributes, fee_type: :charge, properties: properties.merge(charges_to_datetime: to_datetime - 1.hour))
+        end
+
+        it "does not return it" do
+          expect(described_class.matching_charge_boundaries(boundaries)).to contain_exactly(matching_fee)
+        end
+      end
     end
 
     describe ".matching_fixed_charge_boundaries" do
@@ -80,6 +107,11 @@ RSpec.describe AdjustedFee do
 
       it "returns nothing without a period" do
         expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime: nil)).to be_empty
+      end
+
+      it "returns nothing when only one date is missing" do
+        expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime:)).to be_empty
+        expect(described_class.matching_fixed_charge_boundaries(from_datetime:, to_datetime: nil)).to be_empty
       end
     end
   end
