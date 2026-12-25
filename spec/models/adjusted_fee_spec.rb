@@ -57,7 +57,9 @@ RSpec.describe AdjustedFee do
           )
         end
 
-        it "returns nothing" do
+        before { create(:adjusted_fee, **attributes, fee_type: :charge, properties: {}) }
+
+        it "does not return an adjusted fee without dates" do
           expect(described_class.matching_charge_boundaries(boundaries)).to be_empty
         end
       end
@@ -105,13 +107,21 @@ RSpec.describe AdjustedFee do
         expect(described_class.matching_fixed_charge_boundaries(from_datetime:, to_datetime:)).to contain_exactly(matching_fee)
       end
 
-      it "returns nothing without a period" do
-        expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime: nil)).to be_empty
-      end
+      context "when adjusted fees have no dates or only one" do
+        before do
+          create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties: {})
+          create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties: properties.except(:fixed_charges_from_datetime))
+          create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties: properties.except(:fixed_charges_to_datetime))
+        end
 
-      it "returns nothing when only one date is missing" do
-        expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime:)).to be_empty
-        expect(described_class.matching_fixed_charge_boundaries(from_datetime:, to_datetime: nil)).to be_empty
+        it "returns nothing without a period" do
+          expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime: nil)).to be_empty
+        end
+
+        it "returns nothing when only one date is missing" do
+          expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime:)).to be_empty
+          expect(described_class.matching_fixed_charge_boundaries(from_datetime:, to_datetime: nil)).to be_empty
+        end
       end
     end
   end
