@@ -62,6 +62,26 @@ RSpec.describe AdjustedFee do
         end
       end
     end
+
+    describe ".matching_fixed_charge_boundaries" do
+      let(:properties) { {fixed_charges_from_datetime: from_datetime, fixed_charges_to_datetime: to_datetime} }
+      let(:matching_fee) { create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties:) }
+
+      before do
+        matching_fee
+        create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties: properties.merge(fixed_charges_from_datetime: from_datetime + 1.day))
+        create(:adjusted_fee, **attributes, fee_type: :fixed_charge, properties: properties.merge(fixed_charges_to_datetime: to_datetime - 1.day))
+        create(:adjusted_fee, **attributes, fee_type: :charge, properties:)
+      end
+
+      it "returns the fixed charge adjusted fees of the period" do
+        expect(described_class.matching_fixed_charge_boundaries(from_datetime:, to_datetime:)).to contain_exactly(matching_fee)
+      end
+
+      it "returns nothing without a period" do
+        expect(described_class.matching_fixed_charge_boundaries(from_datetime: nil, to_datetime: nil)).to be_empty
+      end
+    end
   end
 
   describe "ADJUSTED_FEE_TYPES" do

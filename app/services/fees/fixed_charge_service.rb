@@ -209,9 +209,11 @@ module Fees
       return @adjusted_fee if defined?(@adjusted_fee)
 
       @adjusted_fee = AdjustedFee
-        .where(invoice:, subscription:, fixed_charge:, fee_type: :fixed_charge)
-        .where("(properties->>'fixed_charges_from_datetime')::timestamptz = ?", boundaries[:fixed_charges_from_datetime]&.iso8601(3))
-        .where("(properties->>'fixed_charges_to_datetime')::timestamptz = ?", boundaries[:fixed_charges_to_datetime]&.iso8601(3))
+        .where(invoice:, subscription:, fixed_charge:)
+        .matching_fixed_charge_boundaries(
+          from_datetime: boundaries[:fixed_charges_from_datetime],
+          to_datetime: boundaries[:fixed_charges_to_datetime]
+        )
         .first
     end
 
