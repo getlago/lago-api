@@ -3,6 +3,7 @@
 module Subscriptions
   module ActivationRules
     # Gives back the coupons, credit notes and wallet credits used by a gated invoice that was closed.
+    # The recredit jobs are not idempotent: the caller checks under the subscription lock that it runs once.
     class RecreditInvoiceService < BaseService
       Result = BaseResult
 
