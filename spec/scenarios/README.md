@@ -261,6 +261,8 @@ Activity logs are on (`Utils::ActivityLog.available?`) only in a file that has a
 
 Expected values and the `~` matchers are documented in the [Scenarist README](../../gems/scenarist/README.md#expected-values).
 
+Lago adds two formats to `~format`: `timestamp` (`2026-01-01T00:00:00Z`) and `timestamp_usec` (`2026-01-01T00:00:00.000000Z`).
+
 ### Inline expectations
 
 A REST, `graphql`, action, `webhooks` or `activity_logs` step takes `expect: expected`, compared the same way with the result the step binds, once the step and its jobs have run. The step still binds its result under `as` (or its action) for later steps. A step with `error` takes no `expect`, and the expected value cannot refer to the step itself.
@@ -299,10 +301,12 @@ A new step, option, file key or matcher is a Scenarist extension in `spec/suppor
 | File | Adds |
 |---|---|
 | `organizations.rb` | the `organization` key and step, `$organization`, `$sandbox` |
-| `api_keys.rb` | the API key of REST requests, the `api_key` builder and option, the error shape of the API |
-| `interfaces.rb` | `api_version` and `via` |
+| `errors.rb` | the error shape of REST and GraphQL (`status`, `code`, `details`), and the check of an expected `error` |
+| `api_keys.rb` | the API key of REST requests, the `api_key` builder and option |
+| `interfaces.rb` | `api_version` and `via`, and which action of `actions.yml` a step runs |
 | `members.rb` | the `membership` builder, `user` and `permissions`, GraphQL as an app user |
 | `billing.rb` | `perform_billing` |
 | `webhooks.rb`, `activity_logs.rb` | the `webhooks` and `activity_logs` steps |
 | `policies.rb` | `kind: flow`, the first-line comment, `pins` |
 | `actions.yml` | the named REST and GraphQL calls |
+| `scenarios.rb` (in `spec/support`) | the API builders, the `timestamp` and `timestamp_usec` formats, the response envelope |

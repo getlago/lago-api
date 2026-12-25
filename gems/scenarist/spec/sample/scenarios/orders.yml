@@ -33,7 +33,7 @@ steps:
     expect: { created_at: { ~time: "2030-01-02T00:00:00Z" } }
   - ship_order: first
     expect: { status: shipped }
-  - notifications: { types: [order.*] }
+  - notifications: { events: [order.*] }
     expect: [{ event: order.shipped, tenant: globex, order: { code: first } }]
   - notifications:
     expect: []

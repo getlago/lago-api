@@ -3,19 +3,25 @@
 module Scenarist
   # The vocabulary that needs the Ruby standard library only:
   # - the options `as` (the name a result is bound under), `expect` (compares the result of its step),
-  #   `because` (explains an `expect`, and is printed when it fails) and `error` (the step answers an error);
+  #   `because` (explains an `expect`, and is printed when it fails) and `error` (the step answers this error);
   # - the actions `value` (binds a value or a text) and `expect` (compares bound values);
   # - the matchers `~unordered`, `~exact`, `~not`, `~format`, `~time`, `~decimal`, `~json` and `~length`;
-  # - the formats `uuid`, `timestamp`, `timestamp_usec` and `date`.
+  # - the formats `uuid`, `date` and `iso8601`.
   # A configuration that wants another vocabulary leaves it out.
+  #
+  # The shape of an error belongs to the action that answers it: `error` takes any expected value, and
+  # compares it like `expect` does. An application with one error shape gives `expected_error`:
+  # `->(expected, at) {}` refuses an expected error at load time and gives the value to compare.
   class Standard
-    ERROR_KEYS = %w[status code details].freeze
     FORMATS = {
       "uuid" => /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/,
-      "timestamp" => /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/,
-      "timestamp_usec" => /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/,
-      "date" => /\A\d{4}-\d{2}-\d{2}\z/
+      "date" => /\A\d{4}-\d{2}-\d{2}\z/,
+      "iso8601" => /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})\z/
     }.freeze
+
+    def initialize(expected_error: nil)
+      @expected_error = expected_error
+    end
 
     def install(config)
       install_options(config)
@@ -48,19 +54,25 @@ module Scenarist
       config.option "error",
         in_setup: true,
         expects_error: true,
-        validate: lambda { |_step, error, at, _load|
-          at.call("`error` takes #{ERROR_KEYS.join(", ")}") unless error.is_a?(Hash) && error.any? && (error.keys - ERROR_KEYS).empty?
+        validate: lambda { |_step, error, at, load|
+          at.call("`error` takes the expected error") if error.nil?
+          Matching.new(load.config).validate(@expected_error ? @expected_error.call(error, at) : error, at)
         },
+        apply: ->(step, error) { @expected_error ? step.with(options: step.options.merge("error" => @expected_error.call(error, ->(_message) {}))) : step },
         after: method(:match_error)
       config.conflict %w[error expect], "`error` checks the response, and the step gives no result to `expect`"
       config.conflict %w[error as], "a step that answers an error binds nothing"
     end
 
-    # The error of the step has the expected values, and exactly the expected details.
+    # The error the action answered matches the expected one. A step that answered no error has none.
     def match_error(context, _step, expected, outcome)
       expected = context.plain(expected)
-      expected = expected.merge("details" => {"~exact" => expected["details"]}) if expected.key?("details")
-      projected = context.matching.project(context.plain(outcome.error || {}), expected)
+      actual = if outcome.error?
+        outcome.error
+      else
+        (expected.is_a?(Hash) ? {} : nil)
+      end
+      projected = context.matching.project(context.plain(actual), expected)
       return if projected == expected
 
       context.fail("the error does not match.\nExpected: #{expected.inspect}\nActual:   #{projected.inspect}",

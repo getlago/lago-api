@@ -100,15 +100,39 @@ RSpec.describe Scenarist::Runner do
       expect(events).not_to include([:after_action, "step 1 (refuse)"])
     end
 
-    it "is compared with `error`, exactly on its details, and binds nothing" do
-      runner = described_class.new(load_scenario(config, "description: x\nsteps:\n  - refuse: 404\n    error: { status: 404, details: { a: 1, b: 2 } }\n"))
+    it "is compared with `error` like any expected value, in the shape its action gives, and binds nothing" do
+      runner = described_class.new(load_scenario(config, "description: x\nsteps:\n  - refuse: 404\n    error: { status: 404, details: { a: 1 } }\n"))
       runner.run
 
       expect(runner.context.bindings).to be_empty
       expect { run("description: x\nsteps:\n  - refuse: 404\n    error: { status: 422 }\n") }
         .to raise_error(Scenarist::Failure, "the error does not match.\nExpected: {\"status\" => 422}\nActual:   {\"status\" => 404}")
-      expect { run("description: x\nsteps:\n  - refuse: 404\n    error: { details: { a: 1 } }\n") }
+      expect { run("description: x\nsteps:\n  - refuse: 404\n    error: { details: { ~exact: { a: 1 } } }\n") }
         .to raise_error(Scenarist::Failure, /Actual:   {"details" => {"a" => 1, "b" => 2}}/)
+    end
+
+    it "is compared with an error that is not a hash" do
+      config.actions["refuse"].call = ->(context, step) { context.error(["refused", step.args], message: "refused") }
+
+      expect { run("description: x\nsteps:\n  - refuse: 404\n    error: [refused, 404]\n") }.not_to raise_error
+      expect { run("description: x\nsteps:\n  - echo: 1\n    error: [refused]\n") }
+        .to raise_error(Scenarist::Failure, "the error does not match.\nExpected: [\"refused\"]\nActual:   nil")
+    end
+
+    it "goes through the `expected_error` of the application, which refuses it at load time or gives the value to compare" do
+      config = Scenarist.build do |each_config|
+        each_config.use Scenarist::Standard, expected_error: lambda { |error, at|
+          at.call("`error` takes a status") unless error.is_a?(Integer)
+          {"status" => error}
+        }
+        each_config.action "refuse", takes: %w[error], call: ->(context, step) { context.error({"status" => step.args, "reason" => "no"}, message: "refused") }
+      end
+
+      expect { run_scenario(config, "description: x\nsteps:\n  - refuse: 404\n    error: 404\n") }.not_to raise_error
+      expect { run_scenario(config, "description: x\nsteps:\n  - refuse: 404\n    error: 422\n") }
+        .to raise_error(Scenarist::Failure, /Expected: {"status" => 422}\nActual:   {"status" => 404}/)
+      expect { load_scenario(config, "description: x\nsteps:\n  - refuse: 404\n    error: { status: 404 }\n") }
+        .to raise_error(Scenarist::InvalidScenario, /`error` takes a status/)
     end
 
     it "fails a step that expected one and got a result" do

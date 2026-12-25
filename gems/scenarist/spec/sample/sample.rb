@@ -9,8 +9,10 @@ require "scenarist/http/rack"
 require "scenarist/jobs"
 require "scenarist/time_travel"
 require "scenarist/recorded_calls"
+require "scenarist/recorded_calls/patterns"
 require "scenarist/builders"
 require "scenarist/catalog"
+require "scenarist/catalog/http_entry"
 require_relative "app"
 
 module Sample
@@ -84,6 +86,7 @@ module Sample
     end
   end
 
+  # The error shape of the application: the `error` option of a step is compared with it.
   ERROR = ->(response, body) { {"status" => response.status, "code" => body["code"], "details" => body["details"]} }
   ROOT = File.expand_path("scenarios", __dir__)
   EXTENSIONS = %i[standard http tenants jobs time_travel notifications builders catalog shipping matchers smoke].freeze
@@ -98,7 +101,7 @@ module Sample
           transport: Scenarist::Http::Rack.new(App),
           authenticate: tenants.method(:authenticate),
           base_path: "/",
-          unwrap: Scenarist::Http::Envelope.new(ignore: %w[meta]),
+          unwrap: Scenarist::Http::Envelope.new(single_key: true, ignore: %w[meta]),
           error: ERROR
       },
       tenants: -> { config.use tenants },
@@ -107,15 +110,18 @@ module Sample
       notifications: lambda {
         config.use Scenarist::RecordedCalls,
           name: "notifications",
-          type_key: "event",
-          types: -> { %w[order.shipped] },
+          filter: Scenarist::RecordedCalls::Patterns.new(argument: "events", field: "event", known: -> { %w[order.shipped] }),
           start: ->(context, recorder) { App.notifier = ->(payload) { recorder.record(context, payload) } }
       },
       builders: lambda {
         config.use Scenarist::Builders,
-          api: {"order" => {path: "/orders", root: "order", defaults: ->(name) { {"code" => name, "quantity" => 1} }}}
+          steps: {"order" => {
+            defaults: ->(name) { {"code" => name, "quantity" => 1} },
+            takes: %w[error],
+            step: ->(attributes) { {"post" => "/orders", "body" => {"order" => attributes}, "response_root" => "order"} }
+          }}
       },
-      catalog: -> { config.use Scenarist::Catalog, file: File.expand_path("actions.yml", __dir__) },
+      catalog: -> { config.use Scenarist::Catalog, file: File.expand_path("actions.yml", __dir__), types: [Scenarist::Catalog::HttpEntry.new] },
       shipping: -> { config.use Shipping },
       matchers: -> { config.use Matchers },
       smoke: -> { config.use Smoke }

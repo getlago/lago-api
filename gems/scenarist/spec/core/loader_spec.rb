@@ -213,7 +213,7 @@ RSpec.describe Scenarist::Loader do
     ],
     "an unknown matcher in an inline expect" => ["description: x\nsteps:\n  - notifications:\n    expect: [{ ~exat: x }]\n", /`~exat` must be one of/],
     "a pattern that matches no type of a recorder" => [
-      "description: x\nsteps:\n  - notifications: { types: [unknown.*] }\n", /`unknown.\*` matches no notifications type/
+      "description: x\nsteps:\n  - notifications: { events: [unknown.*] }\n", /`unknown.\*` matches no notifications event/
     ],
     "a named action without the argument of its path" => [
       "description: x\nsteps:\n  - get_order: { quantity: 1 }\n", /step 1 \(get_order\): `get_order` needs `code` for its path/
@@ -229,7 +229,8 @@ RSpec.describe Scenarist::Loader do
       /step 1 \(get_order\): `error` and `as` cannot go together: a step that answers an error binds nothing/
     ],
     "error with raw" => ["description: x\nsteps:\n  - get: orders\n    error: { status: 404 }\n    raw: true\n", /`error` and `raw` cannot go together/],
-    "an error with an unknown key" => ["description: x\nsteps:\n  - get: orders\n    error: { reason: x }\n", /`error` takes status, code, details/],
+    "an error with an unknown matcher" => ["description: x\nsteps:\n  - get: orders\n    error: { ~exat: x }\n", /`~exat` must be one of/],
+    "an error without a value" => ["description: x\nsteps:\n  - get: orders\n    error:\n", /`error` takes the expected error/],
     "a body on a get" => [
       "description: x\nsteps:\n  - get: orders\n    body: { code: x }\n", /`get` and `body` cannot go together: a GET sends no body: use `params`/
     ],

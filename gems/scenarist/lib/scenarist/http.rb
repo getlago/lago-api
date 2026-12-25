@@ -8,7 +8,7 @@ module Scenarist
   # and `raw`. A reference inside the path is replaced by its value, escaped.
   #
   #   - post: orders
-  #     body: { order: { code: $plan.code } }
+  #     body: { order: { code: $first.code } }
   #     expect: { status: open }
   #
   # What is specific to an application is given to the extension:
@@ -16,10 +16,12 @@ module Scenarist
   #   Http::RailsSession, Http::NetHttp);
   # - `authenticate.(request, context, step)` adds what identifies the caller;
   # - `base_path` (a text, or a lambda of `(context, step)`) goes before a path that does not start with `/`;
-  # - `unwrap.(body, context:, step:, request:)` gives the result of the step from the parsed body
-  #   (Http::Envelope by default);
-  # - `error.(response, body)` gives the shape of an error for the `error` option.
-  # A step without `error` whose response is 400 or more fails.
+  # - `unwrap.(body, context:, step:, request:)` gives the result of the step from the parsed body. By
+  #   default it is the body. Http::Envelope reads it in an envelope such as `{ order: { ... } }`;
+  # - `failure.(response)` says whether a response is an error: by default a status of 400 or more;
+  # - `error.(response, body)` gives the shape of an error for the `error` option: by default
+  #   `{ status:, body: }`.
+  # A step without `error` whose response is an error fails.
   class Http
     VERBS = %w[get post put patch delete].freeze
     HEADERS = {"Content-Type" => "application/json", "Accept" => "application/json"}.freeze
@@ -35,10 +37,11 @@ module Scenarist
       end
     end
 
-    # Reads the result of a step in a parsed body: the value under the `response_root` of the step; without
-    # one, the body without its single key (the keys of `ignore` do not count), unless `raw` keeps it whole.
+    # Reads the result of a step in a parsed body: the value under the `response_root` that a catalog
+    # entry or a builder gave the step. Without one it is the body, or with `single_key` the value under
+    # the single key of the body (the keys of `ignore` do not count). `raw` on the step keeps the body whole.
     class Envelope
-      def initialize(single_key: true, ignore: [])
+      def initialize(single_key: false, ignore: [])
         @single_key = single_key
         @ignore = ignore
       end
@@ -62,13 +65,15 @@ module Scenarist
       end
     end
 
-    STATUS_ERROR = ->(response, _body) { {"status" => response.status} }
+    FAILURE = ->(response) { response.status >= 400 }
+    ERROR = ->(response, body) { {"status" => response.status, "body" => body} }
 
-    def initialize(transport:, authenticate: nil, base_path: nil, unwrap: Envelope.new, error: STATUS_ERROR, headers: HEADERS)
+    def initialize(transport:, authenticate: nil, base_path: nil, unwrap: Envelope.new, failure: FAILURE, error: ERROR, headers: HEADERS)
       @transport = transport
       @authenticate = authenticate
       @base_path = base_path
       @unwrap = unwrap
+      @failure = failure
       @error = error
       @headers = headers
     end
@@ -97,9 +102,10 @@ module Scenarist
       request = request(context, step)
       response = context.around(:request, request) { @transport.call(context, request) }
       body = parsed(response)
-      return context.error(@error.call(response, body), message: "#{request} answered #{response.status}: #{response.body}") if context.expects_error?(step)
+      message = "#{request} answered #{response.status}: #{response.body}"
+      # A step that expects an error compares what was answered, error or not.
+      return context.error(@error.call(response, body), message:) if @failure.call(response) || context.expects_error?(step)
 
-      context.abort("#{request} answered #{response.status}: #{response.body}") if response.status >= 400
       @unwrap.call(body, context:, step:, request: request.to_s)
     end
 

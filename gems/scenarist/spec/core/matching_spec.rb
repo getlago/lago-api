@@ -75,7 +75,7 @@ RSpec.describe Scenarist::Matching do
       expect(errors({"~not" => 1, "code" => 2}).first).to start_with("`~not` must be one of")
       expect(errors({"~match" => [1]}).first).to start_with("`~match` must be one of")
       expect(errors({"~length" => -1})).to eq(["`~length` takes a number of items, 0 or more"])
-      expect(errors({"~format" => "other"})).to eq(["unknown format `other`, one of uuid, timestamp, timestamp_usec, date"])
+      expect(errors({"~format" => "other"})).to eq(["unknown format `other`, one of uuid, date, iso8601"])
       expect(errors({"~unordered" => 1})).to eq(["`~unordered` takes a list"])
       expect(errors({"~between" => 1})).to eq(["`~between` takes two numbers"])
     end

@@ -10,8 +10,7 @@ module Scenarios
     def install(config)
       config.use Scenarist::RecordedCalls.new(
         name: "webhooks",
-        type_key: "webhook_type",
-        types: -> { SendWebhookJob::WEBHOOK_SERVICES.keys },
+        filter: Scenarist::RecordedCalls::Patterns.new(argument: "types", field: "webhook_type", known: -> { SendWebhookJob::WEBHOOK_SERVICES.keys }),
         validate: lambda { |_step, at, load|
           at.call("`webhooks` needs the webhook endpoint of the organization") if load.key("organization")["webhook_endpoint"] == false
         },

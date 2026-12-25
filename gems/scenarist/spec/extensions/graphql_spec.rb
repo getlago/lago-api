@@ -43,14 +43,24 @@ RSpec.describe Scenarist::GraphQL do
   context "when the response has errors" do
     let(:result) { {"errors" => [{"message" => "no", "extensions" => {"status" => 403, "code" => "forbidden", "trace" => 1}}]} }
 
-    it "fails a step without `error`, and compares the extensions of the first error with `error`" do
+    it "fails a step without `error`, and compares the errors of the response with `error`" do
       expect { run("  - graphql: q\n") }.to raise_error(Scenarist::Failure, /\AGraphQL answered errors: \[{"message":"no"/)
-      expect(run("  - graphql: q\n    error: { status: 403, code: forbidden }\n")).to be_empty
+      expect(run("  - graphql: q\n    error: [{ message: \"no\", extensions: { code: forbidden } }]\n")).to be_empty
+    end
+
+    it "compares them in the error shape of the application" do
+      config = Scenarist.build do |each_config|
+        each_config.use Scenarist::Standard
+        each_config.use described_class, executor: executor, error: ->(errors) { errors.first["extensions"].slice("status", "code") }
+      end
+      runner = Scenarist::Runner.new(load_scenario(config, "description: x\nsteps:\n  - graphql: q\n    error: { status: 403, code: forbidden }\n"))
+
+      expect { runner.run }.not_to raise_error
     end
   end
 
   it "fails a step that expected an error and got none" do
-    expect { run("  - graphql: q\n    error: { status: 403 }\n") }.to raise_error(Scenarist::Failure, /Actual:   {"status" => "<missing>"}/)
+    expect { run("  - graphql: q\n    error: [{ message: \"no\" }]\n") }.to raise_error(Scenarist::Failure, /Actual:   nil/)
   end
 
   it "refuses a query that is not a text" do

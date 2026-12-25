@@ -5,34 +5,38 @@ module Scenarist
   # from the name the resource is bound under.
   #
   #   setup:
-  #     acme: { type: customer, currency: EUR }
+  #     first: { type: order, quantity: 2 }
   #
-  # - `api`: builders that call the API. `{ "customer" => { path:, root:, defaults: ->(name) {} } }`
-  #   expands into a `post` step (or `verb:`) whose body holds the attributes under `root`, and whose
-  #   result is the value under `root` of the response. They need the HTTP steps.
-  # - `factories`: builders for what no endpoint creates. `{ "account" => { factory: :account } }` calls
-  #   `create.(context, factory, attributes)`, FactoryBot by default.
+  # - `steps`: builders that stand for another step. `{ "order" => { step: ->(attributes) {}, defaults: } }`
+  #   becomes, when the file is loaded, the step that `step` gives, written as in a file: a hash whose
+  #   first key is the action and whose other keys are options, such as
+  #   `{ "post" => "/orders", "body" => attributes }`. `takes` lists the options the builder accepts
+  #   (`error`), and `tags` the tags other options attach to.
+  # - `factories`: builders that create the resource in the process. `{ "account" => { factory: :account } }`
+  #   calls `create.(context, factory, attributes)` (Builders::FACTORY_BOT).
   class Builders
     FACTORY_BOT = ->(_context, factory, attributes) { ::FactoryBot.create(factory, **attributes.transform_keys(&:to_sym)) }
 
-    def initialize(api: {}, factories: {}, create: FACTORY_BOT)
-      @api = api
+    def initialize(steps: {}, factories: {}, create: nil)
+      raise ConfigurationError, "`factories` need `create`: what creates a resource from a factory and attributes" if factories.any? && create.nil?
+
+      @steps = steps
       @factories = factories
       @create = create
     end
 
     def install(config)
-      @api.each do |name, builder|
+      @steps.each do |name, builder|
         config.builder name,
-          tags: [:api_builder],
-          takes: %w[error],
+          tags: [:step_builder, *builder.fetch(:tags, [])],
+          takes: builder.fetch(:takes, []),
           defaults: builder[:defaults],
-          expand: ->(step, _load) { expand(step, builder) },
+          expand: ->(step, _load) { expand(step, builder.fetch(:step).call(step.args)) },
           call: ->(_context, step) { raise Error, "`#{step.action}` is expanded at load time" }
       end
       @factories.each do |name, builder|
         config.builder name,
-          tags: [:factory_builder],
+          tags: [:factory_builder, *builder.fetch(:tags, [])],
           defaults: builder[:defaults],
           call: ->(context, step) { @create.call(context, builder.fetch(:factory, name.to_sym), step.args) }
       end
@@ -40,11 +44,9 @@ module Scenarist
 
     private
 
-    def expand(step, builder)
-      root = builder[:root]
-      options = step.options.merge("body" => root ? {root => step.args} : step.args)
-      options = options.merge("response_root" => root) if root
-      step.with(action: builder.fetch(:verb, "post"), args: builder.fetch(:path), options:)
+    def expand(step, written)
+      action, args = written.first
+      step.with(action:, args:, options: step.options.merge(written.drop(1).to_h))
     end
   end
 end

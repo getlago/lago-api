@@ -22,21 +22,46 @@ module Scenarios
       "/api/v#{context.scenario.key("api_version")}/"
     end
 
-    # How actions.yml picks the action of a name: a step runs the REST action of its `api_version`, else
-    # of the scenario, and the GraphQL one with `via: graphql`. With `via: graphql` on the file or the
-    # test, an action with a GraphQL action runs it, unless the step says `via: rest`.
+    # The settings of the catalog of actions.yml: a REST action can have an `api_version`, and `call`
+    # picks the action of a step.
     def catalog_settings
-      {
-        variant: {
-          key: "api_version",
-          values: API_VERSIONS,
-          requested: ->(step, _load) { step.options["api_version"] },
-          default: ->(_step, load) { load.key("api_version") }
-        },
-        interface: ->(step, load, has_graphql) { step.options.fetch("via") { load.key("via") if has_graphql } },
-        path: method(:versioned),
-        strip: %w[api_version via]
-      }
+      rest = Scenarist::Catalog::HttpEntry.new(
+        label: "a REST action",
+        keys: {"api_version" => ->(version, at) { at.call("`api_version` must be one of #{API_VERSIONS.join(", ")}") unless API_VERSIONS.include?(version) }},
+        path: method(:versioned)
+      )
+      {types: [Scenarist::Catalog::GraphQLEntry.new, rest], pick: self, strip: %w[api_version via]}
+    end
+
+    # The action of a name for a step: the REST action of its `api_version`, else of the scenario, and
+    # the GraphQL one with `via: graphql`. With `via: graphql` on the file or the test, a name with a
+    # GraphQL action runs it, unless the step says `via: rest`. A name with one REST action runs it in
+    # any scenario, and a name without a REST action runs its GraphQL one.
+    def call(name, actions, step, load)
+      graphql, rest = actions.partition { |action| action.key?("graphql") }
+      via = step.options.fetch("via") { load.key("via") if graphql.any? }
+      if via ? via == "graphql" : rest.empty?
+        return graphql.first if graphql.any?
+
+        raise ArgumentError, "`#{name}` has no GraphQL action"
+      end
+      raise ArgumentError, "`#{name}` has no REST action" if rest.empty?
+
+      requested = step.options["api_version"]
+      wanted = requested || load.key("api_version")
+      found = rest.find { |action| action["api_version"] == wanted }
+      found ||= rest.first if rest.one? && (requested.nil? || rest.first["api_version"].nil?)
+      found || raise(ArgumentError, "`#{name}` has no action for api_version #{wanted}")
+    end
+
+    # One name holds REST actions of different versions, and one GraphQL action at most.
+    def validate(name, actions, invalid)
+      graphql, rest = actions.partition { |action| action.key?("graphql") }
+      invalid.call("`#{name}` has more than one GraphQL action") if graphql.size > 1
+      versions = rest.map { |action| action["api_version"] }
+      return if rest.size <= 1 || (versions.all? && versions.uniq.size == versions.size)
+
+      invalid.call("`#{name}` has more than one REST action: each needs its own `api_version`")
     end
 
     private

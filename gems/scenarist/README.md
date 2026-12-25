@@ -14,7 +14,7 @@ steps:
     expect: { code: first, status: open }
   - ship_order: first
     expect: { status: shipped }
-  - notifications: { types: [order.*] }
+  - notifications:
     expect: [{ event: order.shipped, order: { code: first } }]
 ```
 
@@ -150,9 +150,18 @@ Matchers start with `~`, so an expected key named `format` is a plain key. A has
 | `as` | the name the result is bound under |
 | `expect` | the expected result of the step, compared once the step has run. The step still binds its result |
 | `because` | next to `expect`: how the expected values come out. A failed `expect` prints it above the expected and actual values |
-| `error` | the step must answer this error: `{ status:, code:, details: }`, each key optional. `details` is compared like `~exact`. The step binds nothing |
+| `error` | the step must answer this error. The value is an expected value, compared with the error in the shape its action gives it. The step binds nothing |
 
 `error` cannot go with `expect` or `as`. An action lists the options it takes: `expect` and `error` are offered to the actions that name them.
+
+The shape of an error belongs to the action that answers it. An HTTP step answers `{ status:, body: }` and a `graphql` step the list of errors, unless the configuration gives them the error shape of the application. An application with one error shape can also check every expected error when a file is loaded:
+
+```ruby
+config.use Scenarist::Standard, expected_error: lambda { |error, at|
+  at.call("`error` takes status and code") unless error.is_a?(Hash) && (error.keys - %w[status code]).empty?
+  error                                    # the value to compare, which can differ from the one written
+}
+```
 
 ### Steps
 
@@ -166,7 +175,7 @@ Matchers start with `~`, so an expected key named `format` is a plain key. A has
 - `{ ~length: n }`: a list of `n` items;
 - `{ ~length: n, ~match: expected }`: a list of `n` items, which as a whole matches `expected`;
 - `{ ~not: value }`: any value but this one;
-- `{ ~format: uuid | timestamp | timestamp_usec | date }`: a string of that format;
+- `{ ~format: uuid | date | iso8601 }`: a string of that format. A configuration adds its own with `config.format`;
 - `{ ~time: value }`: a time in the same second;
 - `{ ~decimal: value }`: a number or a numeric string of the same value (`"1550.0"` for `1550`);
 - `{ ~json: expected }`: a string that holds JSON whose parsed value matches.
@@ -181,9 +190,7 @@ Each one is optional and lives in its own file. Without one of them, the core an
 config.use Scenarist::Http,
   transport: Scenarist::Http::Rack.new(App),
   authenticate: ->(request, context, step) { request.headers["X-Token"] = context.bindings.fetch("tenant").token },
-  base_path: "/api/",
-  unwrap: Scenarist::Http::Envelope.new(ignore: %w[meta]),
-  error: ->(response, body) { {"status" => response.status, "code" => body["code"], "details" => body["details"]} }
+  base_path: "/api/"
 ```
 
 It adds the steps `get`, `post`, `put`, `patch` and `delete`, with the path as argument. A relative path is called under `base_path` (a text, or a lambda of `(context, step)`), and a path that starts with `/` is called as written. References in a path are escaped.
@@ -192,15 +199,24 @@ It adds the steps `get`, `post`, `put`, `patch` and `delete`, with the path as a
 |---|---|
 | `body` | the JSON body (not on `get`) |
 | `params` | the query string, added after the one written in the path |
-| `raw` | `true` binds the whole response body |
+| `raw` | `true` binds the whole response body, when the configuration unwraps it |
 
 | Setting | Role |
 |---|---|
 | `transport` | an object with `call(context, request)` that gives a `Scenarist::Http::Response`. Shipped: `Http::Rack` (a Rack application, no dependency), `Http::RailsSession` (the integration session of the running example), `Http::NetHttp` (a running server) |
 | `authenticate` | changes the request before it is sent |
-| `unwrap` | gives the result of the step from the parsed body. `Envelope` gives the value under the single key of the body, keys of `ignore` left out, or the value under the `response_root` of the step |
-| `error` | gives the error shape of a 4xx or 5xx response, compared with the `error` option. A step without `error` fails on such a response |
+| `unwrap` | gives the result of the step from the parsed body. By default it is the body |
+| `failure` | says whether a response is an error. By default a status of 400 or more. A step without `error` fails on such a response |
+| `error` | gives the error of a response, compared with the `error` option. By default `{ status:, body: }` |
 | `headers` | the default headers |
+
+An application whose responses share one envelope gives its own `unwrap` and `error`:
+
+```ruby
+# { "order": { ... } } is read as the order, and { "orders": [...], "meta": { ... } } as the list.
+unwrap: Scenarist::Http::Envelope.new(single_key: true, ignore: %w[meta]),
+error: ->(response, body) { {"status" => response.status, "code" => body["code"]} }
+```
 
 The request goes through the hooks of `:request` (see [Hooks](#a-hook)).
 
@@ -210,7 +226,7 @@ The request goes through the hooks of `:request` (see [Hooks](#a-hook)).
 config.use Scenarist::GraphQL, executor: Scenarist::GraphQL::InProcess.new(AppSchema)
 ```
 
-It adds the step `graphql`, with the query as argument, and the options `variables` and `raw`. The step binds the value of the single field of `data`, or `data` when it has several fields. An answer with errors fails the step, unless the step has an `error`, which is compared with the `extensions` of the first error.
+It adds the step `graphql`, with the query as argument, and the options `variables` and `raw`. The step binds the value of the single field of `data`, or `data` when it has several fields. An answer with errors fails the step, unless the step has an `error`, which is compared with the list of errors. `error: ->(errors) { ... }` gives another shape.
 
 The executor is an object with `call(context, step, query:, variables:)`. Shipped: `GraphQL::InProcess` (a schema with `execute`, and a lambda that builds the GraphQL context of a step) and `GraphQL::HttpEndpoint` (a `POST` through an HTTP transport).
 
@@ -239,32 +255,51 @@ The clock is an object with `travel(context, time)`, `now(context)` and `reset(c
 ```ruby
 config.use Scenarist::RecordedCalls,
   name: "notifications",
-  type_key: "event",
-  types: -> { %w[order.shipped] },
   start: ->(context, recorder) { App.notifier = ->(payload) { recorder.record(context, payload) } }
 ```
 
-It adds one step, named by `name`, that binds what the application sent out since the previous step of that name, in order. The calls of the setup are left out. `types: [order.*]` keeps the calls whose `type_key` matches a pattern. A pattern that matches no known type is refused when the file is loaded.
+It adds one step, named by `name`, that binds what the application sent out since the previous step of that name, in order. The calls of the setup are left out.
 
 `start` runs before each scenario and wires the recording. `RecordedCalls::WebMock.capture(context, recorder, url)` records the JSON body of every request to a URL.
+
+Without a `filter` the step takes no argument. A filter is an object with `validate(name, args, at)` and `call(calls, args)`: it gives the step an argument that keeps some of the calls. `RecordedCalls::Patterns` (`scenarist/recorded_calls/patterns`) is one:
+
+```ruby
+filter: Scenarist::RecordedCalls::Patterns.new(argument: "events", field: "event", known: -> { %w[order.shipped] })
+```
+
+```yaml
+- notifications: { events: [order.*] }      # the calls whose `event` matches a pattern
+```
+
+A pattern that matches none of the `known` values is refused when the file is loaded.
 
 ### Builders (`scenarist/builders`)
 
 ```ruby
 config.use Scenarist::Builders,
-  api: {"order" => {path: "/orders", root: "order", defaults: ->(name) { {"code" => name, "quantity" => 1} }}},
-  factories: {"account" => {factory: :account, defaults: ->(name) { {"name" => name} }}}
+  steps: {"order" => {
+    defaults: ->(name) { {"code" => name, "quantity" => 1} },
+    step: ->(attributes) { {"post" => "/orders", "body" => {"order" => attributes}} }
+  }},
+  factories: {"account" => {factory: :account, defaults: ->(name) { {"name" => name} }}},
+  create: Scenarist::Builders::FACTORY_BOT
 ```
 
-A builder is an action that takes a hash of attributes, merged over the defaults computed from the name of the resource. An API builder becomes an HTTP step when the file is loaded. A factory builder calls `create` (FactoryBot by default).
+A builder is an action that takes a hash of attributes, merged over the defaults computed from the name of the resource. A step builder becomes, when the file is loaded, the step that `step` gives: a hash written as in a file, whose first key is the action. A factory builder calls `create.(context, factory, attributes)`.
 
 ### Catalog (`scenarist/catalog`)
 
 ```ruby
-config.use Scenarist::Catalog, file: File.expand_path("actions.yml", __dir__)
+require "scenarist/catalog"
+require "scenarist/catalog/http_entry"
+
+config.use Scenarist::Catalog,
+  file: File.expand_path("actions.yml", __dir__),
+  types: [Scenarist::Catalog::HttpEntry.new]
 ```
 
-A catalog names HTTP calls and GraphQL queries in a YAML file. A step with one of these names becomes the HTTP or `graphql` step it stands for when the file is loaded.
+A catalog names steps in a YAML file. A step with one of these names becomes the step it stands for when the file is loaded. The catalog knows no kind of step: each entry type of `types` recognizes its entries by a key, validates them and expands a step.
 
 ```yaml
 # actions.yml
@@ -276,13 +311,20 @@ A catalog names HTTP calls and GraphQL queries in a YAML file. A step with one o
 - delete_order:
 ```
 
+`default_params` gives arguments the step can leave out, each a reference. The step gets one only when the resource of the reference is bound before it.
+
+`Catalog::HttpEntry` reads the entries with `method`:
+
 - `:name` in the path takes the argument `name`.
 - The other arguments make the body, under the `root` of the entry, or the query string of a `get` or `delete`.
 - The step gives the value under `response_root`, or under `root`. `raw_response: true` gives the whole response.
-- `default_params` gives arguments the step can leave out, each a reference. The step gets one only when the resource of the reference is bound before it.
-- An entry with `graphql:` holds a query. Its arguments are the variables, or one variable named by `variable`.
+- `keys:` adds keys to the entries, each with its validation, and `path:` rewrites the path of an entry.
 
-The `variant`, `interface`, `path` and `strip` settings let one name stand for several calls, for example one per API version and one GraphQL query.
+`Catalog::GraphQLEntry` (`scenarist/catalog/graphql_entry`) reads the entries with `graphql`: a query, whose variables are the arguments, or one variable named by `variable`.
+
+An entry type of the application is an object with `name`, `key`, `label`, `keys`, `filled`, `validate(definition, at)`, `target(definition)` and `expand(name, definition, args, step)`.
+
+A name has one entry. A `pick` lets a name have several, for example one per API version: `pick.call(name, entries, step, load)` gives the entry of a step or raises an `ArgumentError` that says why none fits, and `pick.validate(name, entries, invalid)` refuses a set of entries. `strip` lists the step options that only choose an entry.
 
 ### ActiveRecord values (`scenarist/active_record_values`)
 
@@ -371,7 +413,7 @@ config.builder "order",
   call: ->(context, step) { App.create_order(context.bindings.fetch("tenant"), step.args) }
 ```
 
-`Scenarist::Builders` covers the usual cases: a `POST` of the attributes, or a factory.
+`Scenarist::Builders` covers the usual cases: a builder that stands for another step, or a factory.
 
 ### A matcher and a format
 

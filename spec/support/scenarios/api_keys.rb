@@ -4,12 +4,6 @@ module Scenarios
   # API keys: a REST request carries the key created with its organization, or the one its `api_key`
   # option names. The `api_key` builder creates one more key, with its own permissions.
   class ApiKeys
-    # The `status`, `code` and `details` of a REST error.
-    ERROR = lambda { |response, body|
-      body = {} unless body.is_a?(Hash)
-      {"status" => response.status, "code" => body["code"], "details" => body["error_details"] || body["details"]}
-    }
-
     def install(config)
       config.builder "api_key",
         validate: lambda { |step, at, _load|

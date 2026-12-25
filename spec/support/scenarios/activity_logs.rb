@@ -9,8 +9,7 @@ module Scenarios
     def install(config)
       config.use Scenarist::RecordedCalls.new(
         name: "activity_logs",
-        type_key: "activity_type",
-        types: -> { Clickhouse::ActivityLog::ACTIVITY_TYPES.values },
+        filter: Scenarist::RecordedCalls::Patterns.new(argument: "types", field: "activity_type", known: -> { Clickhouse::ActivityLog::ACTIVITY_TYPES.values }),
         start: ->(context, recorder) { record(context, recorder) if recorder.used?(context) }
       )
     end

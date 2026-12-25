@@ -3,7 +3,8 @@
 require_relative "../../gems/scenarist/lib/scenarist"
 %w[
   adapters/rspec http http/rails_session graphql jobs time_travel time_travel/active_support_clock
-  recorded_calls recorded_calls/webmock catalog builders active_record_values
+  recorded_calls recorded_calls/patterns recorded_calls/webmock catalog catalog/http_entry catalog/graphql_entry
+  builders active_record_values
 ].each { |file| require_relative "../../gems/scenarist/lib/scenarist/#{file}" }
 
 # Declarative scenarios: a YAML file under spec/scenarios describes examples, and Scenarist
@@ -44,13 +45,22 @@ module Scenarios
                    }}
   }.freeze
 
+  # A builder of API_BUILDERS as the step it stands for: a POST of its attributes under the root.
+  def self.api_builders
+    API_BUILDERS.transform_values do |builder|
+      root = builder.fetch(:root)
+      {defaults: builder.fetch(:defaults), takes: %w[error],
+       step: ->(attributes) { {"post" => builder.fetch(:path), "body" => {root => attributes}, "response_root" => root} }}
+    end
+  end
+
   # The Lago configuration, for a spec.
   def self.configuration
     Scenarist.configurations.fetch(:lago)
   end
 end
 
-%w[env organizations api_keys interfaces members billing webhooks activity_logs policies].each do |file|
+%w[env errors organizations api_keys interfaces members billing webhooks activity_logs policies].each do |file|
   require_relative "scenarios/#{file}"
 end
 
@@ -61,18 +71,20 @@ Scenarist.configure(:lago, root: Scenarios::ROOT) do |config|
   members = Scenarios::Members.new
 
   config.adapter = Scenarist::Adapters::RSpec.adapter
-  config.use Scenarist::Standard
+  config.use Scenarist::Standard, expected_error: Scenarios::Errors::EXPECTED
+  config.format "timestamp", /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/
+  config.format "timestamp_usec", /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/
   config.use Scenarist::ActiveRecordValues
   config.use Scenarist::Http,
     transport: Scenarist::Http::RailsSession.new,
     authenticate: api_keys.method(:authenticate),
     base_path: interfaces.method(:base_path),
-    unwrap: Scenarist::Http::Envelope.new(ignore: %w[meta]),
-    error: Scenarios::ApiKeys::ERROR
-  config.use Scenarist::GraphQL, executor: members
+    unwrap: Scenarist::Http::Envelope.new(single_key: true, ignore: %w[meta]),
+    error: Scenarios::Errors::REST
+  config.use Scenarist::GraphQL, executor: members, error: Scenarios::Errors::GRAPHQL
   config.use Scenarist::Jobs, drain: ->(context) { context.host.perform_all_enqueued_jobs }
   config.use Scenarist::TimeTravel, clock: Scenarist::TimeTravel::ActiveSupportClock.new
-  config.use Scenarist::Builders, api: Scenarios::API_BUILDERS
+  config.use Scenarist::Builders, steps: Scenarios.api_builders
   config.use Scenarios::Organizations
   config.use api_keys
   config.use members

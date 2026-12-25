@@ -31,7 +31,7 @@ RSpec.describe Scenarist::Http do
 
     expect(requests.first.to_h).to eq(verb: "post", path: "/orders", body: '{"order":{"code":"a"}}',
       headers: {"Content-Type" => "application/json", "Accept" => "application/json"})
-    expect(bindings).to eq("post" => {"code" => "a"})
+    expect(bindings).to eq("post" => {"order" => {"code" => "a"}})
   end
 
   it "replaces the references of the path, escaped, and adds the params to its query string" do
@@ -58,15 +58,22 @@ RSpec.describe Scenarist::Http do
 
   describe "the result of a step" do
     let(:response) { {status: 200, body: '{"orders":[1],"meta":{"count":1}}', type: "application/json; charset=utf-8"} }
-    let(:settings) { {unwrap: described_class::Envelope.new(ignore: %w[meta])} }
 
-    it "is the body without its single key, the value under a root, or the whole body with `raw`" do
-      expect(run("  - get: /orders\n")).to eq("get" => [1])
-      expect(run("  - get: /orders\n    raw: true\n")).to eq("get" => {"orders" => [1], "meta" => {"count" => 1}})
-      expect(described_class::Envelope.new.call({"a" => 1, "meta" => 2}, context: nil, request: "GET /x",
-        step: Scenarist::Step.new(options: {"response_root" => "meta"}))).to eq(2)
-      expect(described_class::Envelope.new(single_key: false).call({"a" => 1}, context: nil, request: "GET /x",
-        step: Scenarist::Step.new(options: {}))).to eq({"a" => 1})
+    it "is the body" do
+      expect(run("  - get: /orders\n")).to eq("get" => {"orders" => [1], "meta" => {"count" => 1}})
+    end
+
+    context "with an envelope" do
+      let(:settings) { {unwrap: described_class::Envelope.new(single_key: true, ignore: %w[meta])} }
+
+      it "is the body without its single key, the value under a root, or the whole body with `raw`" do
+        expect(run("  - get: /orders\n")).to eq("get" => [1])
+        expect(run("  - get: /orders\n    raw: true\n")).to eq("get" => {"orders" => [1], "meta" => {"count" => 1}})
+        expect(described_class::Envelope.new.call({"a" => 1, "meta" => 2}, context: nil, request: "GET /x",
+          step: Scenarist::Step.new(options: {"response_root" => "meta"}))).to eq(2)
+        expect(described_class::Envelope.new.call({"a" => 1}, context: nil, request: "GET /x",
+          step: Scenarist::Step.new(options: {}))).to eq({"a" => 1})
+      end
     end
 
     it "fails when the response has no such root" do
@@ -88,12 +95,37 @@ RSpec.describe Scenarist::Http do
 
   describe "an error response" do
     let(:response) { {status: 422, body: '{"code":"invalid"}', type: "application/json"} }
-    let(:settings) { {error: ->(each_response, body) { {"status" => each_response.status, "code" => body["code"]} }} }
 
-    it "fails a step without `error`, and is compared with the `error` of a step" do
+    it "fails a step without `error`, and is compared with the `error` of a step as its status and its body" do
       expect { run("  - post: /orders\n") }.to raise_error(Scenarist::Failure, 'POST /orders answered 422: {"code":"invalid"}')
-      expect(run("  - post: /orders\n    error: { status: 422, code: invalid }\n")).to be_empty
-      expect { run("  - post: /orders\n    error: { code: other }\n") }.to raise_error(Scenarist::Failure, /Actual:   {"code" => "invalid"}/)
+      expect(run("  - post: /orders\n    error: { status: 422, body: { code: invalid } }\n")).to be_empty
+      expect { run("  - post: /orders\n    error: { body: { code: other } }\n") }
+        .to raise_error(Scenarist::Failure, /Actual:   {"body" => {"code" => "invalid"}}/)
+    end
+
+    context "with the error shape of the application" do
+      let(:settings) { {error: ->(each_response, body) { {"status" => each_response.status, "code" => body["code"]} }} }
+
+      it "is compared in that shape" do
+        expect(run("  - post: /orders\n    error: { status: 422, code: invalid }\n")).to be_empty
+        expect { run("  - post: /orders\n    error: { code: other }\n") }.to raise_error(Scenarist::Failure, /Actual:   {"code" => "invalid"}/)
+      end
+    end
+
+    context "with its own rule for what an error is" do
+      let(:response) { {status: 200, body: '{"ok":false,"reason":"closed"}', type: "application/json"} }
+      let(:settings) { {failure: ->(each_response) { each_response.body.include?('"ok":false') }} }
+
+      it "fails a step without `error` on such a response" do
+        expect { run("  - post: /orders\n") }.to raise_error(Scenarist::Failure, /POST \/orders answered 200/)
+        expect(run("  - post: /orders\n    error: { body: { reason: closed } }\n")).to be_empty
+      end
+    end
+
+    it "shows what was answered to a step that expected an error and got none" do
+      response.merge!(status: 200, body: "{}")
+
+      expect { run("  - post: /orders\n    error: { status: 422 }\n") }.to raise_error(Scenarist::Failure, /Actual:   {"status" => 200}/)
     end
   end
 

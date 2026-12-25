@@ -2,7 +2,7 @@
 
 module Scenarist
   # The line numbers of a scenario file, by path: `lines.at("steps", 2)` is the
-  # line of the third step, `lines.at("setup", "plan")` the line of the `plan`
+  # line of the third step, `lines.at("setup", "order")` the line of the `order`
   # resource. A mapping entry is on the line of its key, a list item on its own.
   class Lines
     Node = Struct.new(:line, :children)

@@ -18,7 +18,7 @@ module Scenarist
     end
   end
 
-  # What an action answers: a value, or an error with its shape (`status`, `code`...) and a message for the
+  # What an action answers: a value, or an error, in the shape its action gives it, and a message for the
   # case where the step did not expect it.
   Outcome = Struct.new(:value, :error, :message, keyword_init: true) do
     def self.wrap(result)
