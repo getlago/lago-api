@@ -1738,12 +1738,13 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           end
         end
 
-        context "when the invoice has another subscription that is not gated" do
+        context "when the invoice has other subscriptions that are not gated" do
           let(:active_subscription) { create(:subscription, customer:, organization:, plan:) }
-
-          before do
-            create(:invoice_subscription, :boundaries, invoice:, subscription: active_subscription)
-            invoice.reload
+          let(:other_active_subscription) { create(:subscription, customer:, organization:, plan:) }
+          # The association has no order, so an ungated subscription is added on each side of the gated one.
+          let(:invoice) do
+            create(:invoice, :with_subscriptions, customer:, organization:, status: :open,
+              currency: "EUR", subscriptions: [active_subscription, subscription, other_active_subscription])
           end
 
           it "activates the gated subscription" do
