@@ -107,6 +107,11 @@ jobs:
         run: GOBIN="$RUNNER_TEMP/pdfcpu-bin" go install "github.com/pdfcpu/pdfcpu/cmd/pdfcpu@$PDFCPU_VERSION"
       - name: Add pdfcpu to PATH
         run: echo "$RUNNER_TEMP/pdfcpu-bin" >> "$GITHUB_PATH"
+      # The scenario library has its own suite, which loads neither Rails nor the application.
+      - name: Run the scenario library specs
+        if: matrix.ci_node_index == 0
+        working-directory: gems/scenarist
+        run: bundle exec rspec
       - name: Run tests
         id: specs
         run: |
