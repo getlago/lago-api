@@ -277,9 +277,11 @@ RSpec.describe Fees::EstimateInstant::BatchPayInAdvanceService do
       end
 
       context "when the event has negative units" do
+        let(:charge) { create(:percentage_charge, :pay_in_advance, plan:, billable_metric:, properties: {rate: "10", fixed_amount: "2"}) }
         let(:properties) { {billable_metric.field_name => -2} }
 
         # Current behaviour: the units of the event are returned, not the units of the estimate (0).
+        # Priced like positive units, the event would give 180 cents: -2 * 10% + 2 = 1.80 EUR.
         it "returns the negative units with a zero amount" do
           expect(subject.call.fees.sole).to include(units: -2, amount_cents: 0, precise_amount: 0, precise_unit_amount: 0)
         end
