@@ -1,0 +1,4 @@
+description: fails on a request that answers an error
+canary: { guards: a request that answers 4xx fails a step without `error`, fails_with: "GET /orders/missing answered 404" }
+steps:
+  - get: orders/missing

@@ -1,0 +1,46 @@
+# The whole format on the sample application: a tenant, a setup resource, REST steps and named actions,
+# an error, a repeat, time, jobs and the notifications they send, a custom action and a custom matcher.
+description: creates, ships and deletes orders
+tags: [orders]
+tenant: { name: globex }
+at: "2030-01-01T00:00:00Z"
+
+setup:
+  first: { type: order, quantity: 2 }
+
+steps:
+  - get: orders/$first.code
+    expect:
+      ~exact:
+        code: first
+        quantity: { ~between: [1, 5] }
+        status: open
+        note: null
+        reference: { ~format: uuid }
+        created_at: "2030-01-01T00:00:00Z"
+  - create_order: { code: second, quantity: 0 }
+    error: { status: 422, code: validation_errors, details: { quantity: [value_is_invalid] } }
+  - repeat: 2
+    as: batch
+    step:
+      create_order: { code: batch_$index, quantity: 1, note: "for $tenant.name" }
+  - get_orders:
+    at: "@now+1d"
+    because: one order from the setup and two from the repeat.
+    expect: { ~length: 3, ~match: { ~unordered: [{ code: first }, { code: batch_0 }, { code: $batch.1.code }] } }
+  - post: orders
+    body: { order: { code: late, quantity: 1 } }
+    expect: { created_at: { ~time: "2030-01-02T00:00:00Z" } }
+  - ship_order: first
+    expect: { status: shipped }
+  - notifications: { types: [order.*] }
+    expect: [{ event: order.shipped, tenant: globex, order: { code: first } }]
+  - notifications:
+    expect: []
+  - get: orders
+    params: { status: shipped }
+    raw: true
+    expect: { orders: [{ code: first }], meta: { count: 1 } }
+  - delete_order: { code: late }
+  - get_order: { code: late }
+    error: { status: 404, code: order_not_found }

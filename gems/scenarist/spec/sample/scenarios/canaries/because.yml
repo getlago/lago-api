@@ -1,0 +1,8 @@
+description: prints the reason of a failed expect
+canary: { guards: "`because` is printed when its `expect` fails", fails_with: "Because:\n  an order starts open." }
+setup:
+  first: order
+steps:
+  - get: orders/first
+    because: an order starts open.
+    expect: { status: shipped }

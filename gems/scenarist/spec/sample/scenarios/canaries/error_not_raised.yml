@@ -1,0 +1,5 @@
+description: fails when the request succeeds
+canary: { guards: "`error` fails when the request succeeds", fails_with: "Actual:   {\"status\" => 200}" }
+steps:
+  - get: orders
+    error: { status: 404 }

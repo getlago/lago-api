@@ -1,0 +1,8 @@
+description: fails on a list with another item
+canary: { guards: an unordered list has exactly the expected items, fails_with: "Expected: {\"~unordered\" => [{\"code\" => \"b\"}, {\"code\" => \"c\"}]}" }
+setup:
+  a: order
+  b: order
+steps:
+  - get: orders
+    expect: { ~unordered: [{ code: b }, { code: c }] }

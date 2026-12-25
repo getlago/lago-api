@@ -1,0 +1,5 @@
+# The named actions of the sample team.
+- { name: create_order, method: post, path: orders, root: order }
+- { name: get_order, method: get, path: "orders/:code", root: order }
+- { name: get_orders, method: get, path: orders }
+- { name: delete_order, method: delete, path: "orders/:code", root: order, default_params: { code: $order.code } }

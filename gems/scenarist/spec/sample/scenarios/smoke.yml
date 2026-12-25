@@ -1,0 +1,4 @@
+# A file of another kind: the `smoke` kind of the sample team lists paths that must answer.
+kind: smoke
+description: answers on the orders endpoint
+paths: [orders, "orders?status=open"]

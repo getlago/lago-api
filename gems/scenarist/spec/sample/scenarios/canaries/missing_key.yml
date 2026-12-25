@@ -1,0 +1,7 @@
+description: fails on a key the response does not have
+canary: { guards: a partial hash checks every key it lists, fails_with: "\"colour\" => \"<missing>\"" }
+setup:
+  first: order
+steps:
+  - get: orders/first
+    expect: { colour: null }

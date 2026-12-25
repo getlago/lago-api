@@ -1,0 +1,5 @@
+description: fails on another status
+canary: { guards: "`error` checks the status", fails_with: "Actual:   {\"status\" => 404}" }
+steps:
+  - get: orders/missing
+    error: { status: 422 }

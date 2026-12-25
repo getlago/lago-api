@@ -1,0 +1,7 @@
+description: fails on a number out of the range
+canary: { guards: "a matcher of an extension asserts", fails_with: "Actual:   {\"quantity\" => 9}" }
+setup:
+  first: { type: order, quantity: 9 }
+steps:
+  - get: orders/first
+    expect: { quantity: { ~between: [1, 5] } }

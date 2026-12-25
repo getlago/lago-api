@@ -1,0 +1,19 @@
+# Several examples in one file: each runs on a new tenant, with the setup of the file and its own.
+setup:
+  shared: order
+
+tests:
+  - description: reads the setup of the file
+    steps:
+      - get_orders:
+        expect: [{ code: shared }]
+  - description: adds its own setup and tenant
+    tenant: { name: initech }
+    setup:
+      own: { type: order, quantity: 3 }
+    steps:
+      - value: { text: "$tenant.name has $own.quantity" }
+        as: summary
+      - expect:
+          $summary: initech has 3
+          $shared: { code: shared }

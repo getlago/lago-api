@@ -1,0 +1,7 @@
+description: fails on a key the expected hash does not list
+canary: { guards: "`~exact` checks that the hash has no other key", fails_with: "\"status\" => \"open\"" }
+setup:
+  first: order
+steps:
+  - get: orders/first
+    expect: { ~exact: { code: first, quantity: 1 } }

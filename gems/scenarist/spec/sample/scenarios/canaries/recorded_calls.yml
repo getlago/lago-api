@@ -1,0 +1,8 @@
+description: fails on a notification with another value
+canary: { guards: a recorder step gives the calls the application made, fails_with: "\"event\" => \"order.shipped\"" }
+setup:
+  first: order
+steps:
+  - ship_order: first
+  - notifications:
+    expect: [{ event: order.cancelled }]

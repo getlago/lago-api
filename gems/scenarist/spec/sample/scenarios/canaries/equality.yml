@@ -1,0 +1,7 @@
+description: fails on a value of another type
+canary: { guards: equality compares the type of the value, fails_with: "Actual:   {\"quantity\" => 2}" }
+setup:
+  first: { type: order, quantity: 2 }
+steps:
+  - get: orders/first
+    expect: { quantity: "2" }

@@ -1,0 +1,4 @@
+description: runs with the vocabulary of another team
+steps:
+  - say: hello
+    expect: hello!

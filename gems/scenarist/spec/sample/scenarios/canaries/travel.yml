@@ -1,0 +1,6 @@
+description: fails on a time-dependent value after a travel
+canary: { guards: "`travel` moves the clock the application reads", fails_with: "Actual:   {\"created_at\" => \"2030-01-01T00:00:00Z\"}" }
+steps:
+  - travel: "2030-01-01T00:00:00Z"
+  - create_order: { code: first, quantity: 1 }
+    expect: { created_at: "2030-01-02T00:00:00Z" }
