@@ -56,7 +56,7 @@ RSpec.describe Invoices::ProgressiveBilling::WalletExpirationService, transactio
     expect(wallet.reload.balance_cents).to eq(900)
   end
 
-  it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+  it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last do
     let(:publish_call) { described_class.call(wallet:, subscription:, timestamp:) }
   end
 

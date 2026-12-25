@@ -342,7 +342,7 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       let(:service_call) { finalize_service.call }
     end
 
-    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false do
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false, order: :payment_last, before_commit: [] do
       let(:publish_call) { finalize_service.call }
     end
 
