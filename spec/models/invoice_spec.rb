@@ -2666,6 +2666,17 @@ RSpec.describe Invoice do
       end
     end
 
+    context "when the invoice is an open credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, status:) }
+      let(:status) { :open }
+
+      it "assigns the pending status to the credit purchase" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
     context "when not finalizing" do
       let(:finalizing) { false }
       let(:status) { :draft }
