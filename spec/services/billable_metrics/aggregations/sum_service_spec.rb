@@ -1139,6 +1139,111 @@ RSpec.describe BillableMetrics::Aggregations::SumService, transaction: false do
       result = sum_service.aggregate
 
       expect(result.pay_in_advance_aggregation).to eq(10)
+      expect(result.current_aggregation).to eq("10")
+      expect(result.max_aggregation).to eq("10")
+      expect(result.units_applied).to eq("10")
+    end
+
+    shared_examples "a period whose first event is negative" do
+      context "when the first event of the period is negative" do
+        let(:properties) { {total_count: -5} }
+
+        it "starts the period maximum at zero and keeps the event value as current aggregation" do
+          result = sum_service.aggregate
+
+          expect(result.pay_in_advance_aggregation).to be_zero
+          expect(result.current_aggregation).to eq("-5")
+          expect(result.max_aggregation).to eq("0")
+          expect(result.units_applied).to eq("-5")
+        end
+      end
+
+      context "when an event brings a negative first event back to zero" do
+        let(:properties) { {total_count: 5} }
+        let(:cached_aggregation) do
+          create(
+            :cached_aggregation,
+            organization:,
+            charge:,
+            charge_filter:,
+            external_subscription_id: subscription.external_id,
+            timestamp: to_datetime - 3.days,
+            current_aggregation: "-5",
+            max_aggregation: "0"
+          )
+        end
+
+        before { cached_aggregation }
+
+        it "bills nothing and keeps the period maximum at zero" do
+          result = sum_service.aggregate
+
+          expect(result.pay_in_advance_aggregation).to be_zero
+          expect(result.current_aggregation).to eq(0) # -5 + 5
+          expect(result.max_aggregation).to eq(0)
+          expect(result.units_applied).to eq("5")
+        end
+      end
+    end
+
+    it_behaves_like "a period whose first event is negative"
+
+    context "when the period was opened before the fix with a negative stored maximum" do
+      let(:properties) { {total_count: 5} }
+      let(:cached_aggregation) do
+        create(
+          :cached_aggregation,
+          organization:,
+          charge:,
+          external_subscription_id: subscription.external_id,
+          timestamp: to_datetime - 3.days,
+          current_aggregation: "-5",
+          max_aggregation: "-5"
+        )
+      end
+
+      before { cached_aggregation }
+
+      it "reads the stored maximum as is and keeps the legacy result" do
+        result = sum_service.aggregate
+
+        expect(result.pay_in_advance_aggregation).to eq(5) # 0 (-5 + 5) above the stored -5 maximum
+        expect(result.current_aggregation).to eq(0) # -5 + 5
+        expect(result.max_aggregation).to eq(5) # max(0, 0 - -5)
+      end
+    end
+
+    context "with a charge filter" do
+      let(:charge_filter) { create(:charge_filter, charge:) }
+      let(:metered_item) do
+        Fees::ChargeService::MeteredItem.from_charge(
+          charge:,
+          charge_filter:,
+          boundaries: BillingPeriodBoundaries.new(
+            from_datetime:,
+            to_datetime:,
+            charges_from_datetime: from_datetime,
+            charges_to_datetime: to_datetime,
+            charges_duration: (to_datetime.to_date - from_datetime.to_date).to_i + 1,
+            timestamp: to_datetime
+          )
+        )
+      end
+
+      before do
+        # The period row of the charge without filter must not be read for the filter.
+        create(
+          :cached_aggregation,
+          organization:,
+          charge:,
+          external_subscription_id: subscription.external_id,
+          timestamp: to_datetime - 3.days,
+          current_aggregation: "-20",
+          max_aggregation: "0"
+        )
+      end
+
+      it_behaves_like "a period whose first event is negative"
     end
 
     context "with presentation group keys" do
