@@ -84,7 +84,7 @@ module Sample
         order = {"code" => attributes["code"], "quantity" => quantity, "status" => "open", "note" => attributes["note"],
                  "reference" => SecureRandom.uuid, "created_at" => now.iso8601}
         tenant.orders << order
-        json(200, "order" => order)
+        json(201, "order" => order)
       end
 
       def json(status, body)

@@ -197,8 +197,11 @@ It adds the steps `get`, `post`, `put`, `patch` and `delete`, with the path as a
 
 | Option | Value |
 |---|---|
-| `body` | the JSON body (not on `get`) |
+| `body` | the body (not on `get`): sent as JSON, or as written when it is a text |
+| `form` | a body sent URL-encoded, instead of `body` |
 | `params` | the query string, added after the one written in the path |
+| `headers` | request headers, over the default ones and over what `authenticate` set |
+| `status` | the expected status of the response: a code or a matcher. A step with `status` accepts an error response of that status, and binds its body as it is |
 | `raw` | `true` binds the whole response body, when the configuration unwraps it |
 
 | Setting | Role |
@@ -206,7 +209,7 @@ It adds the steps `get`, `post`, `put`, `patch` and `delete`, with the path as a
 | `transport` | an object with `call(context, request)` that gives a `Scenarist::Http::Response`. Shipped: `Http::Rack` (a Rack application, no dependency), `Http::RailsSession` (the integration session of the running example), `Http::NetHttp` (a running server) |
 | `authenticate` | changes the request before it is sent |
 | `unwrap` | gives the result of the step from the parsed body. By default it is the body |
-| `failure` | says whether a response is an error. By default a status of 400 or more. A step without `error` fails on such a response |
+| `failure` | says whether a response is an error. By default a status of 400 or more. A step without `error` and without `status` fails on such a response |
 | `error` | gives the error of a response, compared with the `error` option. By default `{ status:, body: }` |
 | `headers` | the default headers |
 

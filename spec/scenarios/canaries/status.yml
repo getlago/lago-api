@@ -1,0 +1,12 @@
+# POST /api/v1/features answers 200 with the feature (Api::V1::FeaturesController#create).
+# The step expects a 201.
+kind: flow
+description: fails on another HTTP status than the expected one
+canary:
+  guards: '`status:` checks the HTTP status'
+  fails_with: 'Expected status: 201'
+
+steps:
+  - post: features
+    body: { feature: { code: seats, name: Seats, privileges: [] } }
+    status: 201

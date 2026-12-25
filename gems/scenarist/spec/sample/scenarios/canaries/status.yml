@@ -1,0 +1,6 @@
+description: fails on another status than the expected one
+canary: { guards: "`status` checks the status of the response", fails_with: "Expected status: 200" }
+steps:
+  - post: orders
+    body: { order: { code: first, quantity: 1 } }
+    status: 200

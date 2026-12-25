@@ -148,6 +148,68 @@ RSpec.describe Scenarist::Http do
     expect { run("  - get: /x\n    params: a=1\n") }.to raise_error(Scenarist::InvalidScenario, /`params` takes a hash/)
   end
 
+  describe "the body of a request" do
+    it "is sent as written when it is a text, with the content type the step gives" do
+      run("  - post: /notes\n    body: plain words\n  - put: /notes\n    body: \"<a/>\"\n    headers: { content-type: application/xml }\n")
+
+      expect(requests.map(&:body)).to eq(["plain words", "<a/>"])
+      expect(requests.map(&:headers)).to eq([
+        {"Accept" => "application/json", "Content-Type" => "text/plain"},
+        {"Accept" => "application/json", "content-type" => "application/xml"}
+      ])
+    end
+
+    it "is URL-encoded with `form`" do
+      run("  - post: /orders\n    form: { order: { code: a b, tags: [x, y] } }\n")
+
+      expect(requests.first.body).to eq("order%5Bcode%5D=a+b&order%5Btags%5D%5B%5D=x&order%5Btags%5D%5B%5D=y")
+      expect(requests.first.headers).to include("Content-Type" => "application/x-www-form-urlencoded")
+    end
+
+    it "is one of `body` and `form`, and never on a get" do
+      expect { run("  - post: /x\n    body: {}\n    form: {}\n") }
+        .to raise_error(Scenarist::InvalidScenario, /`body` and `form` cannot go together: a request has one body/)
+      expect { run("  - get: /x\n    form: {}\n") }.to raise_error(Scenarist::InvalidScenario, /`get` and `form` cannot go together/)
+      expect { run("  - post: /x\n    form: a=1\n") }.to raise_error(Scenarist::InvalidScenario, /`form` takes a hash/)
+    end
+  end
+
+  describe "the headers of a step" do
+    let(:settings) { {authenticate: ->(request, _context, _step) { request.headers["Authorization"] = "Bearer good" }} }
+
+    it "go over the default ones and over the authentication, with their references resolved" do
+      run("  - get: /orders\n    headers: { X-Trace: $trace, authorization: Bearer other, Accept: text/csv }\n",
+        setup: "setup:\n  trace: { type: value, value: t1 }\n")
+
+      expect(requests.first.headers).to eq("Content-Type" => "application/json", "X-Trace" => "t1", "authorization" => "Bearer other", "Accept" => "text/csv")
+      expect { run("  - get: /orders\n    headers: [a]\n") }.to raise_error(Scenarist::InvalidScenario, /`headers` takes a hash/)
+    end
+  end
+
+  describe "the expected status of a step" do
+    it "passes when the response has it, and fails with the response when it has another" do
+      response[:status] = 201
+
+      expect(run("  - post: /orders\n    status: 201\n")).to eq("post" => {"order" => {"code" => "a"}})
+      expect(run("  - post: /orders\n    status: { ~not: 200 }\n")).to eq("post" => {"order" => {"code" => "a"}})
+      expect { run("  - post: /orders\n    status: 200\n") }
+        .to raise_error(Scenarist::Failure, "POST /orders answered 201: {\"order\":{\"code\":\"a\"}}\nExpected status: 200")
+    end
+
+    it "accepts an error response with that status, and binds its body" do
+      response.merge!(status: 404, body: '{"code":"not_found"}')
+
+      expect(run("  - get: /orders/x\n    status: 404\n    expect: { code: not_found }\n")).to eq("get" => {"code" => "not_found"})
+      expect { run("  - get: /orders/x\n    status: 200\n") }.to raise_error(Scenarist::Failure, /answered 404: .*\nExpected status: 200/)
+      expect(run("  - get: /orders/x\n    status: 404\n    error: { body: { code: not_found } }\n")).to be_empty
+    end
+
+    it "takes a status code or a matcher" do
+      expect { run("  - get: /x\n    status: ok\n") }.to raise_error(Scenarist::InvalidScenario, /`status` takes a status code or a matcher/)
+      expect { run("  - get: /x\n    status: { ~nope: 1 }\n") }.to raise_error(Scenarist::InvalidScenario, /`~nope` must be one of/)
+    end
+  end
+
   describe Scenarist::Http::Rack do
     it "sends the request to a Rack application, with its headers and its body" do
       app = ->(env) { [201, {"content-type" => "text/plain"}, ["#{env["REQUEST_METHOD"]} #{env["PATH_INFO"]} #{env["HTTP_X_TOKEN"]} #{env["CONTENT_TYPE"]} #{env["rack.input"].read}"]] }

@@ -120,6 +120,9 @@ A step without arguments is a string (`- webhooks`), or a key without a value wh
 |---|---|
 | `body` | the JSON body, sent as written (post, put, patch, delete) |
 | `params` | the query string, on any verb; references resolved (`after: $page1.meta.next_cursor`). A query string written in the path is kept on every verb (`post: features?expands[]=privileges`), and `params` are added after it |
+| `form` | a body sent URL-encoded instead of `body`. A `body` that is a text is sent as written |
+| `headers` | request headers, over the default ones and over the API key (`headers: { Authorization: Bearer wrong }`) |
+| `status` | the expected HTTP status (`status: 200`, or a matcher). A step with `status` accepts an error response of that status, and binds its body as it is |
 | `raw` | `true` binds the whole response body; by default the step binds the value under its root key, `meta` left out (`contract_entitlements` gives the list) |
 | `api_key` | `$limited`: the request uses this `api_key` resource (default: the first API key of the organization) |
 | `organization` | `$sandbox`: the request uses the first API key of the sandbox |

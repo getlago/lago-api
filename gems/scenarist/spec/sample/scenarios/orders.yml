@@ -1,5 +1,6 @@
 # The whole format on the sample application: a tenant, a setup resource, REST steps and named actions,
-# an error, a repeat, time, jobs and the notifications they send, a custom action and a custom matcher.
+# an error, an expected status, a header, a repeat, time, jobs and the notifications they send, a custom
+# action and a custom matcher.
 description: creates, ships and deletes orders
 tags: [orders]
 tenant: { name: globex }
@@ -30,7 +31,12 @@ steps:
     expect: { ~length: 3, ~match: { ~unordered: [{ code: first }, { code: batch_0 }, { code: $batch.1.code }] } }
   - post: orders
     body: { order: { code: late, quantity: 1 } }
+    status: 201
     expect: { created_at: { ~time: "2030-01-02T00:00:00Z" } }
+  - get: orders
+    headers: { X-Token: not-a-token }
+    status: 401
+    expect: { code: unauthorized }
   - ship_order: first
     expect: { status: shipped }
   - notifications: { events: [order.*] }

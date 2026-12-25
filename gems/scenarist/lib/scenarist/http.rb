@@ -4,12 +4,17 @@ require "cgi"
 require "json"
 
 module Scenarist
-  # HTTP steps: `get`, `post`, `put`, `patch` and `delete` take a path, and the options `body`, `params`
-  # and `raw`. A reference inside the path is replaced by its value, escaped.
+  # HTTP steps: `get`, `post`, `put`, `patch` and `delete` take a path, and the options `body`, `form`,
+  # `params`, `headers`, `status` and `raw`. A reference inside the path is replaced by its value, escaped.
   #
   #   - post: orders
   #     body: { order: { code: $first.code } }
-  #     expect: { status: open }
+  #     status: 201
+  #     expect: { state: open }
+  #
+  # A `body` that is a text is sent as written, any other one as JSON, and `form` is sent URL-encoded.
+  # `headers` go over the default ones and over what `authenticate` set. `status` is the expected status
+  # of the response: a step that has one accepts the response when its status matches, error or not.
   #
   # What is specific to an application is given to the extension:
   # - `transport.call(context, request)` sends a Request and gives a Response (Http::Rack,
@@ -21,7 +26,7 @@ module Scenarist
   # - `failure.(response)` says whether a response is an error: by default a status of 400 or more;
   # - `error.(response, body)` gives the shape of an error for the `error` option: by default
   #   `{ status:, body: }`.
-  # A step without `error` whose response is an error fails.
+  # A step without `error` and without `status` whose response is an error fails.
   class Http
     VERBS = %w[get post put patch delete].freeze
     HEADERS = {"Content-Type" => "application/json", "Accept" => "application/json"}.freeze
@@ -82,19 +87,16 @@ module Scenarist
       VERBS.each do |verb|
         config.action verb,
           tags: [:http],
-          takes: %w[error expect body params raw],
+          takes: %w[error expect body form params headers status raw],
           references: :path,
-          validate: lambda { |step, at, _load|
-            at.call("`#{verb}` takes a path") unless step.args.is_a?(String) && !step.args.empty?
-            at.call("`params` takes a hash") if step.options.key?("params") && !step.options["params"].is_a?(Hash)
-          },
+          validate: ->(step, at, _load) { at.call("`#{verb}` takes a path") unless step.args.is_a?(String) && !step.args.empty? },
           call: ->(context, step) { call(context, step) }
       end
-      config.option "body"
-      config.option "params"
-      config.option "raw", shared: true
+      install_options(config)
       config.conflict %w[error raw], "`raw` has no effect on an error"
       config.conflict %w[get body], "a GET sends no body: use `params`"
+      config.conflict %w[get form], "a GET sends no body: use `params`"
+      config.conflict %w[body form], "a request has one body"
     end
 
     # Sends the request of a step. The hooks of `:request` run around it, with the request.
@@ -103,8 +105,15 @@ module Scenarist
       response = context.around(:request, request) { @transport.call(context, request) }
       body = parsed(response)
       message = "#{request} answered #{response.status}: #{response.body}"
+      failed = @failure.call(response)
+      expected = step.options.key?("status")
+      if expected && !context.matching.match?(response.status, step.options["status"])
+        context.fail("#{message}\nExpected status: #{step.options["status"].inspect}")
+      end
       # A step that expects an error compares what was answered, error or not.
-      return context.error(@error.call(response, body), message:) if @failure.call(response) || context.expects_error?(step)
+      return context.error(@error.call(response, body), message:) if context.expects_error?(step) || (failed && !expected)
+      # An error that the step accepts by its status: its body has no result to unwrap.
+      return body if failed
 
       @unwrap.call(body, context:, step:, request: request.to_s)
     end
@@ -121,6 +130,20 @@ module Scenarist
 
     private
 
+    def install_options(config)
+      hash = ->(name) { ->(_step, value, at, _load) { at.call("`#{name}` takes a hash") unless value.is_a?(Hash) } }
+      config.option "body"
+      config.option "form", validate: hash.call("form")
+      config.option "params", validate: hash.call("params")
+      config.option "headers", validate: hash.call("headers")
+      config.option "status",
+        validate: lambda { |_step, status, at, load|
+          at.call("`status` takes a status code or a matcher") unless status.is_a?(Integer) || status.is_a?(Hash)
+          Matching.new(load.config).validate(status, at)
+        }
+      config.option "raw", shared: true
+    end
+
     def request(context, step)
       options = step.options
       path = context.interpolate(step.args) { |value| CGI.escapeURIComponent(value) }
@@ -128,11 +151,30 @@ module Scenarist
       # A query string written in the path is kept, and `params` are added to it.
       params = options["params"]
       path = "#{path}#{path.include?("?") ? "&" : "?"}#{self.class.query(params)}" if params.is_a?(Hash) && params.any?
-      body = options["body"]
-      request = Request.new(verb: step.action, path:, headers: @headers.dup,
-        body: (step.action == "get" || body.nil?) ? nil : body.to_json)
+      request = Request.new(verb: step.action, path:, headers: @headers.dup)
+      write_body(request, options) unless step.action == "get"
       @authenticate&.call(request, context, step)
+      options.fetch("headers", {}).each { |name, value| set_header(request, name, value.to_s) }
       request
+    end
+
+    # A text is sent as written, a form URL-encoded, and any other body as JSON.
+    def write_body(request, options)
+      if options.key?("form")
+        request.body = self.class.query(options["form"])
+        set_header(request, "Content-Type", "application/x-www-form-urlencoded")
+      elsif options["body"].is_a?(String)
+        request.body = options["body"]
+        set_header(request, "Content-Type", "text/plain")
+      elsif !options["body"].nil?
+        request.body = options["body"].to_json
+      end
+    end
+
+    # Header names are compared without their case, so a header replaces the default one.
+    def set_header(request, name, value)
+      request.headers.delete_if { |existing, _| existing.casecmp?(name) }
+      request.headers[name] = value
     end
 
     def base_path(context, step)

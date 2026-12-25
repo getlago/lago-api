@@ -43,7 +43,7 @@ module Scenarist
       end
 
       def filled
-        %w[body params]
+        %w[body form params]
       end
 
       def target(definition)
