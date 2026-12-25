@@ -151,6 +151,37 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
       end
     end
 
+    context "when the currency has no subunit" do
+      let(:invoice) { create(:invoice, :draft, currency: "JPY") }
+      let(:fixed_charge) do
+        create(:fixed_charge, plan: subscription.plan, charge_model: "standard", properties: {amount: "0.336"})
+      end
+      let(:adjusted_fee) do
+        create(
+          :adjusted_fee,
+          fee: fixed_charge_fee,
+          invoice:,
+          subscription:,
+          fixed_charge:,
+          properties: {},
+          fee_type: "fixed_charge",
+          adjusted_units: true,
+          adjusted_amount: false,
+          units: 8
+        )
+      end
+
+      it "rounds the total to the currency exponent" do
+        expect(result.fee).to have_attributes(
+          amount_currency: "JPY",
+          amount_cents: 3, # 8 * 0.336 = 2.688, rounded to the yen
+          precise_amount_cents: BigDecimal("2.688"),
+          unit_amount_cents: 0, # 0.336 truncated by the integer attribute
+          precise_unit_amount: BigDecimal("0.336")
+        )
+      end
+    end
+
     context "when the fixed charge is discarded after being loaded on the adjusted fee" do
       before do
         adjusted_fee
