@@ -283,13 +283,10 @@ module Invoices
       return result.validation_failure!(errors: {tax_error: [taxes_result.error.message]}) unless taxes_result.success?
 
       result.fees_taxes = taxes_result.fees
+      fee_taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(result.fees_taxes, key: :item_key)
 
       taxable_fees.each do |fee|
-        fee_taxes = result.fees_taxes.find do |item|
-          item.item_key == fee.item_key
-        end
-
-        res = Fees::ApplyProviderTaxesService.call(fee:, fee_taxes:)
+        res = Fees::ApplyProviderTaxesService.call(fee:, fee_taxes: fee_taxes_by_key[fee.item_key])
         res.raise_if_error!
       end
 
