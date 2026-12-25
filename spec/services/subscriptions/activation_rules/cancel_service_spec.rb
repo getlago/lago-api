@@ -173,6 +173,17 @@ RSpec.describe Subscriptions::ActivationRules::CancelService do
         expect(CreditNotes::RecreditJob).not_to have_been_enqueued
         expect(WalletTransactions::RecreditJob).not_to have_been_enqueued
       end
+
+      it "ignores a credit added before the caller commits" do
+        late_credit = nil
+        ApplicationRecord.transaction do
+          result
+          late_credit = create(:credit, invoice:, organization:, applied_coupon:)
+        end
+
+        expect(AppliedCoupons::RecreditJob).to have_been_enqueued.with(coupon_credit)
+        expect(AppliedCoupons::RecreditJob).not_to have_been_enqueued.with(late_credit)
+      end
     end
   end
 
