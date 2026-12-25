@@ -1659,6 +1659,31 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         expect(Integrations::Aggregator::Taxes::Invoices::CreateService).not_to have_received(:call)
       end
 
+      context "when a wallet covers the whole amount" do
+        let(:rule) { subscription.activation_rules.payment.sole }
+        let(:wallet) do
+          create(:wallet, :with_inbound_transaction, organization:, customer:, balance_cents: 5_000, credits_balance: 50.0)
+        end
+
+        before { wallet }
+
+        it "activates the subscription and finalizes the invoice" do
+          result = pull_taxes_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            payment_status: "succeeded",
+            prepaid_credit_amount_cents: 3_350, # 2_000 + 1_000 fees + 200 + 150 provider taxes
+            total_amount_cents: 0 # 3_350 - 3_350
+          )
+          expect(wallet.reload.balance_cents).to eq(1_650) # 5_000 - 3_350
+          expect(rule.reload).to be_satisfied
+          expect(subscription.reload).to be_active
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+        end
+      end
+
       context "when invoice total is zero after tax computation" do
         let(:rule) { subscription.activation_rules.payment.sole }
         let(:fee_subscription) do
@@ -1694,6 +1719,58 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           pull_taxes_service.call
 
           expect(subscription.reload).to be_active
+        end
+
+        context "when the activation fails" do
+          let(:failed_result) { Subscriptions::ActivateService::Result.new.service_failure!(code: "boom", message: "boom") }
+
+          before { allow(Subscriptions::ActivateService).to receive(:call).and_return(failed_result) }
+
+          it "returns the failure and rolls back the rule and the invoice" do
+            result = pull_taxes_service.call
+
+            expect(result).to be_failure
+            expect(result.error).to be_a(BaseService::ServiceFailure)
+            expect(result.error.code).to eq("boom")
+            expect(rule.reload).to be_pending
+            expect(subscription.reload).to be_incomplete
+            expect(invoice.reload).to have_attributes(status: "open", tax_status: "pending", payment_status: "pending")
+          end
+        end
+
+        context "when the invoice has another subscription that is not gated" do
+          let(:active_subscription) { create(:subscription, customer:, organization:, plan:) }
+
+          before do
+            create(:invoice_subscription, :boundaries, invoice:, subscription: active_subscription)
+            invoice.reload
+          end
+
+          it "activates the gated subscription" do
+            result = pull_taxes_service.call
+
+            expect(result).to be_success
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the rule expires right after the gating check" do
+          before do
+            allow(invoice).to receive(:subscription_payment_gated?).and_wrap_original do |method|
+              method.call.tap { rule.expired! }
+            end
+          end
+
+          # Current behaviour: the subscription is left as it is and the invoice is still finalized.
+          it "does not activate the subscription" do
+            result = pull_taxes_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.reload).to be_finalized
+            expect(rule.reload).to be_expired
+            expect(subscription.reload).to be_incomplete
+          end
         end
       end
     end
