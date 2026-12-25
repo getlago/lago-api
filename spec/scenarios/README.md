@@ -1,8 +1,10 @@
 # Declarative scenarios
 
-A YAML file under `spec/scenarios` describes the organization, the resources, the steps and the expected values of one example. `spec/support/scenarios.rb` turns it into an RSpec example. RSpec loads a scenario file like a spec file, so `rspec spec/scenarios/entitlements` runs its YAML files with its Ruby specs, and `rspec path/to/scenario.yml` runs one file.
+A YAML file under `spec/scenarios` describes the organization, the resources, the steps and the expected values of one example. RSpec loads a scenario file like a spec file, so `rspec spec/scenarios/entitlements` runs its YAML files with its Ruby specs, and `rspec path/to/scenario.yml` runs one file.
 
-The format follows the lago-test runner (branch `test/billing-coverage`), so a scenario reads the same in both repositories. It differs where lago-api runs in process: each example gets a fresh organization (literal codes such as `seats` are fine), requests go to the test app, enqueued jobs run after each step, webhooks and activity logs are read from what the app recorded, and GraphQL steps run against the schema.
+The files are run by Scenarist, a library in [`gems/scenarist`](../../gems/scenarist). Its [README](../../gems/scenarist/README.md) documents the format that does not depend on Lago: the file model, `setup`, `steps`, `tests`, `repeat`, references, expected values, the matchers, time, canaries and how to write an extension. This document covers the Lago vocabulary, which [`spec/support/scenarios.rb`](../support/scenarios.rb) registers as extensions from [`spec/support/scenarios`](../support/scenarios).
+
+The format follows the lago-test runner (branch `test/billing-coverage`), so a scenario reads the same in both repositories. It differs where lago-api runs in process: each example gets a fresh organization (literal codes such as `seats` are fine), requests go to the test app, enqueued jobs run after each step, webhooks and activity logs are read from what the app recorded, and GraphQL steps run as an app user.
 
 ## Writing a scenario
 
@@ -18,7 +20,7 @@ A scenario stays in Ruby when it needs what the format cannot express, such as a
 
 | Key | Value |
 |---|---|
-| `kind` | `flow` (the only kind for now) |
+| `kind` | `flow` (required, the only kind for now) |
 | `description` | the example name |
 | `tags` | RSpec tags, e.g. `[bullet]` |
 | `organization` | the organization of the example (below) |
@@ -85,11 +87,7 @@ The organization is bound as `$organization` (`$organization.id`), and its sandb
 
 ## References and times
 
-A step binds its result under the name of its action (`- get: ...` binds `$get`, `- get_contract: ...` binds `$get_contract`), or under `as` when it has one; a later step with the same name replaces it. `expect` binds nothing. A `setup` resource is bound under its name.
-
-Values starting with `$` are references: `$plan` is the bound value and `$plan.entitlements.0.feature_code` digs into it (list items by index). A reference must name a resource or a step bound before it: a file with an unknown name fails to load.
-
-`@now`, `@now+10d` and `@now-1h` (units s, m, h, d) are times in iso8601, resolved when the step runs, on the clock of the example (see `travel`). Expected values resolve references and times too: `{ ~time: "@now+1d" }` matches a time one day after the step runs.
+References (`$plan.entitlements.0.feature_code`) and times (`@now+10d`) are documented in the [Scenarist README](../../gems/scenarist/README.md#references). The organization is bound as `$organization` and its sandbox as `$sandbox` before the first step.
 
 ## Setup
 
@@ -210,29 +208,17 @@ A name can have one REST action per API version: the step runs the one of the sc
 
 A new action goes in its section of `actions.yml`, and on its line of the index (a spec checks the index).
 
+### Repeat
+
+`repeat: 3` with `step:` runs a step 3 times, with `$index` replaced by the run number. It is documented in the [Scenarist README](../../gems/scenarist/README.md#repeat).
+
 ### Organization changes
 
 `organization: { feature_flags: [product_catalog] }` changes the organization in the middle of a scenario, for example to turn the product catalog on after creating v1 data. It takes `feature_flags`, `premium_integrations` and `self_serve`; each key given replaces the value of the `organization` of the file. Binds nothing; the sandbox is not changed.
 
-### Repeat
-
-`repeat: 3` with `step:` runs that step 3 times, as steps `N.0` to `N.2`. In the step, `$index` is replaced by 0, 1 then 2: alone as a value it is the number, inside a text its digits. An `as` in the step needs `$index`, so that each run is bound under its own name. An `as` next to `repeat` binds the results of the runs as a list, read with `$<name>.0`, `$<name>.1`:
-
-```yaml
-- repeat: 3
-  as: features
-  step:
-    create_feature: { code: seats_$index, name: Seats $index }
-- get_feature: { code: $features.2.code }
-```
-
-The step can be any step, except another `repeat`.
-
 ### Time
 
-`at: "2027-01-01T00:00:00Z"` (or `at: "@now+31d"`) next to a step moves the clock of the example to that time before the step runs; it keeps running from there. In a `repeat`, `at` goes on the repeated step. The `travel: <time>` step does the same on its own and binds nothing.
-
-`at` at the top of the file, or on a test (where it replaces the one of the file), moves the clock before the setup, so every setup resource is created at that time. A setup resource takes no `at` of its own: `setup` is a hash, and its order says nothing about time.
+`at` and `travel` are documented in the [Scenarist README](../../gems/scenarist/README.md#time-travel-scenaristtime_travel). The clock is the one of ActiveSupport (`travel_to`), so a billing run is a `perform_billing` step with `at` on the billing day.
 
 ```yaml
 at: "2026-03-01T00:00:00Z"
@@ -273,24 +259,7 @@ Activity logs are on (`Utils::ActivityLog.available?`) only in a file that has a
 
 ## Expectations
 
-`expect: { $reference: expected }` compares each reference with its expected value. An expected value is:
-
-- a hash: the actual hash holds these keys with matching values (other keys are ignored);
-- a list: the actual list has exactly these items, in this order;
-- `{ ~unordered: [...] }`: the actual list has exactly these items, in any order;
-- `{ ~exact: {...} }`: the actual hash has exactly these keys, with matching values, and so has every hash nested in it, in lists, `~unordered` and `~json` included; `{}` there is an empty hash. Matchers apply inside it at any depth (`lago_id: { ~format: uuid }`, `values: { ~unordered: [...] }`, `{ ~exact: $created }` in a list);
-- `{ ~length: n }`: a list of `n` items;
-- `{ ~length: n, ~match: expected }`: a list of `n` items, which as a whole matches `expected` (any expected value: a list, `~unordered`, `~exact`, ...). A failure shows the actual length next to the projected list;
-- `{ ~not: value }`: any value but this one;
-- `{ ~format: uuid | timestamp | timestamp_usec | date }`: a string of that format (`timestamp` is `2026-01-01T00:00:00Z`, `timestamp_usec` is `2026-01-01T00:00:00.000000Z`, `date` is `2026-01-01`);
-- `{ ~time: value }`: a time in the same second (`...Z` and `....000000Z`);
-- `{ ~decimal: value }`: a number or a numeric string of the same value (`"1550.0"` for `1550`);
-- `{ ~json: expected }`: a string holding JSON whose parsed value matches;
-- any other value: equality (`null` included).
-
-Matchers start with `~`, so an expected key named `format` or `json` is a plain key. A hash with a `~` key must be one matcher alone, except `~match`, which goes with `~length`: the loader refuses `~` keys that are not matchers, and a matcher next to other keys.
-
-A reference to a whole resource in an expected value stands for its value: `$fetched: { ~exact: $created }` compares every key of both.
+Expected values and the `~` matchers are documented in the [Scenarist README](../../gems/scenarist/README.md#expected-values).
 
 ### Inline expectations
 
@@ -321,4 +290,19 @@ A scenario that finds a bug expects the correct behaviour and carries `pins: [BU
 
 ## Load errors
 
-A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step. Some keys of a step cannot go together, as listed with their reason in `CONFLICTING_KEYS` (spec/support/scenarios.rb): `error` with `expect`, `as` or `raw`, and `body` on a `get`.
+A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step. Some keys of a step cannot go together: `error` with `expect`, `as` or `raw`, and `body` on a `get`.
+
+## Extending the vocabulary
+
+A new step, option, file key or matcher is a Scenarist extension in `spec/support/scenarios`, installed in `spec/support/scenarios.rb`. The [extension guide](../../gems/scenarist/README.md#writing-an-extension) has one example per kind. `gems/scenarist` holds no Lago name: a spec of the library fails when one is added.
+
+| File | Adds |
+|---|---|
+| `organizations.rb` | the `organization` key and step, `$organization`, `$sandbox` |
+| `api_keys.rb` | the API key of REST requests, the `api_key` builder and option, the error shape of the API |
+| `interfaces.rb` | `api_version` and `via` |
+| `members.rb` | the `membership` builder, `user` and `permissions`, GraphQL as an app user |
+| `billing.rb` | `perform_billing` |
+| `webhooks.rb`, `activity_logs.rb` | the `webhooks` and `activity_logs` steps |
+| `policies.rb` | `kind: flow`, the first-line comment, `pins` |
+| `actions.yml` | the named REST and GraphQL calls |

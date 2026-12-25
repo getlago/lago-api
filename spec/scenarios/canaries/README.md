@@ -10,6 +10,9 @@ that text. It fails the run in two cases:
 - the scenario fails for another reason: "Canary failed for another reason
   than <fails_with>".
 
-The format is documented in spec/scenarios/README.md. Add a canary when the
+The format is documented in spec/scenarios/README.md, and the canary mechanism
+in gems/scenarist/README.md. The library has its own canaries for what it
+ships (gems/scenarist/spec/sample/scenarios/canaries): the ones here run on
+the Lago configuration, with the Lago steps. Add a canary when the
 runner gets a new way to assert: one per mechanism, as small as possible, and
 built so that the asserted failure is the only one.
