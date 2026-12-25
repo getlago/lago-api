@@ -53,7 +53,7 @@ end
 # The extensions that do not have their own file yet.
 require_relative "scenarios/legacy"
 
-%w[env organizations].each do |file|
+%w[env organizations api_keys].each do |file|
   require_relative "scenarios/#{file}"
 end
 
