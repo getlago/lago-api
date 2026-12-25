@@ -4,16 +4,6 @@
 # The library code among them is plain Ruby, and several files are joined here.
 # rubocop:disable Rails, Lint/DuplicateRequire
 
-module Scenarist
-  # An ActiveRecord record bound by a step reads as its attributes: `$account.id`, or a record compared
-  # with an expected hash.
-  class ActiveRecordValues
-    def install(config)
-      config.normalize(::ActiveRecord::Base, &:attributes)
-    end
-  end
-end
-
 module Scenarios
   # ENV as a scenario sets it, over the ENV of the process.
   module Env
