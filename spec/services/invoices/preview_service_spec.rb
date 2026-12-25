@@ -1996,6 +1996,94 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
             end
           end
 
+          context "when the provider returns taxes for several fees" do
+            let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 31_000) }
+            let(:fixed_charge) do
+              create(
+                :fixed_charge,
+                plan:,
+                add_on: create(:add_on, organization:),
+                charge_model: "standard",
+                pay_in_advance: false,
+                units: 3,
+                properties: {amount: "10"}
+              )
+            end
+            let(:tax_line) do
+              lambda do |line, tax_amount_cents|
+                line.merge(
+                  "tax_amount_cents" => tax_amount_cents,
+                  "tax_breakdown" => [
+                    {"name" => "GST", "rate" => "0.10", "tax_amount" => tax_amount_cents, "type" => "tax"}
+                  ]
+                )
+              end
+            end
+            # The first match is a float, as a JSON number can be. The fee keys are integers.
+            let(:provider_fees) do
+              lambda do |subscription_line, fixed_charge_line|
+                [
+                  tax_line.call(subscription_line.merge("item_key" => "unrelated"), 77),
+                  tax_line.call(fixed_charge_line.merge("item_key" => fixed_charge_line["item_key"].to_f), 300),
+                  tax_line.call(fixed_charge_line, 299),
+                  tax_line.call(subscription_line, 200)
+                ]
+              end
+            end
+
+            before do
+              fixed_charge
+
+              stub_request(:post, endpoint).to_return do |request|
+                lines = JSON.parse(request.body)["input"].first["fees"]
+
+                {body: {succeededInvoices: [{id: "inv_123", fees: provider_fees.call(*lines)}], failedInvoices: []}.to_json}
+              end
+            end
+
+            it "taxes each fee with the first result of its key" do
+              travel_to(timestamp) do
+                result = preview_service.call
+
+                expect(result).to be_success
+                # subscription: 31_000 / 31 days * 2 days, fixed charge: 3 units * 1_000
+                expect(result.invoice.fees.map { [it.fee_type, it.amount_cents, it.taxes_amount_cents] })
+                  .to eq([["subscription", 2_000, 200], ["fixed_charge", 3_000, 300]])
+                expect(result.invoice.taxes_amount_cents).to eq(500) # 200 + 300
+                expect(result.invoice.total_amount_cents).to eq(5_500) # 5_000 + 500
+              end
+            end
+
+            context "when a taxable fee has no result" do
+              let(:provider_fees) { ->(subscription_line, _fixed_charge_line) { [tax_line.call(subscription_line, 200)] } }
+
+              # Current behaviour: an incomplete response raises, while a provider failure gives zero taxes.
+              it "raises an error" do
+                travel_to(timestamp) do
+                  expect { preview_service.call }
+                    .to raise_error(BaseService::ServiceFailure, /fee_missing_from_tax_response/)
+                end
+              end
+            end
+
+            context "when a fee without amount has no result" do
+              let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 0) }
+              let(:provider_fees) { ->(fixed_charge_line) { [tax_line.call(fixed_charge_line, 300)] } }
+
+              it "leaves that fee without taxes" do
+                travel_to(timestamp) do
+                  result = preview_service.call
+
+                  expect(result).to be_success
+                  expect(result.invoice.fees.map { [it.fee_type, it.amount_cents, it.taxes_amount_cents] })
+                    .to eq([["subscription", 0, 0], ["fixed_charge", 3_000, 300]])
+                  expect(result.invoice.fees.first.applied_taxes).to be_empty
+                  expect(result.invoice.total_amount_cents).to eq(3_300) # 3_000 + 300
+                end
+              end
+            end
+          end
+
           context "when there is error received from the provider" do
             before do
               stub_request(:post, endpoint).to_return do |request|
