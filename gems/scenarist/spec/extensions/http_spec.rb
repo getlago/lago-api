@@ -1,0 +1,150 @@
+# frozen_string_literal: true
+
+require "scenarist/http/net_http"
+require "socket"
+
+RSpec.describe Scenarist::Http do
+  let(:requests) { [] }
+  let(:response) { {status: 200, body: '{"order":{"code":"a"}}', type: "application/json"} }
+  let(:transport) do
+    lambda do |_context, request|
+      requests << request
+      described_class::Response.new(status: response[:status], headers: {"Content-Type" => response[:type]}, body: response[:body])
+    end
+  end
+  let(:settings) { {} }
+  let(:config) do
+    Scenarist.build do |each_config|
+      each_config.use Scenarist::Standard
+      each_config.use described_class, transport:, **settings
+    end
+  end
+
+  def run(steps, setup: "")
+    runner = Scenarist::Runner.new(load_scenario(config, "description: x\n#{setup}steps:\n#{steps}"))
+    runner.run
+    runner.context.bindings
+  end
+
+  it "sends the body of a step as JSON, with the default headers, and binds the response" do
+    bindings = run("  - post: /orders\n    body: { order: { code: a } }\n")
+
+    expect(requests.first.to_h).to eq(verb: "post", path: "/orders", body: '{"order":{"code":"a"}}',
+      headers: {"Content-Type" => "application/json", "Accept" => "application/json"})
+    expect(bindings).to eq("post" => {"code" => "a"})
+  end
+
+  it "replaces the references of the path, escaped, and adds the params to its query string" do
+    run("  - get: /orders/$code.value?page=1\n    params: { filter: { status: [open, $code.value] }, b: 1 }\n",
+      setup: "setup:\n  code: { type: value, value: { value: a b/c } }\n")
+
+    expect(requests.first.path).to eq("/orders/a%20b%2Fc?page=1&b=1&filter%5Bstatus%5D%5B%5D=open&filter%5Bstatus%5D%5B%5D=a+b%2Fc")
+    expect(requests.first.body).to be_nil
+  end
+
+  context "with a base path and an authentication" do
+    let(:settings) do
+      {base_path: ->(_context, step) { "/api/#{step.options.fetch("raw", false) ? "raw" : "v1"}/" },
+       authenticate: ->(request, context, _step) { request.headers["X-Token"] = context.bindings.fetch("token") }}
+    end
+
+    it "prefixes a relative path, and lets the authentication change the request" do
+      run("  - get: orders\n  - get: /health\n    raw: true\n", setup: "setup:\n  token: { type: value, value: secret }\n")
+
+      expect(requests.map(&:path)).to eq(["/api/v1/orders", "/health"])
+      expect(requests.first.headers).to include("X-Token" => "secret")
+    end
+  end
+
+  describe "the result of a step" do
+    let(:response) { {status: 200, body: '{"orders":[1],"meta":{"count":1}}', type: "application/json; charset=utf-8"} }
+    let(:settings) { {unwrap: described_class::Envelope.new(ignore: %w[meta])} }
+
+    it "is the body without its single key, the value under a root, or the whole body with `raw`" do
+      expect(run("  - get: /orders\n")).to eq("get" => [1])
+      expect(run("  - get: /orders\n    raw: true\n")).to eq("get" => {"orders" => [1], "meta" => {"count" => 1}})
+      expect(described_class::Envelope.new.call({"a" => 1, "meta" => 2}, context: nil, request: "GET /x",
+        step: Scenarist::Step.new(options: {"response_root" => "meta"}))).to eq(2)
+      expect(described_class::Envelope.new(single_key: false).call({"a" => 1}, context: nil, request: "GET /x",
+        step: Scenarist::Step.new(options: {}))).to eq({"a" => 1})
+    end
+
+    it "fails when the response has no such root" do
+      step = Scenarist::Step.new(options: {"response_root" => "order"})
+      context = Scenarist::Context.new(Scenarist::Scenario.new(config:), host: nil)
+
+      expect { described_class::Envelope.new.call({"orders" => []}, context:, step:, request: "GET /x") }
+        .to raise_error(Scenarist::Failure, 'GET /x answered without `order`: {"orders":[]}')
+    end
+
+    it "is the text of a response that is not JSON, and an empty hash for an empty JSON response" do
+      response.merge!(body: "pong", type: "text/plain")
+      expect(run("  - get: /ping\n")).to eq("get" => "pong")
+
+      response.merge!(body: "", type: "application/json")
+      expect(run("  - get: /ping\n")).to eq("get" => {})
+    end
+  end
+
+  describe "an error response" do
+    let(:response) { {status: 422, body: '{"code":"invalid"}', type: "application/json"} }
+    let(:settings) { {error: ->(each_response, body) { {"status" => each_response.status, "code" => body["code"]} }} }
+
+    it "fails a step without `error`, and is compared with the `error` of a step" do
+      expect { run("  - post: /orders\n") }.to raise_error(Scenarist::Failure, 'POST /orders answered 422: {"code":"invalid"}')
+      expect(run("  - post: /orders\n    error: { status: 422, code: invalid }\n")).to be_empty
+      expect { run("  - post: /orders\n    error: { code: other }\n") }.to raise_error(Scenarist::Failure, /Actual:   {"code" => "invalid"}/)
+    end
+  end
+
+  it "runs the hooks of `:request` around the transport" do
+    seen = []
+    config = Scenarist.build do |each_config|
+      each_config.use described_class, transport: transport
+      each_config.hook(:request) do |_context, request, send_request|
+        seen << request.to_s
+        send_request.call.tap { |each_response| seen << each_response.status }
+      end
+    end
+    Scenarist::Runner.run(load_scenario(config, "description: x\nsteps:\n  - delete: /orders/a\n"))
+
+    expect(seen).to eq(["DELETE /orders/a", 200])
+  end
+
+  it "refuses a step without a path and params that are not a hash" do
+    expect { run("  - get: 3\n") }.to raise_error(Scenarist::InvalidScenario, /step 1 \(get\): `get` takes a path/)
+    expect { run("  - get: /x\n    params: a=1\n") }.to raise_error(Scenarist::InvalidScenario, /`params` takes a hash/)
+  end
+
+  describe Scenarist::Http::Rack do
+    it "sends the request to a Rack application, with its headers and its body" do
+      app = ->(env) { [201, {"content-type" => "text/plain"}, ["#{env["REQUEST_METHOD"]} #{env["PATH_INFO"]} #{env["HTTP_X_TOKEN"]} #{env["CONTENT_TYPE"]} #{env["rack.input"].read}"]] }
+      request = Scenarist::Http::Request.new(verb: "put", path: "/a", headers: {"X-Token" => "t", "Content-Type" => "text/x"}, body: "hi")
+
+      expect(described_class.new(app).call(nil, request).to_h)
+        .to eq(status: 201, headers: {"content-type" => "text/plain"}, body: "PUT /a t text/x hi")
+    end
+  end
+
+  describe Scenarist::Http::NetHttp do
+    it "sends the request to a running server" do
+      server = TCPServer.new("127.0.0.1", 0)
+      received = +""
+      thread = Thread.new do
+        client = server.accept
+        received << client.readpartial(4096)
+        client.write("HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+        client.close
+      end
+      request = Scenarist::Http::Request.new(verb: "post", path: "/orders?a=1", headers: {"X-Token" => "t"}, body: "{}")
+      response = described_class.new("http://127.0.0.1:#{server.addr[1]}").call(nil, request)
+      thread.join
+
+      expect(response).to have_attributes(status: 202, body: "{}")
+      expect(response).to be_json
+      expect(received).to start_with("POST /orders?a=1 HTTP/1.1").and include("X-Token: t")
+    ensure
+      server&.close
+    end
+  end
+end
