@@ -39,8 +39,7 @@ module Invoices
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.created")
       Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
       Invoices::Payments::CreateService.call_async(invoice:)
-      Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
-      Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
+      Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
     end
 
     def should_deliver_email?

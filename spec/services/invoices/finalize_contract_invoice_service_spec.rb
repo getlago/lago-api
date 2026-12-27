@@ -50,24 +50,26 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     result
 
     expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-    expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+    expect(Integrations::HandleEventJob).not_to have_been_enqueued
   end
 
   context "when the customer syncs invoices to Hubspot" do
-    before do
-      integration = create(:hubspot_integration, organization:, sync_invoices: true)
-      create(:hubspot_customer, integration:, customer:)
-    end
+    let(:hubspot_customer) { create(:hubspot_customer, integration: create(:hubspot_integration, organization:, sync_invoices: true), customer:) }
+
+    before { hubspot_customer }
 
     it "enqueues the Hubspot sync" do
       result
 
-      expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.once.with(invoice:)
+      expect(Integrations::HandleEventJob).to have_been_enqueued.once.with("invoice_finalized", invoice, hubspot_customer)
     end
   end
 
   context "when the invoice syncs to an accounting integration" do
-    before { allow(invoice).to receive(:should_sync_invoice?).and_return(true) }
+    before do
+      allow(invoice).to receive(:product_catalog?).and_return(false)
+      create(:netsuite_customer, integration: create(:netsuite_integration, organization:, sync_invoices: true), customer:)
+    end
 
     it "enqueues the accounting sync" do
       result

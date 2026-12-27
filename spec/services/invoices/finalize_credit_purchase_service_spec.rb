@@ -97,7 +97,7 @@ describe Invoices::FinalizeCreditPurchaseService do
         .to not_have_enqueued_job(SendWebhookJob).with("invoice.created", anything)
         .and not_have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
         .and not_have_enqueued_job(Integrations::Aggregator::Taxes::Invoices::CreateJob)
-        .and not_have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob)
+        .and not_have_enqueued_job(Integrations::HandleEventJob)
     end
 
     it "returns the invoice" do
@@ -161,11 +161,13 @@ describe Invoices::FinalizeCreditPurchaseService do
   context "when the customer is linked to HubSpot" do
     let(:hubspot_integration) { create(:hubspot_integration, organization:) }
 
-    before { create(:hubspot_customer, integration: hubspot_integration, customer:) }
+    let(:hubspot_customer) { create(:hubspot_customer, integration: hubspot_integration, customer:) }
+
+    before { hubspot_customer }
 
     it "syncs the invoice to HubSpot" do
       expect { result }
-        .to have_enqueued_job_after_commit(Integrations::Aggregator::Invoices::Hubspot::CreateJob).exactly(:once).with(invoice:)
+        .to have_enqueued_job_after_commit(Integrations::HandleEventJob).exactly(:once).with("invoice_finalized", invoice, hubspot_customer)
     end
   end
 

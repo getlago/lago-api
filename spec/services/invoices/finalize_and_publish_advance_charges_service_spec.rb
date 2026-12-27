@@ -14,13 +14,8 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
     end
     let(:invoice_type) { :advance_charges }
     let(:invoice_status) { :generating }
-    let(:sync_invoice) { true }
-    let(:sync_hubspot_invoice) { true }
 
-    before do
-      allow(invoice).to receive(:should_sync_invoice?).and_return(sync_invoice)
-      allow(invoice).to receive(:should_sync_hubspot_invoice?).and_return(sync_hubspot_invoice)
-    end
+    before { allow(Integrations::DispatchService).to receive(:call).and_call_original }
 
     it "finalizes the invoice and enqueues its payment and integrations" do
       expect(result).to be_success
@@ -34,18 +29,14 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
           created_at: invoice.created_at
         }
       )
-      expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice:)
-      expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
+      expect(Integrations::DispatchService).to have_received(:call).with(event: :invoice_finalized, record: invoice)
     end
 
     context "without enabled integrations" do
-      let(:sync_invoice) { false }
-      let(:sync_hubspot_invoice) { false }
-
       it "does not enqueue invoice integrations" do
         expect(result).to be_success
         expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+        expect(Integrations::HandleEventJob).not_to have_been_enqueued
       end
     end
 
@@ -53,19 +44,18 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
       let(:invoice_status) { :finalized }
       let(:accounting_integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
       let(:hubspot_integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
+      let(:hubspot_customer) { create(:hubspot_customer, integration: hubspot_integration, customer:) }
 
       before do
-        allow(invoice).to receive(:should_sync_invoice?).and_call_original
-        allow(invoice).to receive(:should_sync_hubspot_invoice?).and_call_original
         create(:netsuite_customer, integration: accounting_integration, customer:)
-        create(:hubspot_customer, integration: hubspot_integration, customer:)
+        hubspot_customer
       end
 
       context "when the invoice has no contract fee" do
         it "enqueues the invoice integrations" do
           expect(result).to be_success
           expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice:)
-          expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
+          expect(Integrations::HandleEventJob).to have_been_enqueued.with("invoice_finalized", invoice, hubspot_customer)
         end
       end
 
@@ -90,7 +80,7 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
         it "enqueues the Hubspot sync only" do
           expect(result).to be_success
           expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-          expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
+          expect(Integrations::HandleEventJob).to have_been_enqueued.with("invoice_finalized", invoice, hubspot_customer)
         end
       end
     end
@@ -109,7 +99,7 @@ RSpec.describe Invoices::FinalizeAndPublishAdvanceChargesService do
         expect(Payments::ManualCreateJob).not_to have_been_enqueued
         expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
         expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+        expect(Integrations::HandleEventJob).not_to have_been_enqueued
       end
     end
 

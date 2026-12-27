@@ -23,8 +23,7 @@ module Invoices
       Utils::ActivityLog.produce(invoice, "invoice.created")
       create_manual_payment
       Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: false)
-      Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-      Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+      Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
 
       result
     end

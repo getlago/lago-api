@@ -8,11 +8,7 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
   let(:organization) { create(:organization, email_settings: Organization::EMAIL_SETTINGS) }
   let(:invoice) { create(:invoice, organization:, invoice_type: "credit", status: :open, payment_due_date: 1.week.ago.to_date) }
 
-  before do
-    if invoice
-      allow(invoice).to receive(:should_sync_invoice?).and_return(true)
-    end
-  end
+  before { allow(Integrations::DispatchService).to receive(:call).and_call_original }
 
   describe ".call" do
     it "updates invoice status and enqueues necessary jobs" do
@@ -24,7 +20,7 @@ RSpec.describe Invoices::FinalizeOpenCreditService do
 
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.paid_credit_added", result.invoice)
       expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.with(invoice: result.invoice, notify: false)
-      expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice: result.invoice)
+      expect(Integrations::DispatchService).to have_received(:call).with(event: :invoice_finalized, record: result.invoice)
       expect(Utils::ActivityLog).to have_produced("invoice.paid_credit_added").with(invoice)
     end
 

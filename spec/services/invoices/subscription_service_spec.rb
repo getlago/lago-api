@@ -660,20 +660,20 @@ RSpec.describe Invoices::SubscriptionService do
         context "when sync invoices is true" do
           let(:sync_invoices) { true }
 
-          it "enqueues Integrations::Aggregator::Invoices::Hubspot::CreateJob" do
+          it "enqueues the Hubspot sync through the shared job" do
             expect do
               invoice_service.call
-            end.to have_enqueued_job_after_commit(Integrations::Aggregator::Invoices::Hubspot::CreateJob)
+            end.to have_enqueued_job_after_commit(Integrations::HandleEventJob).with("invoice_finalized", Invoice, integration_customer)
           end
         end
 
         context "when sync invoices is false" do
           let(:sync_invoices) { false }
 
-          it "does not enqueue Integrations::Aggregator::Invoices::Hubspot::CreateJob" do
+          it "does not enqueue the Hubspot sync" do
             expect do
               invoice_service.call
-            end.not_to have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob)
+            end.not_to have_enqueued_job(Integrations::HandleEventJob)
           end
         end
       end

@@ -807,13 +807,13 @@ RSpec.describe Invoices::AdvanceChargesService do
           properties: fee_boundaries
         )
 
-        allow_any_instance_of(Invoice).to receive(:should_sync_invoice?).and_return(true) # rubocop:disable RSpec/AnyInstance
+        allow(Integrations::DispatchService).to receive(:call).and_call_original
       end
 
       it "creates invoices" do
         result = invoice_service.call
 
-        expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice: result.invoice)
+        expect(Integrations::DispatchService).to have_received(:call).with(event: :invoice_finalized, record: result.invoice)
       end
     end
   end

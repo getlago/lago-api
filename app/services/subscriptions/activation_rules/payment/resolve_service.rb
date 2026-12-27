@@ -41,8 +41,7 @@ module Subscriptions
             SendWebhookJob.perform_later("invoice.created", invoice)
             Utils::ActivityLog.produce(invoice, "invoice.created")
             Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-            Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-            Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+            Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
             Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_later(invoice:) if invoice.customer.tax_customer
 
             # The PSP-side payment record carries a placeholder reference set

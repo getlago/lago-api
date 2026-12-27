@@ -55,9 +55,8 @@ module Invoices
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.paid_credit_added")
       Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
 
-      if invoice.should_sync_hubspot_invoice?
-        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:)
-      end
+      # A credit purchase is not sent to the accounting integration.
+      Integrations::DispatchService.call(event: :invoice_finalized, record: invoice, categories: [:crm])
 
       if provider_taxed?
         Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_after_commit(invoice:)

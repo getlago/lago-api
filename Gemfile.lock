@@ -19,6 +19,18 @@ GIT
       rake-compiler (~> 1.2)
       rb_sys (~> 0.9.124)
 
+PATH
+  remote: integrations/hubspot
+  specs:
+    lago_integration_hubspot (0.1.0)
+      railties (>= 8.0)
+
+PATH
+  remote: integrations/xero
+  specs:
+    lago_integration_xero (0.1.0)
+      railties (>= 8.0)
+
 GEM
   remote: https://gems.contribsys.com/
   specs:
@@ -1142,6 +1154,8 @@ DEPENDENCIES
   karafka-web (~> 0.11.3)
   knapsack_pro (~> 10.0)
   lago-expression!
+  lago_integration_hubspot!
+  lago_integration_xero!
   lograge
   logstash-event
   money-rails
@@ -1212,4 +1226,4 @@ RUBY VERSION
   ruby 4.0.10
 
 BUNDLED WITH
-  4.0.16
+  4.0.20

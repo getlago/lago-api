@@ -47,7 +47,7 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
         publish_call
 
         expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+        expect(Integrations::HandleEventJob).not_to have_been_enqueued
       end
     end
 
@@ -64,23 +64,36 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
           .to enqueue_matcher(Integrations::Aggregator::Invoices::CreateJob, after_commit)
           .with(hash_including(invoice: Invoice))
         expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+        expect(Integrations::HandleEventJob).not_to have_been_enqueued
+      end
+    end
+
+    context "with a Xero integration that syncs invoices" do
+      let(:xero_customer) { create(:xero_customer, integration: create(:xero_integration, organization:, sync_invoices: true), customer:) }
+
+      before { xero_customer }
+
+      it "enqueues the Xero sync through the shared job" do
+        result = nil
+
+        expect { result = publish_call }
+          .to enqueue_matcher(Integrations::HandleEventJob, after_commit).with("invoice_finalized", Invoice, xero_customer)
+        expect(Integrations::HandleEventJob).to have_been_enqueued.with("invoice_finalized", result.invoice, xero_customer)
+        expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
       end
     end
 
     context "with a HubSpot integration that syncs invoices" do
-      before do
-        integration = create(:hubspot_integration, organization:, sync_invoices: true)
-        create(:hubspot_customer, integration:, customer:)
-      end
+      let(:hubspot_customer) { create(:hubspot_customer, integration: create(:hubspot_integration, organization:, sync_invoices: true), customer:) }
 
-      it "enqueues the HubSpot sync job" do
+      before { hubspot_customer }
+
+      it "enqueues the HubSpot sync through the shared job" do
         result = nil
 
         expect { result = publish_call }
-          .to enqueue_matcher(Integrations::Aggregator::Invoices::Hubspot::CreateJob, after_commit)
-          .with(hash_including(invoice: Invoice))
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(hash_including(invoice: result.invoice))
+          .to enqueue_matcher(Integrations::HandleEventJob, after_commit).with("invoice_finalized", Invoice, hubspot_customer)
+        expect(Integrations::HandleEventJob).to have_been_enqueued.with("invoice_finalized", result.invoice, hubspot_customer)
         expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
       end
     end

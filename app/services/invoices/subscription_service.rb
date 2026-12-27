@@ -117,8 +117,7 @@ module Invoices
           SendWebhookJob.perform_after_commit("invoice.created", invoice)
           Utils::ActivityLog.produce_after_commit(invoice, "invoice.created")
           GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_finalized_email?)
-          Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
-          Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
+          Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
           Invoices::Payments::CreateService.call_async(invoice:)
         end
       end

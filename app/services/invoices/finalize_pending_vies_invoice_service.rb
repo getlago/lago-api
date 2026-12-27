@@ -64,8 +64,7 @@ module Invoices
           SendWebhookJob.perform_later(webhook_type, invoice)
           Utils::ActivityLog.produce(invoice, webhook_type)
           GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
-          Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
-          Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
+          Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
           create_payment
         end
       end

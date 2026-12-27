@@ -138,43 +138,13 @@ RSpec.describe Subscriptions::ActivationRules::Payment::ResolveService do
       end
     end
 
-    context "when invoice should be synced to accounting integration" do
-      before { allow(invoice).to receive(:should_sync_invoice?).and_return(true) }
+    context "when the invoice is finalized" do
+      before { allow(Integrations::DispatchService).to receive(:call).and_call_original }
 
-      it "enqueues Aggregator::Invoices::CreateJob" do
+      it "tells the integrations of the customer" do
         result
 
-        expect(Integrations::Aggregator::Invoices::CreateJob).to have_been_enqueued.with(invoice:)
-      end
-    end
-
-    context "when invoice should not be synced to accounting integration" do
-      before { allow(invoice).to receive(:should_sync_invoice?).and_return(false) }
-
-      it "does not enqueue Aggregator::Invoices::CreateJob" do
-        result
-
-        expect(Integrations::Aggregator::Invoices::CreateJob).not_to have_been_enqueued
-      end
-    end
-
-    context "when invoice should be synced to hubspot" do
-      before { allow(invoice).to receive(:should_sync_hubspot_invoice?).and_return(true) }
-
-      it "enqueues Aggregator::Invoices::Hubspot::CreateJob" do
-        result
-
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.with(invoice:)
-      end
-    end
-
-    context "when invoice should not be synced to hubspot" do
-      before { allow(invoice).to receive(:should_sync_hubspot_invoice?).and_return(false) }
-
-      it "does not enqueue Aggregator::Invoices::Hubspot::CreateJob" do
-        result
-
-        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+        expect(Integrations::DispatchService).to have_received(:call).with(event: :invoice_finalized, record: invoice)
       end
     end
 

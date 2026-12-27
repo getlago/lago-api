@@ -126,6 +126,10 @@ gem "csv", "~> 3.0"
 gem "email_data", require: false
 gem "public_suffix"
 
+# Integrations that live in this repository as gems
+gem "lago_integration_hubspot", path: "integrations/hubspot"
+gem "lago_integration_xero", path: "integrations/xero"
+
 gem "lago-expression", github: "getlago/lago-expression", glob: "expression-ruby/lago-expression.gemspec", ref: "0b4fe83"
 
 group :development, :test, :staging do

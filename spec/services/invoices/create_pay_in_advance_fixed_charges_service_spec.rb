@@ -437,27 +437,13 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
       end
     end
 
-    context "when there is integration sync enabled" do
-      before do
-        allow_any_instance_of(Invoice).to receive(:should_sync_invoice?).and_return(true) # rubocop:disable RSpec/AnyInstance
-      end
+    context "when the invoice is finalized" do
+      before { allow(Integrations::DispatchService).to receive(:call).and_call_original }
 
-      it "enqueues the aggregator invoice creation job" do
-        expect do
-          invoice_service.call
-        end.to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob)
-      end
-    end
+      it "tells the integrations of the customer" do
+        result = invoice_service.call
 
-    context "when there is hubspot integration sync enabled" do
-      before do
-        allow_any_instance_of(Invoice).to receive(:should_sync_hubspot_invoice?).and_return(true) # rubocop:disable RSpec/AnyInstance
-      end
-
-      it "enqueues the hubspot invoice creation job" do
-        expect do
-          invoice_service.call
-        end.to have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob)
+        expect(Integrations::DispatchService).to have_received(:call).with(event: :invoice_finalized, record: result.invoice)
       end
     end
 

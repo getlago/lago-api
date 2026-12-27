@@ -87,8 +87,7 @@ module Invoices
       unless invoice.closed?
         SendWebhookJob.perform_after_commit("invoice.one_off_created", invoice)
         GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
-        Integrations::Aggregator::Invoices::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_invoice?
-        Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:) if invoice.should_sync_hubspot_invoice?
+        Integrations::DispatchService.call(event: :invoice_finalized, record: invoice)
         Invoices::Payments::CreateService.call_async(invoice:, payment_method_params:) unless invoice.skip_automatic_payment?
       end
 
