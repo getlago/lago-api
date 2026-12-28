@@ -29,7 +29,8 @@ module PlanRateCards
           return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
         end
 
-        rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
+        # Locked too: until it is attached, its currency can change and it can be deleted.
+        rate_card = organization.rate_cards.lock("FOR SHARE").find_by(code: params[:rate_card_code])
         return result.not_found_failure!(resource: "rate_card") unless rate_card
 
         # Fees are billed in the card currency and the invoice in the plan
