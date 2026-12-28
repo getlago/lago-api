@@ -36,7 +36,7 @@ RSpec.describe Events::PayInAdvanceMeteredItemsResolver do
 
   context "with an advance metered contract rate card" do
     let(:organization) { create(:organization, feature_flags: [:product_catalog]) }
-    let(:contract) { create(:contract, organization:, customer:) }
+    let(:contract) { create(:contract, organization:, customer:, started_at: timestamp - 1.month) }
     let(:product) { create(:product, organization:, billable_metric:) }
     let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
     let(:contract_rate_card) do
@@ -98,7 +98,9 @@ RSpec.describe Events::PayInAdvanceMeteredItemsResolver do
     let(:feature_flags) { [] }
     let(:subscription) { create(:subscription, organization:, customer:, started_at: timestamp - 1.month) }
     let(:charge) { create(:standard_charge, :pay_in_advance, plan: subscription.plan, billable_metric:) }
-    let(:contract) { create(:contract, organization:, customer:, external_id: subscription.external_id) }
+    let(:contract) do
+      create(:contract, organization:, customer:, external_id: subscription.external_id, started_at: timestamp - 1.month)
+    end
     let(:product) { create(:product, organization:, billable_metric:) }
     let(:rate_card) { create(:rate_card, :advance, organization:, product:) }
     let(:contract_rate_card) do
