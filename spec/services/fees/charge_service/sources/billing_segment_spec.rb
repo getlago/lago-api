@@ -292,6 +292,22 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
     end
   end
 
+  describe "#aggregation_boundaries" do
+    subject(:aggregation_boundaries) { source.aggregation_boundaries }
+
+    let(:billable_metric) { build(:sum_billable_metric, organization:, recurring: false) }
+    let(:contract_started_at) { Time.zone.parse("2026-09-01 14:00:00") }
+
+    before { contract_rate_card.contract.started_at = contract_started_at }
+
+    it "reads usage from the contract's start and keeps the segment's coverage" do
+      expect(aggregation_boundaries).to include(
+        from_datetime: contract_started_at, to_datetime: billing_segment.ended_at, charges_duration: 30
+      )
+      expect(source.boundaries).to have_attributes(charges_from_datetime: billing_segment.started_at, charges_duration: 30)
+    end
+  end
+
   describe "fee identity" do
     it "exposes product fee attributes individually" do
       expect(source).to have_attributes(

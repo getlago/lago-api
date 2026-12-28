@@ -1,0 +1,182 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+# Both contracts share an external id, so both match every event: the instant of the
+# replacement alone decides which one bills it.
+describe "A contract replaced during the day bills each usage event once", :premium do
+  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:customer) { organization.customers.find_by!(external_id: "replaced-customer") }
+  let(:zone) { Time.find_zone("America/New_York") }
+  let(:started_at) { zone.parse("2026-12-01 00:00:00") }
+  let(:replaced_at) { zone.parse("2026-12-28 14:00:00") }
+  let(:billing_timing) { "arrears" }
+  let(:rate) { {rate_model: "standard", rate_properties: {amount: "1"}} }
+
+  def create_contract(code:, at:)
+    travel_to(at) do
+      api_call do
+        post_with_token(organization, "/api/v2/contracts", {contract: {
+          external_id: "replaced-contract", code:, external_customer_id: "replaced-customer", plan_code: "usage-plan"
+        }})
+      end
+    end
+    organization.contracts.find_by!(code:)
+  end
+
+  def terminate_contract(at:)
+    travel_to(at) do
+      api_call { delete_with_token(organization, "/api/v2/contracts/replaced-contract") }
+    end
+  end
+
+  def send_usage(at:, quantity:)
+    travel_to(at) do
+      create_event({
+        external_contract_id: "replaced-contract", code: "api-calls",
+        timestamp: at.to_f, properties: {"quantity" => quantity}
+      })
+    end
+  end
+
+  # A contract's cycles are anchored on its start day.
+  def bill_first_cycle(contract)
+    travel_to(contract.started_at.in_time_zone(zone).beginning_of_day + 1.month + 10.minutes) do
+      clock_job { Clock::ScheduleBillingOperationsJob.perform_later }
+    end
+  end
+
+  def usage_at(contract, timestamp)
+    travel_to(timestamp) { Contracts::CurrentUsageService.call!(contract:, apply_taxes: false).amount_cents }
+  end
+
+  around do |example|
+    travel_to(started_at - 1.day)
+    example.run
+  ensure
+    travel_back
+  end
+
+  before do
+    stub_pdf_generation
+    create_or_update_customer({external_id: "replaced-customer", timezone: "America/New_York", currency: "USD"})
+    create_metric({name: "API calls", code: "api-calls", aggregation_type: "sum_agg", field_name: "quantity"})
+
+    api_call do
+      post_with_token(organization, "/api/v2/products", {product: {
+        name: "API calls", code: "api-calls", product_type: "metered", billable_metric_code: "api-calls"
+      }})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
+        name: "API calls", code: "api-calls-card", product_code: "api-calls", currency: "USD", billing_timing:,
+        rates: [{code: "rate", effective_from: started_at.iso8601, billing_interval_unit: "month", **rate}]
+      }})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/plans", {plan: {name: "Usage plan", code: "usage-plan", currency: "USD"}})
+    end
+    api_call do
+      post_with_token(organization, "/api/v2/plans/usage-plan/applied_rate_cards", {
+        applied_rate_card: {rate_card_code: "api-calls-card"}
+      })
+    end
+  end
+
+  context "with usage billed in arrears" do
+    let(:first_contract) { create_contract(code: "first", at: started_at) }
+    let(:second_contract) { create_contract(code: "second", at: replaced_at) }
+
+    before do
+      first_contract
+      send_usage(at: zone.parse("2026-12-27 10:00:00"), quantity: 100)
+      send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
+      terminate_contract(at: replaced_at)
+      second_contract
+    end
+
+    it "bills the usage before the replacement on the first contract and the rest on the second" do
+      expect(usage_at(second_contract, replaced_at + 1.hour)).to eq(0)
+
+      send_usage(at: replaced_at, quantity: 2)
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 3)
+
+      expect(usage_at(second_contract, replaced_at + 3.hours)).to eq(500)
+
+      bill_first_cycle(second_contract)
+
+      expect(first_contract.fees.sum(:amount_cents)).to eq(11_000) # (100 + 10) units * $1
+      expect(second_contract.fees.sum(:amount_cents)).to eq(500) # (2 + 3) units * $1
+    end
+
+    it "records only the usage of the second contract in its daily usage" do
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+
+      daily_usages = travel_to(zone.parse("2026-12-29 00:30:00")) do
+        DailyUsages::ComputeContractService.call!(contract: second_contract, timestamp: Time.current).daily_usages
+      end
+
+      expect(daily_usages.map { it.usage["amount_cents"] }).to eq([500])
+    end
+
+    context "when the replacement happens at local midnight" do
+      let(:replaced_at) { zone.parse("2026-12-29 00:00:00") }
+
+      it "splits the usage at midnight" do
+        send_usage(at: replaced_at, quantity: 5)
+        bill_first_cycle(second_contract)
+
+        expect(first_contract.fees.sum(:amount_cents)).to eq(11_000)
+        expect(second_contract.fees.sum(:amount_cents)).to eq(500)
+      end
+    end
+  end
+
+  context "with graduated usage billed in advance" do
+    let(:billing_timing) { "advance" }
+    let(:rate) do
+      {rate_model: "graduated", rate_properties: {graduated_ranges: [
+        {to_value: "10", per_unit_amount: "1", flat_amount: "0"},
+        {to_value: nil, per_unit_amount: "2", flat_amount: "0"}
+      ]}}
+    end
+
+    it "starts the tiers of the second contract from its own usage" do
+      first_contract = create_contract(code: "first", at: started_at)
+      send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
+      terminate_contract(at: replaced_at)
+      second_contract = create_contract(code: "second", at: replaced_at)
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+
+      expect(first_contract.fees.sum(:amount_cents)).to eq(1_000) # 10 units * $1
+      expect(second_contract.fees.sum(:amount_cents)).to eq(500) # 5 units * $1, still in the first tier
+    end
+  end
+
+  context "when the contract replaces a subscription" do
+    let(:subscription) { customer.subscriptions.find_by!(external_id: "replaced-contract") }
+
+    before do
+      metric = organization.billable_metrics.find_by!(code: "api-calls")
+      plan = create(:plan, organization:, code: "v1-plan", amount_cents: 0, amount_currency: "USD", interval: :monthly)
+      create(:standard_charge, plan:, billable_metric: metric, properties: {amount: "1"})
+
+      travel_to(started_at) do
+        create_subscription({
+          external_customer_id: "replaced-customer", external_id: "replaced-contract", plan_code: "v1-plan"
+        })
+      end
+      send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
+      travel_to(replaced_at) { terminate_subscription(subscription) }
+    end
+
+    it "bills the usage before the replacement on the subscription only" do
+      contract = create_contract(code: "second", at: replaced_at)
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+      bill_first_cycle(contract)
+
+      expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
+      expect(contract.fees.sum(:amount_cents)).to eq(500)
+    end
+  end
+end

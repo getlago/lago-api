@@ -82,9 +82,10 @@ module RealtimeUsage
       end
     end
 
-    # Segments start on customer-local midnights, so this only rules out the unexpected.
+    # Segments start on customer-local midnights, but usage starts with the contract: the first window of a
+    # contract started inside a bucket reads its events.
     def on_bucket_walls?(segment)
-      [segment.started_at, BillingSegment.exclusive_end(segment.ended_at)].all? do |time|
+      [segment.usage_started_at, BillingSegment.exclusive_end(segment.ended_at)].all? do |time|
         RealtimeUsage.floor_to_bucket(time) == time
       end
     end
@@ -250,7 +251,7 @@ module RealtimeUsage
     end
 
     def window(segment)
-      Range.new(segment.started_at, BillingSegment.exclusive_end(segment.ended_at), true)
+      Range.new(segment.usage_started_at, BillingSegment.exclusive_end(segment.ended_at), true)
     end
 
     def in_windows_sql

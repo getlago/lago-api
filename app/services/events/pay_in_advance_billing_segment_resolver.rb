@@ -69,11 +69,12 @@ module Events
         (segment.started_at...segment.ended_at).cover?(event.timestamp)
       end
 
-      if segment
-        BillingSegments::BuildService.call!(
-          contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: pricing_units
-        ).billing_segment
-      end
+      return unless segment
+
+      billing_segment = BillingSegments::BuildService.call!(
+        contract_rate_card: card, **obligation.pricing_inputs_for(segment), pricing_units_by_code: pricing_units
+      ).billing_segment
+      billing_segment if event.timestamp >= billing_segment.usage_started_at
     end
   end
 end

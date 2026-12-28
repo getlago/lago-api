@@ -112,6 +112,16 @@ class BillingSegment
     contract.product_filter_pricing_changes?(product_id:, started_at:, ended_at:)
   end
 
+  # Coverage opens at the local midnight of the contract's first day, usage only at the contract's start:
+  # an earlier event belongs to the contract or subscription it replaced under the same external id.
+  # Recurring usage carries over from before the contract, so it has no such start.
+  def usage_started_at
+    return started_at if contract.started_at.nil? || contract_rate_card.rate_card.product.billable_metric&.recurring?
+
+    # Events are dated to the millisecond.
+    [started_at, contract.started_at.floor(3)].max
+  end
+
   def duration_in_days
     exclusive_end = BillingSegment.exclusive_end(ended_at.floor(6))
     Billing::Days.between(started_at, exclusive_end, timezone: billing_timezone)

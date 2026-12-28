@@ -11,7 +11,9 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
   let(:timestamp) { Time.zone.parse("2027-01-15 12:00:00") }
   let(:billable_metric) { create(:billable_metric, organization:) }
   let(:contract_status) { :active }
-  let(:contract) { create(:contract, organization:, customer:, status: contract_status) }
+  let(:contract) do
+    create(:contract, organization:, customer:, status: contract_status, started_at: Time.zone.parse("2026-09-01"))
+  end
   let(:external_subscription_id) { contract.external_id }
   let(:event) do
     Events::Common.new(organization_id: organization.id, external_subscription_id:,
@@ -49,6 +51,26 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
       cycle_started_at: Time.zone.parse("2027-01-01"), started_at: rate_changed_at,
       ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-02-01")),
       rate_properties: second_rate.properties)
+  end
+
+  context "when the contract starts during the day of the event" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-15 14:00:00")) }
+
+    context "with an event before the start" do
+      let(:timestamp) { Time.zone.parse("2027-01-15 13:59:59.999") }
+
+      it "returns no segment" do
+        expect(billing_segments).to eq([])
+      end
+    end
+
+    context "with an event at the start" do
+      let(:timestamp) { Time.zone.parse("2027-01-15 14:00:00") }
+
+      it "returns the covering segment" do
+        expect(billing_segments.sole).to have_attributes(contract_rate_card:, started_at: rate_changed_at)
+      end
+    end
   end
 
   it "preserves the segment snapshot across job serialization" do

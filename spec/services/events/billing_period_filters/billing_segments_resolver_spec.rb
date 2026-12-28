@@ -8,7 +8,9 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
   let(:resolver) { described_class.new(billing_segments: [billing_segment]) }
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:) }
-  let(:contract) { create(:contract, organization:, customer:, external_id: "contract-id") }
+  let(:contract) do
+    create(:contract, organization:, customer:, external_id: "contract-id", started_at: Time.zone.parse("2026-09-01"))
+  end
   let(:billable_metric) { create(:billable_metric, organization:) }
   let(:product) { create(:product, organization:, billable_metric:) }
   let(:rate_card) { create(:rate_card, organization:, product:) }
@@ -50,6 +52,16 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
 
         expect(targets).to eq(billing_segment.target_key => {nil => event.created_at})
         expect(billing_segment).not_to respond_to(:persisted?)
+      end
+
+      context "when the event is dated before the contract's start" do
+        let(:contract) do
+          create(:contract, organization:, customer:, external_id: "contract-id", started_at: Time.zone.parse("2026-09-02 14:00:00"))
+        end
+
+        it "returns no target" do
+          expect(filter_targets).to eq({})
+        end
       end
 
       it "applies explicit code filtering to unsaved targets" do
@@ -265,7 +277,9 @@ RSpec.describe Events::BillingPeriodFilters::BillingSegmentsResolver do
     context "with unsaved segments from contracts sharing a metric code" do
       let(:region_filter) { create(:billable_metric_filter, organization:, billable_metric:, key: "region", values: %w[eu us]) }
       let(:eu_filter) { create(:product_filter, organization:, product:) }
-      let(:second_contract) { create(:contract, organization:, customer:, external_id: "second-contract-id") }
+      let(:second_contract) do
+        create(:contract, organization:, customer:, external_id: "second-contract-id", started_at: contract.started_at)
+      end
       let(:second_card) { create(:contract_rate_card, organization:, contract: second_contract, rate_card:) }
       let(:second_segment) do
         build(:billing_segment, organization:, customer:, contract: second_contract, contract_rate_card: second_card,

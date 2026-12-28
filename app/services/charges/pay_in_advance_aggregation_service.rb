@@ -17,7 +17,7 @@ module Charges
         metered_item:,
         billing_context:,
         boundaries: {
-          from_datetime: metered_item.boundaries.charges_from_datetime,
+          from_datetime: metered_item.aggregation_boundaries[:from_datetime],
           to_datetime: metered_item.boundaries.charges_to_datetime,
           charges_duration: metered_item.boundaries.charges_duration,
           max_timestamp: metered_item.event.timestamp
