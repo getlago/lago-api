@@ -28,7 +28,12 @@ RSpec.shared_examples "a failure reported after a manual payment" do |payable_ty
     end
   end
 
-  {"v1 subscription" => :subscription, "v1 credit" => :credit, "v2 contract" => :contract, "v2 credit purchase" => :credit_purchase}.each do |name, type|
+  [
+    ["v1 subscription", :subscription, nil],
+    ["v1 credit", :credit, Invoices::PrepaidCreditJob],
+    ["v2 contract", :contract, nil],
+    ["v2 credit purchase", :credit_purchase, Invoices::ResolveCreditPurchasePaymentJob]
+  ].each do |name, type, credits_job|
     context "with a #{name} invoice", :premium do
       let(:invoice_type) { type }
 
@@ -40,6 +45,7 @@ RSpec.shared_examples "a failure reported after a manual payment" do |payable_ty
         expect(Invoices::PrepaidCreditJob).not_to have_been_enqueued.with(invoice, :failed)
         expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued.with(invoice, :failed)
         expect(SendWebhookJob).to have_been_enqueued.with("invoice.payment_status_updated", invoice).once
+        expect(credits_job).to have_been_enqueued.with(invoice, :succeeded) if credits_job
       end
     end
   end

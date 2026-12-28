@@ -97,10 +97,11 @@ RSpec.describe PaymentRequests::Payments::CreateService do
       end
     end
 
-    context "when an invoice is paid by hand while the provider refuses the charge", :premium do
+    context "when an invoice is paid by hand while the provider answers", :premium do
+      let(:payable_payment_status) { "failed" }
       let(:service_result) do
         provider_class::Result.new.tap do |r|
-          r.payment = instance_double(Payment, payable_payment_status: "failed")
+          r.payment = instance_double(Payment, payable_payment_status:)
         end
       end
 
@@ -125,6 +126,17 @@ RSpec.describe PaymentRequests::Payments::CreateService do
 
             expect(invoice_1.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
             expect(invoice_2.reload).to have_attributes(payment_status: "failed", total_paid_amount_cents: 0)
+          end
+
+          context "when the provider is still processing the charge" do
+            let(:payable_payment_status) { "pending" }
+
+            it "keeps the paid invoice paid and leaves the other one pending" do
+              create_service.call
+
+              expect(invoice_1.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
+              expect(invoice_2.reload).to have_attributes(payment_status: "pending", total_paid_amount_cents: 0)
+            end
           end
         end
       end
