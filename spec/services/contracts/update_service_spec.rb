@@ -354,6 +354,15 @@ RSpec.describe Contracts::UpdateService do
           end
         end
 
+        context "with empty tax codes" do
+          let(:params) { super().merge(tax_codes: []) }
+
+          it "leaves the contract without taxes instead of the new plan's" do
+            expect(result).to be_success
+            expect(contract.reload.taxes).to be_empty
+          end
+        end
+
         it "locks the new plan FOR SHARE, as its taxes and entitlements must not change during the copy" do
           expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR SHARE\z/))
         end
@@ -1569,7 +1578,6 @@ RSpec.describe Contracts::UpdateService do
     let(:release) { Queue.new }
 
     before do
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       create(:entitlement, :contract, organization:, contract:, feature:)
       create(:entitlement, :catalog_plan, organization:, catalog_plan: other_plan, feature:)
     end
