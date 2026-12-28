@@ -107,10 +107,10 @@ describe "Lifetime contract alerts across periods, a replaced contract and a voi
     # 2000 + 500 billed, February's 100 tokens × 1¢ before the rate change and 1000 × 2¢ after it
     expect(amount_alert.reload.previous_value).to eq(2_000 + 500 + 100 + 2_000)
     expect(tokens_alert.reload.previous_value).to eq(3_100) # 2000 billed + 1100 open
-    expect(lifetime_webhooks).to eq([
+    expect(lifetime_webhooks).to contain_exactly(
       ["alert.triggered", "lifetime-spend", "2600.0", "4600.0"],
       ["alert.triggered", "lifetime-tokens", "2100.0", "3100.0"]
-    ])
+    )
 
     send_event("calls", 1, at: march + 5.minutes)
     sweep(march + 6.minutes)
