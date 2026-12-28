@@ -192,11 +192,8 @@ module Customers
     end
 
     def payment_provider_params
-      {
-        payment_provider: args[:payment_provider],
-        payment_provider_code: args[:payment_provider_code],
-        **args[:provider_customer]
-      }
+      args.slice(:payment_provider, :payment_provider_code)
+        .merge(args[:provider_customer].to_h)
     end
   end
 end

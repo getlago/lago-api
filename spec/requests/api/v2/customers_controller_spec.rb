@@ -1234,7 +1234,7 @@ RSpec.describe Api::V2::CustomersController do
         expect(response).to have_http_status(:bad_request)
         expect(json).to eq(
           code: "invalid_expand",
-          details: [{code: "invalid_expand", field: "expands", meta: {invalid_values: ["unknown"], allowed_values: %w[metadata taxes integration_customers]}}]
+          details: [{code: "invalid_expand", field: "expands", meta: {invalid_values: ["unknown"], allowed_values: %w[metadata taxes integration_customers payment_provider_customers]}}]
         )
       end
     end
@@ -1260,7 +1260,7 @@ RSpec.describe Api::V2::CustomersController do
           expect(response).to have_http_status(:bad_request)
           expect(json).to eq(
             code: "invalid_expand",
-            details: [{code: "malformed", field: "expands", meta: {allowed_values: %w[metadata taxes integration_customers]}}]
+            details: [{code: "malformed", field: "expands", meta: {allowed_values: %w[metadata taxes integration_customers payment_provider_customers]}}]
           )
         end
       end

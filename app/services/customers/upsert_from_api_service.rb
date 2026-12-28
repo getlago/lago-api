@@ -175,7 +175,8 @@ module Customers
         PaymentProviderCustomers::CreateOrUpdateDefaultService.call(
           params: payment_provider_params,
           new_customer:,
-          customer:
+          customer:,
+          api_version: :v1
         ).raise_if_error!
       end
 

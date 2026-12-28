@@ -33,8 +33,8 @@ module Customers
       return result.fail_with_error!(integration_customers_validation.error) unless integration_customers_validation.success?
 
       if args.key?(:payment_provider_customers)
-        payment_provider_customers_validation = PaymentProviderCustomers::ValidateBatchService.call(payment_provider_customers: args[:payment_provider_customers])
-        return result.fail_with_error!(payment_provider_customers_validation.error) unless payment_provider_customers_validation.success?
+        #payment_provider_customers_validation = PaymentProviderCustomers::ValidateBatchService.call(payment_provider_customers: args[:payment_provider_customers])
+        #return result.fail_with_error!(payment_provider_customers_validation.error) unless payment_provider_customers_validation.success?
       else
         payment_provider_validation = PaymentProviderCustomers::ValidateDefaultService.call(organization:, params: payment_provider_params)
         return result.fail_with_error!(payment_provider_validation.error) unless payment_provider_validation.success?
@@ -253,11 +253,8 @@ module Customers
     end
 
     def payment_provider_params
-      {
-        payment_provider: args[:payment_provider],
-        payment_provider_code: args[:payment_provider_code],
-        **args[:provider_customer]
-      }
+      args.slice(:payment_provider, :payment_provider_code)
+        .merge(args[:provider_customer].to_h)
     end
   end
 end

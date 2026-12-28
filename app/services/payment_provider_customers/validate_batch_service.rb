@@ -4,7 +4,7 @@ module PaymentProviderCustomers
   class ValidateBatchService < BaseService
     Result = BaseResult
 
-    def initialize(organization:, customer:, payment_provider_customers:)
+    def initialize(organization:, payment_provider_customers:, customer: nil)
       @organization = organization
       @customer = customer
       @params_list = payment_provider_customers&.map { |c| c.to_h.deep_symbolize_keys } || []
