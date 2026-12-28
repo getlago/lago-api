@@ -190,7 +190,7 @@ RSpec.describe Contracts::MaterializeEntitlementsService do
       let(:other_privilege) { create(:privilege, organization:, feature: create(:feature, organization:)) }
 
       it "locks that feature too, as its deletion writes the same removal" do
-        expect(capture_sql { result }).to include(a_string_matching(/FROM "entitlement_features".*"entitlement_subscription_feature_removals".* FOR SHARE\z/))
+        expect(capture_sql { result }).to include(a_string_matching(/FROM "entitlement_features".*"entitlement_privileges".*"entitlement_subscription_feature_removals".* FOR SHARE\z/))
       end
     end
   end
