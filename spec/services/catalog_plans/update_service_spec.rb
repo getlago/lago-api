@@ -445,7 +445,7 @@ RSpec.describe CatalogPlans::UpdateService do
 
           expect(catalog_plan.name).to eq("New")
           expect(SendWebhookJob).to have_been_enqueued.once.with("plan.updated", catalog_plan)
-          expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once
+          expect(Utils::ActivityLog).to have_produced("plan.updated").with(catalog_plan).after_commit.once
         end
       end
 
@@ -457,7 +457,7 @@ RSpec.describe CatalogPlans::UpdateService do
 
           expect(catalog_plan.metadata.value).to eq("crm_id" => "123", "tier" => "gold")
           expect(SendWebhookJob).to have_been_enqueued.once.with("plan.updated", catalog_plan)
-          expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once
+          expect(Utils::ActivityLog).to have_produced("plan.updated").with(catalog_plan).after_commit.once
         end
       end
     end

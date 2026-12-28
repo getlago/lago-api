@@ -311,6 +311,48 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let(:netsuite) { create(:netsuite_customer, customer:, organization:) }
+      let(:stripe) { create(:stripe_customer, customer:, organization:, is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        stripe
+      end
+
+      context "when the voided invoice has a connection snapshot" do
+        before do
+          create(:invoice_connection, invoice: voided_invoice, category: :payment, payment_provider_customer: gocardless)
+          create(:invoice_connection, invoice: voided_invoice, category: :accounting,
+            payment_provider_customer: nil, integration_customer: netsuite)
+        end
+
+        it "carries the voided invoice's connections instead of the live routing" do
+          expect(regenerate_result.invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
+          ])
+        end
+
+        context "when the snapshotted provider customer was deleted" do
+          before { gocardless.discard! }
+
+          it "snapshots no payment connection rather than the customer default" do
+            expect(regenerate_result.invoice.invoice_connections).to match_array([
+              have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
+            ])
+          end
+        end
+      end
+
+      context "when the voided invoice has no connection snapshot" do
+        it "snapshots no connection" do
+          expect(regenerate_result.invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     context "with the purchase order number" do
       before { voided_invoice.update!(purchase_order_number: "PO-ORIGINAL") }
 
@@ -766,6 +808,30 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) }
+    end
+
+    context "when the customer skips zero amount invoices and the regenerated invoice is worth zero" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 0}]
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = regenerate_result
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
     it "produces an activity log" do
       invoice = regenerate_result.invoice
 
@@ -776,6 +842,24 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect do
         regenerate_result
       end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+    end
+
+    context "with lago_premium", :premium do
+      it "enqueues GenerateDocumentsJob with email true" do
+        expect do
+          regenerate_result
+        end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: true))
+      end
+
+      context "when organization does not have right email settings" do
+        before { customer.billing_entity.update!(email_settings: []) }
+
+        it "enqueues GenerateDocumentsJob with email false" do
+          expect do
+            regenerate_result
+          end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+        end
+      end
     end
 
     it_behaves_like "syncs invoice" do
@@ -1409,6 +1493,61 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
               }
             )
           end
+        end
+      end
+    end
+
+    context "when the voided subscription fee is prorated" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: adjustment[:units],
+            unit_amount_cents: adjustment[:unit_amount], # in currency units, despite its name
+            invoice_display_name: adjustment[:invoice_display_name]
+          }.compact
+        ]
+      end
+      let(:adjusted_subscription_fee) { regenerate_result.invoice.fees.sole.reload }
+
+      before { original_fee.update!(stored_fee_attributes) }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      # Unlike the two other services, a display name without units sets the units and the amounts to 0.
+      # This is the current behavior, not a rule to keep.
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 0,
+          unit_amount_cents: 0,
+          precise_unit_amount: "0",
+          amount_cents: 0,
+          precise_amount_cents: "0"
+        }
+
+      context "when the stored fee has several units" do
+        let(:adjustment) { {units: 3} }
+        let(:stored_fee_attributes) do
+          {
+            invoice_display_name: "Old name",
+            units: 5,
+            amount_cents: 6173, # 5 * 1234.5 = 6172.5
+            precise_amount_cents: BigDecimal("6172.5"),
+            unit_amount_cents: 1235, # 1234.5 rounded half up
+            precise_unit_amount: BigDecimal("12.345")
+          }
+        end
+
+        it "multiplies the rounded unit amount of the stored fee, not its exact unit amount nor its total" do
+          expect(adjusted_subscription_fee).to have_attributes(
+            units: 3,
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.35"), # 1235 / 100
+            amount_cents: 3705, # 3 * 1235, and not 3 * 1234.5 = 3703.5 rounded to 3704
+            precise_amount_cents: 3705 # 3 * 1235
+          )
         end
       end
     end

@@ -172,6 +172,141 @@ RSpec.describe PaymentProviders::Whop::Payments::SyncService do
     end
   end
 
+  {"failed" => true, "canceled" => false}.each do |substatus, refused|
+    context "when an automatic charge is #{substatus}" do
+      let(:provider) { whop_provider }
+      let(:event_type) { "payment.failed" }
+      let(:event_service) { described_class.new(payment_provider: provider, whop_payment_id: payment.provider_payment_id, event_type:) }
+      let(:payment_url) { "https://api.whop.com/api/v1/payments/#{payment.provider_payment_id}" }
+      let(:whop_payment) do
+        super().merge("id" => payment.provider_payment_id, "status" => "open", "substatus" => substatus, "voidable" => false,
+          "metadata" => metadata.merge("lago_payment_provider_id" => provider.id, "lago_payment_id" => payment.id))
+      end
+
+      it_behaves_like "a failed contract wallet payment", refused:
+    end
+  end
+
+  context "when Whop refuses a hosted checkout before creating a local payment" do
+    include_context "with contract wallet transaction webhooks"
+
+    let(:event_types) { %w[contract_wallet_transaction.payment_failure invoice.payment_status_updated] }
+    let(:event_type) { "payment.failed" }
+    let(:payable) { invoice }
+    let(:invoice) do
+      create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 10_000, currency: "USD",
+        status: :finalized, payment_status: :pending)
+    end
+    let(:entry) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, invoice:,
+        credit_amount_cents: 10_000, purchase_amount_cents: 10_000, remaining_credit_amount_cents: 0,
+        invoice_requires_successful_payment: false)
+    end
+    let(:metadata) do
+      {"lago_payable_id" => payable.id, "lago_payable_type" => payable.class.name, "lago_payment_provider_id" => whop_provider.id}
+    end
+    let(:substatus) { "failed" }
+    let(:whop_payment) { super().merge("status" => "open", "substatus" => substatus, "voidable" => false) }
+
+    before { entry }
+
+    shared_examples "a refused checkout" do
+      it "fails the purchase once without recording a collection" do
+        expect { result }.not_to change(Payment, :count)
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(invoice.reload).to be_credit_purchase_payment_refused
+        expect(invoice.total_paid_amount_cents).to eq(0)
+        expect(PaymentReceipts::CreateJob).not_to have_been_enqueued
+
+        described_class.call!(payment_provider: whop_provider, whop_payment_id: whop_payment.fetch("id"), event_type:)
+        perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+        perform_enqueued_jobs(only: SendWebhookJob)
+
+        expect(entry.reload).to be_failed
+        expect(endpoint.webhooks.pluck(:webhook_type, :object_id)).to contain_exactly(
+          ["contract_wallet_transaction.payment_failure", entry.id],
+          ["invoice.payment_status_updated", invoice.id]
+        )
+      end
+
+      context "when the buyer canceled" do
+        let(:substatus) { "canceled" }
+
+        it "leaves the purchase pending" do
+          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+          expect(invoice.reload).to be_payment_pending
+        end
+      end
+
+      it "ignores a refusal after payment" do
+        invoice.update!(payment_status: :succeeded)
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        expect(invoice.reload).to be_payment_succeeded
+      end
+    end
+
+    it_behaves_like "a refused checkout"
+
+    context "with a payment request" do
+      let(:regular_invoice) { create(:invoice, organization:, customer:, payment_status: :pending) }
+      let(:payable) { create(:payment_request, organization:, customer:, invoices: [invoice, regular_invoice], amount_currency: "USD") }
+
+      it_behaves_like "a refused checkout"
+
+      it "leaves the ordinary invoice and request unchanged" do
+        expect(result).to be_success
+        expect(regular_invoice.reload).to be_payment_pending
+        expect(payable.reload).to be_payment_pending
+      end
+    end
+
+    context "when the payment has no matching local charge" do
+      let(:metadata) { super().merge("lago_payment_id" => SecureRandom.uuid) }
+
+      it "does not treat an unknown charge as hosted checkout" do
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        expect(invoice.reload).to be_payment_pending
+      end
+    end
+
+    context "when the checkout currency differs" do
+      let(:whop_payment) { super().deep_merge("presentment_total" => {"currency" => "eur"}) }
+
+      it "ignores the failure" do
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        expect(invoice.reload).to be_payment_pending
+      end
+    end
+
+    it "accepts a later successful collection without repeating the failure" do
+      whop_customer
+      expect(result).to be_success
+      perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+      expect(entry.reload).to be_failed
+
+      paid = whop_payment.merge("status" => "paid", "substatus" => "succeeded")
+      stub_request(:get, payment_url).to_return(status: 200, body: paid.to_json)
+      described_class.call!(payment_provider: whop_provider, whop_payment_id: paid.fetch("id"), event_type: "payment.succeeded")
+      perform_enqueued_jobs(only: Invoices::ResolveCreditPurchasePaymentJob)
+      perform_enqueued_jobs(only: SendWebhookJob)
+
+      expect(invoice.reload).to be_payment_succeeded
+      expect(entry.reload).to be_settled
+      expect(endpoint.webhooks.where(webhook_type: "contract_wallet_transaction.payment_failure").count).to eq(1)
+      expect(endpoint.webhooks.where(webhook_type: "invoice.payment_status_updated").count).to eq(2)
+    end
+
+    context "when the invoice belongs to another organization" do
+      let(:whop_provider) { create(:whop_provider, organization: create(:organization)) }
+
+      it "ignores the payment" do
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        expect(payable.reload).to be_payment_pending
+      end
+    end
+  end
+
   context "when the buyer paid a checkout link" do
     let(:invoice) do
       create(:invoice, organization:, customer:, total_amount_cents: 10_000, currency: "EUR", status: :finalized, payment_status: :pending,

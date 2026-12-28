@@ -85,6 +85,39 @@ RSpec.describe Invoices::Payments::RetryService do
       end
     end
 
+    context "when the invoice is a failed credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, customer:, status: "failed", tax_status: "failed", total_amount_cents: 0, organization: customer.organization)
+      end
+
+      it "refuses it without requesting a payment" do
+        result = nil
+
+        expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error.code).to eq("invalid_status")
+      end
+    end
+
+    context "when the invoice is a finalized credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, customer:, status: "finalized", payment_status: "failed", organization: customer.organization)
+      end
+
+      it "requests the payment" do
+        expect { retry_service.call }.to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
+    end
+
+    context "when the invoice is a failed subscription invoice" do
+      let(:invoice) { create(:invoice, :subscription, customer:, status: "failed", organization: customer.organization) }
+
+      it "requests the payment as before" do
+        expect { retry_service.call }.to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
+    end
+
     context "when invoice is not ready for payment processing" do
       let(:invoice) do
         create(

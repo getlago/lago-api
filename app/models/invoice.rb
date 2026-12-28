@@ -163,6 +163,8 @@ class Invoice < ApplicationRecord
   scope :invisible, -> { where(status: INVISIBLE_STATUS.keys) }
   scope :with_generated_number, -> { where(status: %w[finalized voided]) }
   scope :ready_to_be_refreshed, -> { draft.where(ready_to_be_refreshed: true) }
+  # A failed credit purchase is retried by hand only.
+  scope :retryable_in_batch, -> { failed.where.not(invoice_type: :credit_purchase) }
   scope :ready_to_be_finalized, -> { draft.where("COALESCE(expected_finalization_date, issuing_date) <= ?", Time.current.to_date) }
 
   scope :created_before,
@@ -1002,6 +1004,7 @@ end
 #  applied_grace_period                    :integer
 #  coupons_amount_cents                    :bigint           default(0), not null
 #  credit_notes_amount_cents               :bigint           default(0), not null
+#  credit_purchase_payment_refused         :boolean          default(FALSE), not null
 #  currency                                :string
 #  expected_finalization_date              :date
 #  fees_amount_cents                       :bigint           default(0), not null

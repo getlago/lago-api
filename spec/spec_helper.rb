@@ -189,7 +189,6 @@ RSpec.configure do |config|
     metadata = example.metadata
 
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     # Like Rails.cache, auth attempts are not counted unless a spec sets a store, so that examples
     # do not share counters through the Redis.
     Auth::AttemptsThrottle.store = ActiveSupport::Cache::NullStore.new
@@ -222,6 +221,14 @@ RSpec.configure do |config|
 
   # Knapsack runs many files in one process: state set by one example must not reach the next file.
   config.after { CurrentContext.reset }
+
+  # Restore the environment after each example, so a spec that changes a variable cannot leak it to the next file.
+  config.around do |example|
+    env = ENV.to_h
+    example.run
+  ensure
+    ENV.replace(env)
+  end
 
   config.around do |example|
     # Important to set the strategy in this block as otherwise the cleaning will always use the transaction strategy

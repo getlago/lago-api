@@ -12,8 +12,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
   let(:rate_override) { create(:rate_override, organization:) }
   let(:phase) { create(:rate_phase, organization:, plan_rate_card:, position: 1, rate_override:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce) }
-
   it "soft deletes the catalog plan" do
     expect(result).to be_success
     expect(result.catalog_plan).to be_discarded
@@ -31,6 +29,7 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
   end
 
   context "when the plan has wallet templates" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
     let(:plan_wallet) { create(:plan_wallet, organization:, catalog_plan:) }
     let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:) }
 
@@ -40,11 +39,16 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
       expect(result).to be_success
       expect(plan_wallet.reload).to be_discarded
       expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(plan_wallet, "plan_wallet.deleted", anything)
+      expect(Utils::ActivityLog).not_to have_produced("plan_wallet.deleted").with(plan_wallet)
+    end
+
+    it "sends only the plan deletion webhook" do
+      perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+      expect(organization.webhooks.pluck(:webhook_type)).to eq(["plan.deleted"])
     end
 
     context "when a credit allocation names the slice of a plan rate card" do
-      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:credit_allocation) do
         create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product: plan_rate_card.rate_card.product)
       end
@@ -55,7 +59,7 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
         expect(plan_wallet.reload).to be_discarded
         expect(PlanWalletCreditAllocation.with_discarded.find(credit_allocation.id)).to be_discarded
         expect(plan_rate_card.reload).to be_discarded
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(an_instance_of(PlanWalletCreditAllocation), any_args)
+        expect(Utils::ActivityLog).not_to have_produced.with(an_instance_of(PlanWalletCreditAllocation))
       end
 
       it "destroys the wallets before the rate cards" do
@@ -81,16 +85,15 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
     phase
 
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.deleted", catalog_plan)
-    expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan.deleted").with(catalog_plan).after_commit
     expect(SendWebhookJob).not_to have_been_enqueued.with("plan_rate_card.deleted", anything, anything)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.deleted", any_args)
+    expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.deleted")
     expect(catalog_plan.reload).to be_discarded
   end
 
   it "delivers legacy webhook and activity payloads after the plan is discarded", transaction: false do
     create(:webhook_endpoint, organization:)
     phase
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     allow(Utils::ActivityLog).to receive(:available?).and_return(true)
 
     perform_enqueued_jobs(only: SendWebhookJob) { result }
@@ -170,7 +173,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
     end
 
     before do
-      allow(Utils::ActivityLog).to receive(:produce_after_commit)
       phase
       create(:plan_wallet, organization:, catalog_plan:)
       create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax:)
@@ -314,7 +316,6 @@ RSpec.describe CatalogPlans::DestroyService, :capture_kafka_messages do
 
   context "when the surrounding transaction rolls back" do
     before do
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
     end
 

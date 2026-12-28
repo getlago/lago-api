@@ -26,8 +26,6 @@ describe PlanWallets::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates the wallet template with its taxes, scope and metadata" do
     expect { result }.to change(catalog_plan.wallets, :count).by(1)
 
@@ -53,7 +51,7 @@ describe PlanWallets::CreateService do
   it "logs the creation" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(result.plan_wallet, "plan_wallet.created", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.created").with(result.plan_wallet).after_commit
   end
 
   it "creates no credit allocation without a list" do
@@ -105,8 +103,8 @@ describe PlanWallets::CreateService do
     it "logs the wallet template creation only" do
       result
 
-      expect(Utils::ActivityLog).to have_received(:produce).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(result.plan_wallet, "plan_wallet.created", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced.once
+      expect(Utils::ActivityLog).to have_produced("plan_wallet.created").with(result.plan_wallet).after_commit
     end
 
     it "enqueues no job" do
@@ -121,7 +119,7 @@ describe PlanWallets::CreateService do
 
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].credit_amount": ["value_is_invalid"]})
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
 
       context "when the caller holds a transaction" do
@@ -154,7 +152,7 @@ describe PlanWallets::CreateService do
 
         expect(result).not_to be_success
         expect(result.error.messages).to eq({"credit_allocations[1].trigger": ["value_already_exist"]})
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

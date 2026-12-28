@@ -3,8 +3,7 @@
 module IntegrationCustomers
   class CreateOrUpdateBatchService < ::BaseService
     SYNC_INTEGRATIONS = ["Integrations::SalesforceIntegration"].freeze
-    # Fonoa links are set up from the console until the customer APIs accept them
-    # (their validation refuses the type): a request never removes one.
+    # The dashboard customer form does not send Fonoa links yet: a request that omits one keeps it.
     UNMANAGED_TYPES = {"fonoa" => "IntegrationCustomers::FonoaCustomer"}.freeze
 
     def initialize(integration_customers:, customer:, new_customer:)
@@ -23,8 +22,10 @@ module IntegrationCustomers
 
       integration_customers.each do |int_customer_params|
         @integration_customer_params = int_customer_params
-
+        @integration = find_integration
         next unless integration
+
+        @integration_customer = IntegrationCustomers::BaseCustomer.find_by(integration:, customer:)
         next if skip_creating_integration_customer?
 
         if create_integration_customer?
@@ -37,10 +38,12 @@ module IntegrationCustomers
 
     private
 
-    attr_reader :integration_customer_params, :customer, :new_customer, :integration_customers
+    attr_reader :integration_customer_params, :customer, :new_customer, :integration_customers, :integration,
+      :integration_customer
 
     def create_integration_customer?
-      (new_customer && integration_customer_params[:sync_with_provider]) ||
+      (fonoa_item? && (new_customer || integration_customer.nil?)) ||
+        (new_customer && integration_customer_params[:sync_with_provider]) ||
         (new_customer && integration_customer_params[:external_customer_id]) ||
         (!new_customer && integration_customer.nil? && integration_customer_params[:sync_with_provider]) ||
         (!new_customer && integration_customer.nil? && integration_customer_params[:external_customer_id])
@@ -90,32 +93,26 @@ module IntegrationCustomers
       customer.integration_customers.where(id: not_needed_ids).where.not(type: UNMANAGED_TYPES.values).destroy_all
     end
 
+    # A Fonoa link never syncs with Fonoa, so it needs neither sync_with_provider nor an external id.
+    def fonoa_item?
+      integration_customer_params[:integration_type] == "fonoa"
+    end
+
     def skip_creating_integration_customer?
       integration_customer.nil? &&
+        !fonoa_item? &&
         integration_customer_params[:sync_with_provider].blank? &&
         integration_customer_params[:external_customer_id].blank?
     end
 
-    def integration
-      type = Integrations::BaseIntegration.integration_type(integration_customer_params[:integration_type])
+    def find_integration
+      return nil unless integration_customer_params[:integration_type] && integration_customer_params[:integration_code]
 
-      return @integration if defined?(@integration) && @integration&.type == type
-
-      return nil unless integration_customer_params &&
-        integration_customer_params[:integration_type] &&
-        integration_customer_params[:integration_code]
-
-      code = integration_customer_params[:integration_code]
-
-      @integration = Integrations::BaseIntegration.find_by(type:, code:, organization: customer.organization)
-    end
-
-    def integration_customer
-      type = IntegrationCustomers::BaseCustomer.customer_type(integration_customer_params[:integration_type])
-
-      return @integration_customer if defined?(@integration_customer) && @integration_customer&.type == type
-
-      @integration_customer = IntegrationCustomers::BaseCustomer.find_by(integration:, customer:)
+      Integrations::BaseIntegration.find_by(
+        type: Integrations::BaseIntegration.integration_type(integration_customer_params[:integration_type]),
+        code: integration_customer_params[:integration_code],
+        organization: customer.organization
+      )
     end
   end
 end

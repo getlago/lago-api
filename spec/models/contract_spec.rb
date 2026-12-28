@@ -8,6 +8,10 @@ RSpec.describe Contract do
   it_behaves_like "paper_trail traceable"
   it_behaves_like "a model with a purchase order number"
 
+  it_behaves_like "a connection-resolvable billing object" do
+    let(:resolvable) { create(:contract) }
+  end
+
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:status)
@@ -43,6 +47,7 @@ RSpec.describe Contract do
       expect(contract).to belong_to(:billing_entity).optional
       expect(contract).to belong_to(:payment_method).optional
       expect(contract).to have_many(:applied_rate_cards).class_name("ContractRateCard")
+      expect(contract).to have_many(:billing_object_connections).dependent(:destroy)
       expect(contract).to have_many(:wallets).class_name("CatalogWallet")
       expect(contract).to have_many(:daily_usages)
       expect(contract).to have_many(:fees)

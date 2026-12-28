@@ -95,6 +95,39 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee.units).to eq(5) # 15 - 10 = 5 delta units
       expect(result.fee.amount_cents).to eq(5_000) # 5 units * $10 = $50
     end
+
+    context "when the delta amount lands on half a cent" do
+      let(:fixed_charge) do
+        create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "0.3325"}, prorated: false, pay_in_advance: true)
+      end
+      let(:fixed_charge_event) do
+        create(:fixed_charge_event, subscription:, fixed_charge:, units: 12, timestamp: Time.zone.at(timestamp))
+      end
+
+      it "derives the unit amount from the rounded total" do
+        expect(result).to be_success
+        expect(result.fee).to have_attributes(
+          organization:,
+          billing_entity_id: customer.billing_entity_id,
+          subscription:,
+          fixed_charge:,
+          invoiceable: fixed_charge,
+          fee_type: "fixed_charge",
+          units: 2, # 12 - 10 already paid
+          total_aggregated_units: 2,
+          amount_cents: 67, # 2 * 33.25 = 66.5
+          precise_amount_cents: 66.5,
+          unit_amount_cents: 34, # 67 / 2 = 33.5, the price of 33.25 alone rounds to 33
+          precise_unit_amount: BigDecimal("0.3325"),
+          amount_currency: "EUR",
+          payment_status: "pending",
+          taxes_amount_cents: 0,
+          taxes_precise_amount_cents: 0,
+          amount_details: {},
+          pay_in_advance: true
+        )
+      end
+    end
   end
 
   context "when units decrease (delta is negative)" do
@@ -137,6 +170,40 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee).to be_present
       expect(result.fee.units).to eq(0)
       expect(result.fee.amount_cents).to eq(0)
+    end
+
+    it "sets the same attributes as a delta fee, with zero amounts" do
+      expect(result.fee).to have_attributes(
+        organization:,
+        billing_entity_id: customer.billing_entity_id,
+        subscription:,
+        fixed_charge:,
+        invoiceable: fixed_charge,
+        fee_type: "fixed_charge",
+        units: 0,
+        total_aggregated_units: 0,
+        amount_cents: 0,
+        precise_amount_cents: 0,
+        unit_amount_cents: 0,
+        precise_unit_amount: 0,
+        amount_currency: "EUR",
+        payment_status: "pending",
+        taxes_amount_cents: 0,
+        taxes_precise_amount_cents: 0,
+        amount_details: {},
+        pay_in_advance: true,
+        properties: {
+          "from_datetime" => "2024-03-01T00:00:00.000Z",
+          "to_datetime" => "2024-03-31T23:59:59.999Z",
+          "charges_from_datetime" => nil,
+          "charges_to_datetime" => nil,
+          "charges_duration" => nil,
+          "timestamp" => "2024-03-15T00:00:00.000Z",
+          "fixed_charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+          "fixed_charges_to_datetime" => "2024-03-31T23:59:59.999Z",
+          "fixed_charges_duration" => 31
+        }
+      )
     end
   end
 
@@ -541,6 +608,13 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
         expect(result.fee).to be_present
         expect(result.fee.units).to eq(5)
         expect(result.fee.amount_cents).to eq(1935) # 5 * 1000 * (12/31) = 1935.48 rounded to 1935
+      end
+
+      it "computes the unit amounts from the prorated amount and the full delta" do
+        # 5 units * 1000 * 12 / 31 = 1935.48387
+        expect(result.fee.precise_amount_cents.round(5)).to eq(BigDecimal("1935.48387"))
+        expect(result.fee.unit_amount_cents).to eq(387) # 1935 / 5
+        expect(result.fee.precise_unit_amount.round(10)).to eq(BigDecimal("3.8709677419")) # 19.3548387097 / 5
       end
     end
 

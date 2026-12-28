@@ -4,6 +4,7 @@ module IntegrationCustomers
   class UpdateConnectionService < ::BaseService
     NON_SYNCING_TYPES = %w[
       IntegrationCustomers::AnrokCustomer
+      IntegrationCustomers::FonoaCustomer
       IntegrationCustomers::SalesforceCustomer
     ].freeze
 

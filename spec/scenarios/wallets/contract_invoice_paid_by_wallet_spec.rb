@@ -4,7 +4,9 @@ require "rails_helper"
 
 # The contract wallet pays for September at finalization, at the configured tax stage.
 describe "A contract invoice paid by its contract wallet", :premium do
-  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets], webhook_url: nil) }
+  include_context "with webhook tracking"
+
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { organization.customers.find_by!(external_id: "wallet-customer") }
   let(:wallet_path) { "/api/v2/contracts/wallet-contract/wallets/ai_credits" }
   let(:before_tax_wallet_path) { "/api/v2/contracts/wallet-contract/wallets/service_credits" }
@@ -139,6 +141,17 @@ describe "A contract invoice paid by its contract wallet", :premium do
     )
     expect(invoice.fees.sole.precise_wallet_coverage_after_tax_amount_cents).to eq(6_000)
     expect(wallet[:balance_cents]).to eq(0)
+  end
+
+  it "links the debit to the same invoice in the webhook and the API" do
+    debit = wallet_transactions("invoice_application").sole
+    event = webhooks_sent.select do |webhook|
+      webhook[:webhook_type] == "contract_wallet_transaction.created" &&
+        webhook.dig(:contract_wallet_transaction, :reason) == "invoice_application"
+    end.sole
+
+    expect(debit[:lago_invoice_id]).to eq(customer.invoices.sole.id)
+    expect(event[:contract_wallet_transaction]).to include(debit.slice(:lago_id, :lago_invoice_id))
   end
 
   context "with before-tax and after-tax wallets" do

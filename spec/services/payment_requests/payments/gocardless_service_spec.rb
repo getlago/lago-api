@@ -154,6 +154,16 @@ RSpec.describe PaymentRequests::Payments::GocardlessService do
     context "when status is failed" do
       let(:status) { "failed" }
 
+      context "when one of the invoices is a credit purchase" do
+        let(:invoice_1) { create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 200, currency: "USD") }
+
+        it "records the refusal only on the credit purchase" do
+          expect(result).to be_success
+          expect(invoice_1.reload).to be_credit_purchase_payment_refused
+          expect(invoice_2.reload).not_to be_credit_purchase_payment_refused
+        end
+      end
+
       it "updates the payment, payment_request and invoice status" do
         expect(result).to be_success
         expect(result.payment.status).to eq(status)

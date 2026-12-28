@@ -100,6 +100,7 @@ Business logic, and every create, update or delete of a model, lives in a servic
 - A bulk `update_all` that does not change the record as clients see it (a derived backfill, `search_terms`, a refresh flag) disables `Lago/UpdateAllUpdatedAt` inline with the reason. On `charges` and `charge_filters`, `updated_at` is a change signal (`RealtimeUsage.wallet_charge_changed_since?`, `RecurringAggregationSnapshots::FetchService`), so set it only for a real edit.
 - Every list query has a deterministic order. `.first` and `.last` order by the UUID `id`, and `find_by` and `take` have no order. `find_each` raises in tests when the relation has an order.
 - Query objects live in `app/queries` (`< BaseQuery`, `Filters = BaseFilters[...]`, `paginate` last). See `app/queries/contracts_query.rb`. Ransack attributes are listed in `ransackable_attributes`.
+- Cursor pagination on a ClickHouse table goes through `CursorPagination::Keyset`, which binds the anchor time at microsecond precision. A hand-written keyset over a `DateTime64` column binds it through the adapter's `quoted_date` (`to_fs(:db)`), which truncates it to the whole second and drops the rows tied in that second.
 
 ## Code Review Rules
 

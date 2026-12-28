@@ -925,7 +925,6 @@ RSpec.describe Entitlement::FeatureUpdateService do
 
         it "produces plan.updated logs" do
           subject
-          allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
         end
       end
     end

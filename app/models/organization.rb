@@ -411,8 +411,9 @@ class Organization < ApplicationRecord
     webhook_endpoints.min_by(&:id)
   end
 
+  # What "Retry all" retries.
   def failed_tax_invoices_count
-    invoices.where(status: :failed).joins(:error_details).where(error_details: {error_code: "tax_error"}).count
+    invoices.retryable_in_batch.joins(:error_details).where(error_details: {error_code: "tax_error"}).count
   end
 
   # This field used to be on organization, but as we're migrating this data to the billing entity, it should be taken from the billing_entity

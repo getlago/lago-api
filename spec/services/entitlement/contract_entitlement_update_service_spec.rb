@@ -71,8 +71,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
         {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
       ]
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        contract, "contract_entitlement.updated", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
         activity_object: {
           lago_contract_id: contract.id,
           feature_code: "seats",
@@ -81,7 +80,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         },
         changes: {"values" => [values_before, values_after]}
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     it "locks the catalog plan so that its writes wait for the logs" do
@@ -107,7 +106,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         allow(Entitlement::SubscriptionEntitlement).to receive(:for_contract).and_call_original
 
         expect(result).to be_success
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
         expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).twice
       end
     end
@@ -121,7 +120,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(result).to be_success
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -131,7 +130,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       it "logs nothing" do
         expect { result }.not_to change(Entitlement::EntitlementValue, :count)
 
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
 
@@ -141,13 +140,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       it "logs each one, newest first as the contract read lists them" do
         result
 
-        expect(Utils::ActivityLog).to have_received(:produce)
-          .with(contract, "contract_entitlement.created", hash_including(activity_object: hash_including(feature_code: "storage")))
-          .ordered
-        expect(Utils::ActivityLog).to have_received(:produce)
-          .with(contract, "contract_entitlement.updated", hash_including(activity_object: hash_including(feature_code: "seats")))
-          .ordered
-        expect(Utils::ActivityLog).to have_received(:produce).twice
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit
+          .with_options(activity_object: hash_including(feature_code: "storage"))
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit
+          .with_options(activity_object: hash_including(feature_code: "seats"))
+        expect(ActivityLogRecorder.logs.map(&:activity_type)).to eq(["contract_entitlement.created", "contract_entitlement.updated"])
       end
     end
 
@@ -159,7 +156,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
 
         expect(result).to be_success
         expect(Entitlement::SubscriptionEntitlement).to have_received(:for_contract).once
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -167,16 +164,20 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
       before do
         allow(Utils::ActivityLog).to receive(:available?).and_return(true)
         allow(Utils::KafkaProducer).to receive(:produce_async)
-        allow(Utils::ActivityLog).to receive(:produce_after_commit).and_wrap_original do |original, *args, **kwargs|
-          original.call(*args, **kwargs)
-          raise ActiveRecord::RecordInvalid, contract
+        allow(Utils::ActivityLog).to receive(:new).and_wrap_original do |original, *args, **kwargs, &block|
+          original.call(*args, **kwargs, &block).tap do |log|
+            allow(log).to receive(:produce).and_wrap_original do |produce|
+              produce.call
+              raise ActiveRecord::RecordInvalid, contract
+            end
+          end
         end
       end
 
       it "rolls back and sends no log" do
         expect(result).not_to be_success
         expect(contract.entitlements.reload).to be_empty
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).not_to have_produced
         expect(Utils::KafkaProducer).not_to have_received(:produce_async)
       end
     end
@@ -561,7 +562,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result.error.messages).to eq(base: ["too_many_entitlements"])
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end
@@ -600,8 +601,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
             {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
             {privilege_code: "max", value: 50, plan_value: 50, source: "plan"}
           ]
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
             activity_object: hash_including(feature_code: "seats", values: values_after),
             changes: {"values" => [values_before, values_after]}
           ).once
@@ -656,7 +656,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
 
       it "logs nothing" do
         expect(result).to be_success
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -725,12 +725,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
           .with("contract_entitlement.updated", contract, {contract_entitlement:})
         expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: contract_entitlement,
           changes: {"values" => [values_before, values_after]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when the same pin runs again" do
@@ -741,7 +740,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
 
           expect(result).to be_success
           expect(Entitlement::EntitlementValue.where(entitlement: contract.entitlements).count).to eq(1)
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
 
@@ -944,8 +943,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
         result
 
         values = [{privilege_code: "limit", value: 10, plan_value: nil, source: "contract"}]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit.with_options(
           activity_object: hash_including(feature_code: "storage", source: "contract", values:),
           changes: {"values" => [nil, values]}
         ).once
@@ -970,8 +968,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
           {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
         ]
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit.with_options(
           activity_object: hash_including(feature_code: "seats", source: "plan", values:),
           changes: {"values" => [nil, values]}
         ).once
@@ -1244,12 +1241,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
             .with("contract_entitlement.created", contract, {contract_entitlement:})
           expect(SendWebhookJob).to have_been_enqueued.once
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.created", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit.with_options(
             activity_object: contract_entitlement,
             changes: {"values" => [nil, values]}
           ).once
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
           expect(effective_values("storage")).to eq("limit" => 10)
         end
       end
@@ -1270,11 +1266,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
             .with("contract_entitlement.created", contract, {contract_entitlement:})
           expect(SendWebhookJob).to have_been_enqueued.once
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.created", after_commit: true,
-            activity_object: contract_entitlement, changes: {"values" => [nil, values]}
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit.with_options(
+            activity_object: contract_entitlement,
+            changes: {"values" => [nil, values]}
           ).once
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
           expect(removals.map { [it.entitlement_feature_id, it.entitlement_privilege_id] }).to eq([[nil, seats_sso.id]])
         end
       end
@@ -1297,12 +1293,11 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
             .with("contract_entitlement.updated", contract, {contract_entitlement:})
           expect(SendWebhookJob).to have_been_enqueued.once
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
             activity_object: contract_entitlement,
             changes: {"values" => [values_before, values_after]}
           ).once
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
 
         context "when the same input runs again" do
@@ -1317,7 +1312,7 @@ RSpec.describe Entitlement::ContractEntitlementUpdateService do
               .and not_have_enqueued_job(SendWebhookJob)
 
             expect(result).to be_success
-            expect(Utils::ActivityLog).to have_received(:produce).once # the first call
+            expect(Utils::ActivityLog).to have_produced.once # the first call
           end
         end
       end

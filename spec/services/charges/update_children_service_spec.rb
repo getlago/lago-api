@@ -99,8 +99,8 @@ RSpec.describe Charges::UpdateChildrenService do
         expect(child_charge.reload.properties).to eq({"amount" => "400"})
         expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", plan).exactly(:once)
         expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", child_plan)
-        expect(Utils::ActivityLog).to have_received(:produce).with(plan, "plan.updated", any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(child_plan, "plan.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced("plan.updated").with(plan).after_commit.once
+        expect(Utils::ActivityLog).not_to have_produced("plan.updated").with(child_plan)
       end
 
       it "does not touch plan" do

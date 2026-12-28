@@ -18,11 +18,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     }
   end
 
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
-  end
-
   it "creates an active contract on the plan and materializes its rate cards" do
     rate_card = create(:rate_card, organization:)
     plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
@@ -166,6 +161,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   end
 
   context "when initial cursor persistence fails" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
     let(:invalid_contract) { organization.contracts.new(customer:) }
     let(:operation_writes) { [] }
     let(:first_product) { create(:product, :fixed, organization:) }
@@ -175,6 +171,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     let(:rate_cards) { [first_rate_card, second_rate_card] }
 
     before do
+      create(:plan_wallet, organization:, catalog_plan:)
       rate_cards.each do |rate_card|
         plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card:)
         create(:rate_phase, organization:, plan_rate_card:, position: 1)
@@ -189,9 +186,11 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       end
     end
 
-    it "rolls back the contract and its cards" do
+    it "rolls back the contract, its cards and the copied wallet without sending events" do
       expect { result }.not_to change(Contract, :count)
       expect(BillingOperation.count).to eq(0)
+      expect(CatalogWallet.count).to eq(0)
+      expect(SendWebhookJob).not_to have_been_enqueued
       expect(result).not_to be_success
     end
   end
@@ -268,19 +267,14 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     expect(SendWebhookJob).to have_been_enqueued.with("contract.started", contract)
     expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
     expect(contract.selected_invoice_custom_sections).to be_present
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-      contract,
-      "contract.started"
-    )
+    expect(Utils::ActivityLog).to have_produced("contract.created").with(contract).after_commit
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit
   end
 
   it "produces created before started activities", transaction: false do
     customer
     catalog_plan
     allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
 
     result
 
@@ -293,8 +287,6 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   context "when the surrounding transaction rolls back" do
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
     end
 
     it "delivers neither created nor started", transaction: false do
@@ -435,6 +427,28 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         wallet = result.contract.wallets.sole
         expect(wallet).to have_attributes(code: "ai_credits", customer:)
         expect(wallet.selectors.sole).to have_attributes(selector_type: "fee_type", fee_type: "metered", plan_wallet_id: nil)
+      end
+
+      context "when a draft copies two templates" do
+        let(:params) { super().merge(status: "draft", started_at: 1.month.from_now.iso8601) }
+
+        before { create(:plan_wallet, organization:, catalog_plan:, code: "support") }
+
+        it "reports each copy with its scope once, even after publication" do
+          expect(result).to be_success
+          expect do
+            Contracts::PublishService.call!(contract: result.contract)
+          end.not_to have_enqueued_job(SendWebhookJob).with("contract_wallet.created", any_args)
+          perform_enqueued_jobs(only: SendWebhookJob)
+
+          webhooks = organization.webhooks.where(webhook_type: "contract_wallet.created")
+          expect(webhooks.pluck(:object_id)).to match_array(result.contract.wallets.ids)
+          wallets = webhooks.map { it.payload.fetch("contract_wallet") }
+          expect(wallets.map { [it.fetch("code"), it.fetch("scope")] }).to match_array([
+            ["ai_credits", [{"type" => "contract", "fee_types" => ["metered"]}]],
+            ["support", []]
+          ])
+        end
       end
 
       context "when the wallet template has an alert" do
@@ -765,8 +779,8 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(result.contract.status).to eq("pending")
       expect(result.contract.started_at).to be_within(5.seconds).of(1.month.from_now)
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(result.contract, "contract.created")
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract.created").with(result.contract).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -795,8 +809,8 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
       expect(contract.applied_rate_cards.sole.rate_phases.size).to eq(1)
       expect(contract.applied_rate_cards.sole.next_billing_at).to eq(Time.utc(2026, 9, 1))
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.started", anything, any_args)
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.created")
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract.created").with(contract).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
 
     context "when it starts now" do

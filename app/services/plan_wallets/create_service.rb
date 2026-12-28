@@ -3,6 +3,7 @@
 module PlanWallets
   class CreateService < BaseService
     include CatalogWallets::SettingsParams
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     Result = BaseResult[:plan_wallet]
 
@@ -31,11 +32,13 @@ module PlanWallets
       return unknown_tax_application_failure unless params[:tax_application].nil? || known_tax_application?
 
       ActiveRecord::Base.transaction(requires_new: true) do
+        lock_plan!(catalog_plan, lock: "FOR KEY SHARE")
         plan_wallet = catalog_plan.wallets.create!(organization:, **params.slice(*ATTRIBUTES).compact.symbolize_keys)
 
         replace_metadata!(plan_wallet, params[:metadata]) unless params[:metadata].nil?
         replace_taxes_and_scope!(plan_wallet)
         create_credit_allocations!(plan_wallet:)
+        CatalogWallets::Webhooks.enqueue_after_commit("plan_wallet.created", plan_wallet)
 
         result.plan_wallet = plan_wallet
       end

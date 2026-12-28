@@ -20,7 +20,7 @@ module Invoices
         return result.single_validation_failure!(field: :payment_method, error_code: "invalid_payment_method") if shared_payment_token_chosen?
         return result if validate_payment_method && !valid_payment_method?
 
-        if invoice.draft? || invoice.voided? || invoice.payment_succeeded?
+        if invoice.draft? || invoice.voided? || invoice.payment_succeeded? || failed_credit_purchase?
           return result.not_allowed_failure!(code: "invalid_status")
         end
 
@@ -41,6 +41,11 @@ module Invoices
       attr_reader :invoice, :payment_method_params, :validate_payment_method
 
       delegate :customer, to: :invoice
+
+      # Its total is 0 until its taxes are computed again, which a payment would settle as paid.
+      def failed_credit_purchase?
+        invoice.credit_purchase? && invoice.failed?
+      end
 
       def shared_payment_token_chosen?
         payment_method_id = payment_method_params&.dig(:payment_method_id)

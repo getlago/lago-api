@@ -284,7 +284,7 @@ RSpec.describe ChargeFilters::CreateService do
           expect { service }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(service).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
@@ -305,7 +305,7 @@ RSpec.describe ChargeFilters::CreateService do
           expect { service }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(service).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
@@ -320,7 +320,7 @@ RSpec.describe ChargeFilters::CreateService do
           expect { service }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(service.error.error_code).to eq("charge_not_found")
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end

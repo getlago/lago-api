@@ -23,7 +23,6 @@ RSpec.describe Organizations::TerminateBillingService do
   let(:other_wallet) { create(:wallet) }
 
   before do
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
     create(:subscription_activation_rule, subscription: incomplete_subscription, organization:, status: "pending")
     create(:invoice_subscription, invoice: activation_invoice, subscription: incomplete_subscription)
     [active_subscription, pending_subscription, incomplete_subscription, terminated_subscription, active_contract,

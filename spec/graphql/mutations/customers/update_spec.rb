@@ -267,6 +267,77 @@ RSpec.describe Mutations::Customers::Update do
     end
   end
 
+  context "with a Fonoa link" do
+    let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+    let(:mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            integrationCustomers {
+              ... on FonoaCustomer {
+                id
+                integrationType
+                integrationCode
+                code
+                category
+                isDefault
+              }
+            }
+          }
+        }
+      GQL
+    end
+    let(:input) do
+      {
+        id: customer.id,
+        externalId: customer.external_id,
+        name: customer.name,
+        integrationCustomers: [fonoa_input]
+      }
+    end
+    let(:fonoa_input) { {integrationType: "fonoa", integrationCode: "fonoa_prod"} }
+
+    before { fonoa_integration }
+
+    it "creates the Fonoa link" do
+      perform_enqueued_jobs(only: IntegrationCustomers::CreateJob) { execute_query(query: mutation, input:) }
+
+      expect(customer.integration_customers.sole).to have_attributes(
+        type: "IntegrationCustomers::FonoaCustomer",
+        integration: fonoa_integration,
+        category: "tax",
+        is_default: true,
+        settings: {}
+      )
+    end
+
+    context "when the customer has the link" do
+      let(:fonoa_customer) do
+        create(:fonoa_customer, customer:, integration: fonoa_integration, is_default: true)
+      end
+      let(:fonoa_input) { {id: fonoa_customer.id, integrationType: "fonoa", integrationCode: "fonoa_prod"} }
+
+      it "keeps the link and returns it" do
+        result = execute_query(query: mutation, input:)
+
+        expect(result["data"]["updateCustomer"]["integrationCustomers"]).to eq(
+          [
+            {
+              "id" => fonoa_customer.id,
+              "integrationType" => "fonoa",
+              "integrationCode" => "fonoa_prod",
+              "code" => "fonoa_prod",
+              "category" => "tax",
+              "isDefault" => true
+            }
+          ]
+        )
+        expect(customer.integration_customers.reload).to eq([fonoa_customer])
+      end
+    end
+  end
+
   # The GraphQL enum lists every premium integration, not only those a customer can connect to.
   [nil, "progressive_billing"].each do |integration_type|
     context "with #{integration_type.inspect} as integration type" do

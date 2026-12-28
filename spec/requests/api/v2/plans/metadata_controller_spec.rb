@@ -23,7 +23,7 @@ RSpec.describe Api::V2::Plans::MetadataController do
         expect(catalog_plan.reload.updated_at).to eq(Time.current)
       end
 
-      expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once
+      expect(Utils::ActivityLog).to have_produced("plan.updated").with(catalog_plan).after_commit.once
       expect(catalog_plan.reload.metadata&.value).to eq(webhook_metadata)
       expect(json[:metadata]&.deep_stringify_keys).to eq(webhook_metadata)
     end

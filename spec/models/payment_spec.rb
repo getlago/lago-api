@@ -43,6 +43,55 @@ RSpec.describe Payment do
       .validating(allowing_nil: true)
   end
 
+  describe "#provider_refused?" do
+    subject(:payment) { build(:payment, payment_provider: build(provider), status:, provider_payment_id:, payable_payment_status:) }
+
+    let(:provider) { :stripe_provider }
+
+    let(:status) { "failed" }
+    let(:payable_payment_status) { "failed" }
+
+    it "uses the provider status when the stored status only says the payment failed" do
+      expect(payment.provider_refused?(provider_status: "requires_payment_method")).to be(true)
+      expect(payment.provider_refused?(provider_status: "canceled")).to be(false)
+      expect(payment.provider_refused?(provider_status: "TIME_EXPIRED")).to be(false)
+    end
+
+    {
+      stripe_provider: [%w[requires_payment_method], %w[canceled requires_action failed]],
+      whop_provider: [%w[failed blocked uncollectible requires_action], %w[canceled void]],
+      adyen_provider: [%w[Refused CaptureFailed failed], %w[Cancelled Expired Error]],
+      gocardless_provider: [%w[failed customer_approval_denied], %w[cancelled charged_back]],
+      moneyhash_provider: [%w[FAILED], %w[TIME_EXPIRED]],
+      flutterwave_provider: [%w[failed], %w[cancelled]],
+      cashfree_provider: [[], %w[EXPIRED CANCELLED]]
+    }.each do |factory, (refusals, other_failures)|
+      context "with a #{factory}" do
+        let(:provider) { factory }
+
+        it "only reports refusals for this provider" do
+          refusals.each { |status| expect(payment.provider_refused?(provider_status: status)).to be(true) }
+          other_failures.each { |status| expect(payment.provider_refused?(provider_status: status)).to be(false) }
+        end
+      end
+    end
+
+    context "when the provider did not create a charge" do
+      let(:provider_payment_id) { nil }
+      let(:status) { "requires_payment_method" }
+
+      it { is_expected.not_to be_provider_refused }
+    end
+
+    context "when authentication is still pending" do
+      let(:provider) { :whop_provider }
+      let(:status) { "requires_action" }
+      let(:payable_payment_status) { "processing" }
+
+      it { is_expected.not_to be_provider_refused }
+    end
+  end
+
   describe "constants" do
     it "defines the payment types" do
       expect(described_class::PAYMENT_TYPES).to eq(provider: "provider", manual: "manual", x402: "x402")

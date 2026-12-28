@@ -30,6 +30,10 @@ module Wallets
         }
 
         params[:invoice_custom_section] = rule.invoice_custom_section_params if rule.invoice_custom_section_params
+        if rule.organization.feature_flag_enabled?(:multi_connection)
+          connection_params = rule.connection_params
+          params[:connections] = connection_params if connection_params.present?
+        end
 
         WalletTransactions::CreateJob.perform_later(
           organization_id: rule.wallet.organization.id,
