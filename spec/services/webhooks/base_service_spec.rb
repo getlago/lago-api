@@ -44,10 +44,14 @@ RSpec.describe Webhooks::BaseService do
 
       let(:object) { create(:invoice, organization: create(:organization, :deactivated)) }
 
-      it "stores and sends nothing" do
-        expect(object.organization.webhook_endpoints).to be_any
-        expect { webhook_service.call }.not_to change(Webhook, :count)
-        expect(SendHttpWebhookJob).not_to have_been_enqueued
+      it "stores a webhook queued before the deactivation as failed, without sending it" do
+        perform_enqueued_jobs(only: SendHttpWebhookJob) { webhook_service.call }
+
+        webhook = object.organization.webhooks.sole
+        expect(webhook).to be_failed
+        expect(webhook.webhook_type).to eq("dummy.test")
+        expect(webhook.response).to eq("Organization is deactivated")
+        expect(WebMock).not_to have_requested(:post, webhook.endpoint)
       end
     end
 

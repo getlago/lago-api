@@ -13,7 +13,7 @@ module Webhooks
     end
 
     def call
-      # Created before the deactivation: it is not sent, now or on a retry, until someone retries it by hand.
+      # Created or queued before the deactivation: it is not sent, now or on a retry, until someone retries it by hand.
       return mark_webhook_as_failed("Organization is deactivated") if webhook.organization.billing_paused?
 
       webhook.endpoint = webhook.webhook_endpoint.webhook_url
