@@ -47,13 +47,17 @@ module Customers
       integration_customers_validation = IntegrationCustomers::ValidateBatchService.call(integration_customers: params[:integration_customers])
       return result.fail_with_error!(integration_customers_validation.error) unless integration_customers_validation.success?
 
+      if params.key?(:payment_provider_customers)
+        payment_provider_customers_validation = PaymentProviderCustomers::ValidateBatchService.call(payment_provider_customers: params[:payment_provider_customers])
+        return result.fail_with_error!(payment_provider_customers_validation.error) unless payment_provider_customers_validation.success?
+      else
+        payment_provider_validation = PaymentProviderCustomers::ValidateDefaultService.call(organization:, params: payment_provider_params, customer:, new_customer:, api_version: :v1)
+        return result.fail_with_error!(payment_provider_validation.error) unless payment_provider_validation.success?
+      end
+
       unless PaymentTerms::ValidateService.new(result, **params.slice(:payment_term, :net_payment_term)).valid?
         return result
       end
-
-      # NOTE: the plain fields are committed before the billing configuration is handled,
-      #       so a code that would be stored is checked before the transaction.
-      refuse_unknown_payment_provider_code(customer) unless new_customer
 
       ActiveRecord::Base.transaction do
         original_tax_values = customer.slice(:tax_identification_number, :zipcode, :country).symbolize_keys
@@ -162,6 +166,19 @@ module Customers
         new_customer:
       )
 
+      if params.key?(:payment_provider_customers)
+        PaymentProviderCustomers::CreateOrUpdateBatchService.call(
+          payment_provider_customers: params[:payment_provider_customers],
+          customer:
+        ).raise_if_error!
+      else
+        PaymentProviderCustomers::CreateOrUpdateDefaultService.call(
+          params: payment_provider_params,
+          new_customer:,
+          customer:
+        ).raise_if_error!
+      end
+
       if new_customer
         SendWebhookJob.perform_later("customer.created", customer)
         Utils::ActivityLog.produce_after_commit(customer, "customer.created")
@@ -221,142 +238,26 @@ module Customers
       customer.invoice_grace_period = args[:invoice_grace_period] if args.key?(:invoice_grace_period)
     end
 
-    def create_billing_configuration(customer, billing_configuration = {})
-      return if billing_configuration.blank? || (api_context? && billing_configuration[:payment_provider].nil?)
-
-      create_provider_customer = billing_configuration[:sync_with_provider]
-      create_provider_customer ||= billing_configuration[:provider_customer_id]
-      return unless create_provider_customer
-
-      if api_context?
-        customer.payment_provider = billing_configuration[:payment_provider]
-
-        payment_provider_result = PaymentProviders::FindService.call(
-          organization_id: customer.organization_id,
-          code: billing_configuration[:payment_provider_code].presence,
-          payment_provider_type: customer.payment_provider
-        )
-        payment_provider_result.raise_if_error!
-
-        customer.payment_provider_code = payment_provider_result.payment_provider.code
-        customer.save!
-      end
-
-      create_or_update_provider_customer(customer, billing_configuration)
-    end
-
     def handle_api_billing_configuration(customer, new_customer)
       params[:billing_configuration] = {} unless params.key?(:billing_configuration)
-
       billing = params[:billing_configuration]
 
       Customers::UpdateInvoiceIssuingDateSettingsService.call(customer:, params:)
 
       customer.document_locale = billing[:document_locale] if billing.key?(:document_locale)
 
-      if new_customer || should_create_billing_configuration?(billing, customer)
-        create_billing_configuration(customer, billing)
-        customer.save!
-        return
-      end
-
-      old_provider_customer = customer.provider_customer
-      old_payment_provider = customer.payment_provider
-      payment_provider_result = PaymentProviders::FindService.call(
-        organization_id: customer.organization_id,
-        code: customer.payment_provider_code,
-        payment_provider_type: old_payment_provider
-      )
-      old_payment_provider_id = payment_provider_result.payment_provider&.id
-
-      if billing.key?(:payment_provider)
-        customer.payment_provider = nil
-        if Customer::PAYMENT_PROVIDERS.include?(billing[:payment_provider])
-          customer.payment_provider = billing[:payment_provider]
-          customer.payment_provider_code = billing[:payment_provider_code] if billing.key?(:payment_provider_code)
-        end
-      end
-
-      removing_provider = old_provider_customer && billing.key?(:payment_provider) && billing[:payment_provider].nil?
-      customer.payment_provider_code = nil if removing_provider
-
       customer.save!
-
-      if removing_provider
-        old_provider_customer.discard!
-        discard_payment_methods(old_provider_customer.payment_methods)
-      end
-
-      return if customer.payment_provider.nil?
-
-      update_provider_customer = (billing || {})[:provider_customer_id].present?
-      update_provider_customer ||= customer.provider_customer&.provider_customer_id.present?
-      # NOTE: when the provider is being replaced, customer.provider_customer points at the
-      #       new (not yet created) provider and is nil, so fall back to the old provider
-      #       customer to still create the new one and discard the old provider's data.
-      update_provider_customer ||= old_provider_customer.present?
-
-      return unless update_provider_customer
-
-      create_or_update_provider_customer(customer, billing)
-
-      if customer.provider_customer&.provider_customer_id
-        PaymentProviderCustomers::UpdateService.call(customer)
-      end
-
-      if old_provider_customer
-        new_payment_provider_id = payment_provider(customer)&.id
-
-        if old_payment_provider != customer.payment_provider
-          discard_payment_methods(old_provider_customer.payment_methods)
-        elsif old_payment_provider_id.present? &&
-            new_payment_provider_id.present? &&
-            old_payment_provider_id != new_payment_provider_id
-          discard_payment_methods(old_provider_customer.payment_methods)
-        end
-      end
     end
 
-    def create_or_update_provider_customer(customer, billing_configuration = {})
-      PaymentProviders::CreateCustomerFactory.new_instance(
-        provider: billing_configuration[:payment_provider] || customer.payment_provider,
-        customer:,
-        payment_provider_id: payment_provider(customer)&.id,
-        params: billing_configuration,
-        async: !(billing_configuration || {})[:sync]
-      ).call.raise_if_error!
-
-      # NOTE: Create service is modifying an other instance of the provider customer
-      customer.reload
-    rescue BaseService::ThirdPartyFailure => e
-      # v1 answered an Adyen or Moneyhash refusal of a synchronous sync with this validation error
-      # before it was a third-party failure. A GoCardless refusal answered a 500.
-      raise unless %w[Adyen Moneyhash].include?(e.third_party)
-
-      result.single_validation_failure!(error_code: e.error_code).raise_if_error!
-    end
-
-    def discard_payment_methods(payment_methods)
-      payment_methods.find_each do |payment_method|
-        PaymentMethods::DestroyService.call(payment_method:)
-      end
-    end
-
-    # NOTE: only a type and code pair that handle_api_billing_configuration would store is looked up,
-    #       so resending the stored pair keeps working even when it has no connection.
-    def refuse_unknown_payment_provider_code(customer)
-      billing = params[:billing_configuration] || {}
-      type = billing[:payment_provider]
-      code = billing.key?(:payment_provider_code) ? billing[:payment_provider_code] : customer.payment_provider_code
-
-      if Customer::PAYMENT_PROVIDERS.include?(type) && code.present? &&
-          [type, code] != [customer.payment_provider, customer.payment_provider_code]
-        required_payment_provider_for(organization_id: organization.id, type:, code:)
-      end
-    end
-
-    def should_create_billing_configuration?(billing, customer)
-      (billing[:sync_with_provider] || billing[:provider_customer_id].present?) && customer.provider_customer&.provider_customer_id.nil?
+    def payment_provider_params
+      (params[:billing_configuration] || {}).slice(
+        :payment_provider,
+        :payment_provider_code,
+        :provider_customer_id,
+        :sync,
+        :sync_with_provider,
+        :provider_payment_methods
+      )
     end
   end
 end
