@@ -40,6 +40,13 @@ RSpec.describe OrganizationDeletionRequest do
     let(:organization) { create(:organization, :with_sandbox) }
     let(:deletion_request) { build(:organization_deletion_request, organization_id: organization.id) }
 
+    shared_context "with paused billing" do
+      before do
+        allow(Lago::SelfServe).to receive(:enabled?).and_return(true)
+        organization.update!(activation_status: :deactivated, deactivated_at: Time.current, deactivation_reason: :fraud)
+      end
+    end
+
     it "is nil when nothing holds the purge" do
       create(:invoice, organization:, status: :finalized)
       create(:payment, organization:, payable_payment_status: :succeeded)
@@ -49,6 +56,14 @@ RSpec.describe OrganizationDeletionRequest do
 
     it "is nil with a draft invoice, deleted with the rest" do
       create(:invoice, organization:, status: :draft)
+
+      expect(deletion_request.hold_reason).to be_nil
+    end
+
+    it "is nil once the subscriptions and wallets are terminated" do
+      customer = create(:customer, organization:)
+      create(:subscription, :terminated, organization:, customer:)
+      create(:wallet, :terminated, organization:, customer:)
 
       expect(deletion_request.hold_reason).to be_nil
     end
@@ -94,11 +109,37 @@ RSpec.describe OrganizationDeletionRequest do
           expect(deletion_request.hold_reason).to eq("contract_billing_due")
         end
 
-        it "is nil when the billing is paused, as no clock bills it" do
-          allow(Lago::SelfServe).to receive(:enabled?).and_return(true)
-          organization.update!(activation_status: :deactivated, deactivated_at: Time.current, deactivation_reason: :fraud)
+        context "when the billing is paused" do
+          include_context "with paused billing"
+
+          it "is nil, as no clock bills it" do
+            expect(deletion_request.hold_reason).to be_nil
+          end
+        end
+      end
+
+      context "when a scheduled units change is not reconciled yet" do
+        before do
+          create(:contract_rate_card_term, organization:, contract_rate_card:, application_timing: :next_billing_cycle,
+            effective_date: 1.day.ago.to_date, reconcile_at: 1.minute.ago, units: 10)
+        end
+
+        it "names the contract billing" do
+          expect(deletion_request.hold_reason).to eq("contract_billing_due")
+        end
+
+        it "is nil on a canceled contract, as no clock reconciles it" do
+          contract.update!(status: :canceled, terminated_at: nil, canceled_at: Time.current)
 
           expect(deletion_request.hold_reason).to be_nil
+        end
+
+        context "when the billing is paused" do
+          include_context "with paused billing"
+
+          it "is nil, as no clock reconciles it" do
+            expect(deletion_request.hold_reason).to be_nil
+          end
         end
       end
 
@@ -108,13 +149,31 @@ RSpec.describe OrganizationDeletionRequest do
         it "names the contract billing" do
           expect(deletion_request.hold_reason).to eq("contract_billing_due")
         end
+
+        context "when the billing is paused" do
+          include_context "with paused billing"
+
+          it "is nil, as no clock processes it" do
+            expect(deletion_request.hold_reason).to be_nil
+          end
+        end
       end
     end
 
-    it "names an invoice waiting for its taxes" do
-      create(:invoice, organization:, status: :pending)
+    context "with an invoice waiting for its taxes" do
+      before { create(:invoice, organization:, status: :pending) }
 
-      expect(deletion_request.hold_reason).to eq("invoice_pending")
+      it "names the invoice" do
+        expect(deletion_request.hold_reason).to eq("invoice_pending")
+      end
+
+      context "when the billing is paused" do
+        include_context "with paused billing"
+
+        it "is nil, as no clock finalizes it" do
+          expect(deletion_request.hold_reason).to be_nil
+        end
+      end
     end
 
     it "names an invoice of the sandbox still generating" do

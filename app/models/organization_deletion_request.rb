@@ -37,22 +37,21 @@ class OrganizationDeletionRequest < ApplicationRecord
 
   private
 
-  # What Organizations::TerminateBillingService has not ended yet.
   def billing_live?(organization_ids)
-    [
-      Subscription.where(status: Organizations::TerminateBillingService::SUBSCRIPTION_STATUSES),
-      Contract.live,
-      Wallet.active
-    ].any? { it.where(organization_id: organization_ids).exists? }
+    Organizations::TerminateBillingService.live_billing.any? { it.where(organization_id: organization_ids).exists? }
   end
 
   # The final coverage of a terminated contract, which the hourly clocks schedule, then invoice. They skip an
-  # organization whose billing is paused: waiting for them would hold its purge forever.
+  # organization whose billing is paused: waiting for them would hold its purge forever. So would the due term of a
+  # canceled contract, which they never reconcile.
   def contract_billing_due?(organization_ids)
     now = Time.current
 
-    ContractRateCard.due_for_billing(now).without_paused_billing.where(organization_id: organization_ids).exists? ||
-      Customer.with_due_billing_operations(now).without_paused_billing.where(organization_id: organization_ids).exists?
+    [
+      ContractRateCard.due_for_billing(now),
+      ContractRateCardTerm.due_for_reconciliation(now).merge(Contract.terminated),
+      Customer.with_due_billing_operations(now)
+    ].any? { it.without_paused_billing.where(organization_id: organization_ids).exists? }
   end
 end
 
