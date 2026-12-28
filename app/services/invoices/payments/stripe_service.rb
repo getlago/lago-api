@@ -168,7 +168,7 @@ module Invoices
             }
           ],
           mode: "payment",
-          success_url: success_redirect_url,
+          success_url: payment_intent.success_redirect_url || success_redirect_url,
           customer: customer.stripe_customer.provider_customer_id,
           payment_method_types: customer.stripe_customer.provider_payment_methods,
           expires_at: payment_intent.expires_at.to_i,

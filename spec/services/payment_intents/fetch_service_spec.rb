@@ -2,7 +2,9 @@
 
 RSpec.describe PaymentIntents::FetchService do
   describe ".call" do
-    subject(:result) { described_class.call(invoice:) }
+    subject(:result) { described_class.call(invoice:, success_redirect_url:) }
+
+    let(:success_redirect_url) { nil }
 
     before_all do
       create_default(:organization)
@@ -43,6 +45,56 @@ RSpec.describe PaymentIntents::FetchService do
           expect(result).to be_success
           expect(result.payment_intent).to eq(payment_intent)
           expect(payment_provider_service).not_to have_received(:call!)
+        end
+      end
+
+      context "when the active payment intent has a success URL" do
+        let(:url) { "https://app.eu.getlago.com" }
+        let(:session) { ::Stripe::Checkout::Session.construct_from(status: "open") }
+        let!(:payment_intent) do
+          create(:payment_intent, invoice:, payment_url: "https://example.com/previous", provider_session_id: "cs_123", success_redirect_url: url)
+        end
+
+        before do
+          stripe_provider = create(:stripe_provider, organization: invoice.organization)
+          invoice.customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+          allow(::Stripe::Checkout::Session).to receive(:retrieve).and_return(session)
+          allow(::Stripe::Checkout::Session).to receive(:expire)
+        end
+
+        context "with the same URL" do
+          let(:success_redirect_url) { url }
+
+          it "returns the existing payment intent" do
+            expect(result.payment_intent).to eq(payment_intent)
+            expect(payment_provider_service).not_to have_received(:call!)
+            expect(::Stripe::Checkout::Session).not_to have_received(:expire)
+          end
+        end
+
+        ["https://app.getlago.com", nil].each do |other_url|
+          context "with #{other_url || "no URL"}" do
+            let(:success_redirect_url) { other_url }
+
+            it "expires it with its Stripe session and returns a new one" do
+              expect(result).to be_success
+              expect(result.payment_intent).not_to eq(payment_intent)
+              expect(result.payment_intent).to have_attributes(payment_url:, success_redirect_url: other_url)
+              expect(payment_intent.reload).to be_expired
+              expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_123", {}, anything)
+            end
+          end
+        end
+
+        context "when Stripe refuses the API key" do
+          before { allow(::Stripe::Checkout::Session).to receive(:retrieve).and_raise(::Stripe::AuthenticationError.new("Invalid API Key")) }
+
+          it "returns a third-party failure and keeps the intent active" do
+            expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+            expect(result.error).to have_attributes(third_party: "Stripe", error_message: "Invalid API Key")
+            expect(payment_intent.reload).to be_active
+            expect(payment_provider_service).not_to have_received(:call!)
+          end
         end
       end
 
@@ -121,6 +173,18 @@ RSpec.describe PaymentIntents::FetchService do
         it "returns a lock failure, which a retry overcomes" do
           expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
           expect(payment_provider_service).not_to have_received(:call!)
+        end
+
+        context "when that intent is for another success URL" do
+          before do
+            allow(non_expired).to receive(:find_or_create_by!)
+              .and_return(build(:payment_intent, invoice:, success_redirect_url: "https://app.eu.getlago.com"))
+          end
+
+          it "returns a lock failure rather than the link of the other request" do
+            expect(result.error).to be_a(BaseService::LockAcquisitionFailure)
+            expect(payment_provider_service).not_to have_received(:call!)
+          end
         end
 
         context "with another unique violation" do

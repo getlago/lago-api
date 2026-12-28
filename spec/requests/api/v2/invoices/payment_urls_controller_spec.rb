@@ -7,8 +7,9 @@ RSpec.describe Api::V2::Invoices::PaymentUrlsController do
   let(:legacy_invoice) { create(:invoice, organization:, customer:) }
 
   describe "POST /api/v2/invoices/:id/payment_url" do
-    subject { post_with_token(organization, "/api/v2/invoices/#{invoice_id}/payment_url") }
+    subject { post_with_token(organization, "/api/v2/invoices/#{invoice_id}/payment_url", params) }
 
+    let(:params) { {} }
     let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
     let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
     let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, status:) }
@@ -33,6 +34,64 @@ RSpec.describe Api::V2::Invoices::PaymentUrlsController do
         lago_invoice_id: invoice.id,
         payment_url: "https://example.com"
       )
+    end
+
+    context "with a success_redirect_url" do
+      let(:params) { {success_redirect_url: "https://app.eu.getlago.com/activate-production"} }
+      let(:allowed_origins) { ["https://app.eu.getlago.com"] }
+
+      before do
+        allow(Rails.application.config).to receive(:success_redirect_allowed_origins).and_return(allowed_origins)
+      end
+
+      it "creates a session that returns to this URL" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:payment_url][:payment_url]).to eq("https://example.com")
+        expect(::Stripe::Checkout::Session).to have_received(:create)
+          .with(hash_including(success_url: "https://app.eu.getlago.com/activate-production"), anything)
+      end
+
+      include_examples "refuses an invalid success_redirect_url"
+
+      context "with an invoice of another organization" do
+        let(:invoice_id) { create(:invoice, organization: create(:organization), invoice_type: :contract).id }
+
+        it "returns a not found error" do
+          subject
+
+          expect(response).to be_v2_not_found_error("invoice")
+        end
+      end
+
+      context "when the invoice is paid" do
+        before { invoice.update!(payment_status: :succeeded) }
+
+        it "returns the same error as without it" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "validation_errors", details: [{code: "invalid_invoice_status_or_payment_status", field: "base", meta: {}}])
+        end
+      end
+
+      context "when a v1 request follows" do
+        let(:v1_invoice) { create(:invoice, organization:, customer:) }
+
+        before do
+          allow(::Stripe::Checkout::Session).to receive(:create).and_return({"url" => "https://example.com/v1"})
+          create(:payment_intent, invoice: v1_invoice, payment_url: "https://example.com/v2", success_redirect_url: params[:success_redirect_url])
+        end
+
+        it "returns a link to the provider URL" do
+          post_with_token(organization, "/api/v1/invoices/#{v1_invoice.id}/payment_url")
+
+          expect(json[:invoice_payment_details][:payment_url]).to eq("https://example.com/v1")
+          expect(::Stripe::Checkout::Session).to have_received(:create)
+            .with(hash_including(success_url: stripe_provider.success_redirect_url), anything)
+        end
+      end
     end
 
     context "with Adyen" do
@@ -64,6 +123,26 @@ RSpec.describe Api::V2::Invoices::PaymentUrlsController do
           lago_invoice_id: invoice.id,
           payment_url: "https://test.adyen.link/test"
         )
+      end
+
+      context "with a success_redirect_url" do
+        let(:params) { {success_redirect_url: "https://app.eu.getlago.com/activate-production"} }
+        let(:allowed_origins) { ["https://app.eu.getlago.com"] }
+
+        before do
+          allow(Rails.application.config).to receive(:success_redirect_allowed_origins).and_return(allowed_origins)
+        end
+
+        it "refuses it without calling Adyen" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "not_supported_by_payment_provider", field: "success_redirect_url", meta: {}}]
+          )
+          expect(payment_links_api).not_to have_received(:payment_links)
+        end
       end
 
       context "when Adyen refuses the payment link" do
