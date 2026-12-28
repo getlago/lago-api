@@ -39,6 +39,22 @@ RSpec.describe Customers::RefreshWalletJob do
     end
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:customer) { create(:customer, organization: create(:organization, :deactivated), awaiting_wallet_refresh: false) }
+    let(:wallet) { create(:wallet, customer:) }
+
+    before { allow(Customers::RefreshWalletsService).to receive(:call!) }
+
+    it "refreshes nothing and leaves the customer to the clock" do
+      described_class.perform_now(customer, wallet_ids: [wallet.id])
+
+      expect(Customers::RefreshWalletsService).not_to have_received(:call!)
+      expect(customer.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
   describe "#perform" do
     subject { described_class.perform_now(customer, wallet_ids:) }
 

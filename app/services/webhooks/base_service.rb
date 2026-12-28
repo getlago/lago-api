@@ -11,6 +11,8 @@ module Webhooks
     end
 
     def call
+      # Nothing is stored either, so no webhook of the paused period is sent after the reactivation.
+      return if current_organization.billing_paused?
       return if product_catalog_only_event? && !current_organization.product_catalog_enabled?
       feature_flag = WebhookEndpoint::FEATURE_FLAG_BY_EVENT_TYPE[webhook_type]
       return if feature_flag && !current_organization.feature_flag_enabled?(feature_flag)

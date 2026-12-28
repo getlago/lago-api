@@ -13,8 +13,12 @@ module Webhooks
     end
 
     def call
+      # Created before the deactivation: it is not sent, now or on a retry, until someone retries it by hand.
+      return mark_webhook_as_failed("Organization is deactivated") if webhook.organization.billing_paused?
+
       webhook.endpoint = webhook.webhook_endpoint.webhook_url
-      return mark_webhook_as_missing_signing_key if missing_signing_key?
+      # Retrying cannot help until the endpoint gets a key, and a raise would send the job to the dead set.
+      return mark_webhook_as_failed("Webhook endpoint has no signing key") if missing_signing_key?
 
       response = http_client.post_with_response(webhook.payload, webhook.generate_headers)
 
@@ -92,9 +96,8 @@ module Webhooks
       webhook.webhook_endpoint.standard_webhooks? && webhook.signing_key.nil?
     end
 
-    # Retrying cannot help until the endpoint gets a key, and a raise would send the job to the dead set.
-    def mark_webhook_as_missing_signing_key
-      webhook.store_response("Webhook endpoint has no signing key")
+    def mark_webhook_as_failed(reason)
+      webhook.store_response(reason)
       webhook.status = :failed
       webhook.save!
 

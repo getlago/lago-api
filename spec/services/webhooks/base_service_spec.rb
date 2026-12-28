@@ -39,6 +39,18 @@ RSpec.describe Webhooks::BaseService do
       expect(webhook.read_attribute(:payload)).to be_nil
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:object) { create(:invoice, organization: create(:organization, :deactivated)) }
+
+      it "stores and sends nothing" do
+        expect(object.organization.webhook_endpoints).to be_any
+        expect { webhook_service.call }.not_to change(Webhook, :count)
+        expect(SendHttpWebhookJob).not_to have_been_enqueued
+      end
+    end
+
     context "when the object changes before delivery" do
       before do
         allow(V1::InvoiceSerializer).to receive(:new).and_call_original

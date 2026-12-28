@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 # Included by every mailer that writes to an organization's customers. A sandbox never reaches them: its emails go
-# to its admins instead, marked as a test and naming the addresses they would have been sent to.
+# to its admins instead, marked as a test and naming the addresses they would have been sent to. A deactivated
+# organization, or a sandbox locked with it, sends none.
 module CustomerFacingMailer
   extend ActiveSupport::Concern
 
@@ -9,10 +10,11 @@ module CustomerFacingMailer
 
   def mail(headers = {}, &)
     organization = email_organization
+    # Not calling `super` leaves a null message, so nothing is delivered.
+    return if organization&.billing_paused?
     return super unless organization&.sandbox?
 
     admin_emails = organization.admins.map(&:email).compact_blank.uniq.sort
-    # Not calling `super` leaves a null message, so nothing is delivered.
     if admin_emails.empty?
       Rails.logger.warn(
         "Sandbox email not sent: organization #{organization.id} has no active admin (#{self.class.name}##{action_name})"

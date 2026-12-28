@@ -9,7 +9,7 @@ module UsageMonitoring
       #     This is also where we should report metrics
       #     That's why it's a dedicated service and not just done in the job
 
-      scope = SubscriptionActivity.where(enqueued: false)
+      scope = SubscriptionActivity.without_paused_billing.where(enqueued: false)
 
       dedicated_org_ids = Utils::DedicatedWorkerConfig.organization_ids
       scope = scope.where.not(organization_id: dedicated_org_ids) if dedicated_org_ids.any?

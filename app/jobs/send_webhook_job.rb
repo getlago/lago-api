@@ -166,9 +166,12 @@ class SendWebhookJob < ApplicationJob
 
   # Override the default perform_later to avoid creating webhooks if no webhook endpoints are present.
   #
-  # This will prevent enqueueing jobs only to return early from the jobs.
+  # This will prevent enqueueing jobs only to return early from the jobs. Same for a deactivated organization.
   def self.perform_later(webhook_type, object, options = UNDEFINED, webhook_id = UNDEFINED)
-    return if (webhook_id.nil? || webhook_id == UNDEFINED) && object.organization.webhook_endpoints.none?
+    if webhook_id.nil? || webhook_id == UNDEFINED
+      organization = object.organization
+      return if organization.billing_paused? || organization.webhook_endpoints.none?
+    end
 
     args = [webhook_type, object, options, webhook_id].filter { |arg| arg != UNDEFINED }
     super(*args)
