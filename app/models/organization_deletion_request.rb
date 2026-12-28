@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
-# The record of an organization's GDPR deletion, from the CS Admin request to the purge 90 days later.
+# The record of an organization's GDPR deletion, from the CS Admin request to the purge, which starts
+# as soon as the billing of the organization is settled.
 # It has no foreign key to organizations on purpose: it must outlive the organization row. Its columns hold ids, dates,
 # counts and errors, never the organization's name, but `reason` is free text that CS Admin types and the purge keeps.
 class OrganizationDeletionRequest < ApplicationRecord
   STATUSES = {pending: "pending", purging: "purging", purged: "purged", failed: "failed"}.freeze
-  PURGE_DELAY = 90.days
   PENDING_PAYMENT_STATUSES = %w[pending processing].freeze
 
   enum :status, STATUSES, validate: true
@@ -17,16 +17,42 @@ class OrganizationDeletionRequest < ApplicationRecord
   validates :purge_at, :reason, presence: true
   validates :attempts, numericality: {only_integer: true, greater_than_or_equal_to: 0}
 
-  # What holds the purge back, if anything: the final invoices and payments of the terminations must settle first, as
-  # the purge would delete them midway.
+  # What holds the purge back, if anything: the terminations, their final invoices and the payments must settle first, as
+  # the purge would delete them midway. Draft invoices do not hold it: they are deleted with the rest.
   def hold_reason
     organization_ids = [organization_id, *Organization.where(production_organization_id: organization_id).ids]
 
-    if Invoice.where(organization_id: organization_ids, status: :generating).exists?
+    if billing_live?(organization_ids)
+      "billing_live"
+    elsif contract_billing_due?(organization_ids)
+      "contract_billing_due"
+    elsif Invoice.where(organization_id: organization_ids, status: :generating).exists?
       "invoice_generating"
+    elsif Invoice.where(organization_id: organization_ids, status: :pending).without_paused_billing.exists?
+      "invoice_pending"
     elsif Payment.where(organization_id: organization_ids, payable_payment_status: PENDING_PAYMENT_STATUSES).exists?
       "payment_pending"
     end
+  end
+
+  private
+
+  # What Organizations::TerminateBillingService has not ended yet.
+  def billing_live?(organization_ids)
+    [
+      Subscription.where(status: Organizations::TerminateBillingService::SUBSCRIPTION_STATUSES),
+      Contract.live,
+      Wallet.active
+    ].any? { it.where(organization_id: organization_ids).exists? }
+  end
+
+  # The final coverage of a terminated contract, which the hourly clocks schedule, then invoice. They skip an
+  # organization whose billing is paused: waiting for them would hold its purge forever.
+  def contract_billing_due?(organization_ids)
+    now = Time.current
+
+    ContractRateCard.due_for_billing(now).without_paused_billing.where(organization_id: organization_ids).exists? ||
+      Customer.with_due_billing_operations(now).without_paused_billing.where(organization_id: organization_ids).exists?
   end
 end
 

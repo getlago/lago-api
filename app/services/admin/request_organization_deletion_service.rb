@@ -2,8 +2,8 @@
 
 module Admin
   # Requests the GDPR deletion of an organization for a CS admin. Nothing is deleted here: the organization and its
-  # sandbox are closed from now on, their billing is terminated after commit, and the purge runs once `purge_at` has
-  # passed. A request cannot be canceled.
+  # sandbox are closed from now on, their billing is terminated after commit, and the hourly clock starts the
+  # purge as soon as that billing is settled. A request cannot be canceled.
   class RequestOrganizationDeletionService < ::BaseService
     include OrganizationDeletionAuditLogs
 
@@ -33,7 +33,7 @@ module Admin
         deletion_request = OrganizationDeletionRequest.create!(
           organization_id: organization.id,
           status: :pending,
-          purge_at: requested_at + OrganizationDeletionRequest::PURGE_DELAY,
+          purge_at: requested_at,
           requested_by_user: actor,
           reason:
         )

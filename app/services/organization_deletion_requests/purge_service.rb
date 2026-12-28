@@ -3,8 +3,8 @@
 module OrganizationDeletionRequests
   # Runs one slice of the purge of a due deletion request, for OrganizationDeletionRequests::PurgeJob.
   #
-  # A pending request starts once its `purge_at` has passed, unless an invoice of the organization or its sandbox is
-  # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
+  # A pending request starts once its `purge_at` has passed, unless the billing of the organization or its sandbox is
+  # not settled (`OrganizationDeletionRequest#hold_reason`): it then stays pending with the reason in `last_error`, and the hourly
   # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
   # disconnects what Lago keeps outside its database before any row is deleted, then purges the sandbox, then the
   # production, for at most `time_budget` per call; `resume` tells the job to run again. The transaction that deletes

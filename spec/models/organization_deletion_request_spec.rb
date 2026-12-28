@@ -47,6 +47,76 @@ RSpec.describe OrganizationDeletionRequest do
       expect(deletion_request.hold_reason).to be_nil
     end
 
+    it "is nil with a draft invoice, deleted with the rest" do
+      create(:invoice, organization:, status: :draft)
+
+      expect(deletion_request.hold_reason).to be_nil
+    end
+
+    it "names a subscription not terminated yet" do
+      create(:subscription, organization:, customer: create(:customer, organization:))
+
+      expect(deletion_request.hold_reason).to eq("billing_live")
+    end
+
+    it "names a contract of the sandbox not terminated yet" do
+      sandbox = organization.sandbox_organization
+      create(:contract, organization: sandbox, customer: create(:customer, organization: sandbox))
+
+      expect(deletion_request.hold_reason).to eq("billing_live")
+    end
+
+    it "names a wallet not terminated yet" do
+      create(:wallet, organization:, customer: create(:customer, organization:))
+
+      expect(deletion_request.hold_reason).to eq("billing_live")
+    end
+
+    context "with a terminated contract" do
+      let(:customer) { create(:customer, organization:) }
+      let(:contract) { create(:contract, :terminated, organization:, customer:, started_at: 1.month.ago) }
+      let(:next_billing_at) { nil }
+      let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, next_billing_at: 1.day.from_now) }
+
+      before do
+        create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card)
+        contract_rate_card.update!(next_billing_at:)
+      end
+
+      it "is nil once its final coverage is billed" do
+        expect(deletion_request.hold_reason).to be_nil
+      end
+
+      context "when its final coverage is not scheduled yet" do
+        let(:next_billing_at) { 1.minute.ago }
+
+        it "names the contract billing" do
+          expect(deletion_request.hold_reason).to eq("contract_billing_due")
+        end
+
+        it "is nil when the billing is paused, as no clock bills it" do
+          allow(Lago::SelfServe).to receive(:enabled?).and_return(true)
+          organization.update!(activation_status: :deactivated, deactivated_at: Time.current, deactivation_reason: :fraud)
+
+          expect(deletion_request.hold_reason).to be_nil
+        end
+      end
+
+      context "when its final operation is not processed yet" do
+        before { create(:billing_operation, organization:, customer:, contract_rate_card:, billing_at: 1.minute.ago) }
+
+        it "names the contract billing" do
+          expect(deletion_request.hold_reason).to eq("contract_billing_due")
+        end
+      end
+    end
+
+    it "names an invoice waiting for its taxes" do
+      create(:invoice, organization:, status: :pending)
+
+      expect(deletion_request.hold_reason).to eq("invoice_pending")
+    end
+
     it "names an invoice of the sandbox still generating" do
       create(:invoice, organization: organization.sandbox_organization, status: :generating)
 
