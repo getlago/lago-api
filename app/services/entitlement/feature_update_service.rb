@@ -156,7 +156,8 @@ module Entitlement
       # Read before the discard, as the default scope hides discarded privileges.
       missing_privilege_ids = feature.privileges.where(code: missing_privilege_codes).ids
       discard_privilege_removals(feature.organization_id, missing_privilege_ids)
-      EntitlementValue.where(privilege: feature.privileges.where(code: missing_privilege_codes)).discard_all!
+      now = Time.current
+      EntitlementValue.where(privilege: missing_privilege_ids).update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
       feature.privileges.where(code: missing_privilege_codes).discard_all!
     end
   end
