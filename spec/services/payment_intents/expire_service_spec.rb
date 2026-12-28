@@ -77,8 +77,18 @@ RSpec.describe PaymentIntents::ExpireService do
         end
       end
 
-      context "when there is no active payment intent" do
-        let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123") }
+      context "when a payment intent expired in Lago was created in the last 24 hours" do
+        let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123", created_at: 23.hours.ago) }
+
+        it "closes its page, which may still be open, without writing the intent" do
+          expect { result }.not_to change { expired_intent.reload.attributes }
+
+          expect(payment_provider_service).to have_received(:call!).with(:expire_payment_url, invoice, expired_intent)
+        end
+      end
+
+      context "when the payment intents were created more than 24 hours ago and are expired" do
+        let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123", created_at: 25.hours.ago) }
 
         it "does nothing" do
           result

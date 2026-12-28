@@ -117,6 +117,20 @@ RSpec.describe PaymentIntent do
     end
   end
 
+  describe ".maybe_open_at_provider" do
+    subject { described_class.maybe_open_at_provider }
+
+    let(:invoice) { create(:invoice) }
+    let!(:active) { create(:payment_intent, invoice:, created_at: 25.hours.ago) }
+    let!(:recently_created) { create(:payment_intent, :expired, invoice:, created_at: 23.hours.ago) }
+
+    before { create(:payment_intent, :expired, invoice:, created_at: 25.hours.ago) }
+
+    it "returns active intents and the expired ones created in the last 24 hours" do
+      expect(subject).to contain_exactly(active, recently_created)
+    end
+  end
+
   describe "#expire_now!" do
     let(:payment_intent) { create(:payment_intent) }
 

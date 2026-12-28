@@ -306,6 +306,44 @@ RSpec.describe Invoices::VoidService do
               expect(other_pending_top_up.reload).to be_pending
             end
 
+            context "when a partial payment expired the link and its page is not closed yet" do
+              let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_old") }
+              let(:stripe_provider) { create(:stripe_provider, organization: invoice.organization) }
+
+              before do
+                invoice.customer.update!(payment_provider: "stripe")
+                create(:stripe_customer, customer: invoice.customer, payment_provider: stripe_provider)
+                payment_intent
+                Invoices::UpdateService.call!(invoice:, params: {total_paid_amount_cents: 1})
+                allow(::Stripe::Checkout::Session).to receive(:retrieve)
+                  .and_return(::Stripe::Checkout::Session.construct_from(status: "open"))
+                allow(::Stripe::Checkout::Session).to receive(:expire)
+              end
+
+              it "closes the page before failing the top-up" do
+                expect(payment_intent.reload).to be_expired
+
+                expect(void_service.call).to be_success
+
+                expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_old", {}, anything)
+                expect(pending_top_up.reload).to be_failed
+              end
+
+              context "when Stripe cannot be reached" do
+                before do
+                  allow(::Stripe::Checkout::Session).to receive(:expire).and_raise(::Stripe::APIConnectionError.new("timeout"))
+                end
+
+                it "does not void the invoice, so it can be retried" do
+                  result = void_service.call
+
+                  expect(result.error.code).to eq("payment_link_expiration_failed")
+                  expect(invoice.reload).to be_finalized
+                  expect(pending_top_up.reload).to be_pending
+                end
+              end
+            end
+
             context "when a payment link was opened before the void" do
               let(:payment_intent) { create(:payment_intent, invoice:, status: :active) }
 

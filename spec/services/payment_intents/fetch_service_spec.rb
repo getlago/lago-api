@@ -179,6 +179,20 @@ RSpec.describe PaymentIntents::FetchService do
           it_behaves_like "a link refused as outdated"
         end
 
+        context "with the Stripe consent setting changed while the provider answers" do
+          let(:stripe_provider) { create(:stripe_provider, organization: invoice.organization) }
+
+          before do
+            create(:stripe_customer, customer: invoice.customer, payment_provider: stripe_provider)
+            allow(payment_provider_service).to receive(:call!) do
+              PaymentProviders::Stripe::ExpirePaymentIntentsService.call!(stripe_provider)
+              link("cs_late")
+            end
+          end
+
+          it_behaves_like "a link refused as outdated"
+        end
+
         context "with an offset settlement saved while the provider answers" do
           # The change enqueues one before the session id is known, the late link enqueues the other.
           let(:expire_jobs) { 2 }

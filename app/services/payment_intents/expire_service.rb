@@ -4,7 +4,7 @@ module PaymentIntents
   class ExpireService < BaseService
     Result = BaseResult[:payment_intents]
 
-    # NOTE: without a payment intent, the active link of the invoice is expired.
+    # NOTE: without a payment intent, every link of the invoice that may still be open is closed.
     def initialize(invoice:, payment_intent: nil)
       @invoice = invoice
       @payment_intent = payment_intent
@@ -13,7 +13,7 @@ module PaymentIntents
 
     def call
       payment_intents = PaymentIntent.where(invoice:)
-      payment_intents = payment_intent ? payment_intents.where(id: payment_intent.id) : payment_intents.active
+      payment_intents = payment_intent ? payment_intents.where(id: payment_intent.id) : payment_intents.maybe_open_at_provider
 
       payment_intents.find_each do |intent|
         expire_provider_link(intent) if intent.provider_session_id.present?
