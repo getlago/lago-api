@@ -14,6 +14,20 @@ RSpec.describe Invoices::Payments::RetryBatchService do
         retry_batch_service.call_async
       end.to have_enqueued_job(Invoices::Payments::RetryAllJob)
     end
+
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:customer) { create(:customer, organization: create(:organization, :deactivated), payment_provider: "stripe") }
+
+      it "refuses the retries" do
+        result = nil
+
+        expect { result = retry_batch_service.call_async }.not_to have_enqueued_job(Invoices::Payments::RetryAllJob)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_deactivated")
+      end
+    end
   end
 
   describe "#call" do
@@ -62,6 +76,19 @@ RSpec.describe Invoices::Payments::RetryBatchService do
       expect(processed_ids).to include(invoice_first.id)
       expect(processed_ids).to include(invoice_second.id)
       expect(processed_ids).not_to include(invoice_third.id)
+    end
+
+    context "when the organization was deactivated after the job was queued" do
+      include_context "with self-serve enabled"
+
+      let(:customer) { create(:customer, organization: create(:organization, :deactivated), payment_provider: "stripe") }
+
+      it "retries nothing and succeeds" do
+        result = nil
+
+        expect { result = retry_batch_service.call(invoice_ids) }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        expect(result).to be_success
+      end
     end
 
     context "when inner service passes error result" do

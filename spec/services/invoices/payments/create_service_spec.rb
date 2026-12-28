@@ -117,6 +117,44 @@ RSpec.describe Invoices::Payments::CreateService do
       expect(invoice.payments.count).to eq(1)
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "charges nothing and leaves the invoice ready for a later payment" do
+        result = nil
+
+        expect { result = create_service.call }.not_to change(Payment, :count)
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_service).not_to have_received(:call!)
+        expect(invoice.reload).to have_attributes(payment_status: "pending", payment_attempts: 0, ready_for_payment_processing: true)
+      end
+
+      context "when there is nothing to pay" do
+        let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 0, invoice_type: :one_off) }
+
+        it "still settles the invoice" do
+          create_service.call
+
+          expect(invoice.reload).to be_payment_succeeded
+        end
+      end
+    end
+
+    context "when the organization is a sandbox locked with its production" do
+      include_context "with self-serve enabled"
+
+      let(:production) { create(:organization, :deactivated, deactivation_reason: "fraud") }
+      let(:organization) { create(:organization, :sandbox, production_organization: production) }
+
+      it "charges nothing" do
+        expect { create_service.call }.not_to change(Payment, :count)
+        expect(provider_service).not_to have_received(:call!)
+      end
+    end
+
     context "when invoice is subscription_gated (payment-gated)" do
       let(:subscription) do
         create(:subscription, :incomplete, :with_activation_rules,
