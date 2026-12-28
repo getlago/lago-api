@@ -47,6 +47,10 @@ RSpec.describe WalletTransactions::CreateJob do
           .not_to change(WalletTransaction, :count)
       end
     end
+
+    it "still creates a manual top-up" do
+      expect { described_class.perform_now(organization_id: organization.id, params:) }.to change(WalletTransaction, :count).by(2)
+    end
   end
 
   describe "#lock_key_arguments" do
