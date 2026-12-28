@@ -2,15 +2,15 @@
 
 module UsageMonitoring
   module ContractAlerts
-    # The value of a lifetime alert: the closed periods, billed on every contract of its external id, combined with
-    # the current period that the contract interval reads. Each slice of cards, keyed by product and filter, combines
-    # its own periods, then the slices add up.
+    # The value of a lifetime alert: the closed periods, billed on every contract the customer had with its external id,
+    # combined with the current period that the contract interval reads. Each slice of cards, keyed by product and
+    # filter, combines its own periods, then the slices add up.
     class LifetimeValueService < BaseService
       Result = BaseResult[:value]
 
       ClosedPeriod = Data.define(:started_at, :units, :events_count)
 
-      COUNTED_INVOICE_STATUSES = Invoice::STATUS.values_at(:draft, :finalized, :closed, :generating, :pending).freeze
+      COUNTED_INVOICE_STATUSES = Invoice::STATUS.values_at(:draft, :finalized, :closed, :generating, :pending, :failed).freeze
       SLICE_COLUMNS = %w[rate_cards.product_id rate_cards.product_filter_id].freeze
       CHARGES_FROM = "(fees.properties->>'charges_from_datetime')::timestamptz"
       CHARGES_DURATION = "(fees.properties->>'charges_duration')::integer"
@@ -47,7 +47,7 @@ module UsageMonitoring
 
       def lifetime_units
         if metric.weighted_sum_agg?
-          closed_weighted_units + current_value
+          lifetime_weighted_units
         elsif metric.recurring?
           current_value
         elsif metric.count_agg? || metric.sum_agg?
@@ -65,7 +65,8 @@ module UsageMonitoring
       end
 
       def closed_fees
-        contract_ids = alert.organization.contracts.where(external_id: alert.contract_external_id).select(:id)
+        contract_ids = alert.organization.contracts
+          .where(customer_id: usage.contract.customer_id, external_id: alert.contract_external_id).select(:id)
         fees = alert.organization.fees
           .joins(contract_rate_card: :rate_card)
           .left_joins(:invoice)
@@ -126,19 +127,31 @@ module UsageMonitoring
           end
       end
 
-      # Weighted-sum units are an average over the days billing divided by, so a closed period weighs units × those
-      # days, read on the scale of the current period. A slice with no card in force has no current period to read it on.
-      def closed_weighted_units
-        unit_days = closed_unit_days_by_slice
-        current_cards_by_slice.sum(BigDecimal(0)) do |slice, card_usages|
-          unit_days.fetch(slice, 0) / current_period_days(card_usages.first)
+      # Weighted-sum units are an average over the days they were divided by, so each period, the current one included,
+      # weighs units × those days. A slice with no card in force is read on the scale of another card's period.
+      def lifetime_weighted_units
+        closed_unit_days = closed_unit_days_by_slice
+        (closed_unit_days.keys | current_cards_by_slice.keys).sum(BigDecimal(0)) do |slice|
+          card_usages = current_cards_by_slice.fetch(slice, [])
+          current_unit_days = card_usages.sum(BigDecimal(0)) { alert.card_value(it) * current_days_divided_by(it) }
+          scale = full_period_days(card_usages.first || current_cards_by_slice.values.first.first)
+
+          (closed_unit_days.fetch(slice, 0) + current_unit_days) / scale
         end
       end
 
-      def current_period_days(card_usage)
+      def current_days_divided_by(card_usage)
         obligation = card_usage.obligation
         days_billing_divided_by(card_usage.contract_rate_card, obligation.cycle_duration_in_days, obligation.cycle_coverage_window) ||
-          obligation.cycle_duration_in_days
+          card_usage.segments.last.billing_segment.duration_in_days
+      end
+
+      # Not the cycle's own days: a contract that starts or ends inside a period cuts its cycle to a few days, which
+      # would inflate the whole history.
+      def full_period_days(card_usage)
+        cycle = card_usage.obligation.cycle
+        period = cycle.calendar.interval_containing(cycle.started_at)
+        Billing::Days.between(period.begin, period.end, timezone: cycle.calendar.timezone)
       end
 
       def closed_unit_days_by_slice

@@ -75,12 +75,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
     )
   end
 
-  # The open window of a card as the contract interval reads it: one [from, to, fees] per segment
-  def open_read(contract_rate_card, *segments)
+  # The open window of a card as the contract interval reads it: one [from, to, fees] per segment. A card billed per
+  # segment reads one segment of a cycle that started earlier.
+  def open_read(contract_rate_card, *segments, cycle_started_at: nil)
     slices = segments.map do |from, to, _fees|
       Billing::Segments::Slice.new(started_at: Time.zone.parse(from), ended_at: Time.zone.parse(to), rate: nil)
     end
-    cycle = Billing::Cycle.new(index: 0, started_at: slices.first.started_at, ended_at: slices.last.ended_at, phase: nil, calendar:)
+    cycle_started_at = cycle_started_at ? Time.zone.parse(cycle_started_at) : slices.first.started_at
+    cycle = Billing::Cycle.new(index: 0, started_at: cycle_started_at, ended_at: slices.last.ended_at, phase: nil, calendar:)
     usage_segments = slices.zip(segments).map do |slice, (_from, _to, fees)|
       billing_segment = BillingSegment.new(
         contract_rate_card:, rate_properties: {}, started_at: slice.started_at, ended_at: BillingSegment.inclusive_end(slice.ended_at)
@@ -159,6 +161,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
       end
     end
 
+    context "when February's invoice failed on its taxes" do
+      let(:february) { create(:invoice, organization:, customer:, status: :failed, tax_status: :failed) }
+
+      it "counts its fees, which a retry keeps" do
+        expect(result.value).to eq(1_050_000)
+      end
+    end
+
     context "with fees that are not billed periods of the scope" do
       before do
         billed(card_of(llm_tokens, opus, on: create(:contract, organization:, customer:)), "2026-02-01", "2026-03-01", units: 1)
@@ -173,14 +183,19 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
           rate_card_rate: create(:rate_card_rate, organization: other_organization, rate_card: other_card.rate_card), units: 2
         )
         billed(opus_card, "2026-02-01", "2026-03-01", units: 4, invoice: create(:invoice, organization:, customer:, status: :voided))
-        billed(opus_card, "2026-02-01", "2026-03-01", units: 8, invoice: create(:invoice, organization:, customer:, status: :failed))
+        previous_customer = create(:customer, organization:)
+        previous_contract = create(:contract, :terminated, organization:, customer: previous_customer, external_id: contract.external_id)
+        billed(
+          card_of(llm_tokens, opus, on: previous_contract), "2026-02-01", "2026-03-01",
+          units: 8, invoice: create(:invoice, organization:, customer: previous_customer)
+        )
         # Deleting a draft keeps its fees
         billed(opus_card, "2026-02-01", "2026-03-01", units: 16, invoice: create(:invoice, organization:, customer:, status: :deleted))
         billed(opus_card, "2026-01-01", "2026-02-01", units: 32, true_up_parent_fee: opus_january)
         billed(opus_card, "2026-02-01", "2026-03-01", units: 64, deleted_at: Time.current)
       end
 
-      it "leaves out other external ids, other organizations, voided, failed and deleted invoices, true-ups and deleted fees" do
+      it "leaves out other external ids, customers and organizations, voided and deleted invoices, true-ups and deleted fees" do
         expect(result.value).to eq(1_050_000)
       end
     end
@@ -421,7 +436,7 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
 
     it "weights each period by its days" do
       # QA 8: 6 GPUs now + (4 GPUs × 31 January days + 6 GPUs × 28 February days) ÷ 31 March days ≈ 15.42
-      expect(result.value).to eq(6 + BigDecimal(4 * 31 + 6 * 28) / 31)
+      expect(result.value).to eq(BigDecimal(6 * 31 + 4 * 31 + 6 * 28) / 31)
     end
   end
 
@@ -439,7 +454,7 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
 
     it "weights the cycle by the days billing divided by" do
       # 6 GPUs now + (2 + 4) GPUs × 30 April days ÷ 31 May days; each fee's own days would give (2 × 10 + 4 × 20) ÷ 31
-      expect(result.value).to eq(6 + BigDecimal((2 + 4) * 30) / 31)
+      expect(result.value).to eq(BigDecimal(6 * 31 + (2 + 4) * 30) / 31)
     end
   end
 
@@ -458,7 +473,17 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
 
     it "weights the cycle by its covered days" do
       # 6 GPUs now + (3 + 3) GPUs × 20 covered April days ÷ 31 May days
-      expect(result.value).to eq(6 + BigDecimal((3 + 3) * 20) / 31)
+      expect(result.value).to eq(BigDecimal(6 * 31 + (3 + 3) * 20) / 31)
+    end
+
+    context "when the contract ends early in the open cycle" do
+      let(:now) { Time.utc(2026, 5, 3) }
+      let(:rate_card_usages) { [open_read(card, ["2026-05-01", "2026-05-05", [open_fee(6)]])] }
+
+      it "keeps the scale of a full period" do
+        # (6 GPUs × 4 May days until the contract ends + (3 + 3) GPUs × 20 covered April days) ÷ 31 May days, not ÷ 4
+        expect(result.value).to eq(BigDecimal(6 * 4 + (3 + 3) * 20) / 31)
+      end
     end
   end
 
@@ -482,20 +507,42 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
 
     it "weights each segment by its own days" do
       # 6 GPUs now + (6 GPUs × 10 days + 6 GPUs × 20 days) ÷ 31 May days
-      expect(result.value).to eq(6 + BigDecimal(6 * 10 + 6 * 20) / 31)
+      expect(result.value).to eq(BigDecimal(6 * 31 + 6 * 10 + 6 * 20) / 31)
     end
 
     context "when the open cycle has a rate change" do
       let(:now) { Time.utc(2026, 5, 30) }
-      let(:rate_card_usages) do
-        [open_read(card, ["2026-05-01", "2026-05-28", [open_fee(6)]], ["2026-05-28", "2026-06-01", [open_fee(6)]])]
-      end
+      let(:rate_card_usages) { [open_read(card, ["2026-05-28", "2026-06-01", [open_fee(6)]], cycle_started_at: "2026-05-01")] }
 
-      it "keeps the history on the scale of the cycle" do
-        # 6 + 6 GPUs for the two open segments + (6 GPUs × 10 days + 6 GPUs × 20 days) ÷ 31 May days, not ÷ the
-        # 4 days of the last segment
-        expect(result.value).to eq(6 + 6 + BigDecimal(6 * 10 + 6 * 20) / 31)
+      before { billed(card, "2026-05-01", "2026-05-28", units: 6) }
+
+      it "weights the open segment by its own days too" do
+        # (6 GPUs × 4 days open since May 28 + 6 GPUs × 27 May days billed + 6 GPUs × 30 April days) ÷ 31 May days
+        expect(result.value).to eq(BigDecimal(6 * 4 + 6 * 27 + 6 * 30) / 31)
       end
+    end
+  end
+
+  context "with a weighted sum on a filter with no card in force any more" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+    let(:opus_card) { card_of(llm_tokens, create(:product_filter, organization:, product: llm_tokens)) }
+    let(:sonnet_card) { card_of(llm_tokens, create(:product_filter, organization:, product: llm_tokens)) }
+    let(:alert) do
+      create(
+        :contract_usage_units_alert, :lifetime,
+        organization:, contract_external_id: contract.external_id, product: llm_tokens, with_product_filters: true
+      )
+    end
+    let(:rate_card_usages) { [open_read(opus_card, ["2026-03-01", "2026-04-01", [open_fee(1)]])] }
+
+    before do
+      billed(opus_card, "2026-02-01", "2026-03-01", units: 4)
+      billed(sonnet_card, "2026-02-01", "2026-03-01", units: 10)
+    end
+
+    it "keeps its billed periods, on the scale of another current card" do
+      # (1 opus GPU × 31 March days + 4 opus GPUs × 28 February days + 10 sonnet GPUs × 28 February days) ÷ 31 March days
+      expect(result.value).to be_within(1e-20).of(BigDecimal(1 * 31 + 4 * 28 + 10 * 28) / 31)
     end
   end
 
