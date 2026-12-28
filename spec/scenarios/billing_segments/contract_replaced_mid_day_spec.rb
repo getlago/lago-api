@@ -5,7 +5,7 @@ require "rails_helper"
 # Both contracts share an external id, so both match every event: the instant of the
 # replacement alone decides which one bills it.
 describe "A contract replaced during the day bills each usage event once", :premium do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts], webhook_url: nil) }
   let(:customer) { organization.customers.find_by!(external_id: "replaced-customer") }
   let(:zone) { Time.find_zone("America/New_York") }
   let(:started_at) { zone.parse("2026-12-01 00:00:00") }
@@ -150,6 +150,39 @@ describe "A contract replaced during the day bills each usage event once", :prem
 
       expect(first_contract.fees.sum(:amount_cents)).to eq(1_000) # 10 units * $1
       expect(second_contract.fees.sum(:amount_cents)).to eq(500) # 5 units * $1, still in the first tier
+    end
+  end
+
+  context "with a usage alert the first contract already triggered" do
+    let(:started_at) { zone.parse("2026-12-28 09:00:00") }
+    let(:alert) { organization.contract_alerts.find_by!(code: "units") }
+
+    def evaluate_alerts(contract, at:)
+      travel_to(at) do
+        activity = UsageMonitoring::ContractActivity.find_by(contract:) || create(:contract_activity, organization:, contract:)
+        UsageMonitoring::ProcessContractActivityJob.perform_now(activity.id)
+        perform_all_enqueued_jobs
+      end
+    end
+
+    it "triggers it again when the second contract crosses the threshold on its own usage" do
+      first_contract = create_contract(code: "first", at: started_at)
+      travel_to(started_at) do
+        api_call do
+          post_with_token(organization, "/api/v2/contracts/replaced-contract/alerts", {alert: {
+            code: "units", alert_type: "usage_units",
+            scope: [{type: "contract", product_code: "api-calls"}], thresholds: [{code: "high", value: "8"}]
+          }})
+        end
+      end
+      send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
+      evaluate_alerts(first_contract, at: zone.parse("2026-12-28 11:00:00"))
+      terminate_contract(at: replaced_at)
+      second_contract = create_contract(code: "second", at: replaced_at)
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 9)
+      evaluate_alerts(second_contract, at: zone.parse("2026-12-28 17:00:00"))
+
+      expect(alert.triggered_alerts.order(:triggered_at).pluck(:current_value)).to eq([10, 9])
     end
   end
 

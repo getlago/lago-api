@@ -70,15 +70,16 @@ module UsageMonitoring
     end
 
     # Each card in scope, with the start of the window it measures and its value, in the shape previous_windows
-    # stores them. Keyed by product and filter, as a new version of a card or the card of a replacement contract
-    # reads the same events. The start is in the card's billing timezone, which a change of the customer's timezone
-    # does not move, and a recurring metric carries its usage over renewals, so its card has no window.
+    # stores them. Keyed by product and filter, as a new version of a card reads the same events. The start is
+    # the one of the usage, which a contract replacing another the same day does not share. It is in the card's billing
+    # timezone, which a change of the customer's timezone does not move, and a recurring metric carries its usage over
+    # renewals, so its card has no window.
     def windows_in_scope(usage)
       cards_in_scope(usage).to_h do |card_usage|
         contract_rate_card = card_usage.contract_rate_card
         rate_card = contract_rate_card.rate_card
         unless recurring_card?(card_usage)
-          started_at = card_usage.started_at
+          started_at = card_usage.usage_started_at
             .in_time_zone(contract_rate_card.applicable_billing_timezone)
             .strftime("%Y-%m-%dT%H:%M:%S.%6N")
         end

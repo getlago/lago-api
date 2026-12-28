@@ -3,6 +3,7 @@
 # One rate card's obligation, with fees attached to the segments that price them.
 RateCardUsage = Data.define(:contract_rate_card, :obligation, :rate_phase, :segments, :timestamp) do
   def started_at = obligation.coverage_started_at
+  def usage_started_at = segments.first.usage_started_at
   def ended_at = BillingSegment.inclusive_end(obligation.segments.last.ended_at)
 
   def fees = segments.flat_map(&:fees)

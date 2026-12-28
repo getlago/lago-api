@@ -39,7 +39,7 @@ RSpec.describe UsageMonitoring::ContractAlert do
   end
 
   def card_usage(contract_rate_card, started_at, units:, amount_cents:)
-    instance_double(RateCardUsage, contract_rate_card:, started_at: Time.zone.parse(started_at), units: BigDecimal(units), amount_cents:)
+    instance_double(RateCardUsage, contract_rate_card:, usage_started_at: Time.zone.parse(started_at), units: BigDecimal(units), amount_cents:)
   end
 
   def contract_usage(*rate_card_usages, on: contract)

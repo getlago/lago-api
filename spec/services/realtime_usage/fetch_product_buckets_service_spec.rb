@@ -111,6 +111,8 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
       context "when it starts inside a bucket" do
         let(:contract_started_at) { Time.zone.parse("2027-02-01 14:05") }
 
+        before { create_bucket(bucket: Time.zone.parse("2027-02-01 14:15"), units: "5.0") }
+
         it "leaves the segment to its events" do
           expect(fetch.usage_buckets).to be_nil
         end
