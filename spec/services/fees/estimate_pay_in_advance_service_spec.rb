@@ -136,13 +136,13 @@ RSpec.describe Fees::EstimatePayInAdvanceService do
       context "when the charge is not invoiceable" do
         let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: false, properties: {amount: "100"}) }
 
-        it "only calls the draft tax action" do
+        it "calls the draft tax action once" do
           result = estimate_service.call
 
           expect(result).to be_success
           expect(result.fees.sole).to have_attributes(taxes_amount_cents: 990, taxes_rate: 10.0)
           expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-ephemeral-transaction")))
-            .to have_been_made.at_least_once
+            .to have_been_made.once
           expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
             .not_to have_been_made
         end
