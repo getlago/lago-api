@@ -112,7 +112,7 @@ module Integrations
           # cause: nil keeps the HttpError, whose message holds the response body, out of error trackers.
           raise BaseService::ThrottlingError.new(provider_name: PROVIDER_NAME), cause: nil
         when 408, 409, 423, 500..599
-          raise TransientError.new("Fonoa answered HTTP #{status} on #{method.upcase} #{path}", http_status: status), cause: nil
+          raise TransientError, "Fonoa answered HTTP #{status} on #{method.upcase} #{path}", cause: nil
         else
           unexpected_status(result, status)
         end

@@ -5,16 +5,19 @@ module Integrations
     module Taxes
       module Invoices
         class BaseService < Integrations::Aggregator::Taxes::BaseService
-          def initialize(invoice:, fees: nil)
+          # allow_fonoa: the caller handles a Fonoa calculation. Fonoa is not called through the aggregator,
+          # and the other callers do not support it yet.
+          def initialize(invoice:, fees: nil, allow_fonoa: false)
             @invoice = invoice
             @fees = fees || invoice.fees
+            @allow_fonoa = allow_fonoa
 
             super()
           end
 
           private
 
-          attr_reader :invoice, :fees
+          attr_reader :invoice, :fees, :allow_fonoa
 
           delegate :customer, to: :invoice, allow_nil: true
 
@@ -66,6 +69,20 @@ module Integrations
 
               group ? group.split_taxes(item) : item
             end
+          end
+
+          def fonoa?
+            allow_fonoa && integration.is_a?(Integrations::FonoaIntegration)
+          end
+
+          def fonoa_taxes(finalized:)
+            taxes_result = Integrations::Fonoa::Taxes::CalculateService.call(invoice:, fees:, finalized:)
+
+            if taxes_result.failure? && notify_tax_error?
+              deliver_tax_error_webhook(customer:, code: taxes_result.error.code, message: taxes_result.error.error_message)
+            end
+
+            taxes_result
           end
 
           # NOTE: Only an invoice carrying no fee at all reaches this, and it has nothing to

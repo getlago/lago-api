@@ -26,6 +26,8 @@ module Integrations
 
           def call
             return result unless integration
+            # A credit purchase is not committed to Fonoa: its taxes are calculated again when it settles.
+            return fonoa_taxes(finalized: !invoice.credit_purchase?) if fonoa?
             return result unless ::Integrations::BaseIntegration::INTEGRATION_TAX_TYPES.include?(integration.type)
             return no_taxable_fees_result if taxable_fees.empty?
 
@@ -55,6 +57,11 @@ module Integrations
           end
 
           private
+
+          # A refused purchase hears of it from Invoices::CloseCreditPurchaseService, once its close commits.
+          def notify_tax_error?
+            super && !(fonoa? && invoice.credit_purchase?)
+          end
 
           def payload
             payload_body = Integrations::Aggregator::Taxes::Invoices::Payloads::Factory.new_instance(

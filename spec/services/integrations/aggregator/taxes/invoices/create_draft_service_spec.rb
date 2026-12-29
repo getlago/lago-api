@@ -668,6 +668,54 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateDraftService do
         end
       end
     end
+
+    context "when the customer is linked to Fonoa" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:integration_customer) { create(:fonoa_customer, integration:, customer:) }
+      let(:headers) { {} } # Fonoa is not called through Nango
+      let(:response_status) { 200 }
+      let(:body) { "" }
+      let(:taxes_result) { BaseService::Result.new }
+
+      before { allow(Integrations::Fonoa::Taxes::CalculateService).to receive(:call).and_return(taxes_result) }
+
+      context "without allow_fonoa" do
+        it "does not call Fonoa" do
+          expect { service_call }.to raise_error(NotImplementedError)
+          expect(Integrations::Fonoa::Taxes::CalculateService).not_to have_received(:call)
+        end
+      end
+
+      context "with allow_fonoa" do
+        subject(:service_call) { described_class.call(invoice:, allow_fonoa: true) }
+
+        it "returns the Fonoa calculation of a draft" do
+          expect(service_call).to eq(taxes_result)
+          expect(Integrations::Fonoa::Taxes::CalculateService).to have_received(:call)
+            .with(invoice:, fees: a_collection_containing_exactly(fee_add_on, fee_add_on_two), finalized: false)
+        end
+
+        context "when Fonoa refuses the invoice" do
+          let(:taxes_result) { BaseService::Result.new.tap { it.service_failure!(code: "validation", message: "bad") } }
+
+          it "sends the provider error webhook" do
+            expect(service_call).not_to be_success
+            expect(SendWebhookJob).to have_been_enqueued
+              .with("customer.tax_provider_error", customer, hash_including(provider: "fonoa", provider_error: hash_including(error_code: "validation")))
+          end
+
+          context "with a credit purchase invoice" do
+            let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:) }
+
+            it "sends no webhook" do
+              service_call
+
+              expect(SendWebhookJob).not_to have_been_enqueued.with("customer.tax_provider_error", any_args)
+            end
+          end
+        end
+      end
+    end
   end
 
   describe "Nango action" do
