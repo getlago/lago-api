@@ -379,6 +379,19 @@ RSpec.describe PaymentProviders::StripeService do
         expect(stripe_provider.reload.invoice_in_stripe).to be(true)
       end
 
+      context "when the provider invoices in Stripe" do
+        let(:stripe_provider) do
+          create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old", invoice_in_stripe: true)
+        end
+
+        it "turns the option off from a string and refreshes the webhook endpoint" do
+          expect { update(invoice_in_stripe: "false") }
+            .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+          expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+        end
+      end
+
       it "refreshes the webhook endpoint once when the code changes too" do
         expect { update(invoice_in_stripe: true, code: "code_2") }
           .to have_enqueued_job(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider).exactly(:once)

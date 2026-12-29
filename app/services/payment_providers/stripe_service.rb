@@ -27,7 +27,7 @@ module PaymentProviders
       is_new = stripe_provider.new_record?
       old_code = stripe_provider.code
       consent_before = stripe_provider.require_terms_of_service_consent
-      invoice_in_stripe_before = stripe_provider.invoice_in_stripe
+      webhook_events_before = stripe_provider.webhook_events
 
       # A masked key is the value the form displayed, so it is never stored. A blank key reaches the presence validation.
       # Only the update path, which sends an id, rotates the key of an existing provider: a create reusing a code keeps it.
@@ -71,10 +71,10 @@ module PaymentProviders
               .update_all(["settings = jsonb_set(settings, '{payment_provider_code}', to_jsonb(?::text)), updated_at = ?", args[:code], Time.current]) # rubocop:disable Rails/SkipsModelValidations
           end
 
-          invoice_in_stripe_changed = stripe_provider.invoice_in_stripe != invoice_in_stripe_before
-          if (code_changed || invoice_in_stripe_changed) && !secret_key_changed
+          webhook_events_changed = stripe_provider.webhook_events != webhook_events_before
+          if (code_changed || webhook_events_changed) && !secret_key_changed
             # Until this job is processed, the webhook endpoint returns a 400 error after a code change, and keeps
-            # its previous events after an invoice in Stripe change.
+            # its previous events after a change of its events.
             # A new key goes through RotateKeyWebhookJob, which also sets the URL built from the new code and the events.
             PaymentProviders::Stripe::RefreshWebhookJob.perform_after_commit(stripe_provider)
           end
