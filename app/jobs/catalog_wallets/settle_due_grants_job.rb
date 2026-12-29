@@ -18,7 +18,7 @@ module CatalogWallets
     def perform(catalog_wallet_id)
       catalog_wallet = CatalogWallet.joins(:customer).where(customers: {deleted_at: nil}).find_by(id: catalog_wallet_id)
 
-      if catalog_wallet
+      if catalog_wallet && !catalog_wallet.organization.billing_paused?
         CatalogWallets::SettleDueGrantsService.call!(catalog_wallet:)
       end
     end

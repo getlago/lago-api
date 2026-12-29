@@ -445,6 +445,17 @@ RSpec.describe Fees::ApplyTaxesService do
           context "when the contract plan has taxes" do
             before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) }
 
+            context "when the contract doesn't follow its plan" do
+              let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+              it "uses the customer taxes" do
+                result = apply_service.call
+
+                expect(result).to be_success
+                expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+              end
+            end
+
             it "uses the contract plan taxes before the customer taxes" do
               result = apply_service.call
 

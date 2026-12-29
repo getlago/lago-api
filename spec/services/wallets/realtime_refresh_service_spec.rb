@@ -50,6 +50,20 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
     end
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, :serving_realtime_usage) }
+
+    before { create(:wallet, customer:, organization:) }
+
+    it "refreshes nothing and leaves the customer to the sweep" do
+      expect(service_result.reason).to eq(:billing_paused)
+      expect(Customers::RefreshWalletsService).not_to have_received(:call)
+      expect(customer.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
   context "when a subscription's window opened before the buckets cover it" do
     subject(:service_result) do
       described_class.call(

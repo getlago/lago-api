@@ -36,6 +36,27 @@ describe Clock::TerminateEndedSubscriptionsJob, job: true do
       end
     end
 
+    context "with a subscription ending in a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_subscription) do
+        create(:subscription, ending_at:, customer: create(:customer, organization: paused_organization),
+          plan: create(:plan, organization: paused_organization))
+      end
+
+      before { paused_subscription }
+
+      it "terminates the subscriptions of the other organizations only" do
+        travel_to(ending_at) do
+          described_class.perform_now
+
+          expect(Subscriptions::TerminateEndedSubscriptionJob).to have_been_enqueued.with(subscription1)
+          expect(Subscriptions::TerminateEndedSubscriptionJob).not_to have_been_enqueued.with(paused_subscription)
+        end
+      end
+    end
+
     context "with subscriptions ending on a nearby day" do
       let!(:subscription_ending_the_day_before) { create(:subscription, ending_at: ending_at - 1.day) }
       let!(:subscription_ending_the_day_after) { create(:subscription, ending_at: ending_at + 1.day) }

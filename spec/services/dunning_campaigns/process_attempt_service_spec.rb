@@ -71,6 +71,17 @@ RSpec.describe DunningCampaigns::ProcessAttemptService do
         .and not_change { customer.dunning_currency_attempts }
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create :organization, :deactivated, premium_integrations: %w[auto_dunning] }
+
+      it "does not create a payment request" do
+        expect(result).to be_success
+        expect(PaymentRequests::CreateService).not_to have_received(:call)
+      end
+    end
+
     context "when the campaign threshold is not reached" do
       let(:dunning_campaign_threshold) do
         create :dunning_campaign_threshold, dunning_campaign:, currency:, amount_cents: 99_01

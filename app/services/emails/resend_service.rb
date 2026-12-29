@@ -17,6 +17,7 @@ module Emails
 
     def call
       return result.not_found_failure!(resource: resource_type) unless resource
+      return result.forbidden_failure!(code: "organization_deactivated") if resource.organization.billing_paused?
       return result.not_allowed_failure!(code: "payable_not_found") if missing_payable?
       return result.not_allowed_failure!(code: "#{resource_type}_not_finalized") unless valid_status?
       return result.forbidden_failure!(code: "premium_license_required") unless License.premium?

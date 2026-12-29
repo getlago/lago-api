@@ -49,4 +49,22 @@ RSpec.describe Contracts::ActivateAllPendingService do
       expect(Contracts::ActivateJob).not_to have_been_enqueued.with(of_closed_organization)
     end
   end
+
+  context "with a pending contract of a deactivated organization" do
+    include_context "with self-serve enabled"
+
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:of_paused_organization) do
+      create(:contract, :pending, organization: paused_organization, customer: create(:customer, organization: paused_organization),
+        started_at: Time.zone.parse("2026-09-29T00:00:00Z"))
+    end
+
+    before { of_paused_organization }
+
+    it "activates the contracts of the other organizations only" do
+      expect(result).to be_success
+      expect(Contracts::ActivateJob).to have_been_enqueued.with(started)
+      expect(Contracts::ActivateJob).not_to have_been_enqueued.with(of_paused_organization)
+    end
+  end
 end
