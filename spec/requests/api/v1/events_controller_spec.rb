@@ -1081,6 +1081,20 @@ RSpec.describe Api::V1::EventsController do
         expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
           .not_to have_been_made
       end
+
+      context "when the tax provider is unavailable" do
+        before { stub_request(:post, endpoint).to_return(status: 503, body: "") }
+
+        it "returns a tax provider error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:code]).to eq("third_party_error")
+          expect(json[:error_details]).to eq(
+            third_party: "anrok", thirdparty_error: Integrations::Aggregator::Taxes::ProviderFailures::UNAVAILABLE_MESSAGE
+          )
+        end
+      end
     end
 
     context "with missing customer id" do

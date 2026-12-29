@@ -234,6 +234,57 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
           expect { service.call }.to raise_error(Integrations::Aggregator::ServerError)
         end
       end
+
+      context "when provider returns a client error" do
+        let(:body) { nil }
+
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .and_raise(LagoHttpClient::HttpError.new(422, "error", "http://test"))
+        end
+
+        it "returns success without applying taxes" do
+          expect(service.call).to be_success
+          expect(fee1.applied_taxes).to be_empty
+          expect(fee2.applied_taxes).to be_empty
+        end
+      end
+
+      context "with the draft taxes cache", cache: :memory do
+        let(:body) do
+          {
+            succeededInvoices: [{
+              id: "inv_123",
+              fees: [
+                {item_id: fee1.id, item_code: "code_1", amount_cents: 1000, tax_amount_cents: 100,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 100, type: "tax"}]},
+                {item_id: fee2.id, item_code: "code_2", amount_cents: 500, tax_amount_cents: 50,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 50, type: "tax"}]}
+              ]
+            }],
+            failedInvoices: []
+          }.to_json
+        end
+
+        it "asks the provider once for identical estimates" do
+          described_class.call(customer:, fees:, currency: "EUR", estimate: true)
+          service.call
+
+          expect(lago_client).to have_received(:post_with_response).once
+        end
+
+        context "when the rates cache is on" do
+          before { stub_const("ENV", ENV.to_h.merge("LAGO_DRAFT_TAX_RATES_CACHE_TTL_SECONDS" => "3600")) }
+
+          it "asks the provider again for other amounts" do
+            described_class.call(customer:, fees:, currency: "EUR", estimate: true)
+            fee1.update!(amount_cents: 1100, precise_amount_cents: 1100)
+            service.call
+
+            expect(lago_client).to have_received(:post_with_response).twice
+          end
+        end
+      end
     end
 
     context "when provider returns a failure" do
