@@ -110,6 +110,30 @@ RSpec.describe Billing::Context do
     end
   end
 
+  describe "#last_billing_pause_end" do
+    subject(:context) { described_class.from(subscription: create(:subscription, organization:)) }
+
+    let(:organization) { create(:organization) }
+    let(:before) { Time.utc(2026, 4, 1) }
+
+    def pause(started_at, ended_at, organization: self.organization)
+      create(:organization_billing_pause, :settled, organization:, started_at:, ended_at:)
+    end
+
+    it "returns the end of the latest pause started before the time" do
+      pause(Time.utc(2026, 1, 15), Time.utc(2026, 1, 20))
+      pause(Time.utc(2026, 2, 15), Time.utc(2026, 3, 10))
+      pause(before, Time.utc(2026, 4, 10))
+      pause(Time.utc(2026, 3, 1), Time.utc(2026, 3, 20), organization: create(:organization))
+
+      expect(context.last_billing_pause_end(before:)).to eq(Time.utc(2026, 3, 10))
+    end
+
+    it "returns nil without a pause" do
+      expect(context.last_billing_pause_end(before:)).to be_nil
+    end
+  end
+
   describe "#last_billed_charges_to_datetime" do
     subject(:context) { described_class.from(subscription:) }
 

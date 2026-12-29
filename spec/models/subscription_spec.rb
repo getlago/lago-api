@@ -664,6 +664,42 @@ RSpec.describe Subscription do
       expect(trial_end_datetime).to eq(started_at + 3.days)
     end
 
+    context "with a trial that ended during a pause and is not processed yet" do
+      let(:organization) { create(:organization) }
+      let(:plan) { create(:plan, organization:, trial_period: 10) }
+      let(:subscription) { create(:subscription, organization:, plan:, started_at: Time.utc(2026, 1, 10)) }
+      let(:paused_from) { Time.utc(2026, 1, 15) }
+      let(:billing_pause) do
+        create(:organization_billing_pause, organization:, started_at: paused_from, ended_at: Time.utc(2026, 3, 10, 14))
+      end
+
+      before { billing_pause }
+
+      it "ends at the reactivation" do
+        expect(subscription.trial_end_datetime).to eq(billing_pause.ended_at)
+        expect(subscription.trial_end_date).to eq(Date.new(2026, 3, 10))
+      end
+
+      context "when the trial ended before the pause" do
+        let(:paused_from) { Time.utc(2026, 1, 25) }
+
+        it "keeps the planned end" do
+          expect(subscription.trial_end_datetime).to eq(Time.utc(2026, 1, 20))
+          expect(subscription.trial_end_date).to eq(Date.new(2026, 1, 20))
+        end
+      end
+    end
+
+    context "with a processed trial" do
+      it "takes the saved end when it is after the planned one" do
+        subscription.trial_ended_at = started_at + 10.days
+        expect(subscription.trial_end_datetime).to eq(started_at + 10.days)
+
+        subscription.trial_ended_at = started_at + 1.day
+        expect(subscription.trial_end_datetime).to eq(started_at + 3.days)
+      end
+    end
+
     context "when plan has no trial" do
       let(:plan) { create(:plan) }
 

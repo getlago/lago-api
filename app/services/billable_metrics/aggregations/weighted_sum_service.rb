@@ -123,7 +123,7 @@ module BillableMetrics
           return @latest_value = latest_snapshots.sum(BigDecimal(0), &:units) + unbilled_value
         end
 
-        return @latest_value = latest_value_from_events.first if initial_period_stale? || boundary_cached_rows?
+        return @latest_value = latest_value_from_events.first if level_from_history?
 
         if latest_cached_aggregation
           return @latest_value = latest_cached_aggregation.current_aggregation + unbilled_value
@@ -147,7 +147,7 @@ module BillableMetrics
           return @latest_breakdowns = with_unbilled(latest_snapshots.flat_map(&:presentation_breakdowns), unbilled_breakdowns)
         end
 
-        return @latest_breakdowns = latest_value_from_events.second if initial_period_stale? || boundary_cached_rows?
+        return @latest_breakdowns = latest_value_from_events.second if level_from_history?
 
         if latest_cached_aggregation
           return @latest_breakdowns = with_unbilled(latest_cached_aggregation.presentation_breakdowns, unbilled_breakdowns)
@@ -272,6 +272,20 @@ module BillableMetrics
         query
       end
 
+      def level_from_history?
+        initial_period_stale? || boundary_cached_rows? || skipped_since_cached_rows?
+      end
+
+      # The periods skipped while the organization was deactivated saved no level: the rows before them, or their
+      # absence, miss the events of these periods.
+      def skipped_since_cached_rows?
+        return @skipped_since_cached_rows if defined?(@skipped_since_cached_rows)
+
+        paused_until = billing_context.last_billing_pause_end(before: from_datetime)
+        @skipped_since_cached_rows = paused_until.present? &&
+          charge_cached_aggregations.where(timestamp: paused_until...period_start_boundary).none?
+      end
+
       # On a plan change, that row can also be the previous subscription's last level: the older rows miss its
       # last events, so the history counts each event once instead.
       def boundary_cached_rows?
@@ -308,7 +322,7 @@ module BillableMetrics
           )
         end
 
-        return @grouped_latest_values = grouped_latest_values_from_events.first if initial_period_stale? || boundary_cached_rows?
+        return @grouped_latest_values = grouped_latest_values_from_events.first if level_from_history?
 
         if grouped_latest_cached_aggregations.any?
           return @grouped_latest_values = with_unbilled(
@@ -336,7 +350,7 @@ module BillableMetrics
           return @grouped_latest_breakdowns = with_unbilled(breakdowns, unbilled_breakdowns)
         end
 
-        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if initial_period_stale? || boundary_cached_rows?
+        return @grouped_latest_breakdowns = grouped_latest_values_from_events.second if level_from_history?
 
         if grouped_latest_cached_aggregations.any?
           breakdowns = grouped_latest_cached_aggregations.flat_map { with_grouped_by_keys(it.grouped_by, it.presentation_breakdowns) }

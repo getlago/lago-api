@@ -29,6 +29,40 @@ RSpec.describe Subscriptions::ActivateAllPendingService, clickhouse: true do
       expect(Utils::ActivityLog).to have_produced("subscription.started").with(an_instance_of(Subscription)).exactly(3).times
     end
 
+    context "with an anniversary subscription due to start during a pause" do
+      let(:organization) { create(:organization) }
+      let(:plan) { create(:plan, organization:, pay_in_advance: true, amount_cents: 3100, interval: "monthly") }
+      let(:created_at) { Time.utc(2026, 1, 5) }
+      let(:subscription) do
+        create(:subscription, :pending, :anniversary, organization:, customer: create(:customer, organization:), plan:,
+          started_at: nil, subscription_at: Time.utc(2026, 2, 1), created_at:)
+      end
+      let(:billing_pause) do
+        create(:organization_billing_pause, :settled, organization:, started_at: Time.utc(2026, 1, 15), ended_at: Time.utc(2026, 3, 10, 14))
+      end
+
+      before do
+        billing_pause
+        subscription
+        travel_to(Time.utc(2026, 3, 10, 14, 1)) do
+          perform_enqueued_jobs(only: BillSubscriptionJob) { described_class.call!(timestamp: Time.current.to_i) }
+        end
+      end
+
+      it "prorates the first invoice from the reactivation" do
+        # 100 cents a day, from March 10 to 31.
+        expect(subscription.fees.subscription.sole.amount_cents).to eq(2200)
+      end
+
+      context "without a pause" do
+        let(:billing_pause) {}
+
+        it "charges the full amount" do
+          expect(subscription.fees.subscription.sole.amount_cents).to eq(3100)
+        end
+      end
+    end
+
     context "with a pending subscription of a deactivated organization" do
       include_context "with self-serve enabled"
 

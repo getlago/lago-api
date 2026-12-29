@@ -59,6 +59,7 @@ RSpec.describe Organization do
       expect(subject).to have_many(:adyen_payment_providers)
 
       expect(subject).to have_many(:api_keys)
+      expect(subject).to have_many(:billing_pauses)
       expect(subject).to have_many(:billing_entities).conditions(archived_at: nil)
       expect(subject).to have_many(:all_billing_entities).class_name("BillingEntity")
       expect(subject).to have_many(:pricing_units)
@@ -761,6 +762,17 @@ RSpec.describe Organization do
 
     it "leaves out the paused organizations" do
       expect(described_class.without_paused_billing).to eq([active])
+    end
+
+    it "leaves out a reactivated organization until its pause is settled" do
+      billing_pause = create(:organization_billing_pause, organization: active)
+      expect(described_class.without_paused_billing).to be_empty
+      expect(described_class.closed_to_new_billing).to match_array([active, deactivated])
+      expect(active.billing_on_hold?).to be(true)
+
+      billing_pause.update!(settled_at: Time.current)
+      expect(described_class.without_paused_billing).to eq([active])
+      expect(active.billing_on_hold?).to be(false)
     end
   end
 

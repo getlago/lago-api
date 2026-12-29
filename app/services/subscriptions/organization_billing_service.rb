@@ -4,16 +4,18 @@ module Subscriptions
   class OrganizationBillingService < BaseService
     Result = BaseResult
 
-    def initialize(organization:, billing_at: Time.current)
+    # settling_pause: bills a date missed since the reactivation, before the hold on the organization is lifted
+    def initialize(organization:, billing_at: Time.current, settling_pause: false)
       @organization = organization
       @today = billing_at
+      @settling_pause = settling_pause
 
       super
     end
 
     def call
-      # A job queued before the organization was deactivated.
-      return result if organization.billing_paused?
+      # A job queued before the organization was deactivated, or run before the pause of a reactivated one is settled.
+      return result if settling_pause ? organization.billing_paused? : organization.billing_on_hold?
 
       billable_subscriptions.group_by(&:customer_id).each do |_customer_id, customer_subscriptions|
         billing_subscriptions = []
@@ -49,7 +51,7 @@ module Subscriptions
 
     private
 
-    attr_reader :today, :organization
+    attr_reader :today, :organization, :settling_pause
 
     # NOTE: Retrieve list of subscriptions that should be billed today.
     # The rendered SQL (~28 KB) exceeds RDS Proxy's 16 KB pin threshold,
@@ -111,6 +113,15 @@ module Subscriptions
 
           -- Exclude subscriptions already billed today
           AND already_billed_today.invoiced_count IS NULL
+
+          -- A billing day that started while the organization was deactivated is skipped, even on the reactivation day
+          AND NOT EXISTS (
+            SELECT 1
+            FROM organization_billing_pauses
+            WHERE organization_billing_pauses.organization_id = organizations.id
+              AND organization_billing_pauses.started_at#{at_time_zone} <= DATE(:today#{at_time_zone})
+              AND organization_billing_pauses.ended_at#{at_time_zone} >= DATE(:today#{at_time_zone})
+          )
 
           -- Do not bill subscriptions that have started _after_ :today (excludes subscriptions starting today! and also importantly invoices that might have started after this service is run)
           AND DATE(subscriptions.started_at#{at_time_zone}) < DATE(:today#{at_time_zone})

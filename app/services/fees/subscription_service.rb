@@ -143,7 +143,9 @@ module Fees
       # This case is used for the first subscription invoice since following cases will cover recurring invoices.
       # However, we should not bill full amount if subscription is downgraded since in that case, first invoice
       # should be prorated (this part is covered with first_subscription_amount method).
-      return true if plan.pay_in_advance? && subscription.anniversary? && !subscription.previous_subscription_id
+      # Neither should we when its start was postponed: its first period is not a full one.
+      return true if plan.pay_in_advance? && subscription.anniversary? && !subscription.previous_subscription_id &&
+        !subscription.start_postponed_by_pause?
       return true if subscription.fees.subscription.where("created_at < ?", invoice.created_at).exists?
       return true if subscription.started_in_past? && plan.pay_in_advance?
 
@@ -165,7 +167,7 @@ module Fees
 
         # NOTE: from_date is the trial end date if it happens during the period
         if (subscription.trial_end_date > from_datetime) && (subscription.trial_end_date < to_datetime)
-          from_datetime = subscription.initial_started_at + plan.trial_period.days
+          from_datetime = subscription.trial_end_datetime
         end
       end
 

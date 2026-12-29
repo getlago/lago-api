@@ -266,6 +266,8 @@ class Organization < ApplicationRecord
   has_many :manual_invoice_custom_sections, -> { where(section_type: "manual") }, class_name: "InvoiceCustomSection"
   has_many :system_generated_invoice_custom_sections, -> { where(section_type: "system_generated") }, class_name: "InvoiceCustomSection"
 
+  has_many :billing_pauses, class_name: "OrganizationBillingPause"
+
   has_one_attached :logo
 
   # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
@@ -282,9 +284,13 @@ class Organization < ApplicationRecord
       none
     end
   }
-  scope :without_paused_billing, -> { where.not(id: billing_paused.select(:id)) }
+  # The billing clocks also wait for a reactivated organization until what fell due during its pause is settled.
+  scope :billing_on_hold, -> {
+    billing_paused.or(where(id: OrganizationBillingPause.unsettled.select(:organization_id)))
+  }
+  scope :without_paused_billing, -> { where.not(id: billing_on_hold.select(:id)) }
   # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
-  scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
+  scope :closed_to_new_billing, -> { pending_deletion.or(billing_on_hold) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -503,6 +509,11 @@ class Organization < ApplicationRecord
   # Matches the `billing_paused` scope, for the services that bill one organization.
   def billing_paused?
     deactivated? || sandbox_locked?
+  end
+
+  # Matches the `billing_on_hold` scope, for the services that bill recurring periods.
+  def billing_on_hold?
+    billing_paused? || billing_pauses.unsettled.exists?
   end
 
   # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to

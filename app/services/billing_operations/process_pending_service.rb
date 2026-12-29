@@ -7,8 +7,9 @@ module BillingOperations
     MAX_PASSES = 10
 
     def call
-      # A deactivated organization gets no contract invoice, even when its contracts are terminated by its deletion.
-      return result if customer.organization.billing_paused?
+      # A deactivated organization gets no contract invoice, even when its contracts are terminated by its deletion, nor
+      # does a reactivated one before the operations of its pause are skipped.
+      return result if customer.organization.billing_on_hold?
 
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         if due_units_adjustments?
