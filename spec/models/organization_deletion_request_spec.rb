@@ -62,6 +62,12 @@ RSpec.describe OrganizationDeletionRequest do
       it { expect(deletion_request.hold_reason).to be_nil }
     end
 
+    context "with a failed invoice, deleted with the rest" do
+      before { create(:invoice, organization:, status: :failed, tax_status: :failed) }
+
+      it { expect(deletion_request.hold_reason).to be_nil }
+    end
+
     context "with terminated subscriptions and wallets" do
       let(:customer) { create(:customer, organization:) }
 

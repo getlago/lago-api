@@ -22,8 +22,9 @@ class OrganizationDeletionRequest < ApplicationRecord
   validates :purge_at, :reason, presence: true
   validates :attempts, numericality: {only_integer: true, greater_than_or_equal_to: 0}
 
-  # What holds the purge back, if anything: the terminations, their final invoices, the refunds and the payments must settle
-  # first, as the purge would delete them midway. Draft invoices do not hold it: they are deleted with the rest.
+  # What holds the purge back, if anything: the terminations, their final invoices, the refunds and the payments must
+  # settle first, as the purge would delete them midway. Draft invoices do not hold it, nor do failed ones, whose taxes
+  # the provider rejected and which nobody can fix once the organization is closed: they are deleted with the rest.
   def hold_reason
     organization_ids = [organization_id, *Organization.where(production_organization_id: organization_id).ids]
 
