@@ -23,6 +23,10 @@ describe "Billing of an organization reactivated by CS" do
     end
     expect(organization.reload.billing_on_hold?).to be(false)
     expect(customer.invoices.count).to eq(1)
+
+    # The dates the clocks skipped are the ones reported to CS
+    periods = Organizations::SkippedBillingPeriodsService.call!(organization:).periods
+    expect(periods.map(&:billing_date)).to eq([Date.new(2026, 2, 1), Date.new(2026, 3, 1)])
   end
 
   context "with a subscription" do
