@@ -32,14 +32,15 @@ module ContractRateCards
         return result.single_validation_failure!(field: :billing_anchor_date, error_code: "value_is_invalid")
       end
 
-      rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
-      return result.not_found_failure!(resource: "rate_card") unless rate_card
-
       contract.with_lock do
         # Re-checked under lock: the clock may have activated the contract since.
         unless contract.editable?
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
         end
+
+        # Locked too: until it is attached, its currency can change and it can be deleted.
+        rate_card = organization.rate_cards.lock("FOR SHARE").find_by(code: params[:rate_card_code])
+        return result.not_found_failure!(resource: "rate_card") unless rate_card
 
         # Fees bill in the card currency and the invoice in the contract's, so a mismatch must fail
         # now, not on the first invoice. Compared under lock: a plan change may have replaced it.
