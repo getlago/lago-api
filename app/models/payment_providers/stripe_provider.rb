@@ -24,6 +24,12 @@ module PaymentProviders
       customer_cash_balance_transaction.created
     ].freeze
 
+    # NOTE: sent only to a connection that invoices in Stripe, so other accounts get no invoice events.
+    INVOICE_WEBHOOKS_EVENTS = %w[
+      invoice.paid
+      invoice.payment_failed
+    ].freeze
+
     PROCESSING_STATUSES = %w[
       processing
       requires_capture
@@ -59,6 +65,7 @@ module PaymentProviders
     settings_accessors :supports_3ds
     settings_accessors :require_terms_of_service_consent, default: false
     settings_accessors :seller_profile
+    settings_accessors :invoice_in_stripe, default: false
 
     validates :secret_key, presence: true
     validates :success_redirect_url, url: true, allow_nil: true, length: {maximum: 1024}
@@ -93,6 +100,10 @@ module PaymentProviders
 
     def payment_type
       "stripe"
+    end
+
+    def webhook_events
+      invoice_in_stripe ? WEBHOOKS_EVENTS + INVOICE_WEBHOOKS_EVENTS : WEBHOOKS_EVENTS
     end
 
     def retriable_authentication_failure?(error_code, payment:)

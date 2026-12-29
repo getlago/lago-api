@@ -216,6 +216,27 @@ RSpec.describe PaymentProviders::StripeProvider do
     end
   end
 
+  describe "invoice_in_stripe" do
+    it "defaults to false when not set" do
+      expect(stripe_provider.invoice_in_stripe).to be(false)
+    end
+  end
+
+  describe "#webhook_events" do
+    it "returns the payment events only" do
+      expect(stripe_provider.webhook_events).to eq(described_class::WEBHOOKS_EVENTS)
+    end
+
+    context "when the connection invoices in Stripe" do
+      let(:attributes) { {invoice_in_stripe: true} }
+
+      it "adds the invoice events" do
+        expect(stripe_provider.webhook_events)
+          .to eq(described_class::WEBHOOKS_EVENTS + %w[invoice.paid invoice.payment_failed])
+      end
+    end
+  end
+
   describe "#test_mode_credentials?" do
     it "is false for a live secret or restricted key" do
       expect(build(:stripe_provider, secret_key: "sk_live_123")).not_to be_test_mode_credentials

@@ -97,6 +97,27 @@ RSpec.describe PaymentProviders::Stripe::HandleEventService do
     end
   end
 
+  context "when invoice paid event" do
+    let(:event_json) do
+      {
+        id: "foo",
+        type: "invoice.paid",
+        data: {
+          object: {id: "foo"}
+        }
+      }.to_json
+    end
+
+    before { allow(Rails.logger).to receive(:warn) }
+
+    it "accepts the event without handling it" do
+      result = event_service.call
+
+      expect(result).to be_success
+      expect(Rails.logger).not_to have_received(:warn)
+    end
+  end
+
   context "when event does not match an expected event type" do
     let(:event_json) do
       {
@@ -108,11 +129,14 @@ RSpec.describe PaymentProviders::Stripe::HandleEventService do
       }.to_json
     end
 
+    before { allow(Rails.logger).to receive(:warn) }
+
     it "returns an empty result" do
       result = event_service.call
 
       expect(result).to be_success
 
+      expect(Rails.logger).to have_received(:warn).with("Unexpected stripe event type: invalid")
       expect(Invoices::Payments::StripeService).not_to have_received(:new)
       expect(payment_service).not_to have_received(:update_payment_status)
     end
