@@ -4,6 +4,8 @@ module Contracts
   # Edits a contract's authoring fields. A pending contract is fully editable,
   # and changing its plan re-materialises its rate cards and wallets onto the contract,
   # with its entitlements and taxes when the contract doesn't follow its plan.
+  # Following its plan again overwrites it as a plan change does. No longer following it
+  # changes neither what the contract bills nor what it grants.
   # Moving a pending contract's start or anchor re-seeds its cards' lifecycle,
   # and a start moved to today or earlier activates it. Once active, its
   # pricing and schedule are signed: only the administrative fields in
@@ -84,8 +86,7 @@ module Contracts
         return result.not_found_failure!(resource: "plan")
       end
 
-      # Not editable: only the value the contract ends up with is accepted, which a plan change decides.
-      if params.key?(:sync_from_plan) && requested_sync_from_plan != resulting_sync_from_plan?
+      if params.key?(:sync_from_plan) && requested_sync_from_plan.nil?
         return result.single_validation_failure!(field: :sync_from_plan, error_code: "value_is_invalid")
       end
 
@@ -109,6 +110,11 @@ module Contracts
         return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
       end
 
+      # A contract can only start following a plan it has, and that still exists.
+      if requested_sync_from_plan && (catalog_plan.nil? || (catalog_plan.discarded? && !contract.sync_from_plan?))
+        return result.single_validation_failure!(field: :sync_from_plan, error_code: "value_is_invalid")
+      end
+
       # A window that already closed would never terminate — reject it. A
       # resend of the stored end date sets no new window, even once it passed.
       if params[:ended_at].present? && ended_at_in_customer_timezone <= Time.current &&
@@ -116,11 +122,16 @@ module Contracts
         return result.single_validation_failure!(field: :ended_at, error_code: "already_ended")
       end
 
-      plan_changed = params.key?(:plan_code) && catalog_plan != contract.catalog_plan
-      # A contract that doesn't follow its plan holds copies of all it had, which the new plan's replace.
-      copies_replaced = plan_changed && contract.catalog_plan.present? && !contract.sync_from_plan?
+      plan_changed = catalog_plan != contract.catalog_plan
       sync_from_plan = resulting_sync_from_plan?
-      lock_plan_for_contract!(synced: sync_from_plan) if plan_changed && catalog_plan
+      sync_changed = sync_from_plan != contract.sync_from_plan?
+      # The contract takes the plan's rate cards and wallets, for a new plan or to follow its own again.
+      plan_applied = plan_changed || (sync_changed && sync_from_plan)
+      # A contract that doesn't follow its plan holds copies of all it had, which the applied plan's replace.
+      copies_replaced = plan_applied && contract.catalog_plan.present? && !contract.sync_from_plan?
+      # One that stops following a plan, or gets one without following it, adds copies to what it has of its own.
+      copies_added = !copies_replaced && !sync_from_plan && catalog_plan.present? && (plan_changed || sync_changed)
+      lock_plan_for_contract!(synced: sync_from_plan) if catalog_plan && (plan_changed || sync_changed)
 
       if params.key?(:currency) && new_plan_requested? && params[:currency] != catalog_plan.currency
         return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
@@ -142,11 +153,13 @@ module Contracts
         # new plan's wallets are copied, as they must have the contract's currency.
         contract.currency = catalog_plan&.currency || contract.currency if plan_changed
         contract.catalog_plan = catalog_plan if params.key?(:plan_code)
-        contract.sync_from_plan = (sync_from_plan if catalog_plan) if plan_changed
+        contract.sync_from_plan = (sync_from_plan if catalog_plan) if plan_changed || sync_changed
       end
-      # Omitted or null keeps the taxes, and an empty list removes them.
+      # Omitted or null keeps the taxes, unless the plan's configuration replaces them. An empty list removes them.
       tax_codes = params[:tax_codes]
-      tax_codes = plan_tax_codes if tax_codes.nil? && copies_replaced
+      if tax_codes.nil? && (copies_replaced || (copies_added && contract.taxes.empty?))
+        tax_codes = sync_from_plan ? [] : plan_tax_codes
+      end
       taxes_changed = !tax_codes.nil? && Contracts::ApplyTaxesService.call!(contract:, tax_codes:).taxes_changed
       # The taxes are part of the contract's body, so their change dates it too.
       contract.updated_at = Time.current if taxes_changed
@@ -165,7 +178,7 @@ module Contracts
       # Replace the old plan's materialised cards. The destroy service also
       # discards each card's soft-deletable phases and overrides, which a bare
       # discard_all! would orphan. The old wallets and their credit allocations go first, so removing a card does not check them.
-      if plan_changed
+      if plan_applied
         # Tax deletion locks templates before contract wallets. Copy exactly the set locked here.
         if contract.catalog_plan && organization.catalog_wallets_enabled?
           template_ids = contract.catalog_plan.wallets.order(:id).lock("FOR SHARE").pluck(:id)
@@ -178,11 +191,11 @@ module Contracts
         if template_ids.present?
           Contracts::MaterializeWalletsService.call!(contract:, locked_template_ids: template_ids)
         end
-        Contracts::MaterializeEntitlementsService.call!(contract:) if copies_replaced
       elsif lifecycle_moved
         start_day_floor = contract.started_at.in_time_zone(customer.applicable_timezone).beginning_of_day if start_moved
         reseed_rate_cards(previous_billing_anchor_date, previous_started_at:, start_day_floor:, reset_billing_clock:)
       end
+      Contracts::MaterializeEntitlementsService.call!(contract:, keep_current: copies_added) if copies_replaced || copies_added
 
       # A start moved to today or earlier takes effect now, as on create. Other
       # edits leave activation to the clock, so a contract it cannot activate
@@ -242,7 +255,9 @@ module Contracts
       when :billing_anchor_date
         # A blank stored anchor falls back to the start date, which a form shows.
         [contract.billing_anchor_date, contract.effective_billing_anchor_date].exclude?(params[:billing_anchor_date]&.to_date)
-      when :status, :currency, :sync_from_plan
+      when :sync_from_plan
+        requested_sync_from_plan != contract.sync_from_plan?
+      when :status, :currency
         # Reached only with the current value: update_contract refuses another one.
         false
       else
@@ -250,11 +265,16 @@ module Contracts
       end
     end
 
-    # A contract without a plan follows the one it gets, and a contract with a plan keeps its choice for another one.
+    # Unless the request has its own choice, a contract without a plan follows the one it gets, and a contract
+    # with a plan keeps its choice for another one.
     def resulting_sync_from_plan?
-      return contract.sync_from_plan? unless contract.editable? && params.key?(:plan_code)
-
-      catalog_plan.present? && (contract.catalog_plan.nil? || contract.sync_from_plan?)
+      if catalog_plan.nil?
+        false
+      elsif params.key?(:sync_from_plan)
+        requested_sync_from_plan
+      else
+        contract.catalog_plan.nil? || contract.sync_from_plan?
+      end
     end
 
     # An unknown plan counts too, so that it is answered rather than the currency.
@@ -262,12 +282,15 @@ module Contracts
       contract.editable? && params[:plan_code].present? && (catalog_plan.nil? || catalog_plan != contract.catalog_plan)
     end
 
-    # The contract keeps its plan even once discarded, so a resend of the
-    # current code resolves to it instead of looking up kept plans.
+    # The plan the contract ends up with: its own unless the request has a plan code. The contract keeps
+    # its plan even once discarded, so a resend of the current code resolves to it instead of looking up
+    # kept plans.
     def catalog_plan
       return @catalog_plan if defined?(@catalog_plan)
 
-      @catalog_plan = if params[:plan_code].blank?
+      @catalog_plan = if !params.key?(:plan_code)
+        contract.catalog_plan
+      elsif params[:plan_code].blank?
         nil
       elsif params[:plan_code] == contract.catalog_plan&.code
         contract.catalog_plan

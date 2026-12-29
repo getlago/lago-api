@@ -1104,7 +1104,30 @@ RSpec.describe Api::V2::ContractsController do
     context "with sync_from_plan" do
       let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, sync_from_plan: false) }
 
-      [true, nil, [false]].each do |sync_from_plan|
+      context "with true" do
+        let(:update_params) { super().merge(sync_from_plan: true) }
+
+        it "makes the contract follow its plan again" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: catalog_plan.code, sync_from_plan: true)
+          expect(contract.reload.synced_plan).to eq(catalog_plan)
+        end
+
+        context "when the contract is active" do
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "contract_locked", field: "contract", meta: {}}])
+          end
+        end
+      end
+
+      [nil, [false]].each do |sync_from_plan|
         context "with #{sync_from_plan.inspect}" do
           let(:update_params) { super().merge(sync_from_plan:) }
 
