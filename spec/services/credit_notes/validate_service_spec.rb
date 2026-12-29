@@ -131,6 +131,19 @@ RSpec.describe CreditNotes::ValidateService do
       end
     end
 
+    context "when the precise total of the items is below half a cent" do
+      let(:precise_taxes_amount_cents) { BigDecimal("2.4") } # 10 + 2.4 = 12.4, compared as 12
+
+      context "when the amount is two cents above the rounded total" do
+        let(:credit_amount_cents) { 14 }
+
+        it "fails the validation" do
+          expect(validator).not_to be_valid
+          expect(result.error.messages).to eq(base: ["does_not_match_item_amounts"])
+        end
+      end
+    end
+
     context "when credit amount is higher than invoice amount" do
       let(:credit_amount_cents) { 250 }
       let(:invoice) { create(:invoice, fees_amount_cents: 200, total_amount_cents: 240, taxes_amount_cents: 40, total_paid_amount_cents:) }
