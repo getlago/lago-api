@@ -23,11 +23,14 @@ module Integrations
         class DraftTaxesCacheService < CacheService
           # IMPORTANT: bump when the key or the stored value changes, so old entries are ignored.
           CACHE_KEY_VERSION = "1"
+          CACHE_KEY_PREFIX = "anrok-draft-taxes"
+          PROVIDER = "anrok"
+          TTL_VARIABLE = "LAGO_ANROK_DRAFT_TAXES_CACHE_TTL_SECONDS"
           DEFAULT_TTL = 1.day
           LINE_IDENTIFIERS = %w[item_key item_id].freeze
 
           def self.ttl
-            value = ENV["LAGO_ANROK_DRAFT_TAXES_CACHE_TTL_SECONDS"]
+            value = ENV[self::TTL_VARIABLE]
             value.present? ? value.to_i.seconds : DEFAULT_TTL
           end
 
@@ -59,8 +62,8 @@ module Integrations
 
           def cache_key
             [
-              "anrok-draft-taxes",
-              CACHE_KEY_VERSION,
+              self.class::CACHE_KEY_PREFIX,
+              self.class::CACHE_KEY_VERSION,
               integration.id,
               integration.updated_at.utc.iso8601(6),
               payload_digest
@@ -101,7 +104,7 @@ module Integrations
           end
 
           def track(outcome)
-            Yabeda.tax_providers.draft_taxes_cache_total.increment({provider: "anrok", outcome:})
+            Yabeda.tax_providers.draft_taxes_cache_total.increment({provider: self.class::PROVIDER, outcome:})
           end
         end
       end
