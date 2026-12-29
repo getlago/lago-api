@@ -18,13 +18,17 @@ module Integrations
         # Public so the response mapper can report which invoice and integration a refused answer belongs to.
         attr_reader :invoice
 
-        def initialize(integration:, integration_customer:, invoice:, fees:, finalized: false)
+        # issuing_date: the date the taxes apply on, when it is not the invoice's (current usage is taxed today).
+        # description: the transaction description, when the invoice is not a stored one.
+        def initialize(integration:, integration_customer:, invoice:, fees:, finalized: false, issuing_date: nil, description: nil)
           super(integration:, billing_entity: invoice.billing_entity)
 
           @integration_customer = integration_customer
           @invoice = invoice
           @fees = fees
           @finalized = finalized
+          @issuing_date = issuing_date || invoice.issuing_date
+          @description = description
         end
 
         def body
@@ -37,7 +41,7 @@ module Integrations
 
         private
 
-        attr_reader :integration_customer, :fees, :finalized
+        attr_reader :integration_customer, :fees, :finalized, :issuing_date
 
         def build_body
           validate!
@@ -106,13 +110,20 @@ module Integrations
         end
 
         def date
-          invoice.issuing_date
+          issuing_date
             .in_time_zone(invoice.customer.applicable_timezone)
             .strftime(Integrations::Fonoa::Client::TIMESTAMP_FORMAT)
         end
 
         def description
-          finalized ? "lago_invoice:#{invoice.id} #{invoice.number}" : "lago_invoice:#{invoice.id}"
+          @description ||= if !invoice.try(:persisted?)
+            # A preview or a form has no stored invoice to point to.
+            "lago_draft"
+          elsif finalized
+            "lago_invoice:#{invoice.id} #{invoice.number}"
+          else
+            "lago_invoice:#{invoice.id}"
+          end
         end
 
         # Rounding each line on its own can miss the invoice subtotal by a cent per line when a coupon is split

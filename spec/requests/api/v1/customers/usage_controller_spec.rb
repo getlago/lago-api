@@ -232,6 +232,75 @@ RSpec.describe Api::V1::Customers::UsageController do
           expect(json[:error_details]).to include(:tax_error)
         end
       end
+
+      context "with a Fonoa customer" do
+        let(:customer) { create(:customer, organization:, country: "FR", timezone: "Asia/Tokyo") }
+        let(:integration) { create(:fonoa_integration, organization:) }
+        let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+        # The usage is 5 cents (see the graduated charge), taxed at 20 %: 1 cent.
+        let(:calculation) do
+          {
+            data: {
+              result: {
+                total_net: "0.05",
+                total_taxes: [{type: "indirect", tax_type: "VAT", amount: "0.01"}],
+                items: [{id: "1", indirect_tax_amount: "0.01", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "0.01", type: "vat"}]}]
+              }
+            }
+          }
+        end
+
+        around { |test| travel_to(Time.utc(2026, 12, 31, 23, 30)) { test.run } }
+
+        before do
+          create(:fonoa_customer, integration:, customer:)
+          create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+          stub_request(:post, calculations_url)
+            .to_return(status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"})
+        end
+
+        it "returns the Fonoa taxes of today's usage" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:customer_usage]).to include(amount_cents: 5, taxes_amount_cents: 1, total_amount_cents: 6)
+          # 23:30 UTC on Dec 31 is already Jan 1 in Tokyo (UTC+9).
+          expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+            transaction = JSON.parse(request.body)["transaction"]
+            !transaction.key?("id") &&
+              transaction["date"] == "2027-01-01T00:00:00+09:00" &&
+              transaction["description"] == "lago_usage:#{subscription.external_id}"
+          }.once
+        end
+
+        context "when Fonoa is down" do
+          before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+          it "returns a third party error naming Fonoa" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:code]).to eq("third_party_error")
+            expect(json[:error_details]).to eq(third_party: "fonoa", thirdparty_error: "The tax provider is temporarily unavailable. Try again later.")
+          end
+        end
+
+        context "when Fonoa refuses the taxes" do
+          before do
+            stub_request(:post, calculations_url)
+              .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+          end
+
+          it "returns a tax error and sends the tax error webhook" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:code]).to eq("validation_errors")
+            expect(json[:error_details]).to eq(tax_error: ["validation: customer.country: Invalid value"])
+            expect(SendWebhookJob).to have_been_enqueued.with("customer.tax_provider_error", customer, hash_including(provider: "fonoa"))
+          end
+        end
+      end
     end
 
     context "with charge and group filtering" do

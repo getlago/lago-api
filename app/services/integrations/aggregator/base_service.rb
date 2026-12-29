@@ -70,7 +70,9 @@ module Integrations
         [
           BadGatewayError, RequestLimitError, OutOfMemoryError,
           TaskInProgressError, TaskExpiredError, OrchestratorFailureError,
-          ServerContentionError, TimeoutError, ServerError
+          ServerContentionError, TimeoutError, ServerError,
+          # Fonoa is called directly, without Nango, and raises its own error when it may accept the call later.
+          Integrations::Fonoa::TransientError
         ]
       end
 

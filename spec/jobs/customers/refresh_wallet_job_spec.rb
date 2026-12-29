@@ -360,7 +360,8 @@ RSpec.describe Customers::RefreshWalletJob do
         create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
       end
 
-      Integrations::Aggregator::BaseService.retryable_errors.each do |error_class|
+      # Fonoa is called without Nango: its transient error is covered with a Fonoa customer.
+      (Integrations::Aggregator::BaseService.retryable_errors - [Integrations::Fonoa::TransientError]).each do |error_class|
         context "when the error is #{error_class.name.demodulize.underscore.humanize.downcase}" do
           before { stub_nango_action_failing_with(error_class) }
 

@@ -431,6 +431,67 @@ RSpec.describe Api::V2::Contracts::UsageController do
       end
     end
 
+    context "with a Fonoa customer" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+
+      before do
+        create(:fonoa_customer, integration:, customer:)
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        stub_request(:post, calculations_url).to_return(status: 200, headers: {"Content-Type" => "application/json"}, body: lambda { |request|
+          # Fonoa taxes each line at 20 %.
+          sent = JSON.parse(request.body, decimal_class: BigDecimal)["transaction"]["items"]
+          items = sent.map do |item|
+            tax = format("%.2f", item["unit_price"] * BigDecimal("0.2"))
+            {id: item["id"], indirect_tax_amount: tax, tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax, type: "vat"}]}
+          end
+          total_net = format("%.2f", sent.sum { it["unit_price"] })
+          total_tax = format("%.2f", items.sum { BigDecimal(it[:indirect_tax_amount]) })
+          {data: {result: {total_net:, total_taxes: [{type: "indirect", tax_type: "VAT", amount: total_tax}], items:}}}.to_json
+        })
+      end
+
+      it "applies the Fonoa taxes of the contract usage" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        # 20 % of the metered card (200) and of the fixed card (3000).
+        expect(json[:current_usage]).to include(amount_cents: 3200, taxes_amount_cents: 40 + 600, total_amount_cents: 3840)
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          transaction = JSON.parse(request.body)["transaction"]
+          !transaction.key?("id") &&
+            transaction["date"] == "2027-02-10T00:00:00+00:00" &&
+            transaction["description"] == "lago_contract_usage:#{contract.external_id}"
+        }.once
+      end
+
+      # The error renders no entry, so the eager loading the entries need goes unused.
+      context "when Fonoa throttles the request", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+        before { stub_request(:post, calculations_url).to_return(status: 429, body: "") }
+
+        it "answers with a too many provider requests error naming Fonoa" do
+          subject
+
+          expect(response).to have_http_status(:too_many_requests)
+          expect(json).to eq(
+            code: "too_many_provider_requests",
+            details: [{code: "too_many_provider_requests", field: "base", meta: {provider_name: "fonoa"}}]
+          )
+        end
+      end
+
+      context "when Fonoa is down", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+        before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+        it "answers with a provider error naming Fonoa" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(code: "provider_error", details: [{code: "provider_error", field: "base", meta: {provider_name: "fonoa"}}])
+        end
+      end
+    end
+
     context "with a pending replacement" do
       let(:params) { {contract_code: contract.code} }
 
