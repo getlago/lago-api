@@ -116,6 +116,30 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
     end
   end
 
+  context "when an organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:paused_customer) { create(:customer, organization: paused_organization) }
+    let(:paused_contract) { create(:contract, organization: paused_organization, customer: paused_customer, started_at: 1.month.ago) }
+    let(:paused_rate_card) do
+      create(:contract_rate_card, organization: paused_organization, contract: paused_contract, next_billing_at: 1.minute.ago)
+    end
+
+    before do
+      create(:rate_card_rate, organization: paused_organization, rate_card: paused_rate_card.rate_card)
+      create(:billing_operation, organization: paused_organization, customer: paused_customer, contract_rate_card: paused_rate_card,
+        billing_at: 1.minute.ago)
+      create(:contract_rate_card_term, organization: paused_organization, contract_rate_card: paused_rate_card,
+        application_timing: :next_billing_cycle, effective_date: 1.day.ago.to_date, reconcile_at: 1.minute.ago, units: 10)
+    end
+
+    it "leaves its customers unscheduled until it is reactivated" do
+      expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(customer.id).once
+      expect(BillingOperations::ScheduleJob).not_to have_been_enqueued.with(paused_customer.id)
+    end
+  end
+
   context "when due cards and saved work overlap" do
     before do
       create(:billing_operation, organization:, customer:, contract_rate_card: due_rate_cards.first, billing_at: 1.minute.ago)

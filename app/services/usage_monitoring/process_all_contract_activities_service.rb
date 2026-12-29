@@ -5,7 +5,7 @@ module UsageMonitoring
     Result = BaseResult
 
     def call
-      scope = ContractActivity.where(enqueued: false)
+      scope = ContractActivity.without_paused_billing.where(enqueued: false)
 
       # Clock::ProcessDedicatedOrgsSubscriptionActivitiesJob sweeps the dedicated organizations
       dedicated_org_ids = Utils::DedicatedWorkerConfig.organization_ids

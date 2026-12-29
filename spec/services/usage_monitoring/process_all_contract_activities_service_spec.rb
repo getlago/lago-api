@@ -61,4 +61,19 @@ RSpec.describe UsageMonitoring::ProcessAllContractActivitiesService do
       expect(UsageMonitoring::ProcessOrganizationContractActivitiesJob).to have_been_enqueued.once.with(other_organization.id)
     end
   end
+
+  context "when an organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated_organization) { create(:organization, :deactivated) }
+
+    before { create(:contract_activity, organization: deactivated_organization) }
+
+    it "keeps its activities for the reactivation" do
+      described_class.call
+
+      expect(UsageMonitoring::ProcessOrganizationContractActivitiesJob).not_to have_been_enqueued
+      expect(deactivated_organization.contract_activities.where(enqueued: false).count).to eq(1)
+    end
+  end
 end

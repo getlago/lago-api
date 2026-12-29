@@ -51,6 +51,26 @@ RSpec.describe Invoices::AdvanceChargesService do
       allow(Invoices::TransitionToFinalStatusService).to receive(:call).and_call_original
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "leaves the paid fees without an invoice" do
+        charge = create(:standard_charge, :regroup_paid_fees, plan:)
+        fee = create(:charge_fee, organization_id: organization.id, payment_status: :succeeded, succeeded_at: billing_at - 1.month,
+          invoice_id: nil, subscription:, charge:, properties: fee_boundaries)
+
+        expect { invoice_service.call }.not_to change(Invoice, :count)
+        expect(fee.reload.invoice_id).to be_nil
+
+        organization.update!(activation_status: "active", deactivation_reason: nil, deactivated_at: nil)
+        contexts = [Billing::Context.from(subscription: Subscription.find(subscription.id))]
+        described_class.call!(billing_contexts: contexts, billing_at:)
+        expect(fee.reload.invoice).to be_advance_charges
+      end
+    end
+
     context "with existing standalone fees" do
       before do
         tax
