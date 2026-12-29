@@ -240,6 +240,12 @@ Rails.application.routes.draw do
   end
 
   scope "scim/v2", module: :scim, as: :scim do
+    get "ServiceProviderConfig", to: "discovery#service_provider_config", format: false
+    get "ResourceTypes", to: "discovery#resource_types", format: false
+    get "ResourceTypes/:id", to: "discovery#resource_type", constraints: {id: /[^\/]+/}, format: false
+    get "Schemas", to: "discovery#schemas", format: false
+    get "Schemas/:id", to: "discovery#schema", constraints: {id: /[^\/]+/}, format: false
+
     # SCIM resource routes go above this catch-all.
     match "(*path)", to: "base#not_found", via: :all, format: false
   end
