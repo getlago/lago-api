@@ -121,6 +121,15 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
       end
     end
 
+    context "when the fixed charge is paid in advance" do
+      let(:fixed_charge) { create(:fixed_charge, :pay_in_advance, plan: subscription.plan) }
+
+      # Current behaviour: the adjusted fee is not flagged, while a regular fee of the same fixed charge has the flag set.
+      it "initializes a fee without the pay in advance flag" do
+        expect(result.fee).to have_attributes(fixed_charge:, pay_in_advance: false)
+      end
+    end
+
     context "when the unit amount has a fraction of a cent" do
       let(:fixed_charge) do
         create(:fixed_charge, plan: subscription.plan, charge_model: "standard", properties: {amount: "0.336"})

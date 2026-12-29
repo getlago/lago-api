@@ -175,6 +175,15 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
         end
       end
 
+      context "when the charge is paid in advance and not invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan: subscription.plan, billable_metric:, invoiceable: false) }
+
+        # Current behaviour: the adjusted fee is not flagged, while a regular fee of the same charge has the flag set.
+        it "initializes a fee without the pay in advance flag" do
+          expect(init_service.call.fee).to have_attributes(charge:, pay_in_advance: false)
+        end
+      end
+
       context "when the charge is dynamic" do
         let(:charge) { create(:dynamic_charge, plan: subscription.plan, billable_metric: create(:sum_billable_metric, organization:)) }
 
