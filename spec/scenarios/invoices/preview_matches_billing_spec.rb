@@ -330,4 +330,234 @@ describe "Invoice Preview Matches Billing Scenarios", :premium, transaction: fal
       expect(invoice).to be_finalized
     end
   end
+
+  context "with a minimum commitment" do
+    before { create(:commitment, :minimum_commitment, plan:, amount_cents: 100_000) }
+
+    it "bills the previewed amounts" do
+      counts = record_counts
+      preview = preview_invoice
+
+      expect(record_counts).to eq(counts)
+
+      invoice = bill_invoice
+
+      expect(comparable_amounts(preview)).to eq(comparable_amounts(invoice))
+      expect(comparable_amounts(invoice)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          ["commitment", 87_500, 17_500, 1], # 100_000 - 10_000 - 2_500, taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
+      )
+      expect(invoice.total_amount_cents).to eq(120_000) # 100_000 fees + 20_000 taxes
+    end
+  end
+
+  # Current behaviour, not a contract: the preview counts the days up to the end of the termination day, over the
+  # days of the next period. A fix makes the preview equal to the invoice.
+  context "with a minimum commitment and a pending downgrade" do
+    let(:cheaper_plan) { create(:plan, organization:, amount_cents: 1_000) }
+
+    before do
+      create(:commitment, :minimum_commitment, plan:, amount_cents: 100_000)
+
+      travel_to(Time.zone.parse("2026-03-15T00:00:00")) do
+        create_subscription(
+          {external_customer_id: customer.external_id, external_id: subscription.external_id, plan_code: cheaper_plan.code}
+        )
+      end
+    end
+
+    it "previews a larger true-up than the billed one" do
+      counts = record_counts
+      preview = preview_invoice
+
+      expect(record_counts).to eq(counts)
+
+      invoice = bill_invoice
+
+      expect(subscription.reload).to be_terminated
+      expect(comparable_amounts(preview)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          # 1 March to 1 April is 32 days, over the 30 days of April: 100_000 * 32 / 30 = 106_666.67
+          ["commitment", 94_167, 18_833, 1], # 106_667 - 10_000 - 2_500, taxes 18_833.4
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
+      )
+      expect(comparable_amounts(invoice)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25],
+          ["commitment", 87_500, 17_500, 1], # 31 days of 31: 100_000 - 10_000 - 2_500
+          ["subscription", 10_000, 2_000, 1]
+        ]
+      )
+    end
+  end
+
+  # Current behaviour, not a contract: the preview deducts the subscription fee of April, the invoice deducts the
+  # prorated subscription fee of March. A fix makes the preview equal to the invoice.
+  context "with a minimum commitment, a plan paid in advance and a prorated first period" do
+    let(:plan) { create(:plan, :pay_in_advance, organization:, amount_cents: 10_000) }
+    let(:subscription) do
+      create(
+        :subscription,
+        :pending,
+        customer:,
+        plan:,
+        billing_time: :calendar,
+        subscription_at: Time.zone.parse("2026-03-15T00:00:00")
+      )
+    end
+    let(:event) do
+      create(
+        :event,
+        organization:,
+        customer:,
+        subscription:,
+        code: billable_metric.code,
+        timestamp: Time.zone.parse("2026-03-16T10:00:00"),
+        properties: {billable_metric.field_name => 25}
+      )
+    end
+
+    before do
+      create(:commitment, :minimum_commitment, plan:, amount_cents: 100_000)
+
+      travel_to(Time.zone.parse("2026-03-15T01:00:00")) do
+        clock_job { Clock::ActivateSubscriptionsJob.perform_later }
+      end
+    end
+
+    # The first invoice is the one of 15 March.
+    def bill_invoice
+      travel_to(Time.zone.parse("2026-04-01T01:00:00")) { perform_billing }
+
+      customer.invoices.subscription.order(:created_at).last
+    end
+
+    it "previews a smaller true-up than the billed one" do
+      first_invoice = customer.invoices.subscription.sole
+      # 15 to 31 March: 10_000 * 17 / 31 = 5_483.87, taxes 1_096.8. No true-up on the first invoice.
+      expect(comparable_amounts(first_invoice)[:fees]).to eq([["subscription", 5_484, 1_097, 1]])
+
+      counts = record_counts
+      preview = preview_invoice
+
+      expect(record_counts).to eq(counts)
+
+      invoice = bill_invoice
+
+      expect(invoice).not_to eq(first_invoice)
+      # The commitment of March is 100_000 * 17 / 31 = 54_838.71, rounded to 54_839, on both sides.
+      expect(comparable_amounts(preview)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25], # 25 units * 100, taxed 20%
+          ["commitment", 42_339, 8_468, 1], # 54_839 - 10_000 (April) - 2_500, taxes 8_467.8
+          ["subscription", 10_000, 2_000, 1] # April, taxed 20%
+        ]
+      )
+      expect(comparable_amounts(invoice)[:fees]).to eq(
+        [
+          ["charge", 2_500, 500, 25],
+          ["commitment", 46_855, 9_371, 1], # 54_839 - 5_484 (March) - 2_500, taxed 20%
+          ["subscription", 10_000, 2_000, 1]
+        ]
+      )
+    end
+  end
+
+  # Current behaviour, not a contract: both true-ups deduct the fee created when the event was received. They differ by
+  # the fee of the units carried into April. The preview deducts every fee of the previewed invoice. The invoice deducts
+  # this fee from the previous period only, and there is none.
+  context "with a minimum commitment and a recurring charge paid in advance" do
+    let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }
+    let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, properties: {amount: "1"}) }
+    let(:event) { nil } # sent to the API below, so that the fee paid in advance is created
+    let(:advance_invoice) { customer.invoices.subscription.order(:created_at).first }
+
+    before do
+      create(:commitment, :minimum_commitment, plan:, amount_cents: 100_000)
+
+      travel_to(Time.zone.parse("2026-03-02T10:00:00")) do
+        create_event(
+          {
+            code: billable_metric.code,
+            external_subscription_id: subscription.external_id,
+            properties: {billable_metric.field_name => 25}
+          }
+        )
+      end
+    end
+
+    # The first invoice is the one of the event of 2 March.
+    def bill_invoice
+      travel_to(Time.zone.parse("2026-04-01T01:00:00")) { perform_billing }
+
+      customer.invoices.subscription.order(:created_at).last
+    end
+
+    it "previews a smaller true-up than the billed one" do
+      expect(customer.invoices.sole).to eq(advance_invoice)
+      expect(advance_invoice.fees.sole).to be_pay_in_advance
+      expect(comparable_amounts(advance_invoice)).to eq(
+        totals: {
+          fees_amount_cents: 2_500, # 25 units * 100
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 2_500, # 2_500 - 0
+          taxes_amount_cents: 500, # 2_500 * 20%
+          sub_total_including_taxes_amount_cents: 3_000, # 2_500 + 500
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 3_000 # 2_500 fees + 500 taxes
+        },
+        fees: [["charge", 2_500, 500, 25]] # 25 units * 100, taxed 20%
+      )
+
+      counts = record_counts
+      preview = preview_invoice
+
+      expect(record_counts).to eq(counts)
+
+      invoice = bill_invoice
+
+      expect(customer.invoices.count).to eq(2)
+      expect(invoice).not_to eq(advance_invoice)
+      expect(comparable_amounts(preview)).to eq(
+        totals: {
+          fees_amount_cents: 97_500, # 10_000 subscription + 2_500 charge + 85_000 true-up
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 97_500, # 97_500 - 0
+          taxes_amount_cents: 19_500, # 97_500 * 20%
+          sub_total_including_taxes_amount_cents: 117_000, # 97_500 + 19_500
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 117_000 # 97_500 fees + 19_500 taxes
+        },
+        fees: [
+          ["charge", 2_500, 500, 25], # 25 units carried into April * 100, taxed 20%
+          ["commitment", 85_000, 17_000, 1], # 100_000 - 10_000 - 2_500 (2 March) - 2_500 (April), taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
+      )
+      expect(comparable_amounts(invoice)).to eq(
+        totals: {
+          fees_amount_cents: 100_000, # 10_000 subscription + 2_500 charge + 87_500 true-up
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 100_000, # 100_000 - 0
+          taxes_amount_cents: 20_000, # 100_000 * 20%
+          sub_total_including_taxes_amount_cents: 120_000, # 100_000 + 20_000
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 120_000 # 100_000 fees + 20_000 taxes
+        },
+        fees: [
+          ["charge", 2_500, 500, 25], # 25 units carried into April * 100, taxed 20%
+          ["commitment", 87_500, 17_500, 1], # 100_000 - 10_000 - 2_500 (2 March), taxed 20%
+          ["subscription", 10_000, 2_000, 1] # 31 days of 31, taxed 20%
+        ]
+      )
+    end
+  end
 end
