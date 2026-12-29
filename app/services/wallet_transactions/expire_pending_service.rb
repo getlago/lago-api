@@ -30,6 +30,7 @@ module WalletTransactions
 
     def call
       result.wallet_transaction = wallet_transaction
+      return result if wallet_transaction.organization.billing_paused?
 
       return result unless expirable?
 

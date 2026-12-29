@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Invoice < ApplicationRecord
+  include BillingPausable
   include PreloadableAggregations
 
   include AASM

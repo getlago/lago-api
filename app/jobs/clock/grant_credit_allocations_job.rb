@@ -11,7 +11,7 @@ module Clock
     private
 
     def due_catalog_wallet_ids
-      CatalogWalletCreditAllocation.due_for_grant(Time.current)
+      CatalogWalletCreditAllocation.due_for_grant(Time.current).without_paused_billing
         .joins(catalog_wallet: :customer).merge(CatalogWallet.kept)
         .where(customers: {deleted_at: nil})
         .distinct.order(:catalog_wallet_id).pluck(:catalog_wallet_id)

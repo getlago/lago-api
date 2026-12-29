@@ -21,6 +21,13 @@ module Wallets
       customer = Customer.find_by(id: customer_id, organization_id:)
       return result if customer.nil?
       return result unless customer.wallets.active.exists?
+
+      if customer.organization.billing_paused?
+        # The sweep refreshes it after the reactivation.
+        customer.flag_wallets_for_refresh
+        return skipped(:billing_paused)
+      end
+
       return skipped(:not_covered) unless covered?(customer)
 
       # Without a watermark nothing says which buckets to expect, so a consistent read would buy nothing.

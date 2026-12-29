@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class PendingViesCheck < ApplicationRecord
+  include BillingPausable
+
   ERROR_TYPE_MAPPING = {
     Valvat::RateLimitError => "rate_limit",
     Valvat::Timeout => "timeout",

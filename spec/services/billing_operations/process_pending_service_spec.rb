@@ -48,6 +48,18 @@ RSpec.describe BillingOperations::ProcessPendingService do
     expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    it "leaves the due operations unprocessed" do
+      expect(result).to be_success
+      expect(Invoice.where(organization:)).to be_empty
+      expect(periodic.reload.processed_at).to be_nil
+    end
+  end
+
   context "when the organization requests deletion before the next renewal" do
     let(:next_cycle) { Time.utc(2026, 2, 1) }
     let(:change_time) { next_cycle - 10.minutes }

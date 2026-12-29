@@ -11,6 +11,7 @@ module Clock
       return if organization_ids.empty?
 
       UsageMonitoring::SubscriptionActivity
+        .without_paused_billing
         .where(organization_id: organization_ids, enqueued: false)
         .distinct
         .pluck(:organization_id)
@@ -19,6 +20,7 @@ module Clock
         end
 
       UsageMonitoring::ContractActivity
+        .without_paused_billing
         .where(organization_id: organization_ids, enqueued: false)
         .distinct
         .pluck(:organization_id)
