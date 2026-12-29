@@ -276,6 +276,19 @@ RSpec.describe Fees::EstimateInstant::BatchPayInAdvanceService do
         end
       end
 
+      context "when the event has zero units and the charge no fixed amount" do
+        let(:charge) { create(:percentage_charge, :pay_in_advance, plan:, billable_metric:, properties: {rate: "10", fixed_amount: "0"}) }
+        let(:properties) { {billable_metric.field_name => 0} }
+
+        it "returns a zero amount with a zero unit amount" do
+          expect(subject.call.fees.sole).to include(
+            units: 0,
+            amount_cents: 0, # 0 * 10%
+            precise_unit_amount: 0 # not 0 / 0, which is NaN
+          )
+        end
+      end
+
       context "when the event has negative units" do
         let(:charge) { create(:percentage_charge, :pay_in_advance, plan:, billable_metric:, properties: {rate: "10", fixed_amount: "2"}) }
         let(:properties) { {billable_metric.field_name => -2} }
