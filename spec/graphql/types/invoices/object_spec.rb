@@ -6,6 +6,7 @@ RSpec.describe Types::Invoices::Object do
   subject { described_class }
 
   it "has the expected fields with correct types" do
+    expect(subject).to have_field(:payment_term).of_type("PaymentTerm!")
     expect(subject).to have_field(:customer).of_type("Customer!")
     expect(subject).to have_field(:billing_entity).of_type("BillingEntity!")
 
@@ -31,6 +32,8 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:coupons_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:credit_notes_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:fees_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_before_tax_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_after_tax_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_credit_amount_cents).of_type("BigInt!")
     expect(subject).to have_field(:prepaid_granted_credit_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:prepaid_purchased_credit_amount_cents).of_type("BigInt")
@@ -69,6 +72,7 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:credit_notes).of_type("[CreditNote!]")
     expect(subject).to have_field(:fees).of_type("[Fee!]")
     expect(subject).to have_field(:invoice_subscriptions).of_type("[InvoiceSubscription!]")
+    expect(subject).to have_field(:product_catalog_contracts).of_type("[InvoiceProductCatalogContract!]")
     expect(subject).to have_field(:subscriptions).of_type("[Subscription!]")
 
     expect(subject).to have_field(:external_hubspot_integration_id).of_type("String")
@@ -84,6 +88,16 @@ RSpec.describe Types::Invoices::Object do
     expect(subject).to have_field(:regenerated_invoice_id).of_type("String")
     expect(subject).to have_field(:voided_at).of_type("ISO8601DateTime")
     expect(subject).to have_field(:voided_invoice_id).of_type("String")
+  end
+
+  describe "wallet credits" do
+    let(:invoice) { build(:invoice, invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 2_000, prepaid_credit_after_tax_amount_cents: 1_000) }
+
+    it "keeps both stages separate from legacy credit" do
+      expect(run_graphql_field("Invoice.walletCreditBeforeTaxAmountCents", invoice)).to eq(2_000)
+      expect(run_graphql_field("Invoice.walletCreditAfterTaxAmountCents", invoice)).to eq(1_000)
+      expect(run_graphql_field("Invoice.prepaidCreditAmountCents", invoice)).to eq(0)
+    end
   end
 
   describe "#subscriptions" do
@@ -141,6 +155,37 @@ RSpec.describe Types::Invoices::Object do
         "Alpha Plan",
         "Zebra Plan"
       ])
+    end
+  end
+
+  describe "#product_catalog_contracts" do
+    subject(:contracts) { run_graphql_field("Invoice.productCatalogContracts", invoice) }
+
+    let(:invoice) { create(:invoice) }
+
+    context "without contract fees" do
+      it { is_expected.to be_nil }
+    end
+
+    context "with a contract invoice without product fees" do
+      let(:invoice) { create(:invoice, invoice_type: :contract) }
+
+      it { is_expected.to eq([]) }
+    end
+
+    context "with contract fees" do
+      let(:contract) { create(:contract, organization: invoice.organization, customer: invoice.customer) }
+      let(:contract_rate_card) { create(:contract_rate_card, organization: invoice.organization, contract:) }
+
+      before do
+        create(:fee, invoice:, subscription: nil, fee_type: :product,
+          invoiceable: contract_rate_card.rate_card.product, contract:, contract_rate_card:,
+          rate_card_rate: create(:rate_card_rate, organization: invoice.organization, rate_card: contract_rate_card.rate_card))
+      end
+
+      it "groups the fees by contract" do
+        expect(contracts.map(&:contract)).to eq([contract])
+      end
     end
   end
 

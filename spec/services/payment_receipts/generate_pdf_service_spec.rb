@@ -112,6 +112,62 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
       end
     end
 
+    context "when related to a credit purchase invoice" do
+      subject(:receipt_text) do
+        document = Nokogiri::HTML(payment_receipt_generate_service.call.payment_receipt.file.download)
+        document.css("style").remove
+        document.xpath("//body//text()").map(&:text).join(" ").squish
+      end
+
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, name: "Main credits", invoice_display_name: "API credits") }
+      let(:entry) do
+        create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, credit_amount_cents: 10_000)
+      end
+      let(:invoice) do
+        create(
+          :invoice,
+          :credit_purchase,
+          organization:,
+          customer:,
+          status: :finalized,
+          currency: "EUR",
+          fees_amount_cents: 8_000,
+          sub_total_excluding_taxes_amount_cents: 8_000,
+          taxes_amount_cents: 1_600,
+          sub_total_including_taxes_amount_cents: 9_600,
+          total_amount_cents: 9_600
+        )
+      end
+
+      let(:fee) do
+        create(
+          :credit_purchase_fee,
+          organization:,
+          invoice:,
+          wallet_transaction: entry,
+          invoice_display_name: nil,
+          amount_cents: 8_000,
+          precise_amount_cents: 8_000,
+          amount_currency: "EUR",
+          units: 100,
+          precise_unit_amount: 0.8,
+          unit_amount_cents: 80
+        )
+      end
+
+      before do
+        # 8000 * 20 / 100 = 1600
+        create(:fee_applied_tax, fee:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600)
+        create(:invoice_applied_tax, invoice:, tax_name: "VAT", tax_rate: 20, amount_cents: 1_600, fees_amount_cents: 8_000, taxable_base_amount_cents: 8_000)
+      end
+
+      it "prints the purchase line, then the totals" do
+        expect(receipt_text).to include("Item Units Unit price Tax rate Amount Prepaid credits - API credits 100 €0.80 20.0% €80.00")
+        expect(receipt_text).to include("Subtotal (excl. tax) €80.00 VAT (20.0% on €80.00) €16.00")
+        expect(receipt_text).to include("Total €96.00")
+      end
+    end
+
     context "with already generated file" do
       before do
         payment_receipt.file.attach(
@@ -190,6 +246,21 @@ RSpec.describe PaymentReceipts::GeneratePdfService do
 
       context "with FR country" do
         let(:country) { "FR" }
+
+        context "when the organization is a sandbox" do
+          let(:sandbox_organization) { create(:organization, :sandbox, production_organization: organization) }
+          let(:sandbox_customer) { create(:customer, organization: sandbox_organization) }
+          let(:invoice) { create(:invoice, customer: sandbox_customer, status: :finalized, organization: sandbox_organization) }
+          let(:payment_receipt) { create(:payment_receipt, payment:, organization: sandbox_organization) }
+
+          it "does not attach the CII XML" do
+            result = described_class.call(payment_receipt:, context:)
+
+            expect(EInvoices::Payments::Cii::CreateService).not_to have_received(:call)
+            expect(Utils::PdfAttachmentService).not_to have_received(:call!)
+            expect(result.payment_receipt.file).to be_present
+          end
+        end
 
         it "generates the payment_receipt with attached cii xml synchronously" do
           result = described_class.call(payment_receipt:, context:)

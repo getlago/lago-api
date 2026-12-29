@@ -16,8 +16,8 @@ RSpec.describe V2::ContractSerializer do
       customer:,
       catalog_plan:,
       external_id: "contract-42",
+      code: "annual",
       name: "Annual deal",
-      billing_time: :anniversary,
       consolidate_invoice: false,
       purchase_order_number: "PO-42",
       started_at: Time.zone.parse("2026-01-10T08:00:00Z"),
@@ -33,12 +33,14 @@ RSpec.describe V2::ContractSerializer do
     {
       lago_id: contract.id,
       external_id: "contract-42",
+      code: "annual",
       lago_customer_id: customer.id,
       external_customer_id: customer.external_id,
       name: "Annual deal",
       plan_code: "enterprise",
+      sync_from_plan: true,
+      currency: "EUR",
       status: "terminated",
-      billing_time: "anniversary",
       consolidate_invoice: false,
       purchase_order_number: "PO-42",
       billing_anchor_date: nil,
@@ -97,6 +99,45 @@ RSpec.describe V2::ContractSerializer do
         flat_payload.merge(applied_rate_cards: expected.map { V2::ContractAppliedRateCardSerializer.new(it).serialize })
       )
     end
+
+    it "reads stored cursors and loads only units history in one query" do
+      statements = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, payload|
+        statements << payload[:sql] if payload[:sql].include?("billing_operations")
+      end
+
+      payload
+
+      expect(statements.size).to eq(1)
+      expect(statements.sole).to include('"billing_operations"."reason" =')
+      expect(statements.sole).to include('"billing_operations"."units"')
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
+  end
+
+  context "with the applied_rate_cards expansion of filtered cards" do
+    let(:options) { {includes: %i[applied_rate_cards]} }
+    let(:product) { create(:product, organization:) }
+
+    before do
+      3.times do
+        rate_card = create(:rate_card, organization:, product:, product_filter: create(:product_filter, organization:, product:))
+        create(:contract_rate_card, organization:, contract:, rate_card:)
+      end
+    end
+
+    it "loads the products and filters once for all the cards, which the contract webhooks render too" do
+      queries = Hash.new(0)
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |_name, _start, _finish, _id, event|
+        %w[products product_filters].each { |table| queries[table] += 1 if event[:sql].include?(%(FROM "#{table}")) }
+      end
+
+      expect(payload[:applied_rate_cards].count { it[:product_filter_code] }).to eq(3)
+      expect(queries).to eq("products" => 1, "product_filters" => 1)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+    end
   end
 
   context "with the plan expansion" do
@@ -124,7 +165,7 @@ RSpec.describe V2::ContractSerializer do
       let(:catalog_plan) { nil }
 
       it "renders it as null" do
-        expect(payload).to eq(flat_payload.merge(plan_code: nil, plan: nil))
+        expect(payload).to eq(flat_payload.merge(plan_code: nil, sync_from_plan: false, plan: nil))
       end
     end
   end
@@ -162,11 +203,38 @@ RSpec.describe V2::ContractSerializer do
     end
   end
 
+  context "with the taxes expansion" do
+    let(:options) { {includes: %i[taxes]} }
+    # Created before their links, in the reverse order: listed by the taxes instead of the links,
+    # they would come the other way around.
+    let(:vat) { create(:tax, organization:, created_at: 2.days.ago) }
+    let(:gst) { create(:tax, organization:, created_at: 1.day.ago) }
+
+    before do
+      # Linked oldest first, the reverse of the listed order.
+      create(:contract_applied_tax, contract:, tax: gst, created_at: 2.minutes.ago)
+      create(:contract_applied_tax, contract:, tax: vat, created_at: 1.minute.ago)
+      # A discarded tax whose link was kept, and the tax of another contract.
+      create(:contract_applied_tax, contract:).tax.discard!
+      create(:contract_applied_tax, contract: other_contract)
+    end
+
+    it "embeds the contract's kept taxes, the latest linked first" do
+      expect(payload).to eq(flat_payload.merge(taxes: [vat, gst].map { V2::TaxSerializer.new(it).serialize }))
+    end
+
+    it "reads them in one query" do
+      contract.reload
+
+      expect(capture_sql { payload }.grep(/FROM "(?:taxes|contracts_taxes)"/).size).to eq(1)
+    end
+  end
+
   context "with every expansion" do
-    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards]} }
+    let(:options) { {includes: %i[invoice_custom_sections customer plan applied_rate_cards taxes]} }
 
     it "embeds them all" do
-      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections])
+      expect(payload.keys).to match_array([*flat_payload.keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections, :taxes])
     end
   end
 end

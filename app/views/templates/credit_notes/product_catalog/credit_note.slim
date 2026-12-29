@@ -110,6 +110,11 @@ html lang=I18n.locale
               tr.row--summary
                 td.document-cell.cell--description.cell--summary.body-2 = I18n.t('credit_note.coupon_adjustment')
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(coupons_adjustment_amount)
+            - wallet_credit = wallet_adjustment_amount_cents
+            - if wallet_credit.positive?
+              tr.row--summary
+                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.wallet_credits')
+                td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(Money.new(wallet_credit, currency))
             - unless for_credit_invoice?
               tr.row--summary
                 td.document-cell.cell--description.cell--summary.body-2 = I18n.t('credit_note.sub_total_without_tax')

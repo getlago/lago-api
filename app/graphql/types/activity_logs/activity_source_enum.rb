@@ -3,6 +3,8 @@
 module Types
   module ActivityLogs
     class ActivitySourceEnum < Types::BaseEnum
+      graphql_name "ActivitySourceEnum"
+
       description "Activity Logs source enums"
 
       [:api, :front, :system].each do |source|

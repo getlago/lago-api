@@ -4,6 +4,8 @@ module Types
   module UsageMonitoring
     module Alerts
       class CreateInput < BaseInputObject
+        graphql_name "CreateInput"
+
         argument :alert_type, Types::UsageMonitoring::Alerts::AlertTypeEnum, required: true
 
         argument :billable_metric_id, ID, required: false

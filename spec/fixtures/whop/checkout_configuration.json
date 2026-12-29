@@ -1,0 +1,8 @@
+{
+  "id": "ch_Lago1234567890",
+  "account_id": "biz_Lago1234567890",
+  "mode": "payment",
+  "purchase_url": "https://whop.com/checkout/ch_Lago1234567890",
+  "redirect_url": "https://example.com/success",
+  "metadata": {}
+}

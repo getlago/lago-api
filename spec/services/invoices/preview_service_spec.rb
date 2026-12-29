@@ -44,7 +44,7 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
     context "with Lago premium", :premium do
       context "when customer does not exist" do
         it "returns an error" do
-          result = described_class.new(customer: nil, subscriptions: [subscription]).call
+          result = described_class.call(customer: nil, subscriptions: [subscription])
 
           expect(result).not_to be_success
           expect(result.error.error_code).to eq("customer_not_found")
@@ -473,6 +473,23 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
                 expect(fixed_charge_fee.amount_cents).to eq(54_839)
               end
             end
+
+            context "when the customer is not in UTC" do
+              let(:customer) { build(:customer, organization:, billing_entity:, timezone: "America/Los_Angeles") }
+              let(:timestamp) { Time.find_zone("America/Los_Angeles").parse("2024-03-15 12:00") }
+
+              it "prorates on the days of the customer timezone" do
+                travel_to(timestamp) do
+                  result = preview_service.call
+
+                  expect(result).to be_success
+
+                  # March 15 to March 31 is 17 days out of 31: 100 * 1000 * 17 / 31 = 54838.7
+                  fixed_charge_fee = result.invoice.fees.find { |f| f.fee_type == "fixed_charge" }
+                  expect(fixed_charge_fee.amount_cents).to eq(54_839)
+                end
+              end
+            end
           end
         end
 
@@ -610,6 +627,33 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
               travel_to(timestamp) { preview_service.call }
 
               expect(Events::BillingPeriodFilterService).to have_received(:for_charges!)
+            end
+
+            context "with a coupon spread across the fees and a wallet limited to the billable metric" do
+              let(:applied_coupon) do
+                build(:applied_coupon, customer:, amount_cents: 1, amount_currency: plan.amount_currency)
+              end
+              let(:wallet) do
+                create(:wallet, customer:, balance_cents: 10_000, credits_balance: 100.0)
+              end
+
+              before { create(:wallet_target, wallet:, billable_metric:) }
+
+              it "applies whole cents of prepaid credit", transaction: false do
+                travel_to(timestamp) do
+                  result = described_class.call(customer:, subscriptions:, applied_coupons: [applied_coupon])
+
+                  expect(result).to be_success
+                  # The 1-cent coupon splits 6/2538 and 2532/2538 between the subscription and charge fees.
+                  expect(result.invoice.coupons_amount_cents).to eq(1)
+                  expect(result.invoice.fees.map(&:precise_coupons_amount_cents)).to all(satisfy { it != it.round })
+                  # The charge fee with its 50% tax, plus the 0.5 that reconciles the 3805.5 caps with the 3806 invoice
+                  # total, has a fraction of a cent: the wallet pays it rounded.
+                  expect(result.invoice.prepaid_credit_amount_cents).to eq(3797)
+                  # The subscription fee stays due: 3806 - 3797. A fractional credit would truncate it to 8.
+                  expect(result.invoice.total_amount_cents).to eq(9)
+                end
+              end
             end
 
             context "with provider taxes on a charge split by grouped_by" do
@@ -1798,7 +1842,7 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
 
           it "creates preview invoice for 2 days with applied coupons" do
             travel_to(timestamp) do
-              result = described_class.new(customer:, subscriptions: [subscription], applied_coupons: [applied_coupon]).call
+              result = described_class.call(customer:, subscriptions: [subscription], applied_coupons: [applied_coupon])
 
               expect(result).to be_success
               expect(result.invoice.organization).to eq(organization)

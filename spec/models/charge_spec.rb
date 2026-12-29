@@ -14,12 +14,58 @@ RSpec.describe Charge do
 
   it { is_expected.to validate_presence_of(:code) }
 
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:charge_model)
+        .validating
+        .with_values(%i[standard graduated package percentage volume graduated_percentage custom dynamic])
+      expect(subject).to define_enum_for(:regroup_paid_fees).with_values(invoice: 0)
+    end
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:organization)
       expect(subject).to have_many(:filters).dependent(:destroy)
       expect(subject).to have_one(:applied_pricing_unit)
       expect(subject).to have_one(:pricing_unit).through(:applied_pricing_unit)
+    end
+  end
+
+  describe "Scopes" do
+    describe ".pay_in_advance" do
+      let(:pay_in_advance_charge) { create(:standard_charge, pay_in_advance: true) }
+
+      before do
+        pay_in_advance_charge
+        create(:standard_charge, pay_in_advance: false)
+      end
+
+      it "returns the charges paid in advance" do
+        expect(described_class.pay_in_advance).to eq([pay_in_advance_charge])
+      end
+    end
+
+    describe ".parents" do
+      let(:parent_charge) { create(:standard_charge) }
+
+      before { create(:standard_charge, parent: parent_charge) }
+
+      it "returns the charges without a parent" do
+        expect(described_class.parents).to eq([parent_charge])
+      end
+    end
+  end
+
+  describe "soft deletion" do
+    let(:discarded_charge) { create(:standard_charge) }
+
+    before { discarded_charge.discard! }
+
+    it "hides discarded charges behind the default scope" do
+      expect(discarded_charge.deleted_at).to be_present
+      expect(described_class.all).not_to include(discarded_charge)
+      expect(described_class.with_discarded).to include(discarded_charge)
     end
   end
 

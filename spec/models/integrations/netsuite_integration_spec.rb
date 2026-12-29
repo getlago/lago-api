@@ -7,6 +7,14 @@ RSpec.describe Integrations::NetsuiteIntegration do
 
   it { is_expected.to validate_presence_of(:name) }
 
+  it do
+    expect(subject).to validate_presence_of(:connection_id)
+    expect(subject).to validate_presence_of(:client_secret)
+    expect(subject).to validate_presence_of(:client_id)
+    expect(subject).to validate_presence_of(:account_id)
+    expect(subject).to validate_presence_of(:script_endpoint_url)
+  end
+
   describe "validations" do
     it "validates uniqueness of the code" do
       expect(netsuite_integration).to validate_uniqueness_of(:code).scoped_to(:organization_id)

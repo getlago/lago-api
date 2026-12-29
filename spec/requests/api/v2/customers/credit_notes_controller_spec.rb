@@ -20,6 +20,7 @@ RSpec.describe Api::V2::Customers::CreditNotesController do
     subject(:request) { get_with_token(organization, path, params) }
 
     include_examples "requires API permission", "credit_note", "read"
+    it_behaves_like "a v2 credit note list with wallet adjustments"
 
     it "returns the customer's credit notes as a v2 cursor page" do
       request

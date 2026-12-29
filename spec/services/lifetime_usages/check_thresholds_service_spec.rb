@@ -53,10 +53,10 @@ RSpec.describe LifetimeUsages::CheckThresholdsService, transaction: false do
     end
 
     context "when there is tax provider error" do
-      let(:error_result) { Invoices::ProgressiveBillingService::Result.new.unknown_tax_failure!(code: "tax_error", message: "") }
+      let(:error_result) { Invoices::ProgressiveBilling::UsageThresholdService::Result.new.unknown_tax_failure!(code: "tax_error", message: "") }
 
       before do
-        allow(Invoices::ProgressiveBillingService).to receive(:call).and_return(error_result)
+        allow(Invoices::ProgressiveBilling::UsageThresholdService).to receive(:call).and_return(error_result)
       end
 
       it "creates a pending invoice without raising error" do
@@ -186,6 +186,31 @@ RSpec.describe LifetimeUsages::CheckThresholdsService, transaction: false do
     it "does not create an invoice for the current usage" do
       expect { service.call }.not_to change(Invoice, :count)
       expect(subscription.invoices.progressive_billing).to be_empty
+    end
+  end
+
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:current_usage_amount_cents) { 20 }
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:subscription) { create(:subscription, customer: create(:customer, organization: paused_organization)) }
+
+    before do
+      create(:usage_threshold, plan: subscription.plan, amount_cents: 10)
+      charge
+    end
+
+    it "does not create a progressive billing invoice" do
+      expect { service.call }.not_to change(Invoice, :count)
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "creates the invoice for the passed threshold" do
+        expect { service.call }.to change(Invoice, :count).by(1)
+      end
     end
   end
 end

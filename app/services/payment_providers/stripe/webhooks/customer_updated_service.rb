@@ -11,11 +11,19 @@ module PaymentProviders
             return result if deleted_stripe_customer.present?
             return handle_missing_customer
           end
+          return result if stripe_customer.shared_payment_token_only?
 
-          PaymentProviderCustomers::Stripe::UpdatePaymentMethodService.call(
+          update_result = PaymentProviderCustomers::Stripe::UpdatePaymentMethodService.call(
             stripe_customer:,
             payment_method_id: payment_method_id
           )
+
+          # NOTE: The customer can be deleted between the link lookup and the payment method update.
+          if update_result.error.is_a?(BaseService::ServiceFailure) && update_result.error.code.to_s == "deleted_customer"
+            result
+          else
+            update_result
+          end
         rescue ActiveRecord::RecordInvalid => e
           result.record_validation_failure!(record: e.record)
         end

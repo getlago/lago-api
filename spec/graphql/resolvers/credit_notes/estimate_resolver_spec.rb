@@ -16,6 +16,7 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
           maxCreditableAmountCents
           maxRefundableAmountCents
           couponsAdjustmentAmountCents
+          walletCreditBeforeTaxAdjustmentAmountCents
           taxesRate
           items { amountCents fee { id } }
           appliedTaxes { id amountCents }
@@ -76,6 +77,7 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
     expect(estimate_response["maxCreditableAmountCents"]).to eq("50")
     expect(estimate_response["maxRefundableAmountCents"]).to eq("0")
     expect(estimate_response["couponsAdjustmentAmountCents"]).to eq("50")
+    expect(estimate_response["walletCreditBeforeTaxAdjustmentAmountCents"]).to eq("0")
     expect(estimate_response["items"].first["amountCents"]).to eq("50")
     expect(estimate_response["appliedTaxes"]).to be_blank
   end
@@ -121,6 +123,25 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
       expect(invoice.reload).to have_attributes(status: "finalized", total_amount_cents: 100)
     end
 
+    context "when the wallet paid before tax" do
+      before do
+        invoice.update!(invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 50,
+          sub_total_excluding_taxes_amount_cents: 50, sub_total_including_taxes_amount_cents: 50,
+          total_amount_cents: 50, total_paid_amount_cents: 50)
+        fee.update!(precise_wallet_coverage_before_tax_amount_cents: 50)
+      end
+
+      it "includes the wallet share of a partial credit" do
+        result = execute_graphql(current_user: membership.user, current_organization: graphql_organization,
+          permissions: "credit_notes:create", query:, variables: {invoiceId: invoice.id, items: [{feeId: fee.id, amountCents: 40}]})
+
+        expect(result.dig("data", "creditNoteEstimate")).to include(
+          "walletCreditBeforeTaxAdjustmentAmountCents" => "20", # 40% of the 50 cents paid by the wallet.
+          "subTotalExcludingTaxesAmountCents" => "20"
+        )
+      end
+    end
+
     context "when the product catalog flag is disabled" do
       before { Organization.find(organization.id).disable_feature_flag!(:product_catalog) }
 
@@ -142,6 +163,33 @@ RSpec.describe Resolvers::CreditNotes::EstimateResolver, :premium do
         variables: {invoiceId: invoice.id, items: [{feeId: foreign_fee.id, amountCents: 40}]})
 
       expect_not_found(result)
+    end
+  end
+
+  context "when invoice is a credit purchase" do
+    let(:invoice) do
+      create(:invoice, :credit_purchase, organization:, customer:, payment_status: :succeeded, currency: "EUR", fees_amount_cents: 100,
+        total_amount_cents: 100, total_paid_amount_cents: 100)
+    end
+    let(:fees) { [create(:credit_purchase_fee, invoice:, amount_cents: 100, precise_amount_cents: 100)] }
+    let(:credit) { nil }
+
+    it "returns an invalid type or status error" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: "credit_notes:create",
+        query:,
+        variables: {
+          invoiceId: invoice.id,
+          items: fees.map { |f| {feeId: f.id, amountCents: 50} }
+        }
+      )
+
+      expect(result["errors"].sole.slice("message", "extensions")).to eq(
+        "message" => "Method Not Allowed",
+        "extensions" => {"status" => 405, "code" => "invalid_type_or_status"}
+      )
     end
   end
 

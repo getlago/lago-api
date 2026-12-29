@@ -72,6 +72,21 @@ FactoryBot.define do
     end
   end
 
+  factory :fonoa_integration, class: "Integrations::FonoaIntegration" do
+    organization
+    type { "Integrations::FonoaIntegration" }
+    code { "fonoa" }
+    name { "Fonoa Integration" }
+
+    settings do
+      {environment: "test", lookup_enabled: false}
+    end
+
+    secrets do
+      {api_key: SecureRandom.uuid}.to_json
+    end
+  end
+
   factory :xero_integration, class: "Integrations::XeroIntegration" do
     organization
     type { "Integrations::XeroIntegration" }
@@ -80,6 +95,21 @@ FactoryBot.define do
 
     secrets do
       {connection_id: SecureRandom.uuid}.to_json
+    end
+  end
+
+  factory :quickbooks_integration, class: "Integrations::QuickbooksIntegration" do
+    organization
+    type { "Integrations::QuickbooksIntegration" }
+    code { "quickbooks" }
+    name { "QuickBooks Integration" }
+
+    secrets do
+      {connection_id: "quickbooks-test-connection"}.to_json
+    end
+
+    settings do
+      {realm_id: "1234567890", sandbox: false, sync_invoices: false, sync_credit_notes: false, sync_payments: false}
     end
   end
 
@@ -116,6 +146,21 @@ FactoryBot.define do
 
     settings do
       {instance_id: SecureRandom.uuid}
+    end
+  end
+
+  factory :agent_storefront_integration, class: "Integrations::AgentStorefrontIntegration" do
+    organization
+    type { "Integrations::AgentStorefrontIntegration" }
+    code { "agent_storefront" }
+    name { "Agent Storefront" }
+
+    transient do
+      stripe_provider { association(:stripe_provider, organization:, strategy: :create) }
+    end
+
+    settings do
+      {payment_provider_code: stripe_provider.code, scope: "#{code}:use"}
     end
   end
 end

@@ -167,6 +167,43 @@ RSpec.describe PaymentRequests::Payments::StripeService do
       end
     end
 
+    context "when the invoice currency is HUF, which Stripe reads in hundredths" do
+      let(:invoices) { [invoice_1] }
+
+      let(:invoice_1) do
+        create(
+          :invoice,
+          organization:,
+          customer:,
+          total_amount_cents: 50_000,
+          currency: "HUF",
+          ready_for_payment_processing: true
+        )
+      end
+
+      it "sends the unit amount in Stripe units" do
+        described_class.call(:generate_payment_url, payment_request)
+
+        expect(::Stripe::Checkout::Session)
+          .to have_received(:create)
+          .with(
+            hash_including(
+              line_items: [
+                {
+                  quantity: 1,
+                  price_data: {
+                    currency: "huf",
+                    unit_amount: 5_000_000, # 50_000 HUF * 100
+                    product_data: {name: invoice_1.number}
+                  }
+                }
+              ]
+            ),
+            hash_including({api_key: an_instance_of(String)})
+          )
+      end
+    end
+
     context "with an error on Stripe" do
       before do
         allow(::Stripe::Checkout::Session).to receive(:create)
@@ -307,6 +344,42 @@ RSpec.describe PaymentRequests::Payments::StripeService do
       it "sends a payment requested email" do
         expect { result }.to have_enqueued_mail(PaymentRequestMailer, :requested)
           .with(params: {payment_request:}, args: [])
+      end
+
+      context "when authentication fails for a payment that includes a credit purchase" do
+        let(:invoice_1) do
+          create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 200, currency: "EUR", ready_for_payment_processing: true)
+        end
+        let(:stripe_payment) { super().with(status: "requires_payment_method", error_code: "authentication_required") }
+        let(:stripe_payment_provider) { create(:stripe_provider, organization:, code:, supports_3ds: true) }
+        let(:stripe_customer) { create(:stripe_customer, customer:, payment_provider: stripe_payment_provider) }
+        let(:payment) do
+          create(:payment, payable: payment_request, provider_payment_id: stripe_payment.id,
+            payment_provider: stripe_payment_provider, payment_provider_customer: stripe_customer)
+        end
+
+        shared_examples "a failed payment request" do
+          it "updates both invoices and resolves the credit purchase" do
+            expect { result }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice_1, :failed)
+            expect(result.payable).to be_payment_failed
+            expect(invoice_1.reload).to be_payment_failed
+            expect(invoice_1).to be_credit_purchase_payment_refused
+            expect(invoice_2.reload).to be_payment_failed
+          end
+        end
+
+        it_behaves_like "a failed payment request"
+
+        context "when the customer uses a one-time checkout link" do
+          let(:payment) { nil }
+          let(:stripe_payment) do
+            super().with(metadata: {lago_payable_type: "PaymentRequest", lago_payable_id: payment_request.id, payment_type: "one-time"})
+          end
+
+          before { stripe_customer }
+
+          it_behaves_like "a failed payment request"
+        end
       end
     end
 

@@ -86,4 +86,20 @@ RSpec.describe Mutations::AdjustedFees::Preview do
       expect(data["preciseUnitAmount"]).to eq(500)
     end
   end
+
+  context "with a unit amount of a huge exponent" do
+    let(:input) { super().merge(unitPreciseAmount: "1e200000000") }
+
+    it "returns a validation error" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input:}
+      )
+
+      expect_unprocessable_entity(result, details: {unitPreciseAmount: ["value_is_out_of_range"]})
+    end
+  end
 end

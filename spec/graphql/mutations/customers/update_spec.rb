@@ -177,6 +177,47 @@ RSpec.describe Mutations::Customers::Update do
     end
   end
 
+  context "with an applied dunning campaign", :premium do
+    let(:dunning_campaign_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            appliedDunningCampaign { id }
+          }
+        }
+      GQL
+    end
+    let(:organization) { create(:organization, premium_integrations: ["auto_dunning"]) }
+    let(:dunning_campaign) { create(:dunning_campaign, organization:) }
+
+    it "applies a dunning campaign of the organization" do
+      result = execute_query(
+        query: dunning_campaign_mutation,
+        input: {id: customer.id, externalId: customer.external_id, appliedDunningCampaignId: dunning_campaign.id}
+      )
+
+      expect(result["data"]["updateCustomer"]["appliedDunningCampaign"]["id"]).to eq(dunning_campaign.id)
+    end
+
+    context "when the dunning campaign belongs to another organization" do
+      let(:dunning_campaign) { create(:dunning_campaign, organization: create(:organization)) }
+
+      it "returns an error and does not apply the campaign" do
+        result = nil
+
+        expect {
+          result = execute_query(
+            query: dunning_campaign_mutation,
+            input: {id: customer.id, externalId: customer.external_id, appliedDunningCampaignId: dunning_campaign.id}
+          )
+        }.not_to change { customer.reload.applied_dunning_campaign_id }
+
+        expect_graphql_error(result:, message: "Resource not found")
+      end
+    end
+  end
+
   context "with premium feature", :premium do
     it "updates a customer" do
       result = execute_query(
@@ -223,6 +264,77 @@ RSpec.describe Mutations::Customers::Update do
       expect(result_data["timezone"]).to eq("TZ_EUROPE_PARIS")
       expect(result_data["providerCustomer"]).to be_present
       expect(result_data["metadata"]).to be_present
+    end
+  end
+
+  context "with a Fonoa link" do
+    let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+    let(:mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            integrationCustomers {
+              ... on FonoaCustomer {
+                id
+                integrationType
+                integrationCode
+                code
+                category
+                isDefault
+              }
+            }
+          }
+        }
+      GQL
+    end
+    let(:input) do
+      {
+        id: customer.id,
+        externalId: customer.external_id,
+        name: customer.name,
+        integrationCustomers: [fonoa_input]
+      }
+    end
+    let(:fonoa_input) { {integrationType: "fonoa", integrationCode: "fonoa_prod"} }
+
+    before { fonoa_integration }
+
+    it "creates the Fonoa link" do
+      perform_enqueued_jobs(only: IntegrationCustomers::CreateJob) { execute_query(query: mutation, input:) }
+
+      expect(customer.integration_customers.sole).to have_attributes(
+        type: "IntegrationCustomers::FonoaCustomer",
+        integration: fonoa_integration,
+        category: "tax",
+        is_default: true,
+        settings: {}
+      )
+    end
+
+    context "when the customer has the link" do
+      let(:fonoa_customer) do
+        create(:fonoa_customer, customer:, integration: fonoa_integration, is_default: true)
+      end
+      let(:fonoa_input) { {id: fonoa_customer.id, integrationType: "fonoa", integrationCode: "fonoa_prod"} }
+
+      it "keeps the link and returns it" do
+        result = execute_query(query: mutation, input:)
+
+        expect(result["data"]["updateCustomer"]["integrationCustomers"]).to eq(
+          [
+            {
+              "id" => fonoa_customer.id,
+              "integrationType" => "fonoa",
+              "integrationCode" => "fonoa_prod",
+              "code" => "fonoa_prod",
+              "category" => "tax",
+              "isDefault" => true
+            }
+          ]
+        )
+        expect(customer.integration_customers.reload).to eq([fonoa_customer])
+      end
     end
   end
 
@@ -282,6 +394,189 @@ RSpec.describe Mutations::Customers::Update do
 
       expect(result_data["paymentProviderCustomers"].map { |c| c["code"] }).to eq(["lago_manual"])
       expect(existing_connection.reload).to be_discarded
+    end
+  end
+
+  context "when a Stripe customer replaces customer_balance" do
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
+    let(:funding_section) do
+      create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+    end
+    let(:manual_section) { create(:invoice_custom_section, organization:) }
+    let(:provider_customer) do
+      create(
+        :stripe_customer,
+        customer:,
+        payment_provider: stripe_provider,
+        provider_customer_id: "cus_funding",
+        provider_payment_methods: %w[customer_balance]
+      )
+    end
+
+    before do
+      provider_customer
+      create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+      create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+    end
+
+    context "with the payment_provider_customers array" do
+      let(:array_mutation) do
+        <<~GQL
+          mutation($input: UpdateCustomerInput!) {
+            updateCustomer(input: $input) {
+              id
+              paymentProviderCustomers { id providerPaymentMethods }
+            }
+          }
+        GQL
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        result = execute_query(
+          query: array_mutation,
+          input: {
+            id: customer.id,
+            externalId: customer.external_id,
+            paymentProviderCustomers: [
+              {
+                id: provider_customer.id,
+                providerCustomerId: "cus_funding",
+                providerPaymentMethods: %w[sepa_debit card]
+              }
+            ]
+          }
+        )
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["updateCustomer"]["paymentProviderCustomers"])
+          .to eq([{"id" => provider_customer.id, "providerPaymentMethods" => %w[sepa_debit card]}])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+    end
+
+    context "with the legacy provider customer" do
+      let(:provider_payment_methods) { %w[sepa_debit card] }
+      let(:legacy_input) do
+        {
+          id: customer.id,
+          externalId: customer.external_id,
+          paymentProvider: "stripe",
+          paymentProviderCode: stripe_provider.code,
+          providerCustomer: {providerCustomerId: "cus_funding", providerPaymentMethods: provider_payment_methods}
+        }
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        result = execute_query(query: mutation, input: legacy_input)
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["updateCustomer"]["providerCustomer"]["providerPaymentMethods"]).to eq(%w[sepa_debit card])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+
+      context "when the payment methods keep customer_balance" do
+        let(:provider_payment_methods) { %w[customer_balance] }
+
+        it "keeps the funding instructions section attached" do
+          result = execute_query(query: mutation, input: legacy_input)
+
+          expect(result["errors"]).to be_nil
+          expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+          expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        end
+      end
+    end
+  end
+
+  context "with payment_term" do
+    let(:payment_term_mutation) do
+      <<~GQL
+        mutation($input: UpdateCustomerInput!) {
+          updateCustomer(input: $input) {
+            id
+            paymentTerm { termType days dayOfMonth monthOffset }
+          }
+        }
+      GQL
+    end
+
+    def update_payment_term(payment_term, **extra_input)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: payment_term_mutation,
+        variables: {input: {id: customer.id, externalId: customer.external_id, paymentTerm: payment_term, **extra_input}}
+      )
+    end
+
+    it "sets the payment term" do
+      result = update_payment_term({termType: "day_of_month", dayOfMonth: 15})
+
+      payment_term = result["data"]["updateCustomer"]["paymentTerm"]
+      expect(payment_term["termType"]).to eq("day_of_month")
+      expect(payment_term["dayOfMonth"]).to eq(15)
+      expect(payment_term["monthOffset"]).to eq(1)
+      expect(customer.reload.payment_term).to eq("term_type" => "day_of_month", "day_of_month" => 15, "month_offset" => 1)
+    end
+
+    it "clears the payment term when null is sent" do
+      customer.update!(payment_term: {term_type: "net", days: 30})
+
+      result = update_payment_term(nil)
+
+      expect(result["data"]["updateCustomer"]["paymentTerm"]).to be_nil
+      expect(customer.reload.payment_term).to be_nil
+    end
+
+    it "clears both fields when null is sent alongside a legacy alias" do
+      customer.update!(payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+
+      response = update_payment_term(nil, netPaymentTerm: 20)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm")).to be_nil
+      expect(customer.reload).to have_attributes(payment_term: nil, net_payment_term: nil)
+    end
+
+    it "rejects an invalid payment term" do
+      result = update_payment_term({termType: "net", days: -1})
+
+      expect_unprocessable_entity(result)
+      expect(customer.reload.payment_term).to be_nil
+    end
+
+    it "lets payment_term win over a conflicting alias" do
+      customer.update!(payment_term: {term_type: "net", days: 10}, net_payment_term: 10)
+
+      response = update_payment_term({termType: "net", days: 30}, netPaymentTerm: 60)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm", "days")).to eq(30)
+      expect(customer.reload).to have_attributes(payment_term: {"term_type" => "net", "days" => 30}, net_payment_term: 30)
+    end
+
+    it "accepts a null alias echoed back with a structured term" do
+      response = update_payment_term({termType: "end_of_month"}, netPaymentTerm: nil)
+
+      expect(response["errors"]).to be_nil
+      expect(response.dig("data", "updateCustomer", "paymentTerm", "termType")).to eq("end_of_month")
+      expect(customer.reload.net_payment_term).to be_nil
+    end
+
+    it "keeps existing draft invoice terms and due dates unchanged" do
+      draft = create(:invoice, :draft, customer:, organization:, payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+      original_due_date = draft.payment_due_date
+
+      response = update_payment_term({termType: "end_of_month"})
+
+      expect(response["errors"]).to be_nil
+      expect(draft.reload.payment_due_date).to eq(original_due_date)
+      expect(draft.payment_term).to eq("term_type" => "net", "days" => 30)
     end
   end
 end

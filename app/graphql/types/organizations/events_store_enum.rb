@@ -3,6 +3,8 @@
 module Types
   module Organizations
     class EventsStoreEnum < Types::BaseEnum
+      graphql_name "EventsStoreEnum"
+
       description "Organization events store values"
 
       Organization::EVENTS_STORES.values.each do |store|

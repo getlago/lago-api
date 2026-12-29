@@ -15,6 +15,10 @@ module PaymentRequests
             total_paid_amount_cents: total_paid_amount_cents(invoice)
           })
         end
+
+        payable.payments.where(payable_payment_status: :succeeded).find_each do |payment|
+          Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if payment.should_sync_payment?
+        end
       end
 
       def total_paid_amount_cents(invoice)

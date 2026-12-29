@@ -66,7 +66,7 @@ RSpec.describe Invoices::RetryService do
 
     context "when invoice does not exist" do
       it "returns an error" do
-        result = described_class.new(invoice: nil).call
+        result = described_class.call(invoice: nil)
 
         expect(result).not_to be_success
         expect(result.error.error_code).to eq("invoice_not_found")
@@ -113,6 +113,32 @@ RSpec.describe Invoices::RetryService do
 
       expect(invoice.reload.status).to eq("pending")
       expect(invoice.reload.tax_status).to eq("pending")
+    end
+
+    context "when the invoice is a failed credit purchase" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:) }
+      let(:purchase) { create(:invoice, :credit_purchase, organization:, customer:, status: :failed, tax_status: :failed) }
+      let(:wallet_transaction) do
+        create(
+          :catalog_wallet_transaction, :failed,
+          organization:, catalog_wallet: wallet, invoice: purchase, invoice_requires_successful_payment: false,
+          purchase_amount_cents: 8_000
+        )
+      end
+
+      before do
+        create(:anrok_customer, customer:, integration: create(:anrok_integration, organization:))
+        wallet_transaction
+      end
+
+      it "reopens it hidden with its entry pending, rather than as a pending invoice" do
+        result = described_class.call(invoice: purchase)
+
+        expect(result).to be_success
+        expect(result.invoice).to eq(purchase)
+        expect(purchase.reload).to have_attributes(status: "open", tax_status: "pending")
+        expect(wallet_transaction.reload).to be_pending
+      end
     end
 
     context "when invoice is subscription_gated" do

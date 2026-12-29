@@ -13,6 +13,17 @@ RSpec.describe CouponTarget do
     end
   end
 
+  describe "soft deletion" do
+    let(:discarded_target) { create(:coupon_plan) }
+
+    before { discarded_target.discard! }
+
+    it "hides discarded targets behind the default scope" do
+      expect(described_class.all).not_to include(discarded_target)
+      expect(described_class.with_discarded).to include(discarded_target)
+    end
+  end
+
   describe "validations" do
     describe "single_plan_target" do
       it "allows targeting only a catalog plan" do

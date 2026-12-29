@@ -5,6 +5,9 @@ module PaymentProviders
     Result = BaseResult[:moneyhash_provider, :signature_key]
 
     def create_or_update(**args)
+      # Moneyhash credentials never prove test mode. Refused before its API is called, and again on the locked organization.
+      return refuse_unavailable_in_sandbox if args[:organization].sandbox?
+
       payment_provider_result = PaymentProviders::FindService.call(
         organization_id: args[:organization].id,
         code: args[:code],
@@ -27,20 +30,27 @@ module PaymentProviders
       moneyhash_provider.name = args[:name] if args.key?(:name)
       moneyhash_provider.flow_id = args[:flow_id] if args.key?(:flow_id)
 
+      # Before the organization is locked, so its writes never wait on the Moneyhash API.
       if moneyhash_provider.signature_key.blank?
         signature_result = get_signature_key
         return signature_result unless signature_result.success?
         moneyhash_provider.signature_key = signature_result.signature_key
       end
 
-      moneyhash_provider.save(validate: false)
+      ApplicationRecord.transaction do
+        if live_credentials_in_sandbox?(moneyhash_provider)
+          refuse_unavailable_in_sandbox
+        else
+          moneyhash_provider.save(validate: false)
 
-      if payment_provider_code_changed?(moneyhash_provider, old_code, args)
-        moneyhash_provider.customers.update_all(payment_provider_code: args[:code]) # rubocop:disable Rails/SkipsModelValidations
+          if payment_provider_code_changed?(moneyhash_provider, old_code, args)
+            moneyhash_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end
+
+          result.moneyhash_provider = moneyhash_provider
+          result
+        end
       end
-
-      result.moneyhash_provider = moneyhash_provider
-      result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
     end

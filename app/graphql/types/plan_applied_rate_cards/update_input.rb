@@ -8,6 +8,7 @@ module Types
 
       argument :id, ID, required: true
 
+      argument :billing_scope, Types::ContractAppliedRateCards::BillingScopeEnum, required: false
       argument :units, GraphQL::Types::Float, required: false
     end
   end

@@ -23,6 +23,8 @@ RSpec.describe Integrations::BaseIntegration do
   it { is_expected.to have_many(:integration_items).dependent(:destroy) }
   it { is_expected.to have_many(:integration_resources).dependent(:destroy) }
 
+  it { expect(described_class.table_name).to eq("integrations") }
+
   describe ".secrets_json" do
     it { expect(integration.secrets_json).to eq(secrets) }
   end
@@ -87,9 +89,21 @@ RSpec.describe Integrations::BaseIntegration do
       end
     end
 
+    context "when type is fonoa" do
+      it "returns the correct class name" do
+        expect(described_class.integration_type("fonoa")).to eq("Integrations::FonoaIntegration")
+      end
+    end
+
     context "when type is xero" do
       it "returns the correct class name" do
         expect(described_class.integration_type("xero")).to eq("Integrations::XeroIntegration")
+      end
+    end
+
+    context "when type is quickbooks" do
+      it "returns the correct class name" do
+        expect(described_class.integration_type("quickbooks")).to eq("Integrations::QuickbooksIntegration")
       end
     end
 
@@ -105,10 +119,28 @@ RSpec.describe Integrations::BaseIntegration do
       end
     end
 
+    context "when type is agent_storefront" do
+      it "returns the correct class name" do
+        expect(described_class.integration_type("agent_storefront")).to eq("Integrations::AgentStorefrontIntegration")
+      end
+    end
+
     context "when type is unknown" do
       it "raises a NotImplementedError" do
         expect { described_class.integration_type("unknown") }.to raise_error(NotImplementedError)
       end
+    end
+  end
+
+  describe "INTEGRATION_ACCOUNTING_TYPES" do
+    it "includes the QuickBooks integration next to the existing accounting types" do
+      expect(described_class::INTEGRATION_ACCOUNTING_TYPES).to eq(
+        %w[
+          Integrations::NetsuiteIntegration
+          Integrations::XeroIntegration
+          Integrations::QuickbooksIntegration
+        ]
+      )
     end
   end
 

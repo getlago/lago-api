@@ -4,7 +4,7 @@ module Invoices
   class CreateGeneratingService < BaseService
     Result = BaseResult[:invoice]
 
-    def initialize(customer:, invoice_type:, datetime:, currency:, charge_in_advance: false, skip_charges: false, invoice_id: nil, invoicing_reason: nil, subscription_gated: false, billing_entity: nil, purchase_order_number: nil, payment_term: nil, payment_term_source: nil, subscription: nil) # rubocop:disable Metrics/ParameterLists
+    def initialize(customer:, invoice_type:, datetime:, currency:, charge_in_advance: false, skip_charges: false, invoice_id: nil, recurring: false, subscription_gated: false, billing_entity: nil, purchase_order_number: nil, payment_term: nil, payment_term_source: nil, subscription: nil, progressive_billing_trigger: nil, connections: nil) # rubocop:disable Metrics/ParameterLists
       @customer = customer
       @invoice_type = invoice_type
       @currency = currency
@@ -12,13 +12,15 @@ module Invoices
       @charge_in_advance = charge_in_advance
       @skip_charges = skip_charges
       @invoice_id = invoice_id
-      @recurring = invoicing_reason&.to_sym == :subscription_periodic
+      @recurring = recurring
       @subscription_gated = subscription_gated
       @billing_entity = billing_entity
       @purchase_order_number = purchase_order_number
       @payment_term = payment_term
       @payment_term_source = payment_term_source
       @subscription = subscription
+      @progressive_billing_trigger = progressive_billing_trigger
+      @connections = connections
 
       super
     end
@@ -44,13 +46,16 @@ module Invoices
           net_payment_term: payment_term.net_payment_term_alias,
           skip_charges:,
           self_billed: customer.partner_account?,
-          purchase_order_number:
+          purchase_order_number:,
+          progressive_billing_trigger:
         )
         result.invoice = invoice
 
         Invoices::RefreshSearchTermsService.call!(invoice:)
 
         yield invoice if block_given?
+
+        Invoices::SnapshotConnectionsService.call!(invoice:, connections:)
       end
 
       result
@@ -59,7 +64,8 @@ module Invoices
     private
 
     attr_accessor :customer, :invoice_type, :currency, :datetime, :charge_in_advance, :skip_charges, :invoice_id, :recurring
-    attr_accessor :subscription_gated, :billing_entity, :purchase_order_number, :subscription
+    attr_accessor :subscription_gated, :billing_entity, :purchase_order_number, :subscription, :progressive_billing_trigger
+    attr_reader :connections
 
     delegate :organization, to: :customer
 

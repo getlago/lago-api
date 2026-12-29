@@ -10,6 +10,8 @@ module Api
       # Beyond this, the fees of an invoice are paged through GET /api/v2/fees?lago_invoice_id=.
       MAX_EXPANDED_FEES = 1_000
 
+      before_action :authorize_applied_wallet_credits, only: :show
+
       def index
         invoice_index
       end
@@ -18,7 +20,7 @@ module Api
         invoice = find_invoice(:visible)
         return not_found_error(resource: "invoice") unless invoice
 
-        fees_count = invoice.fees.product.count if requested_expansions.include?(:fees)
+        fees_count = invoice.catalog_fees.count if requested_expansions.include?(:fees)
         if fees_count.to_i > MAX_EXPANDED_FEES
           return invalid_request_error(
             code: "expansion_too_large",
@@ -177,6 +179,12 @@ module Api
       end
 
       private
+
+      def authorize_applied_wallet_credits
+        if requested_expansions.include?(:applied_wallet_credits) && !current_api_key.permit?("contract_wallet", "read")
+          forbidden_error(code: "read_action_not_allowed_for_contract_wallet")
+        end
+      end
 
       def find_invoice(status_scope)
         current_organization.invoices.public_send(status_scope).product_catalog.find_by(id: params[:id])

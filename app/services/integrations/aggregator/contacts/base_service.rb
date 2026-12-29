@@ -40,6 +40,25 @@ module Integrations
           result.contact_id = body
         end
 
+        def process_quickbooks_result(body)
+          contact_id = body["id"] if body.is_a?(Hash)
+
+          if contact_id.present?
+            result.contact_id = contact_id.to_s
+          else
+            code = "customer_id_missing"
+            message = "QuickBooks returned no customer id"
+
+            deliver_error_webhook(customer:, code:, message:)
+            result.service_failure!(code:, message:)
+          end
+        end
+
+        def trigger_quickbooks_action(body)
+          throttle!(:quickbooks)
+          process_quickbooks_result(JSON.parse(trigger_action(body).body))
+        end
+
         def webhook_code
           case provider
           when "hubspot"

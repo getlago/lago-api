@@ -86,6 +86,13 @@ RSpec.describe Credits::CreditNoteService do
   end
 
   describe ".call" do
+    it "applies both credits without loading their original invoices or items" do
+      queries = capture_sql { expect(credit_service.call).to be_success }
+
+      expect(invoice.credit_notes_amount_cents).to eq(20 + 50)
+      expect(queries.grep(/SELECT "(?:invoices|credit_note_items)"\./)).to be_empty
+    end
+
     it "creates a list of credits" do
       result = credit_service.call
 
@@ -114,6 +121,72 @@ RSpec.describe Credits::CreditNoteService do
 
       expect(fee1.reload.precise_credit_notes_amount_cents).to eq(42)
       expect(fee2.reload.precise_credit_notes_amount_cents).to eq(28)
+    end
+
+    context "with before-tax wallet coverage" do
+      let(:amount_cents) { (60 - 20) + 40 } # fee1 less wallet credit, plus fee2
+      let(:fee1) { create(:fee, invoice:, subscription:, amount_cents: 60, taxes_amount_cents: 0, precise_wallet_coverage_before_tax_amount_cents: 20) }
+
+      it "splits the two credits by what the fees still owe" do
+        expect(credit_service.call).to be_success
+        # Each fee owes 40. The first credit pays 20 * 40/80 = 10, the second pays 50 * (40 - 10)/(80 - 20) = 25.
+        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(10 + 25)
+        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(10 + 25)
+      end
+    end
+
+    context "with taxes and coupons on the fees" do
+      let(:amount_cents) { 90 } # 12 + 30 + 48, what the three fees owe
+      let(:credit_note2) { nil }
+      let(:subscription_fees) { [fee1, fee2, fee3] }
+      let(:fee1) { create(:fee, invoice:, subscription:, amount_cents: 10, taxes_amount_cents: 2) }
+      let(:fee2) { create(:charge_fee, invoice:, subscription:, amount_cents: 35, precise_coupons_amount_cents: 10, taxes_amount_cents: 5) }
+      let(:fee3) { create(:charge_fee, invoice:, subscription:, amount_cents: 40, taxes_amount_cents: 8) }
+
+      # Each share is rounded to 5 decimals alone: they add up to 20.00001 for a credit of 20, and no fee takes the difference.
+      it "splits the credit by what each fee owes, coupons deducted and taxes included" do
+        expect(credit_service.call.credits.sole.amount_cents).to eq(20)
+        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("2.66667")) # 20 * 12 / 90
+        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("6.66667")) # 20 * (35 - 10 + 5) / 90
+        expect(fee3.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("10.66667")) # 20 * 48 / 90
+      end
+    end
+
+    context "when the fee taxes add up to one cent more than the invoice tax" do
+      let(:amount_cents) { 444 } # 370 + 74 tax, while the fees owe 333.5 + 111.5 = 445
+      let(:fee1) { create(:fee, invoice:, subscription:, amount_cents: 300, precise_coupons_amount_cents: 22.5, taxes_amount_cents: 56) }
+      let(:fee2) { create(:charge_fee, invoice:, subscription:, amount_cents: 100, precise_coupons_amount_cents: 7.5, taxes_amount_cents: 19) }
+      let(:credit_note1) { create(:credit_note, customer:, total_amount_cents: 100, credit_amount_cents: 100, balance_amount_cents: 100) }
+      let(:credit_note2) { create(:credit_note, customer:, total_amount_cents: 500, credit_amount_cents: 500, balance_amount_cents: 500) }
+
+      # Current behaviour: fee taxes are rounded one by one (56 + 19 = 75) and invoice tax once (74), so the shares
+      # add up to 445 for credits of 444.
+      it "covers each fee in full with the last credit note" do
+        result = credit_service.call
+
+        expect(result.credits.map { |credit| [credit.credit_note, credit.amount_cents] })
+          .to eq([[credit_note1, 100], [credit_note2, 344]]) # 444 - 100, less than the balance of 500
+        expect(fee1.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("333.5")) # 300 - 22.5 + 56
+        expect(fee2.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("111.5")) # 100 - 7.5 + 19
+        expect(credit_note2.reload.balance_amount_cents).to eq(156) # 500 - 344
+      end
+
+      context "when the last credit note is smaller than what is left" do
+        let(:credit_note2) { create(:credit_note, customer:, total_amount_cents: 200, credit_amount_cents: 200, balance_amount_cents: 200) }
+
+        # Current behaviour: the fees owe 445 for an invoice of 444, so the shares add up to 300.67568 for credits of 300.
+        it "splits each credit note by what the previous one leaves on each fee" do
+          result = credit_service.call
+
+          expect(result.credits.map { |credit| [credit.credit_note, credit.amount_cents] })
+            .to eq([[credit_note1, 100], [credit_note2, 200]])
+          # First credit: 100 * 333.5 / 444 = 75.11261, then 75.11261 + 200 * (333.5 - 75.11261) / (444 - 100)
+          expect(fee1.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("225.33784"))
+          # First credit: 100 * 111.5 / 444 = 25.11261, then 25.11261 + 200 * (111.5 - 25.11261) / (444 - 100)
+          expect(fee2.reload.precise_credit_notes_amount_cents).to eq(BigDecimal("75.33784"))
+          expect(credit_note2.reload.balance_amount_cents).to eq(0) # 200 - 200
+        end
+      end
     end
 
     it "creates credits in the database" do

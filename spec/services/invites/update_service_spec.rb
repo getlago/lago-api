@@ -26,6 +26,19 @@ RSpec.describe Invites::UpdateService do
       end
     end
 
+    context "when the invite belongs to a sandbox" do
+      let(:sandbox) { create(:organization, :sandbox) }
+      let(:acting_user) { create(:membership, organization: sandbox, roles: %i[admin]).user }
+      let(:invite) { create(:invite, organization: sandbox, roles: %w[admin]) }
+
+      before { create(:role, :manager) }
+
+      it "updates the roles" do
+        expect(result).to be_success
+        expect(invite.reload.roles).to eq(%w[manager])
+      end
+    end
+
     context "when non-admin sets admin role on invite" do
       let(:invite) { create(:invite, organization:, status: "pending", roles: %w[manager]) }
       let(:params) { {roles: %w[admin]} }
@@ -95,6 +108,21 @@ RSpec.describe Invites::UpdateService do
       it "returns an error" do
         expect(result).not_to be_success
         expect(result.error.code).to eq("cannot_update_revoked_invite")
+      end
+    end
+
+    context "when the invite was accepted after it was loaded" do
+      let(:acting_user) { create(:membership, organization:, roles: %i[admin]).user }
+      let(:invite) { create(:invite, organization:, status: "pending", roles: %w[admin]) }
+
+      before do
+        create(:role, :manager)
+        Invite.find(invite.id).update!(status: :accepted, accepted_at: Time.current)
+      end
+
+      it "refuses it and keeps the roles the member was granted" do
+        expect(result.error.code).to eq("cannot_update_accepted_invite")
+        expect(invite.reload.roles).to eq(%w[admin])
       end
     end
 

@@ -14,6 +14,38 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
   describe "#call" do
     let_it_be(:plan, refind: true) { create(:plan, trial_period: 10, pay_in_advance: true) }
 
+    context "with an ending trial of a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_subscription) do
+        create(:subscription, customer: create(:customer, organization: paused_organization),
+          plan: create(:plan, organization: paused_organization, trial_period: 10, pay_in_advance: true), started_at: 15.days.ago)
+      end
+      let(:live_subscription) { create(:subscription, plan:, started_at: 15.days.ago) }
+
+      before do
+        paused_subscription
+        live_subscription
+      end
+
+      it "ends the trials of the other organizations only" do
+        expect { service.call }
+          .to change { live_subscription.reload.trial_ended_at }.from(nil)
+          .and have_enqueued_job(BillSubscriptionJob).once
+        expect(paused_subscription.reload.trial_ended_at).to be_nil
+      end
+
+      it "ends the skipped trial once the organization is reactivated" do
+        service.call
+        paused_organization.update!(activation_status: "active", deactivation_reason: nil, deactivated_at: nil)
+
+        expect { service.call }
+          .to have_enqueued_job(BillSubscriptionJob).with([paused_subscription], timestamp, invoicing_reason: :subscription_starting, skip_charges: true)
+        expect(paused_subscription.reload.trial_ended_at).to be_present
+      end
+    end
+
     context "with a plan witout trial period" do
       it "does not set trial_ended_at" do
         sub = create(:subscription, plan: create(:plan, trial_period: 0, pay_in_advance: true), started_at: 2.days.ago)
@@ -51,6 +83,23 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
         sub = create(:subscription, started_at: 6.days.ago, **attr)
 
         expect { service.call }.to change { sub.reload.trial_ended_at }.from(nil).to(sub.trial_end_datetime)
+      end
+    end
+
+    context "with an older subscription of another organization sharing the external_id" do
+      it "does not set trial_ended_at" do
+        other_organization = create(:organization)
+        create(
+          :subscription,
+          :terminated,
+          customer: create(:customer, organization: other_organization),
+          plan: create(:plan, organization: other_organization, trial_period: 10),
+          external_id: "abc123",
+          started_at: 30.days.ago
+        )
+        sub = create(:subscription, plan:, external_id: "abc123", started_at: 2.days.ago)
+
+        expect { service.call }.not_to change { sub.reload.trial_ended_at }.from(nil)
       end
     end
 
@@ -127,6 +176,19 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
           it "enqueues a job to bill the subscription" do
             expect { service.call }.to have_enqueued_job(BillSubscriptionJob)
           end
+        end
+      end
+
+      context "with several previous subscriptions sharing the external_id" do
+        it "bills the subscription and announces the trial end once" do
+          attributes = {customer: create(:customer), plan:, external_id: "abc123"}
+          create(:subscription, :terminated, started_at: 20.days.ago, terminated_at: 15.days.ago, **attributes)
+          create(:subscription, :terminated, started_at: 15.days.ago, terminated_at: 5.days.ago, **attributes)
+          subscription = create(:subscription, started_at: 5.days.ago, **attributes)
+
+          expect { service.call }
+            .to have_enqueued_job(BillSubscriptionJob).exactly(:once)
+            .and have_enqueued_job(SendWebhookJob).with("subscription.trial_ended", subscription).exactly(:once)
         end
       end
 

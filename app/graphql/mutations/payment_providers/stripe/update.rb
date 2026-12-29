@@ -9,7 +9,7 @@ module Mutations
         graphql_name "UpdateStripePaymentProvider"
         description "Update Stripe payment provider"
 
-        input_object_class Types::PaymentProviders::UpdateInput
+        input_object_class Types::PaymentProviders::StripeUpdateInput
 
         type Types::PaymentProviders::Stripe
       end

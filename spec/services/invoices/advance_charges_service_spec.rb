@@ -51,6 +51,26 @@ RSpec.describe Invoices::AdvanceChargesService do
       allow(Invoices::TransitionToFinalStatusService).to receive(:call).and_call_original
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "leaves the paid fees without an invoice" do
+        charge = create(:standard_charge, :regroup_paid_fees, plan:)
+        fee = create(:charge_fee, organization_id: organization.id, payment_status: :succeeded, succeeded_at: billing_at - 1.month,
+          invoice_id: nil, subscription:, charge:, properties: fee_boundaries)
+
+        expect { invoice_service.call }.not_to change(Invoice, :count)
+        expect(fee.reload.invoice_id).to be_nil
+
+        organization.update!(activation_status: "active", deactivation_reason: nil, deactivated_at: nil)
+        contexts = [Billing::Context.from(subscription: Subscription.find(subscription.id))]
+        described_class.call!(billing_contexts: contexts, billing_at:)
+        expect(fee.reload.invoice).to be_advance_charges
+      end
+    end
+
     context "with existing standalone fees" do
       before do
         tax
@@ -184,6 +204,38 @@ RSpec.describe Invoices::AdvanceChargesService do
             invoice = invoice_service.call.invoice
 
             expect(invoice.billing_entity).to eq(other_billing_entity)
+          end
+        end
+      end
+
+      context "with connections" do
+        let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+        let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+        before do
+          create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: gocardless)
+          create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+        end
+
+        context "when the multi_connection flag is enabled" do
+          before { organization.enable_feature_flag!(:multi_connection) }
+
+          it "snapshots the subscription connections on the invoice" do
+            invoice = invoice_service.call.invoice
+
+            expect(invoice.invoice_connections).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+              have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+            ])
+          end
+        end
+
+        context "when the multi_connection flag is disabled" do
+          it "snapshots no connection" do
+            invoice = invoice_service.call.invoice
+
+            expect(invoice.invoice_connections).to be_empty
           end
         end
       end

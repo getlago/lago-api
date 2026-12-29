@@ -5,6 +5,23 @@ module PaymentProviderCustomers
     class SyncFundingInstructionsService < BaseService
       Result = BaseResult[:funding_instructions]
 
+      BANK_TRANSFER_TYPES = {
+        "usd" => "us_bank_transfer",
+        "gbp" => "gb_bank_transfer",
+        "jpy" => "jp_bank_transfer",
+        "mxn" => "mx_bank_transfer"
+      }.freeze
+
+      def self.section_code(customer) = "funding_instructions_#{customer.id}"
+
+      def self.supported_currency?(currency) = currency == "eur" || BANK_TRANSFER_TYPES.key?(currency)
+
+      # The customer country when Stripe supports it for EU bank transfers, else the billing entity country
+      def self.eu_bank_transfer_country(customer)
+        [customer.country, customer.billing_entity.country].map { it&.upcase }
+          .find { PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(it) }
+      end
+
       def initialize(stripe_customer)
         @stripe_customer = stripe_customer
         super
@@ -25,15 +42,21 @@ module PaymentProviderCustomers
       delegate :customer, to: :stripe_customer
 
       def create_invoice_section_with_funding_info(funding_instructions)
-        section = find_or_create_invoice_section(funding_instructions)
-        return unless section
+        # The payment methods can change during the Stripe call: re-read them under the lock the detach takes.
+        ::Customers::LockService.call!(customer:, scope: :funding_instructions) do
+          stripe_customer.reload
+          next unless stripe_customer.customer_balance?
 
-        section_ids = customer.selected_invoice_custom_sections.ids | [section.id]
-        Customers::ManageInvoiceCustomSectionsService.call(
-          customer: customer,
-          skip_invoice_custom_sections: false,
-          section_ids: section_ids
-        )
+          section = find_or_create_invoice_section(funding_instructions)
+          next unless section
+
+          section_ids = customer.selected_invoice_custom_sections.ids | [section.id]
+          Customers::ManageInvoiceCustomSectionsService.call(
+            customer: customer,
+            skip_invoice_custom_sections: false,
+            section_ids: section_ids
+          )
+        end
       end
 
       def find_or_create_invoice_section(funding_instructions)
@@ -74,29 +97,18 @@ module PaymentProviderCustomers
       def funding_type_payload
         return eu_bank_transfer_payload if customer_currency == "eur"
 
-        {
-          "usd" => {type: "us_bank_transfer"},
-          "gbp" => {type: "gb_bank_transfer"},
-          "jpy" => {type: "jp_bank_transfer"},
-          "mxn" => {type: "mx_bank_transfer"}
-        }[customer_currency]
+        type = BANK_TRANSFER_TYPES[customer_currency]
+        {type:} if type
       end
 
       def eu_bank_transfer_payload
-        customer_country = customer.country&.upcase
-        billing_entity_country = customer.billing_entity.country&.upcase
-
-        country =
-          if PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(customer_country)
-            customer_country
-          elsif PaymentProviders::StripeProvider::SUPPORTED_EU_BANK_TRANSFER_COUNTRIES.include?(billing_entity_country)
-            billing_entity_country
-          else
-            result.service_failure!(
-              code: "missing_country",
-              message: "No country found for customer or organization supported for EU bank transfer payload"
-            ).raise_if_error!
-          end
+        country = self.class.eu_bank_transfer_country(customer)
+        unless country
+          result.service_failure!(
+            code: "missing_country",
+            message: "No country found for customer or organization supported for EU bank transfer payload"
+          ).raise_if_error!
+        end
 
         {
           type: "eu_bank_transfer",
@@ -110,7 +122,7 @@ module PaymentProviderCustomers
       end
 
       def funding_instructions_code
-        "funding_instructions_#{customer.id}"
+        self.class.section_code(customer)
       end
 
       def preferred_locale
@@ -123,8 +135,8 @@ module PaymentProviderCustomers
 
       def eligible_for_funding_instructions?
         stripe_customer.provider_customer_id.present? &&
-          stripe_customer.provider_payment_methods&.include?("customer_balance") &&
-          !customer.system_generated_invoice_custom_sections.exists?(code: "funding_instructions_#{customer.id}")
+          stripe_customer.customer_balance? &&
+          !customer.system_generated_invoice_custom_sections.exists?(code: funding_instructions_code)
       end
     end
   end

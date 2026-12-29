@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class PaymentRequestMailer < ApplicationMailer
+  include CustomerFacingMailer
+
   before_action :ensure_invoices_pdf
 
   def requested
@@ -8,6 +10,8 @@ class PaymentRequestMailer < ApplicationMailer
     @billing_entity = @payment_request.billing_entity
     @show_lago_logo = !@billing_entity.organization.remove_branding_watermark_enabled?
 
+    # `mail` would stop it too, but only after a payment link is created at the provider.
+    return if @payment_request.organization.billing_paused?
     return if @payment_request.email.blank?
     return if @billing_entity.email.blank?
 
@@ -33,9 +37,13 @@ class PaymentRequestMailer < ApplicationMailer
 
   private
 
+  def email_organization
+    @payment_request.organization
+  end
+
   def ensure_invoices_pdf
     params[:payment_request].invoices.each do |invoice|
-      Invoices::GeneratePdfService.new(invoice:).call
+      Invoices::GeneratePdfService.call(invoice:)
     end
   end
 end

@@ -29,11 +29,27 @@ RSpec.describe IntegrationCustomers::Factory do
       end
     end
 
+    context "when the integration is FonoaIntegration" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+
+      it "returns an instance of IntegrationCustomers::FonoaService" do
+        expect(subject).to be_an_instance_of(IntegrationCustomers::FonoaService)
+      end
+    end
+
     context "when the integration is XeroIntegration" do
       let(:integration) { create(:xero_integration, organization:) }
 
       it "returns an instance of IntegrationCustomers::XeroService" do
         expect(subject).to be_an_instance_of(IntegrationCustomers::XeroService)
+      end
+    end
+
+    context "when the integration is QuickbooksIntegration" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+
+      it "returns an instance of IntegrationCustomers::QuickbooksService" do
+        expect(subject).to be_an_instance_of(IntegrationCustomers::QuickbooksService)
       end
     end
 

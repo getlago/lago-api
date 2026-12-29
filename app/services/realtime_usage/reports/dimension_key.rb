@@ -2,10 +2,10 @@
 
 module RealtimeUsage
   module Reports
-    # A dimension is what a usage is split on: the values of its charge filter and of its
-    # pricing group keys. Charge filters belong to one charge, so two plans filtering a metric on
-    # the same region have two filter ids; the key is built from the values instead, which lets
-    # the report merge them. The stream writes grouped_by as JSONB text, whose keys are already
+    # A dimension is what a usage is split on: the values of its filter (a charge filter, or the
+    # winning product filter on the product pipeline) and of its pricing group keys. Filters
+    # belong to one charge or product, so two of them filtering a metric on the same region have
+    # two filter ids; the key is built from the values instead, which lets the report merge them. The stream writes grouped_by as JSONB text, whose keys are already
     # in a canonical order.
     class DimensionKey
       # A control character JSON always escapes, so neither part can contain it.
@@ -24,7 +24,8 @@ module RealtimeUsage
         new(filters:)
       end
 
-      # filters maps a charge filter id to its values, as ChargeFilter#to_h returns them.
+      # filters maps what a bucket is keyed on (a charge filter id) to its values, as
+      # ChargeFilter#to_h returns them.
       def initialize(filters:)
         @filter_parts = filters.transform_values { |values| JSON.generate(values.sort.to_h { |key, key_values| [key, key_values.sort] }) }
       end
@@ -35,7 +36,7 @@ module RealtimeUsage
         filter_part = if filter_parts.empty?
           "''"
         else
-          "transform(charge_filter_id, [#{quote_list(filter_parts.keys)}], [#{quote_list(filter_parts.values)}], '')"
+          "transform(#{column}, [#{quote_list(filter_parts.keys)}], [#{quote_list(filter_parts.values)}], '')"
         end
 
         "concat(#{filter_part}, char(31), if(grouped_by IN ('', '{}'), '', grouped_by))"
@@ -52,6 +53,10 @@ module RealtimeUsage
 
       attr_reader :filter_parts
 
+      def column
+        "charge_filter_id"
+      end
+
       def parse(part)
         part.present? ? JSON.parse(part) : {}
       end
@@ -67,7 +72,7 @@ module RealtimeUsage
       end
 
       def quote_list(values)
-        values.map { |value| Clickhouse::UsageBucket.connection.quote(value) }.join(", ")
+        values.map { |value| Clickhouse::BaseRecord.connection.quote(value) }.join(", ")
       end
     end
   end

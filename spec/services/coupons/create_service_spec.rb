@@ -99,6 +99,36 @@ RSpec.describe Coupons::CreateService do
       end
     end
 
+    context "when a concurrent create took the code" do
+      let(:constraint) { "index_coupons_on_organization_id_and_code" }
+      let(:database_result) { instance_double(PG::Result, error_field: constraint) }
+      let(:database_error) { PG::UniqueViolation.new("duplicate value") }
+      let(:write_error) { ActiveRecord::RecordNotUnique.new("duplicate value") }
+
+      before do
+        allow(database_error).to receive(:result).and_return(database_result)
+        allow(Coupon).to receive(:new).and_wrap_original do |original, **attributes|
+          original.call(**attributes).tap { allow(it).to receive(:save!) { raise write_error, cause: database_error } }
+        end
+      end
+
+      it "returns value_already_exist on code" do
+        result = create_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(code: ["value_already_exist"])
+      end
+
+      context "with another constraint" do
+        let(:constraint) { "coupons_pkey" }
+
+        it "raises the database error" do
+          expect { create_service.call }.to raise_error(ActiveRecord::RecordNotUnique)
+        end
+      end
+    end
+
     context "with expiration_at in the past" do
       let(:expiration_at) { (Time.current - 3.days).end_of_day }
 
@@ -351,6 +381,97 @@ RSpec.describe Coupons::CreateService do
       it "creates a coupon target" do
         expect { create_service.call }
           .to change(CouponTarget, :count).by(1)
+      end
+    end
+
+    context "with fee type limitations" do
+      let(:applies_to) { {fee_types: ["subscription"]} }
+      let(:create_args) do
+        {
+          name: "Super Coupon",
+          code: "free-beer",
+          organization_id: organization.id,
+          coupon_type: "fixed_amount",
+          frequency: "once",
+          amount_cents: 100,
+          amount_currency: "EUR",
+          expiration: "time_limit",
+          reusable: false,
+          expiration_at:,
+          applies_to:
+        }
+      end
+
+      it "creates a coupon with the allowed fee types" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        expect(result.coupon.limited_fee_types?).to eq(true)
+      end
+
+      context "when combined with plan limitations in api context" do
+        let_it_be(:plan) { create(:plan, organization:) }
+        let(:applies_to) { {plan_codes: [plan.code], fee_types: ["subscription"]} }
+
+        before { CurrentContext.source = "api" }
+
+        it "returns an error and creates nothing" do
+          result = nil
+
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
+        end
+      end
+
+      context "with an invalid fee type" do
+        let(:applies_to) { {fee_types: ["add_on"]} }
+
+        it "returns a validation error" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+        end
+      end
+
+      context "when combined with billable metric limitations in graphql context" do
+        let_it_be(:billable_metric) { create(:billable_metric, organization:) }
+        let(:applies_to) { {billable_metric_ids: [billable_metric.id], fee_types: ["charge", "subscription"]} }
+
+        before { CurrentContext.source = "graphql" }
+
+        it "returns an error and creates nothing" do
+          result = nil
+
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
+        end
+      end
+
+      context "when combined with an empty plan list in api context" do
+        let(:applies_to) { {plan_codes: [], fee_types: ["subscription"]} }
+
+        before { CurrentContext.source = "api" }
+
+        it "creates a coupon limited to the fee types only" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.limited_plans).to eq(false)
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        end
       end
     end
   end

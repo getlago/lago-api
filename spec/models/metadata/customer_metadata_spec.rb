@@ -14,7 +14,20 @@ RSpec.describe Metadata::CustomerMetadata do
     {key:, value:, customer:, display_in_invoice: true, organization: customer.organization}
   end
 
+  it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:organization) }
+
+  describe "Scopes" do
+    describe ".displayable" do
+      let!(:displayed) { create(:customer_metadata, customer:, key: "displayed", display_in_invoice: true) }
+
+      before { create(:customer_metadata, customer:, key: "hidden", display_in_invoice: false) }
+
+      it "returns only the metadata displayed in invoices" do
+        expect(described_class.displayable).to eq([displayed])
+      end
+    end
+  end
 
   describe "key validations" do
     context "when uniqueness condition is satisfied", :tag do

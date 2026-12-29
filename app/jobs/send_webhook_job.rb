@@ -97,11 +97,26 @@ class SendWebhookJob < ApplicationJob
     "plan_rate_card.created" => Webhooks::PlanRateCards::CreatedService,
     "plan_rate_card.updated" => Webhooks::PlanRateCards::UpdatedService,
     "plan_rate_card.deleted" => Webhooks::PlanRateCards::DeletedService,
+    "plan_entitlement.created" => Webhooks::PlanEntitlements::CreatedService,
+    "plan_entitlement.updated" => Webhooks::PlanEntitlements::UpdatedService,
+    "plan_entitlement.deleted" => Webhooks::PlanEntitlements::DeletedService,
     "contract_rate_card.created" => Webhooks::ContractRateCards::CreatedService,
     "contract_rate_card.updated" => Webhooks::ContractRateCards::UpdatedService,
     "contract_rate_card.deleted" => Webhooks::ContractRateCards::DeletedService,
+    "contract_entitlement.created" => Webhooks::ContractEntitlements::CreatedService,
+    "contract_entitlement.updated" => Webhooks::ContractEntitlements::UpdatedService,
+    "contract_entitlement.deleted" => Webhooks::ContractEntitlements::DeletedService,
+    "plan_wallet.created" => Webhooks::PlanWallets::CreatedService,
+    "plan_wallet.updated" => Webhooks::PlanWallets::UpdatedService,
+    "plan_wallet.deleted" => Webhooks::PlanWallets::DeletedService,
+    "contract_wallet.created" => Webhooks::ContractWallets::CreatedService,
+    "contract_wallet.updated" => Webhooks::ContractWallets::UpdatedService,
+    "contract_wallet_transaction.created" => Webhooks::ContractWalletTransactions::CreatedService,
+    "contract_wallet_transaction.updated" => Webhooks::ContractWalletTransactions::UpdatedService,
+    "contract_wallet_transaction.payment_failure" => Webhooks::ContractWalletTransactions::PaymentFailureService,
     "contract.created" => Webhooks::Contracts::CreatedService,
     "contract.updated" => Webhooks::Contracts::UpdatedService,
+    "contract.published" => Webhooks::Contracts::PublishedService,
     "contract.started" => Webhooks::Contracts::StartedService,
     "contract.terminated" => Webhooks::Contracts::TerminatedService,
     "contract.canceled" => Webhooks::Contracts::CanceledService,
@@ -151,9 +166,12 @@ class SendWebhookJob < ApplicationJob
 
   # Override the default perform_later to avoid creating webhooks if no webhook endpoints are present.
   #
-  # This will prevent enqueueing jobs only to return early from the jobs.
+  # This will prevent enqueueing jobs only to return early from the jobs. Same for a deactivated organization.
   def self.perform_later(webhook_type, object, options = UNDEFINED, webhook_id = UNDEFINED)
-    return if (webhook_id.nil? || webhook_id == UNDEFINED) && object.organization.webhook_endpoints.none?
+    if webhook_id.nil? || webhook_id == UNDEFINED
+      organization = object.organization
+      return if organization.billing_paused? || organization.webhook_endpoints.none?
+    end
 
     args = [webhook_type, object, options, webhook_id].filter { |arg| arg != UNDEFINED }
     super(*args)

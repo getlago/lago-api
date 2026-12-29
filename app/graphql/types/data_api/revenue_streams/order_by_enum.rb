@@ -4,6 +4,8 @@ module Types
   module DataApi
     module RevenueStreams
       class OrderByEnum < Types::BaseEnum
+        graphql_name "OrderByEnum"
+
         value :gross_revenue_amount_cents
         value :net_revenue_amount_cents
       end

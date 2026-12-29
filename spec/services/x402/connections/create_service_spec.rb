@@ -147,5 +147,25 @@ describe X402::Connections::CreateService do
         expect(result.error.messages).to eq(code: ["value_already_exist"])
       end
     end
+
+    context "when the organization becomes a sandbox during the CDP checks" do
+      let(:organization) { create(:organization, feature_flags: ["x402_mainnet"]) }
+      let(:params) { super().merge(networks: ["eip155:8453"]) }
+
+      before do
+        stub_request(:get, cdp_account_url(:evm, evm_address))
+          .to_return { |_request|
+            # Another instance, as a link committed meanwhile leaves the service's instance stale.
+            Organization.find(organization.id).update!(environment: "sandbox", production_organization: create(:organization))
+            {status: 200, body: {address: evm_address}.to_json}
+          }
+      end
+
+      it "refuses the mainnet networks and persists nothing" do
+        expect { result }.not_to change(X402::Connection, :count)
+
+        expect(result.error.messages).to eq(networks: ["environment_not_enabled"])
+      end
+    end
   end
 end

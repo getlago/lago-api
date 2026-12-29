@@ -3,6 +3,8 @@
 module Types
   module Entitlement
     class UpdateFeatureInput < Types::BaseInputObject
+      graphql_name "UpdateFeatureInput"
+
       description "Input for updating a feature"
 
       argument :id, ID, required: true, description: "The ID of the feature to update"

@@ -138,7 +138,8 @@ module Invoices
         charge_in_advance: true,
         billing_entity: subscription.billing_entity || customer.billing_entity,
         purchase_order_number: subscription.purchase_order_number,
-        subscription:
+        subscription:,
+        connections: subscription.connection_snapshot
       ) do |inv|
         Invoices::CreateInvoiceSubscriptionService
           .call(invoice: inv, subscriptions: [subscription], timestamp:, invoicing_reason: :in_advance_charge)
@@ -174,7 +175,7 @@ module Invoices
     end
 
     def create_credit_note_credit
-      credit_result = Credits::CreditNoteService.new(invoice:).call
+      credit_result = Credits::CreditNoteService.call(invoice:)
       credit_result.raise_if_error!
 
       refresh_amounts(credit_amount_cents: credit_result.credits.sum(&:amount_cents)) if credit_result.credits

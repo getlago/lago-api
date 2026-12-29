@@ -66,6 +66,69 @@ RSpec.describe Mutations::IntegrationCollectionMappings::Update do
     expect(result_data["externalName"]).to eq(external_name)
   end
 
+  context "with a QuickBooks tax mapping" do
+    let(:integration) { create(:quickbooks_integration, organization:) }
+    let(:previous_code) { create(:integration_item, integration:, item_type: :tax, tax_rate: "0") }
+    let(:integration_collection_mapping) do
+      create(:quickbooks_collection_mapping, integration:, mapping_type: :tax,
+        settings: {"external_id" => previous_code.external_id})
+    end
+    let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate:) }
+    let(:tax_rate) { "0" }
+    let(:external_id) { tax_code.external_id }
+    let(:input) { {id: integration_collection_mapping.id, externalId: external_id, externalName: external_name} }
+
+    it "updates the mapping to a 0% tax code" do
+      result_data = subject["data"]["updateIntegrationCollectionMapping"]
+
+      expect(result_data).to include("mappingType" => "tax", "externalId" => tax_code.external_id)
+    end
+
+    context "when the tax code has a non-zero rate" do
+      let(:tax_rate) { "0.01" }
+
+      it "returns a validation error" do
+        expect_unprocessable_entity(subject, details: {externalId: ["tax_rate_must_be_zero"]})
+        expect(integration_collection_mapping.reload.external_id).to eq(previous_code.external_id)
+      end
+    end
+
+    context "when the id is not a stored tax code" do
+      let(:external_id) { create(:integration_item, integration:, item_type: :account).external_id }
+
+      it "returns a validation error" do
+        expect_unprocessable_entity(subject, details: {externalId: ["tax_code_not_found"]})
+        expect(integration_collection_mapping.reload.external_id).to eq(previous_code.external_id)
+      end
+    end
+  end
+
+  context "with a Fonoa fallback item mapping" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+    let(:integration_collection_mapping) { create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item) }
+    let(:input) { {id: integration_collection_mapping.id, externalId: external_id, externalName: external_name} }
+
+    context "with another tax code of the integration" do
+      let(:external_id) { create(:integration_item, integration:, item_type: :tax, external_id: "fs_0101010000").external_id }
+
+      it "updates the mapping" do
+        result_data = subject["data"]["updateIntegrationCollectionMapping"]
+
+        expect(result_data).to include("mappingType" => "fallback_item", "externalId" => "fs_0101010000")
+        expect(integration_collection_mapping.reload.external_id).to eq("fs_0101010000")
+      end
+    end
+
+    context "when the code is not a tax code of the integration" do
+      let(:external_id) { "fs_unknown" }
+
+      it "answers value_is_invalid on externalId" do
+        expect_unprocessable_entity(subject, details: {externalId: ["value_is_invalid"]})
+        expect(integration_collection_mapping.reload.external_id).to eq("fs_0504020000")
+      end
+    end
+  end
+
   context "when currencies" do
     let(:integration_collection_mapping) { create(:netsuite_currencies_mapping, integration:) }
 

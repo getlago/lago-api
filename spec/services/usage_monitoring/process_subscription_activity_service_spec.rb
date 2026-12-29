@@ -14,9 +14,23 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
   before do
     subscription_activity
     allow(::Invoices::CustomerUsageService).to receive(:call)
-      .and_return(double(usage: mocked_current_usage)) # rubocop:disable RSpec/VerifiedDoubles
+      .and_return(Invoices::CustomerUsageService::Result.new.tap { it.usage = mocked_current_usage })
     allow(LifetimeUsages::CalculateService).to receive(:call!)
     allow(LifetimeUsages::CheckThresholdsService).to receive(:call!)
+  end
+
+  context "when the organization was deactivated after the activity was enqueued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create_default(:organization, :deactivated) }
+    let(:subscription_activity) { create(:subscription_activity, subscription:, organization:, enqueued: true, enqueued_at: Time.current) }
+
+    it "computes nothing and leaves the activity to the sweep" do
+      expect(service.call).to be_success
+
+      expect(::Invoices::CustomerUsageService).not_to have_received(:call)
+      expect(subscription_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+    end
   end
 
   context "when both lifetime_usage and progressive_billing are enabled" do
@@ -111,6 +125,7 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
     let(:alert_4) { create(:lifetime_usage_amount_alert, organization:, subscription_external_id: subscription.external_id) }
 
     before do
+      freeze_time
       alert
       alert_2
       alert_3
@@ -121,11 +136,59 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
     it "processes the alerts" do
       service.call
       expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).exactly(4).times
-      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert, alertable: subscription, current_metrics: mocked_current_usage)
-      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage)
-      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage)
+      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
+      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
+      expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
       expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert: alert_4, alertable: subscription, current_metrics: subscription.lifetime_usage)
       expect { subscription_activity.reload }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+
+    context "when progressive billing already computed the usage" do
+      let(:premium_integrations) { %w[progressive_billing] }
+
+      it "computes the current usage once for progressive billing and the alerts" do
+        service.call
+
+        expect(::Invoices::CustomerUsageService).to have_received(:call).once.with(
+          customer:,
+          subscription:,
+          apply_taxes: false,
+          with_cache: true,
+          use_usage_buckets: true
+        )
+        expect(::UsageMonitoring::ProcessAlertService).to have_received(:call)
+          .with(alert:, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
+      end
+
+      it "dates the alerts with the time read before progressive billing built the usage" do
+        measured_at = Time.current
+        allow(::Invoices::CustomerUsageService).to receive(:call) do
+          travel 2.seconds
+          Invoices::CustomerUsageService::Result.new.tap { it.usage = mocked_current_usage }
+        end
+
+        service.call
+
+        expect(::UsageMonitoring::ProcessAlertService).to have_received(:call)
+          .with(alert:, alertable: subscription, current_metrics: mocked_current_usage, measured_at:, expected_billable_metric_id: nil)
+      end
+    end
+
+    context "when progressive billing could not build the usage" do
+      let(:premium_integrations) { %w[progressive_billing] }
+
+      before do
+        allow(::Invoices::CustomerUsageService).to receive(:call)
+          .and_return(Invoices::CustomerUsageService::Result.new.service_failure!(code: "usage_failure", message: "unreachable"))
+        allow(::UsageMonitoring::EvaluateSubscriptionUsageAlertsService).to receive(:call)
+      end
+
+      it "lets the alerts build their own usage" do
+        service.call
+
+        expect(::UsageMonitoring::EvaluateSubscriptionUsageAlertsService).to have_received(:call)
+          .with(hash_including(full_plan_usage: nil))
+      end
     end
 
     context "when alerting fail" do
@@ -140,21 +203,21 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
       it "still processes the other alerts and raises the first error" do
         allow(::UsageMonitoring::ProcessAlertService).to receive(:call).and_call_original
         allow(::UsageMonitoring::ProcessAlertService).to receive(:call)
-          .with(alert: alert, alertable: subscription, current_metrics: mocked_current_usage)
+          .with(alert: alert, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
           .and_raise(StandardError, "first alert failed")
         allow(::UsageMonitoring::ProcessAlertService).to receive(:call)
-          .with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage)
+          .with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
         allow(::UsageMonitoring::ProcessAlertService).to receive(:call)
-          .with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage)
+          .with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
         allow(::UsageMonitoring::ProcessAlertService).to receive(:call)
           .with(alert: alert_4, alertable: subscription, current_metrics: subscription.lifetime_usage)
 
         expect { service.call }.to raise_error(StandardError, "first alert failed")
 
         expect(::UsageMonitoring::ProcessAlertService).to have_received(:call)
-          .with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage)
+          .with(alert: alert_2, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
         expect(::UsageMonitoring::ProcessAlertService).to have_received(:call)
-          .with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage)
+          .with(alert: alert_3, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
         expect(::UsageMonitoring::ProcessAlertService).to have_received(:call)
           .with(alert: alert_4, alertable: subscription, current_metrics: subscription.lifetime_usage)
         expect { subscription_activity.reload }.to raise_error(ActiveRecord::RecordNotFound)
@@ -167,7 +230,7 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
       it "processes alert and then raise" do
         allow(LifetimeUsages::CheckThresholdsService).to receive(:call!).and_raise(StandardError, "boom")
         expect { service.call }.to raise_error(StandardError, "boom")
-        expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert:, alertable: subscription, current_metrics: mocked_current_usage)
+        expect(::UsageMonitoring::ProcessAlertService).to have_received(:call).with(alert:, alertable: subscription, current_metrics: mocked_current_usage, measured_at: Time.current, expected_billable_metric_id: nil)
         expect { subscription_activity.reload }.to raise_error(ActiveRecord::RecordNotFound)
       end
     end

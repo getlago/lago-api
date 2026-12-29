@@ -116,6 +116,8 @@ RSpec.describe UsageAttributionValue do
   end
 
   describe "soft deletion" do
+    it { expect(described_class).to be_soft_deletable }
+
     it "hides discarded records behind the default scope" do
       usage_attribution_value.save!
       usage_attribution_value.discard!

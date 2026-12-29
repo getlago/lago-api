@@ -60,6 +60,41 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
       expect(response).to be_not_found_error("subscription")
     end
 
+    context "when a feature with subscription removals is deleted" do
+      let(:live_feature) { create(:feature, organization:, code: "storage") }
+      let(:live_privilege1) { create(:privilege, organization:, feature: live_feature, code: "max_gb", value_type: "integer") }
+      let(:live_privilege2) { create(:privilege, organization:, feature: live_feature, code: "backup", value_type: "boolean") }
+      let(:live_entitlement) { create(:entitlement, plan:, feature: live_feature) }
+      let(:live_entitlement_value1) { create(:entitlement_value, entitlement: live_entitlement, privilege: live_privilege1, value: 50) }
+      let(:live_entitlement_value2) { create(:entitlement_value, entitlement: live_entitlement, privilege: live_privilege2, value: true) }
+      let(:deleted_feature_removal) { create(:subscription_feature_removal, subscription:, feature:) }
+      let(:live_privilege_removal) { create(:subscription_feature_removal, subscription:, privilege: live_privilege2) }
+
+      before do
+        live_entitlement_value1
+        live_entitlement_value2
+        deleted_feature_removal
+        live_privilege_removal
+      end
+
+      it "returns the same entitlements before and after the delete, which discards the removal" do
+        subject
+        expect(response).to have_http_status(:success)
+        before_delete = json
+        expect(before_delete[:entitlements].map { it[:code] }).to eq(["storage"])
+
+        delete_with_token(organization, "/api/v1/features/#{feature.code}")
+        expect(response).to have_http_status(:success)
+        expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.find(deleted_feature_removal.id).deleted_at).to be_present
+        expect(live_privilege_removal.reload.deleted_at).to be_nil
+
+        # `subject` is memoized, so the second read sends the request again explicitly.
+        get_with_token(organization, "/api/v1/subscriptions/#{subscription.external_id}/entitlements")
+        expect(response).to have_http_status(:success)
+        expect(json).to eq(before_delete)
+      end
+    end
+
     context "when there are subscriptions in :active, :pending, and :terminated status" do
       let(:external_id) { "test" }
       let(:active_subscription) { create(:subscription, organization:, customer:, plan:, status: :active, external_id:) }
@@ -234,6 +269,23 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
         new_privilege
       end
 
+      context "when a concurrent request creates the same entitlement" do
+        before do
+          allow(Entitlement::Entitlement).to receive(:create!).and_wrap_original do |original, **attributes|
+            original.call(**attributes)
+            original.call(**attributes)
+          end
+        end
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details]).to eq(feature: ["value_already_exist"])
+          expect(subscription.entitlements).to be_empty
+        end
+      end
+
       it "creates new entitlement with value" do
         expect {
           subject
@@ -300,6 +352,29 @@ RSpec.describe Api::V1::Subscriptions::EntitlementsController do
         expect(response).to have_http_status(:success)
         expect(json[:entitlements]).to be_present
         expect(json[:entitlements].first[:privileges].find { it[:code] == "max" }[:value]).to eq(10)
+      end
+    end
+
+    context "when the write leaves the subscription with more than 200 entitlements" do
+      let(:extra_feature) { create(:feature, organization:, code: "extra") }
+      let(:params) { {"entitlements" => {"extra" => {"limit" => 1}}} }
+
+      # rubocop:disable Rails/SkipsModelValidations
+      before do
+        create(:privilege, organization:, feature: extra_feature, code: "limit", value_type: "integer")
+        now = Time.current
+        rows = bulk_create_features(organization, 199).values.map do |feature_id|
+          {organization_id: organization.id, plan_id: plan.id, entitlement_feature_id: feature_id, created_at: now, updated_at: now}
+        end
+        Entitlement::Entitlement.insert_all!(rows)
+      end
+      # rubocop:enable Rails/SkipsModelValidations
+
+      it "accepts it, as subscriptions have no limit" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:entitlements].size).to eq(201) # 199 bulk features and seats on the plan, extra on the subscription
       end
     end
   end

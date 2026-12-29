@@ -2,6 +2,8 @@
 
 module Types
   class RoleType < Types::BaseObject
+    graphql_name "Role"
+
     field :admin, Boolean, null: false
     field :code, String, null: false
     field :created_at, GraphQL::Types::ISO8601DateTime, null: false

@@ -67,5 +67,123 @@ RSpec.describe IntegrationCollectionMappings::UpdateService do
         end
       end
     end
+
+    context "with a QuickBooks tax mapping" do
+      let(:integration) { create(:quickbooks_integration, organization:) }
+      let(:previous_code) { create(:integration_item, integration:, item_type: :tax, tax_rate: "0") }
+      let(:integration_collection_mapping) do
+        create(:quickbooks_collection_mapping, integration:, mapping_type: :tax,
+          settings: {"external_id" => previous_code.external_id, "external_name" => "Old"})
+      end
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax, tax_rate:) }
+      let(:tax_rate) { "0.0" }
+      let(:update_args) { {external_id: tax_code.external_id, external_name: "Lago Tax"} }
+
+      context "when the new tax code has a 0% rate" do
+        it "stores the tax code id" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(integration_collection_mapping.reload).to have_attributes(
+            external_id: tax_code.external_id,
+            external_name: "Lago Tax"
+          )
+        end
+      end
+
+      context "when the new tax code has no sales rate" do
+        let(:tax_rate) { nil }
+
+        it "returns a validation error and changes nothing" do
+          result = service_call
+
+          expect(result.error.messages[:external_id]).to eq(["tax_rate_must_be_zero"])
+          expect(integration_collection_mapping.reload).to have_attributes(
+            external_id: previous_code.external_id,
+            external_name: "Old"
+          )
+        end
+      end
+
+      context "when the new id is not a stored tax code" do
+        let(:update_args) { {external_id: "unknown-id"} }
+
+        it "returns a validation error and changes nothing" do
+          result = service_call
+
+          expect(result.error.messages[:external_id]).to eq(["tax_code_not_found"])
+          expect(integration_collection_mapping.reload.external_id).to eq(previous_code.external_id)
+        end
+      end
+    end
+
+    context "with a Netsuite tax mapping on an id that is not stored" do
+      let(:integration_collection_mapping) { create(:netsuite_collection_mapping, integration:, mapping_type: :tax) }
+
+      it "updates the mapping without checking tax codes" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(integration_collection_mapping.reload.external_id).to eq("456")
+      end
+    end
+
+    context "with a Fonoa mapping" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:previous_code) { create(:integration_item, integration:, item_type: :tax) }
+      let(:integration_collection_mapping) do
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item,
+          settings: {"external_id" => previous_code.external_id, "external_name" => "Old"})
+      end
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax) }
+      let(:update_args) { {external_id: tax_code.external_id, external_name: "New"} }
+
+      it "stores the new tax code" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.integration_collection_mapping).to be_a(IntegrationCollectionMappings::FonoaCollectionMapping)
+        expect(integration_collection_mapping.reload).to have_attributes(
+          external_id: tax_code.external_id,
+          external_name: "New"
+        )
+      end
+
+      context "when the new code is not a stored tax code" do
+        let(:update_args) { {external_id: "unknown-code", external_name: "New"} }
+
+        it "returns a validation error and changes nothing" do
+          result = service_call
+
+          expect(result.error.messages[:external_id]).to eq(["value_is_invalid"])
+          expect(integration_collection_mapping.reload).to have_attributes(
+            external_id: previous_code.external_id,
+            external_name: "Old"
+          )
+        end
+      end
+
+      context "when the stored code item was removed and another field changes" do
+        let(:update_args) { {external_name: "New"} }
+
+        before { previous_code.destroy! }
+
+        it "updates the mapping" do
+          expect(service_call).to be_success
+          expect(integration_collection_mapping.reload.external_name).to eq("New")
+        end
+      end
+    end
+
+    context "with an Anrok mapping and a free text id" do
+      let(:integration) { create(:anrok_integration, organization:) }
+      let(:integration_collection_mapping) { create(:anrok_collection_mapping, integration:) }
+      let(:update_args) { {external_id: "xx_123"} }
+
+      it "saves the mapping" do
+        expect(service_call).to be_success
+        expect(integration_collection_mapping.reload.external_id).to eq("xx_123")
+      end
+    end
   end
 end

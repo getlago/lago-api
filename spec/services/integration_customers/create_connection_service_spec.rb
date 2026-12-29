@@ -97,6 +97,48 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
       end
     end
 
+    context "with a Fonoa integration and neither external_customer_id nor sync_with_provider" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+      let(:params) { {integration_id: integration.id} }
+
+      it "creates the Fonoa connection without calling Fonoa" do
+        expect(result).to be_success
+        expect(result.integration_customer).to have_attributes(
+          type: "IntegrationCustomers::FonoaCustomer",
+          integration:,
+          code: "fonoa_main",
+          category: "tax",
+          is_default: true,
+          external_customer_id: nil,
+          settings: {}
+        )
+        expect(a_request(:any, /.*/)).not_to have_been_made
+      end
+    end
+
+    context "with a Fonoa integration and a code" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+      let(:params) { {integration_id: integration.id, code: "my_tax"} }
+
+      it "creates the Fonoa connection with the given code" do
+        expect(result).to be_success
+        expect(result.integration_customer.reload.code).to eq("my_tax")
+      end
+    end
+
+    context "with a Fonoa integration and an external_customer_id" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+      let(:params) { {integration_id: integration.id, external_customer_id: "fonoa-58"} }
+
+      it "creates the Fonoa connection without the external id" do
+        expect(result).to be_success
+        expect(result.integration_customer).to have_attributes(
+          type: "IntegrationCustomers::FonoaCustomer",
+          external_customer_id: nil
+        )
+      end
+    end
+
     context "with a valid integration" do
       it "creates the integration customer" do
         expect { create_service.call }.to change(IntegrationCustomers::NetsuiteCustomer, :count).by(1)
@@ -116,6 +158,52 @@ RSpec.describe IntegrationCustomers::CreateConnectionService do
 
       it "marks the first connection of the category as the default one" do
         expect(result.integration_customer).to be_is_default
+      end
+    end
+
+    context "with a QuickBooks integration" do
+      let(:integration) { create(:quickbooks_integration, organization:, code: "qbo_main") }
+      let(:params) { {integration_id: integration.id, external_customer_id:} }
+
+      it "links the customer in the accounting category" do
+        integration_customer = result.integration_customer
+
+        expect(result).to be_success
+        expect(integration_customer).to be_a(IntegrationCustomers::QuickbooksCustomer)
+        expect(integration_customer.category).to eq("accounting")
+        expect(integration_customer.code).to eq("qbo_main")
+        expect(integration_customer.external_customer_id).to eq(external_customer_id)
+        expect(integration_customer).to be_is_default
+      end
+
+      context "when sync_with_provider is true" do
+        let(:params) { {integration_id: integration.id, sync_with_provider: true} }
+        let(:create_result) do
+          result = Integrations::Aggregator::Contacts::CreateService::Result.new
+          result.contact_id = "1042"
+          result
+        end
+
+        before do
+          allow(Integrations::Aggregator::Contacts::CreateService)
+            .to receive(:call).and_return(create_result)
+        end
+
+        it "creates the customer in QuickBooks and returns the connection" do
+          integration_customer = result.integration_customer
+
+          expect(result).to be_success
+          expect(integration_customer).to be_a(IntegrationCustomers::QuickbooksCustomer)
+          expect(integration_customer).to have_attributes(
+            external_customer_id: "1042",
+            sync_with_provider: true,
+            category: "accounting",
+            code: "qbo_main",
+            is_default: true
+          )
+          expect(Integrations::Aggregator::Contacts::CreateService)
+            .to have_received(:call).with(integration:, customer:, subsidiary_id: nil)
+        end
       end
     end
 

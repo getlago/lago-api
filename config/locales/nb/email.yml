@@ -19,9 +19,10 @@ nb:
         due_date: Forfallsdato %{date}
         invoice_from: Faktura fra %{billing_entity_name}
         invoice_number: Fakturanummer
-        issue_date: Dato
-        issued_on: utstedt den %{date}
+        invoice_total: Fakturatotal (inkl. MVA)
+        issued: Utstedt den %{date}
         subject: 'Faktura fra %{billing_entity_name} #%{invoice_number}'
+        taxes: Merverdiavgift
     payment_receipt:
       created:
         payment_receipt_from: Betalingskvittering fra %{billing_entity_name}
@@ -38,3 +39,6 @@ nb:
         total_amount_due: Totalbeløpet som forfaller er %{amount}.
     powered_by: Fakturering drevet av
     questions: Har du spørsmål? Kontakt oss på
+    sandbox:
+      redirected_notice: Denne e-posten ville blitt sendt til %{recipients}
+      redirected_notice_with_copy: Denne e-posten ville blitt sendt til %{recipients}, med kopi til %{copies}

@@ -14,10 +14,27 @@ RSpec.describe Invoices::RetryBatchService do
         retry_batch_service.call_async
       end.to have_enqueued_job(Invoices::RetryAllJob)
     end
+
+    context "with a failed credit purchase" do
+      let(:failed_invoice) { create(:invoice, customer:, organization:, status: :failed) }
+      let(:failed_purchase) { create(:invoice, :credit_purchase, customer:, organization:, status: :failed, tax_status: :failed) }
+
+      before do
+        failed_invoice
+        failed_purchase
+      end
+
+      it "retries the other failed invoices only" do
+        result = nil
+
+        expect { result = retry_batch_service.call_async }
+          .to have_enqueued_job(Invoices::RetryAllJob).with(organization:, invoice_ids: [failed_invoice.id])
+        expect(result.invoices).to eq([failed_invoice])
+      end
+    end
   end
 
   describe "#call" do
-    let(:retry_service) { instance_double(Invoices::RetryService) }
     let(:result) { Invoices::RetryService::Result.new }
     let(:invoice_ids) { [invoice_first.id, invoice_second.id] }
     let(:invoice_first) do
@@ -49,8 +66,7 @@ RSpec.describe Invoices::RetryBatchService do
 
       result.invoice = Invoice.new
 
-      allow(Invoices::RetryService).to receive(:new).and_return(retry_service)
-      allow(retry_service).to receive(:call).and_return(result)
+      allow(Invoices::RetryService).to receive(:call).and_return(result)
     end
 
     it "returns processed invoices that have correct status" do

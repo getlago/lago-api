@@ -53,4 +53,12 @@ FactoryBot.define do
 
     provider_customer_id { SecureRandom.uuid }
   end
+
+  factory :whop_customer, class: "PaymentProviderCustomers::WhopCustomer" do
+    customer
+    organization { customer.organization }
+    payment_provider { association(:whop_provider, organization: organization) }
+
+    provider_customer_id { "mber_#{SecureRandom.alphanumeric(14)}" }
+  end
 end

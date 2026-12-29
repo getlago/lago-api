@@ -17,7 +17,9 @@ module LagoHttpClient
       Errno::ECONNRESET,
       Errno::ECONNREFUSED,
       Errno::ETIMEDOUT,
-      Errno::EHOSTUNREACH
+      Errno::EHOSTUNREACH,
+      # A failed DNS lookup (Socket::ResolutionError included): no byte was sent.
+      SocketError
     ].freeze
     RETRY_BACKOFF_RANGE = (0.25..0.5)
     # No byte was sent when connecting fails this way, so the next address cannot receive the request twice.
@@ -85,6 +87,17 @@ module LagoHttpClient
       request(req)
     end
 
+    def patch_with_response(body, headers)
+      req = Net::HTTP::Patch.new(uri.request_uri, "Content-Type" => "application/json")
+
+      headers.keys.each do |key|
+        req[key] = headers[key]
+      end
+
+      req.body = body.to_json
+      request(req)
+    end
+
     def post_multipart_file(params = {})
       req = Net::HTTP::Post::Multipart.new(
         uri.path,
@@ -127,7 +140,8 @@ module LagoHttpClient
       end
     end
 
-    def get(headers: {}, params: nil, body: nil, content_type: nil)
+    # With `json: false`, returns the raw Net::HTTP response instead of the parsed body.
+    def get(headers: {}, params: nil, body: nil, content_type: nil, json: true)
       path = params ? "#{uri.path}?#{URI.encode_www_form(params)}" : uri.path
       req = Net::HTTP::Get.new(path)
 
@@ -145,7 +159,20 @@ module LagoHttpClient
       end
 
       response = request(req)
+      return response unless json
+
       JSON.parse(response.body.presence || "{}")
+    end
+
+    def delete(headers: {}, params: nil)
+      path = params ? "#{uri.path}?#{URI.encode_www_form(params)}" : uri.path
+      req = Net::HTTP::Delete.new(path)
+
+      headers.keys.each do |key|
+        req[key] = headers[key]
+      end
+
+      request(req)
     end
 
     private

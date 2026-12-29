@@ -15,3 +15,10 @@
 # - table: payments
 #   constraint: payments_customer_id_null
 #   validate_by: 2026-08-09  # deadline for the validation follow-up
+
+- table: billing_operations
+  constraint: billing_operations_coverage_started_at_null
+  validate_by: 2027-01-15
+- table: billing_operations
+  constraint: billing_operations_coverage_ended_at_null
+  validate_by: 2027-01-15

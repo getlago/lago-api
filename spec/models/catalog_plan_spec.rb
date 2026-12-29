@@ -13,6 +13,7 @@ RSpec.describe CatalogPlan do
     it do
       expect(catalog_plan).to belong_to(:organization)
       expect(catalog_plan).to have_many(:applied_rate_cards).class_name("PlanRateCard")
+      expect(catalog_plan).to have_many(:wallets).class_name("PlanWallet")
       expect(catalog_plan).to have_many(:contracts)
       expect(catalog_plan).to have_many(:coupon_targets)
       expect(catalog_plan).to have_many(:coupons).through(:coupon_targets)
@@ -20,6 +21,7 @@ RSpec.describe CatalogPlan do
       expect(catalog_plan).to have_many(:taxes).through(:applied_taxes)
       expect(catalog_plan).to have_many(:entitlements).class_name("Entitlement::Entitlement").dependent(:destroy)
       expect(catalog_plan).to have_many(:entitlement_values).through(:entitlements).source(:values)
+      expect(catalog_plan).to have_one(:metadata).class_name("Metadata::ItemMetadata").dependent(:destroy)
     end
   end
 
@@ -64,6 +66,60 @@ RSpec.describe CatalogPlan do
 
       create(:contract, organization: catalog_plan.organization, catalog_plan:)
       expect(catalog_plan.attached_to_contracts?).to be(true)
+    end
+
+    context "with a single contract" do
+      let(:plan) { create(:catalog_plan) }
+      let(:status) { :canceled }
+
+      before do
+        customer = create(:customer, organization: plan.organization)
+        create(:contract, status, organization: plan.organization, customer:, catalog_plan: plan)
+      end
+
+      it "ignores a canceled contract, which never took effect" do
+        expect(plan.attached_to_contracts?).to be(false)
+      end
+
+      %i[draft pending terminated].each do |contract_status|
+        context "when it is #{contract_status}" do
+          let(:status) { contract_status }
+
+          it "counts it" do
+            expect(plan.attached_to_contracts?).to be(true)
+          end
+        end
+      end
+    end
+  end
+
+  describe "#synced_to_contracts?" do
+    let(:plan) { create(:catalog_plan) }
+    let(:customer) { create(:customer, organization: plan.organization) }
+
+    it "is false without a contract" do
+      expect(plan.synced_to_contracts?).to be(false)
+    end
+
+    it "is false with a contract that doesn't follow the plan, which only counts as attached" do
+      create(:contract, organization: plan.organization, customer:, catalog_plan: plan, sync_from_plan: false)
+
+      expect(plan.synced_to_contracts?).to be(false)
+      expect(plan.attached_to_contracts?).to be(true)
+    end
+
+    it "is false with a canceled contract" do
+      create(:contract, :canceled, organization: plan.organization, customer:, catalog_plan: plan)
+
+      expect(plan.synced_to_contracts?).to be(false)
+    end
+
+    [true, nil].each do |sync_from_plan|
+      it "is true with a contract storing #{sync_from_plan.inspect}" do
+        create(:contract, organization: plan.organization, customer:, catalog_plan: plan, sync_from_plan:)
+
+        expect(plan.synced_to_contracts?).to be(true)
+      end
     end
   end
 

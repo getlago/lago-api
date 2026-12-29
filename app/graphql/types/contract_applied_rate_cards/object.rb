@@ -9,6 +9,8 @@ module Types
       dataload_association :contract, :product, :rate_card
 
       field :id, ID, null: false
+      field :scheduled_units, GraphQL::Types::Float, null: true
+      field :scheduled_units_effective_at, GraphQL::Types::ISO8601DateTime, null: true
       field :units, GraphQL::Types::Float, null: true
 
       field :contract, Types::Contracts::Object, null: false
@@ -16,6 +18,7 @@ module Types
       field :rate_card, Types::RateCards::Object, null: false
 
       field :billing_anchor_date, GraphQL::Types::ISO8601Date, null: false
+      field :billing_scope, BillingScopeEnum, null: false
       field :effective_date, GraphQL::Types::ISO8601Date, null: false
       field :next_billing_at, GraphQL::Types::ISO8601DateTime, null: true
 
@@ -25,12 +28,31 @@ module Types
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
       field :updated_at, GraphQL::Types::ISO8601DateTime, null: false
 
+      delegate :units, to: :units_state
+
+      def scheduled_units
+        units_state.scheduled_term&.units
+      end
+
+      def scheduled_units_effective_at
+        units_state.scheduled_term&.starts_at
+      end
+
       def rate_phases_count
         dataloader.with(Sources::CountByForeignKey, RatePhase, :contract_rate_card_id).load(object.id)
       end
 
       def rate_phases
         dataloader.with(Sources::ActiveRecordAssociation, :rate_phases).load(object).sort_by(&:position)
+      end
+
+      private
+
+      def units_state
+        @units_state ||= begin
+          history = dataloader.with(Sources::ContractRateCardUnitsHistory).load(object)
+          history.at(object.units_display_time)
+        end
       end
     end
   end

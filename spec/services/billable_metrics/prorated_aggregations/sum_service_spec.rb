@@ -376,6 +376,29 @@ RSpec.describe BillableMetrics::ProratedAggregations::SumService, transaction: f
       # 4 base events + 1 boundary event, counted once (a double-count would report 6).
       expect(result.count).to eq(5)
     end
+
+    context "when the period starts inside a millisecond" do
+      let(:from_datetime) { Time.zone.parse("2023-05-01 00:00:00.977438") }
+      let(:boundary_event) do
+        create(
+          :event,
+          organization_id: organization.id,
+          code: billable_metric.code,
+          customer:,
+          subscription:,
+          timestamp: Time.zone.parse("2023-05-01 00:00:00.977"),
+          properties: {total_count: 10}
+        )
+      end
+
+      it "counts the start millisecond event in the current window only" do
+        result = sum_service.aggregate(options:)
+
+        expect(result.count).to eq(5)
+        expect(result.full_units_number).to eq(2 * 2.5 + 2 * 12 + 10) # old events + latest events + start millisecond event
+        expect(result.aggregation).to eq((5 + 2 * 12 * 6.fdiv(31) + 10).ceil(5)) # old events and start millisecond event over the full period, latest events over 6 of 31 days
+      end
+    end
   end
 
   context "with presentation group keys" do
@@ -1046,6 +1069,42 @@ RSpec.describe BillableMetrics::ProratedAggregations::SumService, transaction: f
         result = sum_service.aggregate
 
         expect(result.pay_in_advance_aggregation).to be_zero
+      end
+    end
+
+    context "with a contract context carrying a timezone" do
+      let(:contract) { create(:contract, customer:, organization:) }
+      let(:billing_context) { Billing::Context.from(contract:, timezone: "Europe/Paris") }
+      let(:from_datetime) { Time.zone.parse("2023-03-01 00:00:00") }
+      let(:to_datetime) { Time.zone.parse("2023-03-31 23:59:59") }
+      let(:pay_in_advance_event) do
+        create(
+          :event,
+          organization_id: organization.id,
+          code: billable_metric.code,
+          external_subscription_id: contract.external_id,
+          timestamp: from_datetime + 20.days,
+          properties:
+        )
+      end
+
+      it "prorates the pay_in_advance aggregation on the days of the context timezone" do
+        result = sum_service.aggregate
+
+        # 2023-03-21 00:00Z to 2023-03-31 23:59:59Z is 10 days 23:59:59. Paris moves from UTC+1 to UTC+2
+        # on 26 March, which adds an hour: 11 days 00:59:59, rounded up to 12 days of 31.
+        expect(result.pay_in_advance_aggregation).to eq((10 * 12.fdiv(31)).ceil(5))
+      end
+
+      context "without a timezone in the context" do
+        let(:billing_context) { Billing::Context.from(contract:) }
+
+        it "prorates the pay_in_advance aggregation on the days of the customer timezone" do
+          result = sum_service.aggregate
+
+          # UTC: 10 days 23:59:59, rounded up to 11 days of 31.
+          expect(result.pay_in_advance_aggregation).to eq((10 * 11.fdiv(31)).ceil(5))
+        end
       end
     end
   end

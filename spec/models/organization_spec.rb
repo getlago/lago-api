@@ -12,8 +12,48 @@ RSpec.describe Organization do
     )
   end
 
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:environment).backed_by_column_of_type(:enum).validating
+        .with_values(production: "production", sandbox: "sandbox")
+      expect(subject).to define_enum_for(:activation_status).backed_by_column_of_type(:enum).validating.with_prefix
+        .with_values(pending_payment_method: "pending_payment_method", active: "active", deactivated: "deactivated")
+      expect(subject).to define_enum_for(:deactivation_reason).backed_by_column_of_type(:enum)
+        .validating(allowing_nil: true).with_prefix(:deactivated_for)
+        .with_values(Organization::DEACTIVATION_REASONS)
+      expect(subject).to define_enum_for(:document_numbering).validating
+        .with_values(per_customer: 0, per_organization: 1)
+    end
+  end
+
+  it "ignores the dropped columns" do
+    expect(described_class.ignored_columns).to include("clickhouse_aggregation", "pre_filter_events", "clickhouse_deduplication_enabled")
+  end
+
+  it "lists the integrations" do
+    expect(described_class::NON_PREMIUM_INTEGRATIONS).to eq(%w[anrok])
+    expect(described_class::INTEGRATIONS).to eq(%w[anrok] + described_class::PREMIUM_INTEGRATIONS)
+  end
+
+  it "keeps the security logs for 90 days" do
+    expect(described_class::SECURITY_LOGS_RETENTION_DAYS).to eq(90)
+  end
+
+  describe "normalizations" do
+    it "sanitizes email on assignment" do
+      organization.email = " hello@some\u200Bthing\u2013other.com "
+      expect(organization.email).to eq("hello@something-other.com")
+    end
+  end
+
   describe "associations" do
     it do
+      expect(subject).to belong_to(:production_organization).class_name("Organization").optional
+        .inverse_of(:sandbox_organization)
+      expect(subject).to belong_to(:deactivated_by_user).class_name("User").optional
+      expect(subject).to have_one(:sandbox_organization).class_name("Organization")
+        .with_foreign_key(:production_organization_id).inverse_of(:production_organization).dependent(:restrict_with_error)
+      expect(subject).to have_one(:deletion_request).class_name("OrganizationDeletionRequest").inverse_of(:organization)
       expect(subject).to have_many(:stripe_payment_providers)
       expect(subject).to have_many(:gocardless_payment_providers)
       expect(subject).to have_many(:adyen_payment_providers)
@@ -33,6 +73,7 @@ RSpec.describe Organization do
       expect(subject).to have_many(:contracts)
       expect(subject).to have_many(:activation_rules).class_name("Subscription::ActivationRule")
       expect(subject).to have_many(:credit_notes)
+      expect(subject).to have_many(:billing_operations)
       expect(subject).to have_many(:invoices)
       expect(subject).to have_many(:fees)
       expect(subject).to have_many(:applied_coupons)
@@ -43,10 +84,13 @@ RSpec.describe Organization do
       expect(subject).to have_many(:streaming_destinations).class_name("StreamingDestinations::BaseDestination")
       expect(subject).to have_many(:webhooks)
       expect(subject).to have_many(:recurring_aggregation_snapshots)
+      expect(subject).to have_many(:contract_recurring_aggregation_snapshots)
       expect(subject).to have_many(:hubspot_integrations)
       expect(subject).to have_many(:netsuite_integrations)
       expect(subject).to have_many(:xero_integrations)
+      expect(subject).to have_many(:quickbooks_integrations)
       expect(subject).to have_one(:salesforce_integration)
+      expect(subject).to have_many(:agent_storefront_integrations)
       expect(subject).to have_many(:data_exports)
       expect(subject).to have_many(:dunning_campaigns)
       expect(subject).to have_many(:daily_usages)
@@ -67,6 +111,11 @@ RSpec.describe Organization do
       expect(subject).to have_many(:x402_connections).class_name("X402::Connection")
       expect(subject).to have_many(:x402_settlements).class_name("X402::Settlement")
       expect(subject).to have_many(:x402_sign_in_nonces).class_name("X402::SignInNonce")
+      expect(subject).to have_many(:scim_tokens)
+      expect(subject).to have_many(:scim_identities)
+      expect(subject).to have_many(:scim_groups)
+      expect(subject).to have_many(:scim_group_members)
+      expect(subject).to have_many(:scim_group_roles)
 
       expect(subject).to have_one(:applied_dunning_campaign).conditions(applied_to_organization: true)
       expect(subject).to have_many(:pending_vies_checks)
@@ -74,6 +123,8 @@ RSpec.describe Organization do
       expect(subject).to have_many(:orders)
       expect(subject).to have_many(:triggered_alerts).class_name("UsageMonitoring::TriggeredAlert")
         .conditions(kind: "triggered")
+      expect(subject).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
+      expect(subject).to have_many(:contract_activities).class_name("UsageMonitoring::ContractActivity")
     end
   end
 
@@ -280,6 +331,292 @@ RSpec.describe Organization do
       end
     end
 
+    describe "of the defaults" do
+      subject(:organization) { create(:organization) }
+
+      it "is an active production organization, not self-serve and unlinked" do
+        expect(organization.reload).to have_attributes(self_serve: false, environment: "production",
+          production_organization_id: nil, activation_status: "active")
+      end
+    end
+
+    describe "of activation_status" do
+      let(:self_serve_production) { create(:organization, :self_serve) }
+      let(:regular) { create(:organization) }
+      let(:sandbox) { create(:organization, :self_serve, :sandbox, production_organization: self_serve_production) }
+
+      context "with a self-serve production organization waiting for a payment method" do
+        subject(:organization) { build(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with a regular organization waiting for a payment method" do
+        subject(:organization) { build(:organization, activation_status: "pending_payment_method") }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with a self-serve sandbox waiting for a payment method" do
+        subject(:organization) do
+          build(:organization, :self_serve, :sandbox, production_organization: self_serve_production,
+            activation_status: "pending_payment_method")
+        end
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with an unknown value" do
+        before { organization.activation_status = "suspended" }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      it "refuses a waiting regular organization in the database, for writes that skip validations" do
+        expect { regular.update_columns(activation_status: "pending_payment_method") } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+      end
+
+      it "refuses a waiting sandbox in the database, for writes that skip validations" do
+        expect { sandbox.update_columns(activation_status: "pending_payment_method") } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+      end
+    end
+
+    describe "of the deactivation" do
+      subject(:organization) { build(:organization, :deactivated, deactivation_reason:, deactivation_note:) }
+
+      let(:deactivation_reason) { "fraud" }
+      let(:deactivation_note) { nil }
+
+      it { is_expected.to be_valid }
+
+      it "accepts a sales-led production organization" do
+        expect(organization.self_serve).to be(false)
+        expect(organization.save).to be(true)
+      end
+
+      context "with the other reason and no note" do
+        let(:deactivation_reason) { "other" }
+        let(:deactivation_note) { " " }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_note: ["value_is_mandatory"])
+        end
+      end
+
+      context "with the other reason and a note" do
+        let(:deactivation_reason) { "other" }
+        let(:deactivation_note) { "Chargeback dispute pending" }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with a note that is too long" do
+        let(:deactivation_note) { "a" * (Organization::DEACTIVATION_NOTE_MAX_LENGTH + 1) }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash.keys).to eq([:deactivation_note])
+        end
+      end
+
+      context "with an unknown reason" do
+        let(:deactivation_reason) { "bored" }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_reason: ["value_is_invalid"])
+        end
+      end
+
+      context "without a reason" do
+        let(:deactivation_reason) { nil }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(deactivation_reason: ["value_is_mandatory"])
+        end
+      end
+
+      context "with a sandbox" do
+        subject(:organization) do
+          build(:organization, :sandbox, :deactivated, production_organization: create(:organization))
+        end
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      context "with deactivation fields on an active organization" do
+        subject(:organization) { build(:organization, deactivation_reason: "fraud") }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(activation_status: ["value_is_invalid"])
+        end
+      end
+
+      describe "in the database, for writes that skip validations" do
+        let(:active) { create(:organization) }
+        let(:deactivated) { create(:organization, :deactivated) }
+        let(:sandbox) { create(:organization, :sandbox, production_organization: active) }
+        let(:user) { create(:user) }
+
+        it "refuses a deactivated sandbox" do
+          expect do
+            sandbox.update_columns(activation_status: "deactivated", deactivation_reason: "fraud", deactivated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+          end.to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_activation_status/)
+        end
+
+        it "refuses a deactivated organization without a reason" do
+          expect { active.update_columns(activation_status: "deactivated", deactivated_at: Time.current) } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses the other reason without a note" do
+          expect { deactivated.update_columns(deactivation_reason: "other", deactivation_note: "  ") } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses deactivation fields left on an active organization" do
+          expect { deactivated.update_columns(activation_status: "active") } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+
+        it "refuses a deactivating user on an active organization" do
+          expect { active.update_columns(deactivated_by_user_id: user.id) } # rubocop:disable Rails/SkipsModelValidations
+            .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_deactivation/)
+        end
+      end
+    end
+
+    describe "of self_serve" do
+      it "is invalid without a value" do
+        organization.self_serve = nil
+
+        expect(organization).not_to be_valid
+        expect(organization.errors.to_hash).to eq(self_serve: ["value_is_invalid"])
+      end
+    end
+
+    describe "of the sandbox link" do
+      let(:production) { create(:organization) }
+
+      context "with a sandbox linked to a production organization" do
+        subject(:organization) { build(:organization, :sandbox, production_organization: production) }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "with a sandbox without a production organization" do
+        subject(:organization) { build(:organization, environment: "sandbox") }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_is_mandatory"])
+        end
+      end
+
+      context "with a production organization with a link" do
+        subject(:organization) { build(:organization, production_organization: production) }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_must_be_blank"])
+        end
+      end
+
+      context "with a sandbox linked to another sandbox" do
+        subject(:organization) { build(:organization, :sandbox, production_organization: other_sandbox) }
+
+        let(:other_sandbox) { create(:organization, :sandbox, production_organization: production) }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_is_invalid"])
+        end
+      end
+
+      context "with a sandbox linked to an organization that does not exist" do
+        subject(:organization) { build(:organization, environment: "sandbox", production_organization_id: SecureRandom.uuid) }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_is_invalid"])
+        end
+      end
+
+      context "with a sandbox linked to itself" do
+        subject(:organization) { create(:organization, :sandbox, production_organization: production) }
+
+        before { organization.production_organization_id = organization.id }
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_is_invalid"])
+        end
+      end
+
+      context "with an organization that owns a sandbox turned into a sandbox" do
+        subject(:organization) { production }
+
+        before do
+          create(:organization, :sandbox, production_organization: production)
+          production.assign_attributes(environment: "sandbox", production_organization: create(:organization))
+        end
+
+        it "is invalid" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(environment: ["value_is_invalid"])
+        end
+      end
+
+      context "with a second sandbox of the same production organization" do
+        subject(:organization) { build(:organization, :sandbox, production_organization: production) }
+
+        before { create(:organization, :sandbox, production_organization: production) }
+
+        it "is invalid, and refused by the unique index" do
+          expect(organization).not_to be_valid
+          expect(organization.errors.to_hash).to eq(production_organization_id: ["value_already_exist"])
+          expect { organization.save(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
+        end
+      end
+
+      context "when destroying a production organization that owns a sandbox" do
+        before { create(:organization, :sandbox, production_organization: production) }
+
+        it "refuses with an error and keeps both organizations" do
+          expect(production.destroy).to be(false)
+          expect(production.errors.details[:base]).to eq([{error: :"restrict_dependent_destroy.has_one", record: "sandbox organization"}])
+          expect(described_class.where(id: production.id)).to exist
+        end
+      end
+
+      it "refuses a sandbox without a link in the database, for writes that skip validations" do
+        expect { production.update_columns(environment: "sandbox") } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_environment_link/)
+      end
+
+      it "refuses a self link in the database, for writes that skip validations" do
+        expect { production.update_columns(environment: "sandbox", production_organization_id: production.id) } # rubocop:disable Rails/SkipsModelValidations
+          .to raise_error(ActiveRecord::StatementInvalid, /check_organizations_on_production_organization_not_self/)
+      end
+    end
+
     describe "of premium_integrations inclusion" do
       context "when it includes an invalid integration" do
         subject(:organization) { build(:organization, premium_integrations: ["invalid_integration"]) }
@@ -292,6 +629,12 @@ RSpec.describe Organization do
 
       context "when it includes a valid integration" do
         subject(:organization) { build(:organization, :premium) }
+
+        it { is_expected.to be_valid }
+      end
+
+      context "when it includes quickbooks" do
+        subject(:organization) { build(:organization, premium_integrations: ["quickbooks"]) }
 
         it { is_expected.to be_valid }
       end
@@ -314,11 +657,31 @@ RSpec.describe Organization do
         subject
 
         expect(organization.document_number_prefix)
-          .to eq "#{organization.name.first(3).upcase}-#{organization.id.last(4).upcase}"
+          .to eq "#{organization.name.first(3).delete(" ").upcase}-#{organization.id.last(4).upcase}"
       end
 
       it "sets unique hmac key" do
         expect { subject }.to change(organization, :hmac_key).to unique_hmac_key
+      end
+
+      context "with a name that upcasing lengthens" do
+        let(:organization) { build(:organization, name: "\u00DF\u00DF\u00DF Corp") }
+
+        it "keeps the prefix within its limit" do
+          subject
+
+          expect(organization.document_number_prefix).to eq("SSS-#{organization.id.last(4).upcase}")
+        end
+      end
+
+      context "with a name of two characters before a space" do
+        let(:organization) { build(:organization, name: "ab Sandbox") }
+
+        it "leaves the space out of the prefix" do
+          subject
+
+          expect(organization.document_number_prefix).to eq("AB-#{organization.id.last(4).upcase}")
+        end
       end
 
       it "auto-generates slug from name when not provided" do
@@ -343,6 +706,139 @@ RSpec.describe Organization do
 
       it "does not change the hmac key" do
         expect { subject }.not_to change(organization, :hmac_key)
+      end
+    end
+  end
+
+  describe ".pending_deletion" do
+    let(:pending) { create(:organization, deletion_requested_at: Time.current) }
+
+    before do
+      pending
+      create(:organization)
+    end
+
+    it "returns the organizations whose deletion was requested only" do
+      expect(described_class.pending_deletion).to eq([pending])
+    end
+  end
+
+  describe ".billing_paused" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+    let(:fraud_production) { create(:organization, :deactivated, deactivation_reason: "fraud") }
+    let(:fraud_sandbox) { create(:organization, :sandbox, production_organization: fraud_production) }
+    let(:overdue_sandbox) { create(:organization, :sandbox, production_organization: deactivated) }
+
+    before do
+      active
+      overdue_sandbox
+      fraud_sandbox
+    end
+
+    it "returns the deactivated organizations and the sandboxes their reason locks" do
+      expect(described_class.billing_paused).to match_array([deactivated, fraud_production, fraud_sandbox])
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "returns no organization" do
+        expect(described_class.billing_paused).to be_empty
+      end
+    end
+  end
+
+  describe ".without_paused_billing" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+
+    before { deactivated }
+
+    it "leaves out the paused organizations" do
+      expect(described_class.without_paused_billing).to eq([active])
+    end
+  end
+
+  describe ".closed_to_new_billing" do
+    include_context "with self-serve enabled"
+
+    let(:pending_deletion) { create(:organization, deletion_requested_at: Time.current) }
+    let(:deactivated) { create(:organization, :deactivated) }
+    let(:active) { create(:organization) }
+
+    before { active }
+
+    it "returns the organizations pending deletion and the paused ones" do
+      expect(described_class.closed_to_new_billing).to match_array([pending_deletion, deactivated])
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "returns the organizations pending deletion only" do
+        expect(described_class.closed_to_new_billing).to eq([pending_deletion])
+      end
+    end
+  end
+
+  describe "realtime usage ingestion dates" do
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
+    let(:dates) { organization.reload.slice(:realtime_usage_ingestion_started_at, :realtime_usage_serving_starts_at).values }
+
+    before { freeze_time }
+
+    it "stays empty while the flag is off" do
+      organization.enable_feature_flag!(:realtime_usage_alerts)
+
+      expect(dates).to eq([nil, nil])
+    end
+
+    it "records when the flag is added, without opening serving" do
+      organization.enable_feature_flag!(:realtime_usage)
+
+      expect(dates).to eq([Time.current, nil])
+    end
+
+    it "keeps a serving date saved along with the flag" do
+      organization.update!(feature_flags: %w[realtime_usage], realtime_usage_serving_starts_at: 2.hours.from_now)
+
+      expect(dates).to eq([Time.current, 2.hours.from_now])
+    end
+
+    context "when the organization is created with the flag" do
+      let(:feature_flags) { %w[realtime_usage] }
+
+      it "records the creation" do
+        expect(dates).to eq([Time.current, nil])
+      end
+    end
+
+    context "when the organization is served from the buckets" do
+      let(:organization) { create(:organization, :serving_realtime_usage, feature_flags: %w[realtime_usage]) }
+
+      it "keeps both dates when another flag changes" do
+        organization.enable_feature_flag!(:realtime_usage_alerts)
+
+        expect(dates).to eq([Time.utc(2000), Time.utc(2000)])
+      end
+
+      it "clears both dates when the flag is removed" do
+        organization.disable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([nil, nil])
+      end
+
+      it "starts over when the flag is removed then added back" do
+        organization.disable_feature_flag!(:realtime_usage)
+        organization.enable_feature_flag!(:realtime_usage)
+
+        expect(dates).to eq([Time.current, nil])
       end
     end
   end
@@ -522,6 +1018,27 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#default_webhook_endpoint" do
+    # Reloaded: creating an endpoint leaves the association of this instance loaded without it.
+    subject(:default_webhook_endpoint) { organization.reload.default_webhook_endpoint }
+
+    let(:organization) { create(:organization, webhook_url: nil) }
+
+    context "when the organization has no webhook endpoint" do
+      it { is_expected.to be_nil }
+    end
+
+    context "when the organization has several webhook endpoints" do
+      let(:endpoints) { create_list(:webhook_endpoint, 3, organization:) }
+
+      before { endpoints }
+
+      it "returns the endpoint with the lowest id" do
+        expect(default_webhook_endpoint).to eq(WebhookEndpoint.where(organization:).order(:id).first)
+      end
+    end
+  end
+
   describe "#failed_tax_invoices_count" do
     subject(:failed_tax_invoices_count) { organization.failed_tax_invoices_count }
 
@@ -552,15 +1069,18 @@ RSpec.describe Organization do
       )
     end
 
+    let(:failed_purchase) { create(:invoice, :credit_purchase, organization:, status: :failed, tax_status: :failed) }
+
     before do
       invoice1
       invoice2
       invoice3
       error_detail1
       error_detail2
+      create(:error_detail, owner: failed_purchase, organization:, error_code: :tax_error, details: {tax_error: "productExternalIdUnknown"})
     end
 
-    it "returns the count of failed tax invoices" do
+    it "returns the count of failed tax invoices, without the failed credit purchases retried by hand" do
       expect(failed_tax_invoices_count).to eq(2)
     end
   end
@@ -625,6 +1145,43 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#product_events_pipeline?" do
+    subject { organization.product_events_pipeline? }
+
+    let(:organization) { build_stubbed(:organization, feature_flags: ["product_catalog"]) }
+
+    before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw" }
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it { is_expected.to be(true) }
+
+    context "without the product events topic" do
+      before { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "without the product catalog" do
+      let(:organization) { build_stubbed(:organization) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
+  describe "#catalog_wallets_enabled?" do
+    subject { organization.catalog_wallets_enabled? }
+
+    let(:organization) { build_stubbed(:organization, feature_flags: ["product_catalog", "catalog_wallets"]) }
+
+    it { is_expected.to be(true) }
+
+    context "without the catalog_wallets flag" do
+      let(:organization) { build_stubbed(:organization, feature_flags: ["product_catalog"]) }
+
+      it { is_expected.to be(false) }
+    end
+  end
+
   describe "#organization" do
     it "returns the organization" do
       expect(organization.organization).to eq(organization)
@@ -674,6 +1231,98 @@ RSpec.describe Organization do
     end
   end
 
+  describe "#effective_environment" do
+    subject(:organization) { build(:organization, :self_serve, :sandbox) }
+
+    include_context "with self-serve enabled"
+
+    it "is the stored environment" do
+      expect(organization.effective_environment).to eq("sandbox")
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is production whatever the stored environment" do
+        expect(organization.effective_environment).to eq("production")
+      end
+    end
+  end
+
+  describe "#effective_activation_status" do
+    subject(:organization) { build(:organization, :self_serve, activation_status:) }
+
+    include_context "with self-serve enabled"
+
+    let(:activation_status) { "pending_payment_method" }
+
+    it "is the stored status" do
+      expect(organization.effective_activation_status).to eq("pending_payment_method")
+    end
+
+    context "with an active organization" do
+      let(:activation_status) { "active" }
+
+      it "is active" do
+        expect(organization.effective_activation_status).to eq("active")
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is active whatever the stored status" do
+        expect(organization.effective_activation_status).to eq("active")
+      end
+    end
+  end
+
+  describe "#awaiting_payment_method?" do
+    subject(:organization) { build(:organization, :self_serve, activation_status:) }
+
+    include_context "with self-serve enabled"
+
+    let(:activation_status) { "pending_payment_method" }
+
+    it "is true for a pending organization" do
+      expect(organization.awaiting_payment_method?).to be(true)
+    end
+
+    context "with an active organization" do
+      let(:activation_status) { "active" }
+
+      it "is false" do
+        expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false for a pending organization" do
+        expect(organization.awaiting_payment_method?).to be(false)
+      end
+    end
+  end
+
+  describe "#pending_deletion?" do
+    subject(:organization) { build(:organization, deletion_requested_at:) }
+
+    let(:deletion_requested_at) { Time.current }
+
+    it "is true once a deletion was requested" do
+      expect(organization.pending_deletion?).to be(true)
+    end
+
+    context "without a deletion request" do
+      let(:deletion_requested_at) { nil }
+
+      it "is false" do
+        expect(organization.pending_deletion?).to be(false)
+      end
+    end
+  end
+
   describe "#x402_payments_enabled?" do
     subject(:organization) { build(:organization, feature_flags:) }
 
@@ -691,6 +1340,173 @@ RSpec.describe Organization do
 
     context "without a premium license" do
       it { expect(organization.x402_payments_enabled?).to be(false) }
+    end
+  end
+
+  describe "#fonoa_enabled?" do
+    subject(:organization) { build(:organization, premium_integrations:) }
+
+    let(:premium_integrations) { ["fonoa"] }
+
+    context "with a premium license", :premium do
+      it { expect(organization.fonoa_enabled?).to be(true) }
+
+      context "without the fonoa premium integration" do
+        let(:premium_integrations) { [] }
+
+        it { expect(organization.fonoa_enabled?).to be(false) }
+      end
+    end
+
+    context "without a premium license" do
+      it { expect(organization.fonoa_enabled?).to be(false) }
+    end
+  end
+
+  describe "#agent_storefront_enabled?" do
+    subject(:organization) { build(:organization, premium_integrations:, feature_flags:) }
+
+    let(:premium_integrations) { ["agent_storefront"] }
+    let(:feature_flags) { [] }
+
+    context "with a premium license", :premium do
+      it { expect(organization.agent_storefront_enabled?).to be(true) }
+
+      context "with a stale agent_storefront feature flag" do
+        let(:feature_flags) { ["agent_storefront"] }
+
+        it { expect(organization.agent_storefront_enabled?).to be(true) }
+      end
+
+      context "without the agent_storefront premium integration" do
+        let(:premium_integrations) { [] }
+
+        it { expect(organization.agent_storefront_enabled?).to be(false) }
+      end
+    end
+
+    context "without a premium license" do
+      it { expect(organization.agent_storefront_enabled?).to be(false) }
+    end
+  end
+
+  describe ".deactivation_locks_sandbox?" do
+    it "is true for fraud, terms_violation and compliance only" do
+      locking = Organization::DEACTIVATION_REASONS.values.select { described_class.deactivation_locks_sandbox?(it) }
+
+      expect(locking).to eq(%w[fraud terms_violation compliance])
+      expect(described_class.deactivation_locks_sandbox?(:fraud)).to be(true)
+      expect(described_class.deactivation_locks_sandbox?(nil)).to be(false)
+    end
+  end
+
+  describe "#deactivated?" do
+    subject(:organization) { build(:organization, :deactivated) }
+
+    include_context "with self-serve enabled"
+
+    it "is true for a deactivated organization" do
+      expect(organization.deactivated?).to be(true)
+    end
+
+    it "is false for an active organization" do
+      expect(build(:organization).deactivated?).to be(false)
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false" do
+        expect(organization.deactivated?).to be(false)
+      end
+    end
+  end
+
+  describe "#sandbox_locked? and #open?" do
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :self_serve) }
+    let(:sandbox) { create(:organization, :self_serve, :sandbox, production_organization: production) }
+
+    it "opens an active production organization and its sandbox" do
+      expect(production.open?).to be(true)
+      expect(sandbox.sandbox_locked?).to be(false)
+      expect(sandbox.open?).to be(true)
+    end
+
+    context "with a production organization waiting for a payment method" do
+      let(:production) { create(:organization, :self_serve, activation_status: "pending_payment_method") }
+
+      it "closes production and keeps the sandbox open" do
+        expect(production.open?).to be(false)
+        expect(sandbox.open?).to be(true)
+      end
+    end
+
+    Organization::DEACTIVATION_REASONS.each_value do |reason|
+      context "with a production organization deactivated for #{reason}" do
+        let(:locks) { %w[fraud terms_violation compliance].include?(reason) }
+
+        before do
+          sandbox
+          production.update!(activation_status: "deactivated", deactivation_reason: reason,
+            deactivation_note: "Reason details", deactivated_at: Time.current)
+        end
+
+        it "closes production, and the sandbox only for the locking reasons" do
+          expect(production.open?).to be(false)
+          expect(production.sandbox_locked?).to be(false)
+          expect(sandbox.reload.activation_status).to eq("active")
+          expect(sandbox.sandbox_locked?).to be(locks)
+          expect(sandbox.open?).to be(!locks)
+        end
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      let(:production) { create(:organization, :self_serve, :deactivated, deactivation_reason: "fraud") }
+
+      it "keeps everything open" do
+        expect(production.open?).to be(true)
+        expect(sandbox.open?).to be(true)
+      end
+    end
+  end
+
+  describe "#billing_paused?" do
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :deactivated, deactivation_reason: reason) }
+    let(:sandbox) { create(:organization, :sandbox, production_organization: production) }
+    let(:reason) { "fraud" }
+
+    it "is true for a deactivated production organization and for its sandbox when the reason locks it" do
+      expect(production.billing_paused?).to be(true)
+      expect(sandbox.billing_paused?).to be(true)
+    end
+
+    it "is false for an active organization" do
+      expect(build(:organization).billing_paused?).to be(false)
+    end
+
+    context "with a reason that leaves the sandbox open" do
+      let(:reason) { "payment_overdue" }
+
+      it "pauses production only" do
+        expect(production.billing_paused?).to be(true)
+        expect(sandbox.billing_paused?).to be(false)
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "is false" do
+        expect(production.billing_paused?).to be(false)
+        expect(sandbox.billing_paused?).to be(false)
+      end
     end
   end
 end

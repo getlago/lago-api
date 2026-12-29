@@ -14,6 +14,19 @@ RSpec.describe PaymentMethod do
 
   it { expect(described_class).to be_soft_deletable }
 
+  describe "constants" do
+    it "defines the payment method types" do
+      expect(described_class::PAYMENT_METHOD_TYPES).to eq(provider: "provider", manual: "manual")
+    end
+
+    it "defines the shared payment token format" do
+      expect(described_class::SHARED_PAYMENT_TOKEN_FORMAT).to match("spt_1AbC_2dE")
+      expect(described_class::SHARED_PAYMENT_TOKEN_FORMAT).not_to match("pm_1AbC")
+      expect(described_class::SHARED_PAYMENT_TOKEN_FORMAT).not_to match("spt_")
+      expect(described_class::SHARED_PAYMENT_TOKEN_FORMAT).not_to match("spt_abc-def")
+    end
+  end
+
   describe "Validations" do
     it "is not valid without payment_method_id" do
       subject.provider_method_id = nil

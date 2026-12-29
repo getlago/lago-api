@@ -52,11 +52,18 @@ module Utils
       parsed_date&.future? || false
     end
 
+    # A TimeWithZone is kept; any other valid value is parsed in the given zone. Invalid input gives nil.
+    def self.parse_any(datetime, timezone: Time.zone.name)
+      return datetime if datetime.is_a?(ActiveSupport::TimeWithZone)
+      return unless valid_format?(datetime, format: :any)
+
+      zone = Time.find_zone(timezone) || Time.zone
+      zone.parse(datetime.to_s)
+    end
+
     def self.before_today?(datetime, timezone: Time.zone.name)
       zone = Time.find_zone(timezone) || Time.zone
-
-      parsed = datetime.is_a?(ActiveSupport::TimeWithZone) ? datetime : nil
-      parsed ||= zone.parse(datetime.to_s) if valid_format?(datetime, format: :any)
+      parsed = parse_any(datetime, timezone:)
 
       parsed.present? && parsed < zone.now.beginning_of_day
     end
@@ -75,6 +82,11 @@ module Utils
       offset = from_offset - to_offset
 
       (to - from - offset).fdiv(1.day).ceil
+    end
+
+    # Counts calendar days, both ends included: a change in the last second of a day still bills that day.
+    def self.calendar_days_in_timezone(from_datetime, to_datetime, timezone)
+      (to_datetime.in_time_zone(timezone).to_date - from_datetime.in_time_zone(timezone).to_date).to_i + 1
     end
   end
 end

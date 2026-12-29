@@ -18,6 +18,10 @@ module Customers
     unique :until_and_while_executing, on_conflict: :log
 
     def perform(customer)
+      # A completed check finalizes the invoices waiting for it. The pending check of a deactivated organization is kept,
+      # so Clock::RetryPendingViesChecksJob runs it after the reactivation.
+      return if customer.organization.billing_paused?
+
       vies_check_result = Customers::ViesCheckService.call(customer:)
 
       if vies_check_result.success?
@@ -42,11 +46,10 @@ module Customers
     end
 
     def enqueue_pending_invoice_finalization(customer)
-      # status :open + tax_status :pending only occurs for gated invoices —
-      # EnsureCompletedViesCheckService keeps gated VIES-blocked invoices :open
-      # instead of transitioning them to :pending — so adding :open to the
-      # status set is enough to pick up gated cases without an explicit
-      # subscription_gated? check.
+      # status :open + tax_status :pending only occurs for gated invoices and
+      # credit purchases waiting for taxes: EnsureCompletedViesCheckService and
+      # CreateCreditPurchaseService keep VIES-blocked invoices :open instead of
+      # :pending, so adding :open to the status set is enough to pick them up.
       customer.invoices
         .where(status: %i[pending open], tax_status: :pending)
         .find_each do |invoice|

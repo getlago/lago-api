@@ -14,21 +14,23 @@ RSpec.shared_examples "a v2 list filtered on created_at" do |collection:|
     [-1, 0, 1].map { |offset| create_filtered_record.call(created_at_bound + offset.seconds) }
   end
 
-  before { rows_around_bound }
+  context "with rows around the bound" do
+    before { rows_around_bound }
 
-  it "returns the rows created between created_at_from and created_at_to, both included" do
-    get_with_token(organization, filtered_path, created_at_from: created_at_bound.iso8601(6), created_at_to: created_at_bound.iso8601(6))
+    it "returns the rows created between created_at_from and created_at_to, both included" do
+      get_with_token(organization, filtered_path, created_at_from: created_at_bound.iso8601(6), created_at_to: created_at_bound.iso8601(6))
 
-    expect(response).to have_http_status(:ok)
-    expect(json[collection].map { it[:lago_id] }).to eq([rows_around_bound.second.id])
-  end
+      expect(response).to have_http_status(:ok)
+      expect(json[collection].map { it[:lago_id] }).to eq([rows_around_bound.second.id])
+    end
 
-  it "covers the whole day of a date-only bound" do
-    day = created_at_bound.to_date.iso8601
-    get_with_token(organization, filtered_path, created_at_from: day, created_at_to: day)
+    it "covers the whole day of a date-only bound" do
+      day = created_at_bound.to_date.iso8601
+      get_with_token(organization, filtered_path, created_at_from: day, created_at_to: day)
 
-    expect(response).to have_http_status(:ok)
-    expect(json[collection].map { it[:lago_id] }).to match_array(rows_around_bound.map(&:id))
+      expect(response).to have_http_status(:ok)
+      expect(json[collection].map { it[:lago_id] }).to match_array(rows_around_bound.map(&:id))
+    end
   end
 
   it "rejects a bound that is not a datetime" do

@@ -3,6 +3,8 @@
 module Types
   module Charges
     class PropertiesInput < Types::BaseInputObject
+      graphql_name "PropertiesInput"
+
       # NOTE: Standard and Package charge model
       argument :amount, String, required: false
       argument :pricing_group_keys, [String], required: false

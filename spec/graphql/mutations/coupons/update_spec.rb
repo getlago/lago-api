@@ -131,4 +131,42 @@ RSpec.describe Mutations::Coupons::Update do
       expect(result_data["billableMetrics"].first["id"]).to eq(billable_metric.id)
     end
   end
+
+  context "with fee type limitations" do
+    let(:mutation) do
+      <<-GQL
+      mutation($input: UpdateCouponInput!) {
+        updateCoupon(input: $input) {
+          id,
+          limitedFeeTypes,
+          feeTypes
+        }
+      }
+      GQL
+    end
+
+    it "updates a coupon" do
+      result = execute_query(
+        query: mutation,
+        input: {
+          id: coupon.id,
+          name: "New name",
+          couponType: "fixed_amount",
+          frequency: "once",
+          code: "new_code",
+          amountCents: 123,
+          amountCurrency: "USD",
+          expiration: "no_expiration",
+          appliesTo: {
+            feeTypes: ["subscription", "charge"]
+          }
+        }
+      )
+
+      result_data = result["data"]["updateCoupon"]
+
+      expect(result_data["limitedFeeTypes"]).to eq(true)
+      expect(result_data["feeTypes"]).to eq(%w[subscription charge])
+    end
+  end
 end

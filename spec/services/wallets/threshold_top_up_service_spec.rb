@@ -60,6 +60,51 @@ RSpec.describe Wallets::ThresholdTopUpService do
         )
     end
 
+    context "when an unsettled expiration invoice still has to spend the expired wallet" do
+      before do
+        wallet.update!(expiration_at: 1.hour.ago)
+        create(:applied_wallet_expiration, wallet:, invoice: create(:invoice, customer: wallet.customer, status: :pending, tax_status: :pending))
+      end
+
+      it "does not top up the wallet" do
+        expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+      end
+    end
+
+    context "when the organization is pending deletion" do
+      let(:wallet) do
+        create(
+          :wallet,
+          customer: create(:customer, organization: create(:organization, deletion_requested_at: Time.current)),
+          credits_balance: 10.0,
+          credits_ongoing_balance: 5.5,
+          paid_top_up_min_amount_cents:
+        )
+      end
+
+      it "does not top up the wallet" do
+        expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+      end
+    end
+
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:wallet) do
+        create(
+          :wallet,
+          customer: create(:customer, organization: create(:organization, :deactivated)),
+          credits_balance: 10.0,
+          credits_ongoing_balance: 5.5,
+          paid_top_up_min_amount_cents:
+        )
+      end
+
+      it "does not top up the wallet" do
+        expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+      end
+    end
+
     context "when rule requires successful payment" do
       let(:recurring_transaction_rule) do
         create(
@@ -72,6 +117,17 @@ RSpec.describe Wallets::ThresholdTopUpService do
           invoice_requires_successful_payment: true
         )
       end
+      let(:customer) { wallet.customer }
+      let(:stripe_provider) { create(:stripe_provider, organization: customer.organization) }
+      let(:stripe_customer) do
+        create(:stripe_customer, customer:, organization: customer.organization, payment_provider: stripe_provider, provider_payment_methods:)
+      end
+      let(:provider_payment_methods) { %w[card] }
+
+      before do
+        customer.update!(payment_provider: :stripe, payment_provider_code: stripe_provider.code)
+        create(:payment_method, customer:, payment_provider_customer: stripe_customer)
+      end
 
       it "calls wallet transaction create job with expected params" do
         expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
@@ -80,6 +136,45 @@ RSpec.describe Wallets::ThresholdTopUpService do
             params: hash_including(invoice_requires_successful_payment: true),
             unique_transaction: true
           )
+      end
+
+      # Otherwise the top-up expires after an hour and the rule starts another one, endlessly
+      context "when the customer has no payment method to charge" do
+        before { customer.payment_methods.each(&:discard!) }
+
+        it "does not call wallet transaction create job" do
+          expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+
+        context "when the customer pays by bank transfer" do
+          let(:provider_payment_methods) { %w[customer_balance] }
+
+          it "calls wallet transaction create job, since the cash balance pays it" do
+            expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+        end
+
+        context "when the rule is paid by hand" do
+          before { recurring_transaction_rule.update!(payment_method_type: :manual) }
+
+          it "calls wallet transaction create job" do
+            expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          end
+        end
+      end
+
+      context "when the customer has no payment provider" do
+        before { customer.update!(payment_provider: nil, payment_provider_code: nil) }
+
+        it "does not call wallet transaction create job" do
+          expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
+    end
+
+    context "when the rule does not require a successful payment and the customer has no payment method" do
+      it "calls wallet transaction create job, as before" do
+        expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
       end
     end
 
@@ -128,6 +223,36 @@ RSpec.describe Wallets::ThresholdTopUpService do
             params: hash_including(metadata: transaction_metadata),
             unique_transaction: true
           )
+      end
+    end
+
+    context "when rule has connection overrides" do
+      let(:gocardless) { create(:gocardless_customer, customer: wallet.customer, organization: wallet.organization, code: "gocardless_eu") }
+
+      before do
+        wallet.organization.enable_feature_flag!(:multi_connection)
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization: wallet.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "forwards them as connections params to the job" do
+        expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+          .with(
+            organization_id: wallet.organization.id,
+            params: hash_including(connections: {payment: {code: "gocardless_eu"}}),
+            unique_transaction: true
+          )
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { wallet.organization.disable_feature_flag!(:multi_connection) }
+
+        it "does not forward them" do
+          top_up_service.call
+
+          expect(WalletTransactions::CreateJob).to have_been_enqueued
+            .with(organization_id: wallet.organization.id, params: hash_excluding(:connections), unique_transaction: true)
+        end
       end
     end
 
@@ -476,6 +601,25 @@ RSpec.describe Wallets::ThresholdTopUpService do
 
         it "calls wallet transaction create job" do
           expect { top_up_service.call }.to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
+
+      context "when the top-up failed because its invoice was voided" do
+        let(:failed_top_up) do
+          create(
+            :wallet_transaction,
+            :failed,
+            wallet:,
+            source: :threshold,
+            failed_at: 10.minutes.ago,
+            invoice: create(:invoice, :credit, customer: wallet.customer, organization: wallet.organization,
+              status: :voided, voided_at: 11.minutes.ago)
+          )
+        end
+
+        # Backing off after a void too caps the automatic top-ups of an integration that voids them
+        it "does not call wallet transaction create job while the failure is recent" do
+          expect { top_up_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
         end
       end
 

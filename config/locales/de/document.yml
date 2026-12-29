@@ -2,3 +2,10 @@
 de:
   document:
     page_numbering: Seite %{current} von %{total}
+    sandbox_watermark:
+      not_valid:
+        credit_note: Keine gültige Gutschrift
+        document: Kein gültiges Dokument
+        invoice: Keine gültige Rechnung
+        payment_receipt: Keine gültige Quittung
+      sandbox: Sandbox

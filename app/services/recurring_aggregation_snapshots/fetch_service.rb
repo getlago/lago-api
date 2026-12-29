@@ -8,26 +8,48 @@ module RecurringAggregationSnapshots
       end
     end
 
-    Period = Data.define(:to_datetime, :watermark)
+    # inherited: the period was closed by the previous subscription, whose invoices are not this one's
+    Period = Data.define(:to_datetime, :watermark, :inherited) do
+      def initialize(inherited: false, **)
+        super
+      end
 
-    Result = BaseResult[:snapshots, :period]
+      # Whether a weighted sum starts from this period's level. An older period misses the levels of the
+      # periods billed since: only an own period no later invoice or processed close followed, as the events
+      # dated since then are added to it. last_billed_charges_to_datetime is a block, as it queries the
+      # invoices of a subscription or the billing operations of a contract card.
+      def weighted_sum_start?(from_datetime)
+        if to_datetime.between?(from_datetime - 1.second, from_datetime)
+          true
+        elsif inherited || to_datetime >= from_datetime
+          false
+        else
+          last_billed_charges_to_datetime = yield
+          !last_billed_charges_to_datetime&.after?(to_datetime)
+        end
+      end
+    end
 
-    # charge_period: a ChargePeriod shared by the charge filters of the charge, loaded once for all of them
+    Result = BaseResult[:snapshots, :period, :stale]
+
+    # key: a SubscriptionKey or ContractKey; filter: the bucket read, a charge filter or a product filter
+    # charge_period: a ChargePeriod shared by the buckets of the key, loaded once for all of them
     # grouped_by_values: returns only the snapshots of that group, as pay in advance reads one group
-    # all_buckets: false loads only the charge filter's bucket, as pay in advance reads one. A charge_period
-    # given carries its own choice, which the previous subscription lookup follows too.
+    # all_buckets: false loads only the filter's bucket, as pay in advance reads one. A charge_period
+    # given carries its own choice, which the previous owner lookup follows too.
+    # period_attributes: what the period must have been closed with (RecurringAggregationSnapshot.period_attributes)
     def initialize(
-      subscription:, charge:, charge_filter:, grouped_by_keys:, from_datetime:, charge_period: nil, grouped_by_values: nil, all_buckets: true
+      key:, filter:, grouped_by_keys:, from_datetime:, charge_period: nil, grouped_by_values: nil, all_buckets: true,
+      period_attributes: {}
     )
-      @subscription = subscription
-      @charge = charge
-      @charge_filter = charge_filter
+      @key = key
+      @filter = filter
       @grouped_by_keys = grouped_by_keys
       @from_datetime = from_datetime
       @grouped_by_values = grouped_by_values.presence && normalized_group(grouped_by_values)
       @charge_period = charge_period || ChargePeriod.new(
-        subscription:, charge:, from_datetime:, grouped_by_values: @grouped_by_values, grouped_by_keys: Array(grouped_by_keys),
-        charge_filter_ids: (all_buckets ? nil : [charge_filter&.id].compact)
+        key:, from_datetime:, grouped_by_values: @grouped_by_values, grouped_by_keys: Array(grouped_by_keys),
+        filter_ids: (all_buckets ? nil : [filter&.id].compact), period_attributes:
       )
 
       super
@@ -35,31 +57,64 @@ module RecurringAggregationSnapshots
 
     # Returns the snapshots of the latest period closed before from_datetime, one per group with
     # units or events, and that period. Both are nil when the aggregation must fall back to a full scan.
+    # stale: a period was closed but its snapshots no longer apply, so levels cached before it are stale too.
     def call
-      marker, records = own_period || previous_subscription_period
-      return result unless marker && records.all? { same_grouped_by_keys?(it) }
+      own = own_period
+      period = own || previous_period
+      marker, records = period
+      unless reusable?(marker, records)
+        result.stale = !period.nil?
+        return result
+      end
 
-      result.period = Period.new(to_datetime: marker.to_datetime, watermark: marker.watermark)
-      result.snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }
+      result.stale = false
+      result.period = Period.new(to_datetime: marker.to_datetime, watermark: marker.watermark, inherited: own.nil?)
+      snapshots = records.select { in_group?(it) }.map { to_snapshot(it) }
+      result.snapshots = ungrouped_read? ? ungrouped(snapshots) : snapshots
       result
     end
 
     private
 
-    attr_reader :subscription, :charge, :charge_filter, :grouped_by_keys, :from_datetime, :charge_period, :grouped_by_values
+    attr_reader :key, :filter, :grouped_by_keys, :from_datetime, :charge_period, :grouped_by_values
 
     def own_period
-      period = charge_period.period(charge_filter:)
+      period = charge_period.period(filter:)
       marker, records = period
       (marker && records.empty? && filter_edited_since?(marker)) ? [] : period
     end
 
-    # An upgrade or downgrade keeps the external id, so the events counted by the previous
-    # subscription are the ones this one reads.
-    def previous_subscription_period
-      subscription.previous_recurring_aggregation_snapshots.period(
-        charge:, charge_filter:, all_buckets: charge_period.all_buckets?, grouped_by_values:, grouped_by_keys: Array(grouped_by_keys)
-      )
+    def previous_period
+      key.previous_period(filter:, all_buckets: charge_period.all_buckets?, grouped_by_values:, grouped_by_keys: Array(grouped_by_keys))
+    end
+
+    def reusable?(marker, records)
+      marker.present? && (ungrouped_read? || records.all? { same_grouped_by_keys?(it) })
+    end
+
+    def ungrouped_read?
+      Array(grouped_by_keys).empty?
+    end
+
+    # Groups collapse exactly: a read without group keys (usage with skip_grouping, a charge no longer
+    # grouped) starts from the sum of the groups.
+    def ungrouped(snapshots)
+      return snapshots if snapshots.all? { it.grouped_by.empty? }
+
+      breakdowns = snapshots.flat_map(&:presentation_breakdowns).group_by { it[:groups] }.map do |groups, items|
+        {groups:, value: items.sum(BigDecimal(0)) { BigDecimal(it[:value].to_s) }.to_s("F")}.freeze
+      end
+
+      [
+        Snapshot.new(
+          grouped_by: {}.freeze,
+          units: snapshots.sum(BigDecimal(0), &:units),
+          events_count: snapshots.sum(&:events_count),
+          presentation_breakdowns: breakdowns.freeze,
+          to_datetime: snapshots.first.to_datetime,
+          watermark: snapshots.first.watermark
+        )
+      ]
     end
 
     # Snapshots grouped on other keys cannot be regrouped, only a full scan can. Checked on the
@@ -71,7 +126,7 @@ module RecurringAggregationSnapshots
     # An empty bucket has no row to compare grouping keys with, and an edit of the filter's
     # properties can regroup units that netted to zero into non-zero groups
     def filter_edited_since?(marker)
-      charge_filter.present? && charge_filter.updated_at > marker.watermark
+      filter.present? && filter.updated_at > marker.watermark
     end
 
     # A group without a snapshot had neither units nor events at the period, so it starts from zero.

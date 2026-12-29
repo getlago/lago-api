@@ -44,6 +44,7 @@ RSpec.shared_examples "a wallet create endpoint" do
     expect(json[:wallet][:external_customer_id]).to eq(customer.external_id)
     expect(json[:wallet][:expiration_at]).to eq(expiration_at)
     expect(json[:wallet][:invoice_requires_successful_payment]).to eq(true)
+    expect(json[:wallet]).not_to have_key(:invoice_usage_on_expiration)
     expect(json[:wallet][:paid_top_up_min_amount_cents]).to eq(5_00)
     expect(json[:wallet][:paid_top_up_max_amount_cents]).to eq(100_00)
     expect(json[:wallet][:purchase_order_number]).to eq("PO-123")
@@ -67,6 +68,49 @@ RSpec.shared_examples "a wallet create endpoint" do
         purchase_order_number: "PO-123"
       )
     )
+  end
+
+  context "with a payment_term" do
+    before { create_params[:payment_term] = {term_type: "net_end_of_month", days: 15} }
+
+    it "stores and returns the payment_term" do
+      subject
+
+      expect(response).to have_http_status(:success)
+      expect(json[:wallet][:payment_term]).to eq(term_type: "net_end_of_month", days: 15)
+    end
+
+    context "when the payment_term is not an object" do
+      before { create_params[:payment_term] = "net 15" }
+
+      it "returns a validation error" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:payment_term]).to eq(["invalid_format"])
+      end
+    end
+  end
+
+  context "with invoice_usage_on_expiration", :premium do
+    let(:create_params) { super().merge(invoice_usage_on_expiration: true) }
+
+    before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) }
+
+    it "creates a wallet that invoices its usage on expiration" do
+      subject
+
+      expect(response).to have_http_status(:success)
+      expect(json[:wallet][:invoice_usage_on_expiration]).to eq(true)
+    end
+
+    context "without a premium license", premium: false do
+      it "returns a forbidden error" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
   end
 
   context "when paid_credit is below the minimum" do
@@ -526,6 +570,30 @@ RSpec.shared_examples "a wallet create endpoint" do
     end
   end
 
+  context "with add_on fee type limitation" do
+    let(:create_params) do
+      {
+        external_customer_id: customer.external_id,
+        rate_amount: "1",
+        name: "Wallet1",
+        currency: "EUR",
+        paid_credits: "10",
+        granted_credits: "10",
+        expiration_at:,
+        applies_to: {
+          fee_types: %w[add_on]
+        }
+      }
+    end
+
+    it "returns a validation error and creates no wallet" do
+      expect { subject }.not_to change(Wallet, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details]).to eq(applies_to: ["invalid_limitations"])
+    end
+  end
+
   context "with invoice_custom_section" do
     let(:invoice_custom_section) { nil }
     let(:create_params) do
@@ -669,6 +737,20 @@ RSpec.shared_examples "a wallet create endpoint" do
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(json[:error_details][:code]).to eq(["value_already_exist"])
+    end
+
+    context "when a concurrent request wrote it after the uniqueness check" do
+      before do
+        # The uniqueness validation ran before the concurrent request committed.
+        allow_any_instance_of(Wallet).to receive(:validate_unique_code_per_customer) # rubocop:disable RSpec/AnyInstance
+      end
+
+      it "returns an error and writes nothing" do
+        expect { subject }.not_to change(Wallet, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details][:code]).to eq(["value_already_exist"])
+      end
     end
   end
 
@@ -925,6 +1007,7 @@ RSpec.shared_examples "a wallet update endpoint" do
     expect(json[:wallet][:priority]).to eq(update_params[:priority])
     expect(json[:wallet][:expiration_at]).to eq(expiration_at)
     expect(json[:wallet][:invoice_requires_successful_payment]).to eq(true)
+    expect(json[:wallet]).not_to have_key(:invoice_usage_on_expiration)
     expect(json[:wallet][:paid_top_up_min_amount_cents]).to eq(6_00)
     expect(json[:wallet][:paid_top_up_max_amount_cents]).to eq(10_00)
     expect(json[:wallet][:purchase_order_number]).to eq("PO-456")
@@ -934,6 +1017,27 @@ RSpec.shared_examples "a wallet update endpoint" do
     expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
   end
 
+  context "with invoice_usage_on_expiration", :premium do
+    let(:update_params) { super().merge(invoice_usage_on_expiration: true) }
+
+    before { organization.enable_feature_flag!(:invoice_usage_on_wallet_expiration) }
+
+    it "updates a wallet that invoices its usage on expiration" do
+      subject
+
+      expect(response).to have_http_status(:success)
+      expect(json[:wallet][:invoice_usage_on_expiration]).to eq(true)
+    end
+
+    context "without a premium license", premium: false do
+      it "returns a forbidden error" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+  end
+
   context "when wallet does not exist" do
     let(:id) { SecureRandom.uuid }
 
@@ -941,6 +1045,32 @@ RSpec.shared_examples "a wallet update endpoint" do
       subject
       expect(response).to have_http_status(:not_found)
       expect(SendWebhookJob).not_to have_been_enqueued.with("wallet.updated", Wallet)
+    end
+  end
+
+  context "with a payment_term" do
+    before { update_params[:payment_term] = {term_type: "end_of_month"} }
+
+    it "updates and returns the payment_term" do
+      subject
+
+      expect(response).to have_http_status(:success)
+      expect(json[:wallet][:payment_term]).to eq(term_type: "end_of_month")
+      expect(wallet.reload.payment_term).to eq("term_type" => "end_of_month")
+    end
+
+    context "when the payment_term is null" do
+      let(:wallet) { create(:wallet, customer:, payment_term: {"term_type" => "net", "days" => 30}) }
+
+      before { update_params[:payment_term] = nil }
+
+      it "clears the payment_term" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:wallet][:payment_term]).to be_nil
+        expect(wallet.reload.payment_term).to be_nil
+      end
     end
   end
 
@@ -966,6 +1096,26 @@ RSpec.shared_examples "a wallet update endpoint" do
       expect(json[:wallet][:applies_to][:billable_metric_codes]).to eq([bm.code])
 
       expect(SendWebhookJob).to have_been_enqueued.with("wallet.updated", Wallet)
+    end
+  end
+
+  context "with add_on fee type limitation" do
+    let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[charge]) }
+    let(:update_params) do
+      {
+        name: "wallet1",
+        applies_to: {
+          fee_types: %w[add_on]
+        }
+      }
+    end
+
+    it "returns a validation error and keeps the wallet limitations" do
+      subject
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(json[:error_details]).to eq(allowed_fee_types: ["invalid_fee_types"])
+      expect(wallet.reload.allowed_fee_types).to eq(%w[charge])
     end
   end
 

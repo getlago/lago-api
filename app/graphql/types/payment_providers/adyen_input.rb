@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class AdyenInput < BaseInputObject
+      graphql_name "AdyenInput"
+
       description "Adyen input arguments"
 
       argument :api_key, String, required: true

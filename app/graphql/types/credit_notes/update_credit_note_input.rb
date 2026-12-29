@@ -3,6 +3,8 @@
 module Types
   module CreditNotes
     class UpdateCreditNoteInput < BaseInputObject
+      graphql_name "UpdateCreditNoteInput"
+
       description "Update Credit Note input arguments"
 
       argument :id, ID, required: true

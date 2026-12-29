@@ -46,6 +46,31 @@ RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementsResolver, :premiu
       result = subject
       expect(result["data"]["subscriptionEntitlements"]["collection"]).to be_empty
     end
+
+    context "when metadata is requested" do
+      let(:query) do
+        <<~GQL
+          query($subscriptionId: ID!) {
+            subscriptionEntitlements(subscriptionId: $subscriptionId) {
+              collection { code }
+              metadata { currentPage totalCount totalPages }
+            }
+          }
+        GQL
+      end
+
+      it "returns an empty page" do
+        result = subject
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["subscriptionEntitlements"]["collection"]).to eq([])
+        expect(result["data"]["subscriptionEntitlements"]["metadata"]).to eq(
+          "currentPage" => 1,
+          "totalCount" => 0,
+          "totalPages" => 0
+        )
+      end
+    end
   end
 
   context "when subscription has features" do
@@ -123,6 +148,125 @@ RSpec.describe Resolvers::Entitlement::SubscriptionEntitlementsResolver, :premiu
           }
         ]
       })
+    end
+
+    context "when a feature has no name" do
+      let(:query) do
+        <<~GQL
+          query($subscriptionId: ID!) {
+            subscriptionEntitlements(subscriptionId: $subscriptionId) {
+              collection { code name }
+            }
+          }
+        GQL
+      end
+
+      before do
+        create(:entitlement, feature: create(:feature, organization:, code: "unnamed", name: nil), plan:)
+        create(:entitlement, feature: create(:feature, organization:, code: "named", name: "Named"), plan:)
+      end
+
+      it "returns every entitlement with a null name for the nameless one" do
+        result = subject
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["subscriptionEntitlements"]["collection"]).to contain_exactly(
+          {"code" => "unnamed", "name" => nil},
+          {"code" => "named", "name" => "Named"}
+        )
+      end
+    end
+
+    context "when metadata is requested" do
+      let(:query) do
+        <<~GQL
+          query($subscriptionId: ID!) {
+            subscriptionEntitlements(subscriptionId: $subscriptionId) {
+              collection { code }
+              metadata { currentPage totalCount totalPages }
+            }
+          }
+        GQL
+      end
+
+      before do
+        create(:entitlement, feature: create(:feature, organization:, code: "seats"), plan:)
+        create(:entitlement, feature: create(:feature, organization:, code: "storage"), plan:)
+        create(:entitlement, feature: create(:feature, organization:, code: "api_calls"), plan:)
+      end
+
+      it "returns every entitlement on a single page" do
+        result = subject
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["subscriptionEntitlements"]["collection"].map { it["code"] })
+          .to match_array(%w[seats storage api_calls])
+        expect(result["data"]["subscriptionEntitlements"]["metadata"]).to eq(
+          "currentPage" => 1,
+          "totalCount" => 3, # one per plan entitlement
+          "totalPages" => 1
+        )
+      end
+    end
+
+    context "when there are more entitlements than the default page size" do
+      let(:query) do
+        <<~GQL
+          query($subscriptionId: ID!) {
+            subscriptionEntitlements(subscriptionId: $subscriptionId) {
+              collection { code }
+              metadata { currentPage totalCount totalPages }
+            }
+          }
+        GQL
+      end
+
+      before { create_list(:entitlement, 26, plan:) } # one more than Kaminari's default page size of 25
+
+      it "returns more entitlements than the default page size on one page" do
+        result = subject
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["subscriptionEntitlements"]["collection"].size).to eq(26)
+        expect(result["data"]["subscriptionEntitlements"]["metadata"]).to eq(
+          "currentPage" => 1,
+          "totalCount" => 26,
+          "totalPages" => 1
+        )
+      end
+    end
+  end
+
+  context "when a feature has no name and metadata is requested" do
+    let(:query) do
+      <<~GQL
+        query($subscriptionId: ID!) {
+          subscriptionEntitlements(subscriptionId: $subscriptionId) {
+            collection { code name }
+            metadata { currentPage totalCount totalPages }
+          }
+        }
+      GQL
+    end
+
+    before do
+      create(:entitlement, feature: create(:feature, organization:, code: "seats", name: nil), plan:)
+      create(:entitlement, feature: create(:feature, organization:, code: "storage"), plan:)
+    end
+
+    it "returns every entitlement as one page" do
+      result = subject
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["subscriptionEntitlements"]["collection"]).to contain_exactly(
+        {"code" => "seats", "name" => nil},
+        {"code" => "storage", "name" => "Feature Name"}
+      )
+      expect(result["data"]["subscriptionEntitlements"]["metadata"]).to eq(
+        "currentPage" => 1,
+        "totalCount" => 2,
+        "totalPages" => 1
+      )
     end
   end
 

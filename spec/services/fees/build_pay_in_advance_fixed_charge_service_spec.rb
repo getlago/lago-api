@@ -95,6 +95,39 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee.units).to eq(5) # 15 - 10 = 5 delta units
       expect(result.fee.amount_cents).to eq(5_000) # 5 units * $10 = $50
     end
+
+    context "when the delta amount lands on half a cent" do
+      let(:fixed_charge) do
+        create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "0.3325"}, prorated: false, pay_in_advance: true)
+      end
+      let(:fixed_charge_event) do
+        create(:fixed_charge_event, subscription:, fixed_charge:, units: 12, timestamp: Time.zone.at(timestamp))
+      end
+
+      it "derives the unit amount from the rounded total" do
+        expect(result).to be_success
+        expect(result.fee).to have_attributes(
+          organization:,
+          billing_entity_id: customer.billing_entity_id,
+          subscription:,
+          fixed_charge:,
+          invoiceable: fixed_charge,
+          fee_type: "fixed_charge",
+          units: 2, # 12 - 10 already paid
+          total_aggregated_units: 2,
+          amount_cents: 67, # 2 * 33.25 = 66.5
+          precise_amount_cents: 66.5,
+          unit_amount_cents: 34, # 67 / 2 = 33.5, the price of 33.25 alone rounds to 33
+          precise_unit_amount: BigDecimal("0.3325"),
+          amount_currency: "EUR",
+          payment_status: "pending",
+          taxes_amount_cents: 0,
+          taxes_precise_amount_cents: 0,
+          amount_details: {},
+          pay_in_advance: true
+        )
+      end
+    end
   end
 
   context "when units decrease (delta is negative)" do
@@ -137,6 +170,40 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee).to be_present
       expect(result.fee.units).to eq(0)
       expect(result.fee.amount_cents).to eq(0)
+    end
+
+    it "sets the same attributes as a delta fee, with zero amounts" do
+      expect(result.fee).to have_attributes(
+        organization:,
+        billing_entity_id: customer.billing_entity_id,
+        subscription:,
+        fixed_charge:,
+        invoiceable: fixed_charge,
+        fee_type: "fixed_charge",
+        units: 0,
+        total_aggregated_units: 0,
+        amount_cents: 0,
+        precise_amount_cents: 0,
+        unit_amount_cents: 0,
+        precise_unit_amount: 0,
+        amount_currency: "EUR",
+        payment_status: "pending",
+        taxes_amount_cents: 0,
+        taxes_precise_amount_cents: 0,
+        amount_details: {},
+        pay_in_advance: true,
+        properties: {
+          "from_datetime" => "2024-03-01T00:00:00.000Z",
+          "to_datetime" => "2024-03-31T23:59:59.999Z",
+          "charges_from_datetime" => nil,
+          "charges_to_datetime" => nil,
+          "charges_duration" => nil,
+          "timestamp" => "2024-03-15T00:00:00.000Z",
+          "fixed_charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+          "fixed_charges_to_datetime" => "2024-03-31T23:59:59.999Z",
+          "fixed_charges_duration" => 31
+        }
+      )
     end
   end
 
@@ -391,6 +458,113 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       end
     end
 
+    context "when fixed charge is added in the last second of the billing period" do
+      let(:timestamp) { Time.zone.parse("2024-03-31 23:59:59").to_i }
+      let(:fixed_charge_event) do
+        create(:fixed_charge_event, subscription:, fixed_charge:, units: 10, timestamp: Time.zone.at(timestamp))
+      end
+
+      it "bills the last day" do
+        # March 31 is 1 day out of 31: 10 * 1000 * 1 / 31 = 322.58
+        expect(result).to be_success
+        expect(result.fee.amount_cents).to eq(323)
+      end
+    end
+
+    context "when the customer is not in UTC" do
+      let(:customer) { create(:customer, organization:, timezone:) }
+      let(:fixed_charge_event) do
+        create(:fixed_charge_event, subscription:, fixed_charge:, units: 10, timestamp: Time.zone.at(timestamp))
+      end
+      let(:subscription) do
+        create(
+          :subscription,
+          organization:,
+          customer:,
+          plan:,
+          status: :active,
+          subscription_at: started_at,
+          started_at:
+        )
+      end
+
+      context "when the customer is behind UTC" do
+        let(:timezone) { "America/Los_Angeles" }
+        let(:started_at) { Time.find_zone(timezone).parse("2024-03-01 00:02") }
+
+        context "when fixed charge is added mid-period" do
+          let(:timestamp) { Time.find_zone(timezone).parse("2024-03-15 12:00").to_i }
+
+          it "counts the remaining days in the customer timezone" do
+            # March 15 to March 31 is 17 days out of 31: 10 * 1000 * 17 / 31 = 5483.87
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(5484)
+          end
+        end
+
+        context "when fixed charge is added in the last second of the billing period" do
+          let(:timestamp) { Time.find_zone(timezone).parse("2024-03-31 23:59:59").to_i }
+
+          it "bills the last day" do
+            # March 31 is 1 day out of 31: 10 * 1000 * 1 / 31 = 322.58
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(323)
+          end
+        end
+
+        context "when a yearly period starts with the subscription" do
+          let(:plan) { create(:plan, organization:, interval: "yearly") }
+          let(:subscription) do
+            create(
+              :subscription,
+              :anniversary,
+              organization:,
+              customer:,
+              plan:,
+              status: :active,
+              subscription_at: started_at,
+              started_at:
+            )
+          end
+          let(:started_at) { Time.find_zone(timezone).parse("2026-12-14 00:02") }
+          let(:timestamp) { (started_at + 1.second).to_i }
+
+          it "creates a fee with full amount (no proration)" do
+            # 2026-12-14 to 2027-12-13 is 365 days out of 365
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(10_000)
+            expect(result.fee.properties["fixed_charges_to_datetime"]).to eq("2027-12-14T07:59:59.999Z")
+            expect(result.fee.properties["fixed_charges_duration"]).to eq(365)
+          end
+        end
+      end
+
+      context "when the customer is ahead of UTC" do
+        let(:timezone) { "Asia/Tokyo" }
+        let(:started_at) { Time.find_zone(timezone).parse("2024-03-01 00:02") }
+
+        context "when fixed charge is added on the first day of the billing period" do
+          let(:timestamp) { Time.find_zone(timezone).parse("2024-03-01 08:00").to_i }
+
+          it "creates a fee with full amount (no proration)" do
+            # March 1 to March 31 is 31 days out of 31
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(10_000)
+          end
+        end
+
+        context "when fixed charge is added mid-period" do
+          let(:timestamp) { Time.find_zone(timezone).parse("2024-03-15 08:00").to_i }
+
+          it "counts the remaining days in the customer timezone" do
+            # March 15 to March 31 is 17 days out of 31: 10 * 1000 * 17 / 31 = 5483.87
+            expect(result).to be_success
+            expect(result.fee.amount_cents).to eq(5484)
+          end
+        end
+      end
+    end
+
     context "when units increase mid-period (delta is positive)" do
       let(:timestamp) { Time.zone.parse("2024-03-20").to_i }
       let(:boundaries) do
@@ -434,6 +608,13 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
         expect(result.fee).to be_present
         expect(result.fee.units).to eq(5)
         expect(result.fee.amount_cents).to eq(1935) # 5 * 1000 * (12/31) = 1935.48 rounded to 1935
+      end
+
+      it "computes the unit amounts from the prorated amount and the full delta" do
+        # 5 units * 1000 * 12 / 31 = 1935.48387
+        expect(result.fee.precise_amount_cents.round(5)).to eq(BigDecimal("1935.48387"))
+        expect(result.fee.unit_amount_cents).to eq(387) # 1935 / 5
+        expect(result.fee.precise_unit_amount.round(10)).to eq(BigDecimal("3.8709677419")) # 19.3548387097 / 5
       end
     end
 
@@ -903,6 +1084,111 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result).to be_success
       expect(result.fee.units).to eq(4)
       expect(result.fee.amount_cents).to eq(4_000)
+    end
+  end
+
+  context "when units increase outside the first month of a yearly period billing charges monthly" do
+    let(:plan) do
+      create(
+        :plan,
+        organization:,
+        interval: "yearly",
+        pay_in_advance: true,
+        bill_charges_monthly: true,
+        bill_fixed_charges_monthly: false
+      )
+    end
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:subscription) do
+      create(
+        :subscription,
+        :anniversary,
+        organization:,
+        customer:,
+        plan:,
+        status: :active,
+        subscription_at: Time.zone.parse("2026-07-06"),
+        started_at: Time.zone.parse("2026-07-06")
+      )
+    end
+    let(:fixed_charge) do
+      create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "10"}, prorated: true, pay_in_advance: true)
+    end
+    let(:timestamp) { Time.zone.parse("2026-10-15").to_i }
+
+    let(:existing_fee) do
+      create(
+        :fee,
+        organization:,
+        subscription:,
+        fixed_charge:,
+        fee_type: :fixed_charge,
+        units: 10,
+        amount_cents: 10_000,
+        properties: {
+          "fixed_charges_from_datetime" => "2026-07-06T00:00:00.000Z",
+          "fixed_charges_to_datetime" => "2027-07-05T23:59:59.999Z"
+        }
+      )
+    end
+
+    let(:fixed_charge_event) do
+      create(:fixed_charge_event, subscription:, fixed_charge:, units: 20, timestamp: Time.zone.at(timestamp))
+    end
+
+    before { existing_fee }
+
+    it "bills the delta units prorated on the yearly fixed charge period" do
+      # 264 days from 2026-10-15 to 2027-07-05 out of 365: 10 * 1000 * 264 / 365 = 7232.88
+      expect(result).to be_success
+      expect(result.fee.units).to eq(10)
+      expect(result.fee.amount_cents).to eq(7233)
+      expect(result.fee.properties["fixed_charges_from_datetime"]).to eq("2026-07-06T00:00:00.000Z")
+      expect(result.fee.properties["fixed_charges_to_datetime"]).to eq("2027-07-05T23:59:59.999Z")
+      expect(result.fee.properties["fixed_charges_duration"]).to eq(365)
+    end
+
+    context "when the customer timezone changed after the first fee of the period" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+
+      it "deducts the units of the fee stored with the previous timezone" do
+        expect(result).to be_success
+        expect(result.fee.units).to eq(10)
+        expect(result.fee.properties["fixed_charges_to_datetime"]).to eq("2027-07-05T03:59:59.999Z")
+      end
+
+      context "when units are added in the middle of the day" do
+        let(:timestamp) { Time.find_zone("America/New_York").parse("2026-10-15 12:00").to_i }
+
+        it "prorates the delta units in the new timezone" do
+          # 263 days from 2026-10-15 to 2027-07-04 out of 365: 10 * 1000 * 263 / 365 = 7205.48
+          expect(result).to be_success
+          expect(result.fee.amount_cents).to eq(7205)
+        end
+      end
+    end
+
+    context "when a fee belongs to the previous fixed charge period" do
+      let(:existing_fee) do
+        create(
+          :fee,
+          organization:,
+          subscription:,
+          fixed_charge:,
+          fee_type: :fixed_charge,
+          units: 10,
+          amount_cents: 10_000,
+          properties: {
+            "fixed_charges_from_datetime" => "2025-07-06T00:00:00.000Z",
+            "fixed_charges_to_datetime" => "2026-07-05T23:59:59.999Z"
+          }
+        )
+      end
+
+      it "does not deduct its units" do
+        expect(result).to be_success
+        expect(result.fee.units).to eq(20)
+      end
     end
   end
 end

@@ -51,6 +51,10 @@ module Customers
         return result
       end
 
+      # NOTE: the plain fields are committed before the billing configuration is handled,
+      #       so a code that would be stored is checked before the transaction.
+      refuse_unknown_payment_provider_code(customer) unless new_customer
+
       ActiveRecord::Base.transaction do
         original_tax_values = customer.slice(:tax_identification_number, :zipcode, :country).symbolize_keys
 
@@ -227,11 +231,11 @@ module Customers
       if api_context?
         customer.payment_provider = billing_configuration[:payment_provider]
 
-        payment_provider_result = PaymentProviders::FindService.new(
+        payment_provider_result = PaymentProviders::FindService.call(
           organization_id: customer.organization_id,
           code: billing_configuration[:payment_provider_code].presence,
           payment_provider_type: customer.payment_provider
-        ).call
+        )
         payment_provider_result.raise_if_error!
 
         customer.payment_provider_code = payment_provider_result.payment_provider.code
@@ -258,11 +262,11 @@ module Customers
 
       old_provider_customer = customer.provider_customer
       old_payment_provider = customer.payment_provider
-      payment_provider_result = PaymentProviders::FindService.new(
+      payment_provider_result = PaymentProviders::FindService.call(
         organization_id: customer.organization_id,
         code: customer.payment_provider_code,
         payment_provider_type: old_payment_provider
-      ).call
+      )
       old_payment_provider_id = payment_provider_result.payment_provider&.id
 
       if billing.key?(:payment_provider)
@@ -335,6 +339,19 @@ module Customers
     def discard_payment_methods(payment_methods)
       payment_methods.find_each do |payment_method|
         PaymentMethods::DestroyService.call(payment_method:)
+      end
+    end
+
+    # NOTE: only a type and code pair that handle_api_billing_configuration would store is looked up,
+    #       so resending the stored pair keeps working even when it has no connection.
+    def refuse_unknown_payment_provider_code(customer)
+      billing = params[:billing_configuration] || {}
+      type = billing[:payment_provider]
+      code = billing.key?(:payment_provider_code) ? billing[:payment_provider_code] : customer.payment_provider_code
+
+      if Customer::PAYMENT_PROVIDERS.include?(type) && code.present? &&
+          [type, code] != [customer.payment_provider, customer.payment_provider_code]
+        required_payment_provider_for(organization_id: organization.id, type:, code:)
       end
     end
 

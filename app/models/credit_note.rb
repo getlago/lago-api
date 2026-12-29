@@ -8,15 +8,50 @@ class CreditNote < ApplicationRecord
 
   DB_PRECISION_SCALE = 5
 
-  before_save :ensure_number
+  # NOTE: Status of the credit part
+  # - available: a credit amount remain available
+  # - consumed: the credit amount was totaly consumed
+  CREDIT_STATUS = %i[available consumed voided].freeze
+
+  # NOTE: Status of the refund part
+  # - pending: the refund is pending for its execution
+  # - refunded: the refund has been executed
+  # - failed: the refund process has failed
+  REFUND_STATUS = %i[pending succeeded failed].freeze
+
+  TYPES = %w[credit refund offset].freeze
+
+  REASON = %i[duplicated_charge product_unsatisfactory order_change order_cancellation fraudulent_charge other].freeze
+  STATUS = %i[draft finalized deleted].freeze
+
+  enum :credit_status, CREDIT_STATUS
+  enum :refund_status, REFUND_STATUS, validate: {allow_nil: true}
+  enum :reason, REASON, validate: true
+  enum :status, STATUS
+
+  expiring_document_urls :file, :xml_file
+
+  monetize :credit_amount_cents
+  monetize :balance_amount_cents
+  monetize :refund_amount_cents
+  monetize :offset_amount_cents
+  monetize :total_amount_cents
+  monetize :taxes_amount_cents,
+    :coupons_adjustment_amount_cents,
+    with_model_currency: :total_amount_currency
+  # Validating this computed subtotal would load the source invoice and items on every balance update.
+  monetize :sub_total_excluding_taxes_amount_cents,
+    disable_validation: true,
+    with_model_currency: :total_amount_currency
+
+  sequenced scope: ->(credit_note) { CreditNote.where(invoice_id: credit_note.invoice_id) },
+    lock_key: ->(credit_note) { credit_note.invoice_id }
 
   belongs_to :customer, -> { with_discarded }
   belongs_to :invoice
   belongs_to :organization
 
   has_one :billing_entity, through: :invoice
-
-  delegate :purchase_order_number, to: :invoice, allow_nil: true
 
   has_one :metadata,
     class_name: "Metadata::ItemMetadata",
@@ -41,47 +76,15 @@ class CreditNote < ApplicationRecord
   has_one_attached :file
   has_one_attached :xml_file
 
-  expiring_document_urls :file, :xml_file
-
-  monetize :credit_amount_cents
-  monetize :balance_amount_cents
-  monetize :refund_amount_cents
-  monetize :offset_amount_cents
-  monetize :total_amount_cents
-  monetize :taxes_amount_cents,
-    :coupons_adjustment_amount_cents,
-    :sub_total_excluding_taxes_amount_cents,
-    with_model_currency: :total_amount_currency
-
-  # NOTE: Status of the credit part
-  # - available: a credit amount remain available
-  # - consumed: the credit amount was totaly consumed
-  CREDIT_STATUS = %i[available consumed voided].freeze
-
-  # NOTE: Status of the refund part
-  # - pending: the refund is pending for its execution
-  # - refunded: the refund has been executed
-  # - failed: the refund process has failed
-  REFUND_STATUS = %i[pending succeeded failed].freeze
-
-  TYPES = %w[credit refund offset].freeze
-
-  REASON = %i[duplicated_charge product_unsatisfactory order_change order_cancellation fraudulent_charge other].freeze
-  STATUS = %i[draft finalized deleted].freeze
-
-  enum :credit_status, CREDIT_STATUS
-  enum :refund_status, REFUND_STATUS, validate: {allow_nil: true}
-  enum :reason, REASON, validate: true
-  enum :status, STATUS
-
-  sequenced scope: ->(credit_note) { CreditNote.where(invoice_id: credit_note.invoice_id) },
-    lock_key: ->(credit_note) { credit_note.invoice_id }
+  delegate :purchase_order_number, to: :invoice, allow_nil: true
 
   validates :total_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :credit_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :refund_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :offset_amount_cents, numericality: {greater_than_or_equal_to: 0}
   validates :balance_amount_cents, numericality: {greater_than_or_equal_to: 0}
+
+  before_save :ensure_number
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[number id]
@@ -107,6 +110,15 @@ class CreditNote < ApplicationRecord
     offset_amount_cents.positive?
   end
 
+  # The QuickBooks documents a credit note becomes: a credit memo for its credit and offset, a refund receipt
+  # for its refund. Shared by the QuickBooks sync and the check of whether a sync is still needed.
+  def quickbooks_resource_types
+    types = []
+    types << "credit_note" if (credit_amount_cents + offset_amount_cents).positive?
+    types << "refund_receipt" if refund_amount_cents.positive?
+    types
+  end
+
   def should_sync_credit_note?
     finalized? && customer.integration_customers.accounting_kind.any? { |c| c.integration.sync_credit_notes } &&
       !invoice.product_catalog?
@@ -126,15 +138,32 @@ class CreditNote < ApplicationRecord
     )
   end
 
+  def before_tax_wallet?
+    invoice.prepaid_credit_before_tax_amount_cents.positive?
+  end
+
+  def wallet_adjustment_amount_cents
+    return 0 unless before_tax_wallet?
+
+    items.sum(&:amount_cents) - coupons_adjustment_amount_cents - sub_total_excluding_taxes_amount_cents
+  end
+
   def sub_total_including_taxes_amount_cents
+    return total_amount_cents if before_tax_wallet?
+
     sub_total_excluding_taxes_amount_cents + precise_taxes_amount_cents
   end
 
   def sub_total_excluding_taxes_amount_cents
+    # Partial credits already carry the rounding from earlier notes in their recorded total.
+    return total_amount_cents - taxes_amount_cents if before_tax_wallet?
+
     (items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents).round
   end
 
   def precise_total
+    return items.sum(&:precise_sub_total_excluding_taxes_amount_cents) + precise_taxes_amount_cents if before_tax_wallet?
+
     items.sum(&:precise_amount_cents) - precise_coupons_adjustment_amount_cents + precise_taxes_amount_cents
   end
 

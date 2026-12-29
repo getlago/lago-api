@@ -5,14 +5,28 @@ require "rails_helper"
 RSpec.describe PaymentIntents::ExpireJob do
   let(:invoice) { create(:invoice) }
 
-  before do
-    allow(PaymentIntents::ExpireService)
-      .to receive(:call!).with(invoice:).and_return(PaymentIntents::ExpireService::Result.new)
+  context "with the expire service stubbed" do
+    before do
+      allow(PaymentIntents::ExpireService)
+        .to receive(:call!).with(invoice:).and_return(PaymentIntents::ExpireService::Result.new)
+    end
+
+    it "calls the expire service" do
+      described_class.perform_now(invoice)
+
+      expect(PaymentIntents::ExpireService).to have_received(:call!).with(invoice:)
+    end
   end
 
-  it "calls the expire service" do
-    described_class.perform_now(invoice)
+  context "when the customer has no payment provider and the invoice has an active payment link" do
+    let(:customer) { create(:customer, payment_provider: nil) }
+    let(:invoice) { create(:invoice, customer:, organization: customer.organization) }
+    let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
 
-    expect(PaymentIntents::ExpireService).to have_received(:call!).with(invoice:)
+    it "expires the payment link without raising" do
+      expect { described_class.perform_now(invoice) }.not_to raise_error
+
+      expect(payment_intent.reload).to be_expired
+    end
   end
 end

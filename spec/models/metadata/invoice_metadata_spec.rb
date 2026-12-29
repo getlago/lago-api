@@ -15,6 +15,8 @@ RSpec.describe Metadata::InvoiceMetadata do
     {key:, value:, invoice:, organization: invoice.organization}
   end
 
+  it { expect(described_class::COUNT_PER_INVOICE).to eq(5) }
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:invoice).touch(true)

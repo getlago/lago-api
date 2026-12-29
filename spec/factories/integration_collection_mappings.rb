@@ -49,6 +49,21 @@ FactoryBot.define do
     end
   end
 
+  factory :quickbooks_collection_mapping, class: "IntegrationCollectionMappings::QuickbooksCollectionMapping" do
+    association :integration, factory: :quickbooks_integration
+    mapping_type { %i[fallback_item coupon subscription_fee minimum_commitment prepaid_credit account].sample }
+    organization { integration&.organization || association(:organization) }
+    billing_entity { nil }
+
+    settings do
+      {
+        external_id: "quickbooks-123",
+        external_account_code: "quickbooks-code-1",
+        external_name: "Credits and Discounts"
+      }
+    end
+  end
+
   factory :anrok_collection_mapping, class: "IntegrationCollectionMappings::AnrokCollectionMapping" do
     association :integration, factory: :anrok_integration
     mapping_type { %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit account].sample }
@@ -76,6 +91,27 @@ FactoryBot.define do
         external_account_code: "avalara-code-1",
         external_name: "Credits and Discounts"
       }
+    end
+  end
+
+  factory :fonoa_collection_mapping, class: "IntegrationCollectionMappings::FonoaCollectionMapping" do
+    association :integration, factory: :fonoa_integration
+    mapping_type { %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit account].sample }
+    organization { integration&.organization || association(:organization) }
+    billing_entity { nil }
+
+    settings do
+      {
+        external_id: "fs_0504020000",
+        external_name: "Software as a service"
+      }
+    end
+
+    before(:create) do |mapping|
+      unless IntegrationItem.tax.exists?(integration_id: mapping.integration_id, external_id: mapping.external_id)
+        create(:integration_item, integration: mapping.integration, organization: mapping.organization,
+          item_type: :tax, external_id: mapping.external_id)
+      end
     end
   end
 end

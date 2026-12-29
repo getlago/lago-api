@@ -5,10 +5,18 @@ FactoryBot.define do
     customer
     organization { customer&.organization || association(:organization) }
     catalog_plan { nil }
+    # As the services store it. A row written before the column existed is created with sync_from_plan: nil.
+    sync_from_plan { catalog_plan && true }
+    # As the services store it. A row written before the column existed is created with currency: nil.
+    currency { catalog_plan&.currency || customer&.currency || organization&.default_currency }
     status { :active }
     external_id { SecureRandom.uuid }
-    billing_time { :calendar }
+    sequence(:code) { |n| "contract-#{n}" }
     started_at { 1.day.ago }
+
+    trait :draft do
+      status { :draft }
+    end
 
     trait :pending do
       status { :pending }

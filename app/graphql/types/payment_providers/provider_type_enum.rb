@@ -3,6 +3,8 @@
 module Types
   module PaymentProviders
     class ProviderTypeEnum < Types::BaseEnum
+      graphql_name "ProviderTypeEnum"
+
       Customer::PAYMENT_PROVIDERS.each do |type|
         value type
       end

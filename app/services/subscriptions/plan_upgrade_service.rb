@@ -30,6 +30,7 @@ module Subscriptions
         cancel_pending_subscription if pending_subscription?
 
         new_subscription.pending!
+        BillingObjectConnections::CarryOverService.call!(from: current_subscription, to: new_subscription, params:)
 
         apply_activation_rules(new_subscription) if params[:activation_rules].present?
 

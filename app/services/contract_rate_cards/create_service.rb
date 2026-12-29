@@ -35,17 +35,16 @@ module ContractRateCards
       rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
       return result.not_found_failure!(resource: "rate_card") unless rate_card
 
-      # Fees bill in the card currency and the invoice in the contract's
-      # currency (its plan's, or the customer's for a plan-less contract); a
-      # mismatch must fail at configuration time, not on the first invoice.
-      if rate_card.currency != contract.currency
-        return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
-      end
-
       contract.with_lock do
         # Re-checked under lock: the clock may have activated the contract since.
         unless contract.editable?
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
+        end
+
+        # Fees bill in the card currency and the invoice in the contract's, so a mismatch must fail
+        # now, not on the first invoice. Compared under lock: a plan change may have replaced it.
+        if rate_card.currency != contract.currency
+          return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
         end
 
         # One card per pricing slice: a contract may hold several cards of the
@@ -57,9 +56,10 @@ module ContractRateCards
         contract_rate_card = contract.applied_rate_cards.create!(
           organization:,
           rate_card:,
-          units: params[:units],
-          **contract.default_rate_card_lifecycle(billing_anchor_date: params[:billing_anchor_date].presence)
+          **params.slice(:billing_scope).compact,
+          **contract.rate_card_creation_attributes(billing_anchor_date: params[:billing_anchor_date].presence)
         )
+        contract_rate_card.terms.create!(organization:, units: params[:units], effective_date: contract_rate_card.effective_date) if params[:units].present?
 
         # Phases can be authored atomically with the card: a provided sequence
         # goes through the same validations as the single-phase ops (an
@@ -71,10 +71,7 @@ module ContractRateCards
         else
           RatePhases::CreateService.call!(contract_rate_card:, params: {code: "default", position: 1}, emit_events: false)
         end
-        ContractRateCards::SeedLifecycleService.call!(
-          contract_rate_card:,
-          billing_anchor_date: params[:billing_anchor_date].presence
-        )
+        ContractRateCards::ResetBillingClockService.call!(contract_rate_card:)
 
         result.contract_rate_card = contract_rate_card
         contract_rate_card.association(:rate_phases).reset
@@ -101,12 +98,7 @@ module ContractRateCards
     end
 
     def slice_already_priced?(rate_card)
-      contract.applied_rate_cards.joins(:rate_card).exists?(
-        rate_cards: {
-          product_id: rate_card.product_id,
-          product_filter_id: rate_card.product_filter_id
-        }
-      )
+      contract.applied_rate_cards.for_slice(rate_card.product_id, rate_card.product_filter_id).exists?
     end
 
     def organization

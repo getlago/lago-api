@@ -84,12 +84,14 @@ RSpec.describe PaymentProviders::FlutterwaveService do
         end
 
         it "updates the provider and associated customer codes" do
-          result = flutterwave_service.create_or_update(**args)
+          freeze_time do
+            result = flutterwave_service.create_or_update(**args)
 
-          expect(result).to be_success
-          expect(result.flutterwave_provider.code).to eq("flutterwave_2")
-          flutterwave_customer.reload
-          expect(flutterwave_customer.customer.payment_provider_code).to eq("flutterwave_2")
+            expect(result).to be_success
+            expect(result.flutterwave_provider.code).to eq("flutterwave_2")
+            flutterwave_customer.reload
+            expect(flutterwave_customer.customer).to have_attributes(payment_provider_code: "flutterwave_2", updated_at: Time.current)
+          end
         end
       end
     end
@@ -172,6 +174,32 @@ RSpec.describe PaymentProviders::FlutterwaveService do
         expect(result).to be_success
         expect(result.flutterwave_provider.id).to eq(existing_provider.id)
         expect(result.flutterwave_provider.name).to eq("Updated via Code")
+      end
+    end
+
+    context "with a sandbox organization" do
+      let_it_be(:sandbox) { create(:organization, :sandbox) }
+
+      it "accepts a test secret key" do
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox))
+
+        expect(result).to be_success
+      end
+
+      it "refuses a live secret key" do
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox, secret_key: "FLWSECK-abc123-X"))
+
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(sandbox.payment_providers).to be_empty
+      end
+
+      it "refuses an update of a test provider to a live secret key" do
+        provider = create(:flutterwave_provider, organization: sandbox, code: "flutterwave_1", secret_key: "FLWSECK_TEST-abc123-X")
+
+        result = flutterwave_service.create_or_update(**args.merge(organization: sandbox, secret_key: "FLWSECK-abc123-X"))
+
+        expect(result.error.messages).to eq(secret_key: ["sandbox_requires_test_credentials"])
+        expect(provider.reload.secret_key).to eq("FLWSECK_TEST-abc123-X")
       end
     end
   end

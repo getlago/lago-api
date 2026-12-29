@@ -8,8 +8,6 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:product_filter) { create(:product_filter, :with_values, organization:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the filter and its values" do
     value_ids = product_filter.values.ids
     expect(result).to be_success
@@ -19,12 +17,12 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
 
   it "produces an activity log with legacy arguments" do
     result
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
   end
 
   it "publishes product_filter.deleted without webhook options" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_filter.deleted", product_filter)
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
   end
 
   it "delivers legacy serialization after deleting values and scoped cards", transaction: false do
@@ -50,7 +48,7 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
     it "deletes and publishes the filter event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_filter.deleted", product_filter, any_args)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
     end
   end
 
@@ -61,6 +59,39 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
     it "discards the scoped rate card alongside the filter" do
       expect(result).to be_success
       expect(scoped_card.reload).to be_discarded
+    end
+  end
+
+  context "when the filter has contract alerts" do
+    let(:product) { product_filter.product }
+    let(:filter_alert) { create(:contract_usage_units_alert, organization:, product:, product_filter:, updated_at: 1.day.ago) }
+    let(:product_alert) { create(:contract_usage_units_alert, organization:, product:) }
+    let(:sibling_filter_alert) do
+      create(:contract_usage_units_alert, organization:, product:, product_filter: create(:product_filter, organization:, product:))
+    end
+    let(:triggered_alert) { create(:contract_triggered_alert, alert: filter_alert) }
+
+    before do
+      freeze_time
+      filter_alert
+      product_alert
+      sibling_filter_alert
+      triggered_alert
+    end
+
+    it "discards the alerts of the filter and deletes their thresholds" do
+      expect(result).to be_success
+      expect(filter_alert.reload).to have_attributes(deleted_at: Time.current, updated_at: Time.current)
+      expect(filter_alert.thresholds).to be_empty
+    end
+
+    it "keeps the alerts of its product and of other filters, and the triggered history" do
+      expect(result).to be_success
+      expect(product_alert.reload).not_to be_discarded
+      expect(sibling_filter_alert.reload).not_to be_discarded
+      expect(product_alert.thresholds.count).to eq(1)
+      expect(sibling_filter_alert.thresholds.count).to eq(1)
+      expect(UsageMonitoring::ContractTriggeredAlert.where(id: triggered_alert.id)).to exist
     end
   end
 

@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+module Mutations
+  module PaymentProviders
+    module Whop
+      class Base < BaseMutation
+        graphql_name "Base"
+
+        include AuthenticableApiUser
+        include RequiredOrganization
+
+        def resolve(**args)
+          result = ::PaymentProviders::WhopService
+            .new(context[:current_user])
+            .create_or_update(**args.merge(organization: current_organization))
+
+          result.success? ? result.whop_provider : result_error(result)
+        end
+      end
+    end
+  end
+end

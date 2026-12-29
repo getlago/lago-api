@@ -3,9 +3,13 @@
 module Api
   module V2
     class PlanRateCardsController < Api::V2::BaseController
+      include Api::RatePricingGroupKeys
+
       cursor_paginated_index(PlanRateCard)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::PlanRateCardSerializer, root: :applied_rate_card
+
+      rejects_rate_pricing_group_keys :applied_rate_card, :rate_phases, :rate_override, only: :create
 
       def create
         result = ::PlanRateCards::CreateService.call(
@@ -63,7 +67,7 @@ module Api
         )
 
         if result.success?
-          render_applied_rate_cards(result.plan_rate_cards.includes(:catalog_plan, :rate_card))
+          render_applied_rate_cards(result.plan_rate_cards.includes(:catalog_plan, rate_card: [:product, :product_filter]))
         else
           render_error_response(result)
         end
@@ -86,7 +90,7 @@ module Api
 
       def create_params
         params.require(:applied_rate_card).permit(
-          :rate_card_code, :units,
+          :rate_card_code, :units, :billing_scope,
           rate_phases: [
             :code,
             :position,
@@ -113,7 +117,7 @@ module Api
       end
 
       def update_params
-        params.require(:applied_rate_card).permit(:units)
+        params.require(:applied_rate_card).permit(:units, :billing_scope)
       end
 
       def resource_name

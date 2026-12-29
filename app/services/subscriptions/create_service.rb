@@ -22,6 +22,10 @@ module Subscriptions
     end
 
     def call
+      # The API is closed by then: this refuses a job or an order queued before the deletion request.
+      if (customer&.organization || plan&.organization)&.pending_deletion?
+        return result.forbidden_failure!(code: "organization_pending_deletion")
+      end
       return result unless valid?(
         customer:,
         plan:,

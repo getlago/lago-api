@@ -64,6 +64,14 @@ RSpec.describe FeeDisplayHelper do
         expect(subject).to eq("Compute • EU Premium")
       end
     end
+
+    context "when it is a credit purchase fee" do
+      let(:fee) { build(:credit_purchase_fee, invoice_display_name: nil) }
+
+      it "returns the fee type" do
+        expect(subject).to eq("credit_purchase")
+      end
+    end
   end
 
   describe ".should_display_subscription_fee?" do

@@ -3,6 +3,8 @@
 module Types
   module SecurityLogs
     class LogEventEnum < Types::BaseEnum
+      graphql_name "LogEventEnum"
+
       description "Security Log event"
 
       Clickhouse::SecurityLog::LOG_EVENTS.each do |event|

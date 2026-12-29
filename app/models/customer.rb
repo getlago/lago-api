@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Customer < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Sequenced
   include Currencies
@@ -9,8 +10,6 @@ class Customer < ApplicationRecord
   include BillingEntityTimezone
   include Discard::Model
   include NullByteSanitizable
-
-  self.discard_column = :deleted_at
 
   FINALIZE_ZERO_AMOUNT_INVOICE_OPTIONS = [
     :inherit,
@@ -47,11 +46,27 @@ class Customer < ApplicationRecord
     email
   ].freeze
 
+  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash whop].freeze
+
+  BILLING_ADDRESS_FIELDS = %i[
+    address_line1 address_line2 city zipcode state country
+  ].freeze
+
+  SHIPPING_ADDRESS_FIELDS = %i[
+    shipping_address_line1 shipping_address_line2 shipping_city
+    shipping_zipcode shipping_state shipping_country
+  ].freeze
+
+  ADDRESS_FIELDS = (BILLING_ADDRESS_FIELDS + SHIPPING_ADDRESS_FIELDS).freeze
+
+  self.discard_column = :deleted_at
+
   attribute :finalize_zero_amount_invoice, :integer
-  enum :finalize_zero_amount_invoice, FINALIZE_ZERO_AMOUNT_INVOICE_OPTIONS, prefix: :finalize_zero_amount_invoice
   attribute :customer_type, :string
-  enum :customer_type, CUSTOMER_TYPES, prefix: :customer_type, validate: {allow_nil: true}
   attribute :account_type, :string
+
+  enum :finalize_zero_amount_invoice, FINALIZE_ZERO_AMOUNT_INVOICE_OPTIONS, prefix: :finalize_zero_amount_invoice
+  enum :customer_type, CUSTOMER_TYPES, prefix: :customer_type, validate: {allow_nil: true}
   enum :account_type, ACCOUNT_TYPES, suffix: :account, validate: true
 
   enum :subscription_invoice_issuing_date_anchor, SUBSCRIPTION_INVOICE_ISSUING_DATE_ANCHORS, prefix: true, validate: {allow_nil: true}
@@ -59,8 +74,17 @@ class Customer < ApplicationRecord
 
   attr_readonly :x402_agent_address
 
-  before_validation :normalize_x402_agent_address, on: :create
-  before_save :ensure_slug
+  sequenced scope: ->(customer) { customer.organization.customers.with_discarded },
+    lock_key: ->(customer) { customer.organization_id }
+
+  # NOTE: Null byte injection. Prevent 500 errors (ArgumentError: string contains null byte).
+  # Address fields keep the historical blank -> nil behavior; identity/free-text
+  # fields are only stripped so existing empty-string values are preserved.
+  sanitize_null_bytes(*ADDRESS_FIELDS, blank_to_nil: true)
+  sanitize_null_bytes :name, :firstname, :lastname, :legal_name, :legal_number,
+    :phone, :url, :logo_url, :tax_identification_number
+
+  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
   belongs_to :organization
   belongs_to :billing_entity, optional: true
@@ -70,6 +94,7 @@ class Customer < ApplicationRecord
   has_many :contracts
   has_many :events
   has_many :invoices
+  has_many :billing_operations
   has_many :applied_coupons
   has_many :metadata, class_name: "Metadata::CustomerMetadata", dependent: :destroy
   has_many :coupons, through: :applied_coupons
@@ -82,6 +107,7 @@ class Customer < ApplicationRecord
   has_many :orders
   has_many :wallets
   has_many :wallet_transactions, through: :wallets
+  has_many :catalog_wallets
   has_many :payment_provider_customers,
     class_name: "PaymentProviderCustomers::BaseCustomer",
     dependent: :destroy
@@ -121,10 +147,13 @@ class Customer < ApplicationRecord
   has_one :cashfree_customer, class_name: "PaymentProviderCustomers::CashfreeCustomer"
   has_one :adyen_customer, class_name: "PaymentProviderCustomers::AdyenCustomer"
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
+  has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
   has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
+  has_one :fonoa_customer, class_name: "IntegrationCustomers::FonoaCustomer"
   has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
+  has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
   has_one :salesforce_customer, class_name: "IntegrationCustomers::SalesforceCustomer"
   has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
@@ -134,12 +163,7 @@ class Customer < ApplicationRecord
 
   delegate :default_currency, to: :organization, prefix: true
 
-  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash].freeze
-
   default_scope -> { kept }
-  sequenced scope: ->(customer) { customer.organization.customers.with_discarded },
-    lock_key: ->(customer) { customer.organization_id }
-
   scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
   scope :by_x402_agent_address, ->(address) {
     family = X402::Network.family_of_address(address)
@@ -151,6 +175,15 @@ class Customer < ApplicationRecord
     end
   }
   scope :with_active_wallets, -> { joins(:wallets).where(wallets: {status: :active}) }
+
+  scope :with_due_billing_operations, ->(timestamp, operations: BillingOperation.processable) {
+    joins(contracts: {applied_rate_cards: :billing_operations})
+      .merge(operations.due_for_processing(timestamp))
+      .merge(Contract.eligible_for_billing(timestamp))
+      .where("contracts.organization_id = customers.organization_id AND contract_rate_cards.organization_id = customers.organization_id")
+      .where("billing_operations.organization_id = customers.organization_id AND billing_operations.customer_id = customers.id")
+      .distinct
+  }
 
   scope :falling_back_to_default_dunning_campaign, -> {
     where(applied_dunning_campaign_id: nil, exclude_from_dunning_campaign: false)
@@ -199,25 +232,8 @@ class Customer < ApplicationRecord
   validates :email, email: true, if: -> { email? && will_save_change_to_email? }
   validate :validate_x402_agent_address, on: :create, if: :x402_agent_address
 
-  BILLING_ADDRESS_FIELDS = %i[
-    address_line1 address_line2 city zipcode state country
-  ].freeze
-
-  SHIPPING_ADDRESS_FIELDS = %i[
-    shipping_address_line1 shipping_address_line2 shipping_city
-    shipping_zipcode shipping_state shipping_country
-  ].freeze
-
-  ADDRESS_FIELDS = (BILLING_ADDRESS_FIELDS + SHIPPING_ADDRESS_FIELDS).freeze
-
-  # NOTE: Null byte injection. Prevent 500 errors (ArgumentError: string contains null byte).
-  # Address fields keep the historical blank -> nil behavior; identity/free-text
-  # fields are only stripped so existing empty-string values are preserved.
-  sanitize_null_bytes(*ADDRESS_FIELDS, blank_to_nil: true)
-  sanitize_null_bytes :name, :firstname, :lastname, :legal_name, :legal_number,
-    :phone, :url, :logo_url, :tax_identification_number
-
-  normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
+  before_validation :normalize_x402_agent_address, on: :create
+  before_save :ensure_slug
 
   def self.ransackable_attributes(_auth_object = nil)
     %w[id name firstname lastname legal_name external_id email]
@@ -262,7 +278,7 @@ class Customer < ApplicationRecord
     subscription_invoice_issuing_date_anchor || billing_entity.subscription_invoice_issuing_date_anchor
   end
 
-  def applicable_subscription_invoice_issuing_date_adjustment
+  def applicable_subscription_invoice_issuing_date_adjustment(billing_entity: self.billing_entity)
     subscription_invoice_issuing_date_adjustment || billing_entity.subscription_invoice_issuing_date_adjustment
   end
 
@@ -324,6 +340,8 @@ class Customer < ApplicationRecord
       adyen_customer
     when :moneyhash
       moneyhash_customer
+    when :whop
+      whop_customer
     end
   end
 
@@ -405,7 +423,7 @@ class Customer < ApplicationRecord
   end
 
   def tax_customer
-    anrok_customer || avalara_customer
+    anrok_customer || avalara_customer || fonoa_customer
   end
 
   def payment_connection(code = nil)
@@ -414,9 +432,12 @@ class Customer < ApplicationRecord
     payment_provider_customers.find_by(is_default: true)
   end
 
-  # The customer's default integration connection for a category (tax / accounting / crm).
-  def integration_connection(category)
-    integration_customers.where(category:).find_by(is_default: true)
+  def integration_connection(category, code = nil)
+    if code.present?
+      integration_customers.find_by(category:, code:)
+    else
+      integration_customers.find_by(category:, is_default: true)
+    end
   end
 
   def payment_connection_status
@@ -428,6 +449,25 @@ class Customer < ApplicationRecord
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:manual]
     else
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:connected]
+    end
+  end
+
+  def default_connection(category)
+    connections_for(category).detect(&:is_default?)
+  end
+
+  def connections_for(category)
+    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
+      payment_provider_customers.to_a
+    else
+      integration_customers.select { it.category == category.to_s }
+    end
+  end
+
+  def connection_snapshot
+    BillingObjectConnection::CATEGORIES.values.each_with_object({}) do |category, snapshot|
+      connection = default_connection(category)
+      snapshot[category] = connection if connection
     end
   end
 

@@ -1,0 +1,22 @@
+{
+  "id": "2367",
+  "customer_id": "324",
+  "customer_name": "Test customer",
+  "total_amount": 120,
+  "lines": [
+    {
+      "amount": 120,
+      "linked_transactions": [
+        {
+          "txn_id": "2366",
+          "txn_type": "Invoice"
+        }
+      ]
+    }
+  ],
+  "deposit_account_id": "4",
+  "private_note": "Lago Payment: capture-test-1",
+  "txn_date": "2026-12-03",
+  "created_at": "2026-12-03T00:56:42-08:00",
+  "updated_at": "2026-12-03T00:56:42-08:00"
+}

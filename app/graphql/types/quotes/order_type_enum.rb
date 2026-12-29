@@ -3,6 +3,8 @@
 module Types
   module Quotes
     class OrderTypeEnum < Types::BaseEnum
+      graphql_name "OrderTypeEnum"
+
       Quote::ORDER_TYPES.each_key do |type|
         value type
       end

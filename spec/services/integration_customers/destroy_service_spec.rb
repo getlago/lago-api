@@ -58,5 +58,27 @@ RSpec.describe IntegrationCustomers::DestroyService do
         expect { destroy_service.call }.not_to raise_error
       end
     end
+
+    context "when an invoice connection references the connection" do
+      let(:integration_customer) { create(:netsuite_customer, integration:, customer:) }
+      let(:invoice) { create(:invoice, customer:, organization:) }
+      let(:invoice_connection) do
+        create(:invoice_connection, invoice:, organization:, category: "accounting",
+          payment_provider_customer: nil, integration_customer:)
+      end
+
+      before { invoice_connection }
+
+      it "keeps the invoice connection and clears its reference" do
+        result = destroy_service.call
+
+        expect(result).to be_success
+        expect(invoice_connection.reload).to have_attributes(
+          integration_customer_id: nil,
+          category: "accounting",
+          invoice_id: invoice.id
+        )
+      end
+    end
   end
 end

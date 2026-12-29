@@ -3,6 +3,8 @@
 module Mutations
   module Invoices
     class RetryTaxProviderVoiding < BaseMutation
+      graphql_name "RetryTaxProviderVoiding"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

@@ -3,6 +3,13 @@
 class Membership < ApplicationRecord
   include PaperTrailTraceable
 
+  STATUSES = [
+    :active,
+    :revoked
+  ].freeze
+
+  enum :status, STATUSES
+
   belongs_to :organization
   belongs_to :user
 
@@ -11,16 +18,9 @@ class Membership < ApplicationRecord
   has_many :membership_roles
   has_many :roles, through: :membership_roles
 
-  STATUSES = [
-    :active,
-    :revoked
-  ].freeze
-
-  enum :status, STATUSES
+  scope :admins, -> { joins(:roles).where(roles: {admin: true}).distinct }
 
   validates :user_id, uniqueness: {conditions: -> { where(revoked_at: nil) }, scope: :organization_id}
-
-  scope :admins, -> { joins(:roles).where(roles: {admin: true}).distinct }
 
   def admin?
     roles.admins.exists?

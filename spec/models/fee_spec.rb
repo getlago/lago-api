@@ -11,6 +11,18 @@ RSpec.describe Fee do
   let_it_be(:plan) { create_default(:plan) }
   let_it_be(:customer) { create_default(:customer) }
 
+  describe "enums" do
+    it do
+      expect(subject).to define_enum_for(:fee_type)
+        .with_values(charge: 0, add_on: 1, subscription: 2, credit: 3, commitment: 4, fixed_charge: 5, product: 6, credit_purchase: 7)
+      expect(subject).to define_enum_for(:payment_status)
+        .with_values(%i[pending succeeded failed refunded])
+        .with_prefix(:payment)
+      expect(described_class::FEE_TYPES).to eq(%i[charge add_on subscription credit commitment fixed_charge product credit_purchase])
+      expect(described_class::PAYMENT_STATUS).to eq(%i[pending succeeded failed refunded])
+    end
+  end
+
   describe "associations" do
     it do
       expect(subject).to belong_to(:invoice).optional
@@ -112,12 +124,97 @@ RSpec.describe Fee do
   end
 
   describe "validations" do
+    it do
+      expect(subject).to validate_inclusion_of(:amount_currency).in_array(described_class.currency_list)
+      expect(subject).to validate_numericality_of(:units).is_greater_than_or_equal_to(0)
+      expect(subject).to validate_numericality_of(:events_count).is_greater_than_or_equal_to(0).allow_nil
+    end
+
     it "requires a Rate Card Rate for Product fees" do
       fee = build(:fee, fee_type: :product, rate_card_rate: nil)
 
       fee.validate
 
       expect(fee.errors.of_kind?(:rate_card_rate, :blank)).to be(true)
+    end
+
+    describe "total_aggregated_units validation" do
+      subject(:fee) { build(:fee, fee_type:, total_aggregated_units: nil) }
+
+      context "when it is a charge fee" do
+        let(:fee_type) { :charge }
+
+        it "requires the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors.of_kind?(:total_aggregated_units, :blank)).to be(true)
+        end
+      end
+
+      context "when it is not a charge fee" do
+        let(:fee_type) { :subscription }
+
+        it "does not require the total aggregated units" do
+          fee.validate
+
+          expect(fee.errors[:total_aggregated_units]).to be_empty
+        end
+      end
+    end
+  end
+
+  describe "default scope" do
+    let(:kept_fee) { create(:fee) }
+    let(:discarded_fee) { create(:fee) }
+
+    before do
+      kept_fee
+      discarded_fee.discard!
+    end
+
+    it "hides discarded fees" do
+      expect(described_class.all).to eq([kept_fee])
+      expect(described_class.with_discarded).to match_array([kept_fee, discarded_fee])
+    end
+  end
+
+  describe "money attributes" do
+    let(:fee) do
+      build(
+        :fee,
+        amount_currency: "USD",
+        amount_cents: 200,
+        precise_amount_cents: 200.6,
+        taxes_amount_cents: 20,
+        taxes_precise_amount_cents: 20.6,
+        unit_amount_cents: 150
+      )
+    end
+
+    it "builds money objects in the fee currency" do
+      expect(fee.amount).to eq(Money.new(200, "USD"))
+      expect(fee.taxes_amount).to eq(Money.new(20, "USD"))
+      expect(fee.total_amount).to eq(Money.new(220, "USD")) # 200 amount + 20 taxes
+      expect(fee.precise_amount).to eq(Money.new(201, "USD")) # 200.6 rounded, amount_cents is 200
+      expect(fee.taxes_precise_amount).to eq(Money.new(21, "USD")) # 20.6 rounded, taxes_amount_cents is 20
+      expect(fee.precise_total_amount).to eq(Money.new(221, "USD")) # 200.6 + 20.6 = 221.2 rounded, total_amount_cents is 220
+      expect(fee.unit_amount).to eq(Money.new(150, "USD"))
+    end
+
+    it "does not validate the unit amount" do
+      fee.amount = "not a number"
+      fee.unit_amount = "not a number"
+      fee.validate
+
+      expect(fee.errors[:amount]).to be_present
+      expect(fee.errors[:unit_amount]).to be_empty
+    end
+
+    it "allows a nil unit amount" do
+      fee.unit_amount = nil
+
+      expect(fee.unit_amount_cents).to be_nil
+      expect(fee.unit_amount).to be_nil
     end
   end
 
@@ -191,6 +288,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns add on code" do
         expect(described_class.new(fee_type: "credit").item_code).to eq("credit")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_code).to eq("credit_purchase")
       end
     end
 
@@ -399,6 +502,14 @@ RSpec.describe Fee do
         end
       end
 
+      context "when it is a credit purchase fee" do
+        let(:fee) { build(:credit_purchase_fee, invoice_display_name:) }
+
+        it "returns the fee type" do
+          expect(fee_invoice_name).to eq("credit_purchase")
+        end
+      end
+
       context "when it is an pay_in_advance charge fee" do
         let(:fee) { build(:fee, charge:, fee_type: "charge", invoice_display_name:) }
         let(:charge) { create(:standard_charge, :pay_in_advance, invoice_display_name: charge_invoice_display_name) }
@@ -487,6 +598,14 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      let(:fee) { build(:credit_purchase_fee) }
+
+      it "returns the fee type" do
+        expect(fee.item_name).to eq("credit_purchase")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -559,6 +678,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns 'credit'" do
         expect(described_class.new(fee_type: "credit").item_description).to eq("credit")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns the fee type" do
+        expect(described_class.new(fee_type: "credit_purchase").item_description).to eq("credit_purchase")
       end
     end
 
@@ -637,6 +762,12 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      it "returns catalog wallet transaction" do
+        expect(described_class.new(fee_type: "credit_purchase").item_type).to eq("CatalogWalletTransaction")
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -692,6 +823,12 @@ RSpec.describe Fee do
     context "when it is a credit fee" do
       it "returns wallet transaction" do
         expect(described_class.new(fee_type: "credit").item_source).to eq("consumed_credits")
+      end
+    end
+
+    context "when it is a credit purchase fee" do
+      it "returns nil" do
+        expect(build(:credit_purchase_fee).item_source).to be_nil
       end
     end
 
@@ -773,6 +910,15 @@ RSpec.describe Fee do
       end
     end
 
+    context "when it is a credit purchase fee" do
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending) }
+
+      it "returns the catalog wallet transaction id" do
+        expect(described_class.new(fee_type: "credit_purchase", invoiceable: wallet_transaction).item_id)
+          .to eq(wallet_transaction.id)
+      end
+    end
+
     context "when it is an pay_in_advance charge fee" do
       let(:charge) { create(:standard_charge, :pay_in_advance) }
 
@@ -805,6 +951,32 @@ RSpec.describe Fee do
     it { expect(fee.total_amount_currency).to eq("EUR") }
   end
 
+  describe "#total_after_credits_amount_cents" do
+    it "deducts each credit once and leaves the gross total intact" do
+      fee = build(:fee, fee_type: :product, amount_cents: 10_000, taxes_amount_cents: 1_600,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_credit_notes_amount_cents: 300,
+        precise_wallet_coverage_after_tax_amount_cents: 1_000)
+
+      expect(fee.total_after_credits_amount_cents).to eq(10_000 - 2_000 + 1_600 - 300 - 1_000)
+      expect(fee.total_amount_cents).to eq(10_000 + 1_600)
+    end
+
+    it "deducts coupons and credit notes even without wallet credit" do
+      fee = build(:fee, fee_type: :product, amount_cents: 100, precise_coupons_amount_cents: 20,
+        taxes_amount_cents: 16, precise_credit_notes_amount_cents: 10)
+
+      expect(fee.total_amount_cents).to eq(100 + 16)
+      expect(fee.total_after_credits_amount_cents).to eq(100 - 20 + 16 - 10)
+    end
+
+    it "never shows a negative cent when after-tax coverage rounds up" do
+      fee = build(:fee, fee_type: :product, amount_cents: 100, taxes_amount_cents: 0,
+        precise_coupons_amount_cents: "33.6", precise_wallet_coverage_after_tax_amount_cents: 67)
+
+      expect(fee.total_after_credits_amount_cents).to be_zero
+    end
+  end
+
   describe "#precise_total_amount_cents" do
     subject(:method_call) { fee.precise_total_amount_cents }
 
@@ -815,10 +987,71 @@ RSpec.describe Fee do
     end
   end
 
+  describe "#sub_total_excluding_taxes_amount_cents" do
+    it "leaves no taxable amount when wallet coverage rounds up after a fractional coupon" do
+      fee = build(:fee, amount_cents: 100, precise_coupons_amount_cents: "33.333", precise_wallet_coverage_before_tax_amount_cents: 67)
+
+      expect(fee.sub_total_excluding_taxes_amount_cents).to be_zero
+      expect(fee).not_to be_taxable
+    end
+  end
+
+  describe "#sub_total_including_taxes_amount_cents" do
+    let(:fee) do
+      build(:fee, amount_cents: 100, precise_coupons_amount_cents: 10,
+        precise_wallet_coverage_before_tax_amount_cents: 30, taxes_amount_cents: 12)
+    end
+
+    it "adds taxes to the amount left after the coupon and before-tax payment" do
+      expect(fee.sub_total_including_taxes_amount_cents).to eq(100 - 10 - 30 + 12)
+    end
+  end
+
   describe "#sub_total_excluding_taxes_precise_amount_cents" do
     subject(:method_call) { fee.sub_total_excluding_taxes_precise_amount_cents }
 
     let(:fee) { create(:fee, precise_amount_cents: 200.00456000123, precise_coupons_amount_cents: 150.00123) }
+
+    context "without wallet coverage when the amount rounds to zero" do
+      let(:fee) { build(:fee, amount_cents: 0, precise_amount_cents: "0.4") }
+
+      it { expect(method_call).to eq("0.4".to_d) }
+    end
+
+    context "without wallet coverage when the amount is negative" do
+      let(:fee) { build(:fee, amount_cents: -100, precise_amount_cents: "-100.4") }
+
+      it { expect(method_call).to eq("-100.4".to_d) }
+    end
+
+    context "when part of the fee was paid before tax" do
+      let(:fee) do
+        build(:fee, amount_cents: 201, precise_amount_cents: "200.5", precise_coupons_amount_cents: 10,
+          precise_wallet_coverage_before_tax_amount_cents: 100)
+      end
+
+      it { expect(method_call).to eq("200.5".to_d - 10 - 100) }
+    end
+
+    context "when coverage exceeds the precise subtotal but not the rounded one" do
+      let(:fee) do
+        build(:fee, amount_cents: 100, precise_amount_cents: "99.6", precise_coupons_amount_cents: "0.8",
+          precise_wallet_coverage_before_tax_amount_cents: 99)
+      end
+
+      it "clamps only the precise subtotal" do
+        expect(fee.sub_total_excluding_taxes_amount_cents).to eq("0.2".to_d)
+        expect(method_call).to be_zero # 99.6 - 0.8 - 99 = -0.2
+      end
+    end
+
+    context "when the entire rounded fee was paid before tax" do
+      let(:fee) { build(:fee, amount_cents: 150, precise_amount_cents: "150.2", precise_wallet_coverage_before_tax_amount_cents: 150) }
+
+      it "leaves no fractional tax weight for the after-tax stage" do
+        expect(method_call).to be_zero
+      end
+    end
 
     it "returns sub total minus coupons amount cents" do
       expect(subject).to eq(50.00333000123)
@@ -1100,6 +1333,14 @@ RSpec.describe Fee do
 
       it "returns the remaining amount" do
         expect(subject).to eq(1000)
+      end
+    end
+
+    context "when fee_type is credit_purchase" do
+      let(:fee) { create(:credit_purchase_fee, amount_cents:) }
+
+      it "returns 0" do
+        expect(subject).to eq(0)
       end
     end
 

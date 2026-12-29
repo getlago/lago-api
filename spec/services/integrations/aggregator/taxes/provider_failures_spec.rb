@@ -1,0 +1,87 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
+  describe ".errors" do
+    it "lists the throttling error and the retryable provider errors" do
+      expect(described_class.errors).to eq(
+        [BaseService::ThrottlingError, *Integrations::Aggregator::BaseService.retryable_errors]
+      )
+    end
+  end
+
+  describe ".fail!" do
+    subject(:failure) { described_class.fail!(result: BaseService::Result.new, error:, provider: "anrok") }
+
+    let(:endpoint) { "https://api.nango.dev/action/trigger" }
+
+    context "with a throttling error" do
+      let(:error) { BaseService::ThrottlingError.new(provider_name: "avalara") }
+
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it "returns a too many provider requests failure naming the error's provider, without a report" do
+        expect(failure).to be_failure
+        expect(failure.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+        expect(failure.error).to have_attributes(provider_name: "avalara", error:)
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+    end
+
+    context "with a request limit error" do
+      let(:error) { Integrations::Aggregator::RequestLimitError.new(LagoHttpClient::HttpError.new(429, "limit", endpoint)) }
+
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it "returns a too many provider requests failure with a fixed message and reports the raw error" do
+        expect(failure.error).to be_a(BaseService::TooManyProviderRequestsFailure)
+        expect(failure.error.provider_name).to eq("anrok")
+        expect(failure.error.error).to be_a(BaseService::ThrottlingError)
+        expect(failure.error.error.message).to eq("Service anrok is not available. Try again later.")
+        expect(Sentry).to have_received(:capture_message).with(
+          "Tax provider anrok failed on a request",
+          level: :warning,
+          extra: {provider: "anrok", error_class: "Integrations::Aggregator::RequestLimitError", error_message: error.message}
+        )
+      end
+    end
+
+    context "with a request limit answered as a third party failure" do
+      subject(:failure) do
+        described_class.fail!(result: BaseService::Result.new, error:, provider: "anrok", request_limit: :third_party)
+      end
+
+      let(:error) { BaseService::ThrottlingError.new(provider_name: "anrok") }
+
+      it "returns a third party failure with a fixed message" do
+        expect(failure.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(failure.error).to have_attributes(
+          third_party: "anrok",
+          error_code: nil,
+          error_message: "The tax provider is temporarily unavailable. Try again later."
+        )
+      end
+    end
+
+    context "with another retryable error" do
+      let(:error) { Integrations::Aggregator::BadGatewayError.new("Bad Gateway", endpoint) }
+
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it "returns a third party failure with a fixed message and reports the raw error" do
+        expect(failure.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(failure.error).to have_attributes(
+          third_party: "anrok",
+          error_code: nil,
+          error_message: "The tax provider is temporarily unavailable. Try again later."
+        )
+        expect(Sentry).to have_received(:capture_message).with(
+          "Tax provider anrok failed on a request",
+          level: :warning,
+          extra: {provider: "anrok", error_class: "Integrations::Aggregator::BadGatewayError", error_message: error.message}
+        )
+      end
+    end
+  end
+end

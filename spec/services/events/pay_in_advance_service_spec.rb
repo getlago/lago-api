@@ -43,6 +43,32 @@ RSpec.describe Events::PayInAdvanceService do
         .with(metered_item: have_attributes(charge:, event: have_attributes(id: event.id)))
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "does not enqueue a job for a charge without an invoice" do
+        expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+      end
+
+      context "when the charge is invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: true) }
+
+        it "does not enqueue a job to create the invoice" do
+          expect { in_advance_service.call }.not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+        end
+      end
+
+      context "with self-serve disabled" do
+        let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+        it "enqueues the job" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+        end
+      end
+    end
+
     context "when the product catalog is enabled after resolving legacy charges" do
       let(:resolved_items) { Events::PayInAdvanceMeteredItemsResolver.call!(event:) }
 
@@ -67,6 +93,14 @@ RSpec.describe Events::PayInAdvanceService do
         it "does not enqueue the charge again" do
           expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
         end
+      end
+    end
+
+    context "when the sum_agg value is not a number" do
+      let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+      it "does not enqueue a job to perform the pay_in_advance aggregation" do
+        expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
       end
     end
 
@@ -132,6 +166,15 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
 
+      context "when value for sum_agg is not a number" do
+        let(:event_properties) { {billable_metric.field_name => "test_001"} }
+
+        it "does not enqueue a job" do
+          expect { in_advance_service.call }
+            .not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+        end
+      end
+
       context "when event field name does not batch the BM one" do
         let(:event_properties) { {"wrong_field_name" => "-5"} }
 
@@ -161,8 +204,7 @@ RSpec.describe Events::PayInAdvanceService do
           contract_rate_card:,
           rate_card_rate:,
           started_at: timestamp.beginning_of_day,
-          ended_at: timestamp.end_of_day,
-          status: :processing
+          ended_at: timestamp.end_of_day
         )
       end
 
@@ -170,6 +212,41 @@ RSpec.describe Events::PayInAdvanceService do
         expect do
           expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
         end.not_to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob)
+      end
+
+      context "with a product event consumed from Kafka" do
+        let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: [:product_catalog]) }
+
+        # What ProductEventsChargedInAdvanceConsumer enqueues: the product enriched event, with
+        # its contract as external_subscription_id and no id.
+        let(:event) do
+          {
+            "organization_id" => organization.id,
+            "external_subscription_id" => contract.external_id,
+            "transaction_id" => "tx_1",
+            "code" => billable_metric.code,
+            "aggregation_type" => "sum",
+            "properties" => event_properties,
+            "precise_total_amount_cents" => "0.0",
+            "source" => "http_ruby",
+            "value" => "12",
+            "timestamp" => timestamp.to_f
+          }
+        end
+
+        around do |example|
+          previous = ENV.to_h.slice("LAGO_KAFKA_BOOTSTRAP_SERVERS", "LAGO_KAFKA_RAW_EVENTS_TOPIC")
+          ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"] = "kafka:9092"
+          ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"] = "raw_events"
+          example.run
+        ensure
+          %w[LAGO_KAFKA_BOOTSTRAP_SERVERS LAGO_KAFKA_RAW_EVENTS_TOPIC].each { ENV[it] = previous[it] }
+        end
+
+        it "enqueues the fee job for the contract rate card" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+            .with(metered_item: have_attributes(contract_rate_card:))
+        end
       end
 
       context "when another product shares the billable metric" do
@@ -290,8 +367,7 @@ RSpec.describe Events::PayInAdvanceService do
             contract_rate_card: other_contract_rate_card,
             rate_card_rate: other_rate_card_rate,
             started_at: timestamp.beginning_of_day,
-            ended_at: timestamp.end_of_day,
-            status: :processing
+            ended_at: timestamp.end_of_day
           )
         end
 

@@ -18,7 +18,9 @@ module Api
           invoice_custom_section: create_params[:invoice_custom_section] || {},
           payment_method_params: create_params[:payment_method],
           billing_entity_code: create_params[:billing_entity_code],
-          purchase_order_number: create_params[:purchase_order_number]
+          purchase_order_number: create_params[:purchase_order_number],
+          payment_term: create_params[:payment_term],
+          connections: create_params[:connections]
         )
 
         if result.success?
@@ -33,11 +35,11 @@ module Api
 
         return method_not_allowed_error(code: "update_on_voided_invoice") if invoice&.voided?
 
-        result = Invoices::UpdateService.new(
+        result = Invoices::UpdateService.call(
           invoice:,
           params: update_params.to_h.deep_symbolize_keys,
           webhook_notification: true
-        ).call
+        )
 
         if result.success?
           render_invoice(result.invoice)
@@ -159,10 +161,10 @@ module Api
         invoice = current_organization.invoices.visible.find_by(id: params[:id])
         return not_found_error(resource: "invoice") unless invoice
 
-        result = Invoices::Payments::RetryService.new(
+        result = Invoices::Payments::RetryService.call(
           invoice:,
           payment_method_params: retry_payment_params[:payment_method]
-        ).call
+        )
         return render_error_response(result) unless result.success?
 
         head(:ok)
@@ -172,7 +174,7 @@ module Api
         invoice = current_organization.invoices.visible.find_by(id: params[:id])
         return not_found_error(resource: "invoice") unless invoice
 
-        result = Invoices::RetryService.new(invoice:).call
+        result = Invoices::RetryService.call(invoice:)
         if result.success?
           render_invoice(result.invoice)
         else
@@ -311,7 +313,7 @@ module Api
       def create_params
         return @create_params if defined? @create_params
 
-        @create_params =
+        permitted =
           params.require(:invoice)
             .permit(
               :external_customer_id,
@@ -336,8 +338,16 @@ module Api
               payment_method: [
                 :payment_method_type,
                 :payment_method_id
+              ],
+              connections: [
+                payment: [:behavior, :code],
+                tax: [:behavior, :code],
+                accounting: [:behavior, :code],
+                crm: [:behavior, :code]
               ]
-            ).to_h.deep_symbolize_keys
+            )
+
+        @create_params = with_raw_payment_term(permitted, params[:invoice]).to_h.deep_symbolize_keys
       end
 
       def update_params
@@ -388,6 +398,12 @@ module Api
             :frequency,
             :frequency_duration,
             :frequency_duration_remaining
+          ],
+          connections: [
+            payment: [:behavior, :code],
+            tax: [:behavior, :code],
+            accounting: [:behavior, :code],
+            crm: [:behavior, :code]
           ],
           customer: [
             :external_id,

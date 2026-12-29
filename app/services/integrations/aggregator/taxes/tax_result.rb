@@ -11,6 +11,15 @@ module Integrations
         :tax_amount_cents,
         :tax_breakdown
       ) do
+        def self.index_first_by(fees, key:)
+          fees.each_with_object({}) do |item, index|
+            lookup_key = item.public_send(key)
+            # A JSON number may come back as a float but still needs to match an integer fee key.
+            lookup_key = lookup_key.to_i if lookup_key.is_a?(Float) && lookup_key.finite? && lookup_key == lookup_key.to_i
+            index[lookup_key] ||= item
+          end
+        end
+
         # Preserve allocations made for a grouped charge; otherwise reconcile the
         # provider's line total with its jurisdiction breakdown.
         def allocated_amounts

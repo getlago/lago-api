@@ -3,6 +3,8 @@
 module Api
   module V2
     class PlansController < Api::V2::BaseController
+      include Api::UnfilteredParams
+
       cursor_paginated_index(CatalogPlan)
       date_range_filtered_index(:created_at)
       serializable_with ::V2::CatalogPlanSerializer
@@ -59,7 +61,14 @@ module Api
       private
 
       def input_params
-        params.require(:plan).permit(:name, :code, :description, :invoice_display_name, :currency, tax_codes: [])
+        plan = params.require(:plan)
+        raise ActionController::ParameterMissing, :plan unless plan.is_a?(ActionController::Parameters)
+
+        permitted = plan.permit(:name, :code, :description, :invoice_display_name, :currency, tax_codes: [])
+        return permitted unless plan.key?(:metadata)
+
+        # Unfiltered, so that the service refuses a value of another shape instead of ignoring it.
+        permitted.to_h.merge(metadata: unfiltered(plan[:metadata]))
       end
 
       def resource_name

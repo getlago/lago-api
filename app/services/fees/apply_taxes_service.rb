@@ -4,11 +4,13 @@ module Fees
   class ApplyTaxesService < BaseService
     Result = BaseResult[:applied_taxes]
 
-    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil)
+    # A caller billing a batch passes the contract and plan whose taxes it preloaded.
+    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, contract: nil)
       @fee = fee
       @tax_codes = tax_codes
       @customer = customer || fee.invoice&.customer || fee.subscription.customer
       @plan = plan || fee.subscription&.plan
+      @contract = contract
 
       super
     end
@@ -59,12 +61,13 @@ module Fees
 
     private
 
-    attr_reader :fee, :tax_codes, :customer, :plan
+    attr_reader :fee, :tax_codes, :customer, :plan, :contract
 
     def applicable_taxes
       # organization.taxes - are all taxes created on the organization
       return customer.organization.taxes.where(code: tax_codes) if tax_codes
       return product_taxes if fee.product?
+      return purchase_taxes if fee.credit_purchase?
       return fee.add_on.taxes if fee.add_on? && fee.add_on.taxes.any?
       return fee.charge.taxes if fee.charge? && fee.charge.taxes.any?
       return fee.fixed_charge.taxes if fee.fixed_charge? && fee.fixed_charge.taxes.any?
@@ -79,12 +82,48 @@ module Fees
     end
 
     def product_taxes
-      rate_card_taxes = fee.rate_card_rate.rate_card.taxes
-      return rate_card_taxes if rate_card_taxes.any?
-      return plan.taxes if plan&.taxes&.any?
-      return customer.taxes if customer.taxes.any?
+      rate_card_taxes = fee.rate_card_rate.rate_card.taxes.to_a
 
-      billing_entity_taxes(fee.billing_entity_id)
+      if rate_card_taxes.any?
+        rate_card_taxes
+      else
+        catalog_fallback_taxes(contract || fee.contract)
+      end
+    end
+
+    def purchase_taxes
+      wallet = fee.invoiceable.catalog_wallet
+      return Tax.none if wallet.tax_on_consumption?
+
+      if wallet.taxes.any?
+        wallet.taxes
+      else
+        catalog_fallback_taxes(contract || wallet.contract)
+      end
+    end
+
+    # A contract's own taxes come before its plan's, which only a contract that follows its plan takes.
+    def catalog_fallback_taxes(contract)
+      contract_taxes = contract&.taxes.to_a
+      return contract_taxes if contract_taxes.any?
+
+      catalog_plan = plan || contract&.synced_plan
+      return catalog_plan.taxes if catalog_plan&.taxes&.any?
+
+      if customer.taxes.any?
+        customer.taxes
+      else
+        (preloaded_product_entity_taxes if fee.product?) || billing_entity_taxes(fee.billing_entity_id)
+      end
+    end
+
+    def preloaded_product_entity_taxes
+      return unless fee.association(:billing_entity).loaded?
+
+      entity = fee.billing_entity
+      if entity && entity.id == fee.billing_entity_id && entity.association(:taxes).loaded?
+        entity.taxes
+      end
     end
 
     def billing_entity_taxes(billing_entity_id)

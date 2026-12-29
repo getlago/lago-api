@@ -4,6 +4,8 @@ module Types
   module UsageMonitoring
     module Alerts
       class UpdateInput < BaseInputObject
+        graphql_name "UpdateInput"
+
         argument :id, ID, required: true
 
         argument :billable_metric_id, ID, required: false

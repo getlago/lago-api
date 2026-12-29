@@ -43,7 +43,7 @@ module Events
       Events::PayInAdvanceBillingSegmentResolver.call!(event:).billing_segments.map do |billing_segment|
         Selection.new(
           metered_item: Fees::ChargeService::MeteredItem.from_billing_segment(billing_segment:, event:),
-          billing_context: Billing::Context.from(contract: billing_segment.contract)
+          billing_context: Billing::Context.for_contract_rate_card(billing_segment.contract_rate_card)
         )
       end
     end

@@ -79,6 +79,22 @@ RSpec.describe Invoices::VoidService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice:)
         end
 
+        context "when the invoice is in QuickBooks" do
+          before do
+            create(:integration_resource, integration: create(:quickbooks_integration), syncable: invoice, resource_type: :invoice)
+          end
+
+          it "enqueues the QuickBooks void" do
+            expect { void_service.call }.to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob).with(invoice:)
+          end
+        end
+
+        it "enqueues no QuickBooks void for an invoice in another accounting integration" do
+          create(:integration_resource, integration: create(:xero_integration), syncable: invoice, resource_type: :invoice)
+
+          expect { void_service.call }.not_to have_enqueued_job(Integrations::Aggregator::Invoices::VoidJob)
+        end
+
         it "marks the invoice's payment overdue as false" do
           expect { void_service.call }.to change(invoice, :payment_overdue).from(true).to(false)
         end
@@ -92,7 +108,7 @@ RSpec.describe Invoices::VoidService do
         end
 
         it "produces an activity log" do
-          invoice = described_class.call(invoice:).invoice
+          described_class.call(invoice:)
 
           expect(Utils::ActivityLog).to have_produced("invoice.voided").after_commit.with(invoice)
         end
@@ -214,6 +230,168 @@ RSpec.describe Invoices::VoidService do
             expect(wallet.reload.credits_balance).to eq(100)
             expect(WalletTransactions::RecreditService).not_to have_received(:call)
           end
+
+          it "does not fail a settled top-up" do
+            create(:credit_fee, invoice:, wallet_transaction:)
+
+            void_service.call
+
+            expect(wallet_transaction.reload).to be_settled
+          end
+
+          context "when its top-up is still pending" do
+            # Found through the credit fee, as Invoices::PrepaidCreditJob does
+            let(:pending_top_up) do
+              create(:wallet_transaction, wallet:, status: :pending, settled_at: nil, transaction_status: :purchased, amount: 50, credit_amount: 50)
+            end
+            let(:other_pending_top_up) do
+              create(:wallet_transaction, wallet:, status: :pending, settled_at: nil, transaction_status: :purchased, amount: 20, credit_amount: 20)
+            end
+
+            before do
+              create(:credit_fee, invoice:, wallet_transaction: pending_top_up)
+              other_pending_top_up
+            end
+
+            it "fails the pending top-up and sends its webhook" do
+              void_service.call
+
+              expect(pending_top_up.reload).to be_failed
+              expect(pending_top_up.failed_at).to be_present
+              expect(SendWebhookJob).to have_been_enqueued.with("wallet_transaction.updated", pending_top_up)
+            end
+
+            it "leaves the pending top-ups of other invoices alone" do
+              void_service.call
+
+              expect(other_pending_top_up.reload).to be_pending
+            end
+
+            context "when a payment link was opened before the void" do
+              let(:payment_intent) { create(:payment_intent, invoice:, status: :active) }
+
+              before { payment_intent }
+
+              it "expires the payment link, so it cannot settle the failed top-up" do
+                void_service.call
+
+                expect(payment_intent.reload).to be_expired
+                expect(pending_top_up.reload).to be_failed
+              end
+
+              context "when the provider refuses to expire it" do
+                before do
+                  allow(PaymentIntents::ExpireService).to receive(:call!)
+                    .and_raise(BaseService::ServiceFailure.new(BaseResult.new, code: "stripe_error", error_message: "boom"))
+                end
+
+                it "does not void the invoice, so the link cannot pay a failed top-up" do
+                  result = void_service.call
+
+                  expect(result).not_to be_success
+                  expect(invoice.reload).to be_finalized
+                  expect(pending_top_up.reload).to be_pending
+                end
+              end
+
+              context "when Stripe cannot be reached" do
+                before do
+                  allow(PaymentIntents::ExpireService).to receive(:call!).and_raise(::Stripe::APIConnectionError.new("timeout"))
+                end
+
+                it "fails cleanly without voiding, so it can be retried" do
+                  result = void_service.call
+
+                  expect(result).not_to be_success
+                  expect(result.error.code).to eq("payment_link_expiration_failed")
+                  expect(invoice.reload).to be_finalized
+                  expect(pending_top_up.reload).to be_pending
+                end
+              end
+
+              context "when a provider called over HTTP cannot be reached" do
+                before do
+                  allow(PaymentIntents::ExpireService).to receive(:call!)
+                    .and_raise(LagoHttpClient::HttpError.new(503, "{}", URI("https://api.whop.com/api/v1/checkout_configurations/ch_1")))
+                end
+
+                it "fails cleanly without voiding, so it can be retried" do
+                  result = void_service.call
+
+                  expect(result).not_to be_success
+                  expect(result.error.code).to eq("payment_link_expiration_failed")
+                  expect(invoice.reload).to be_finalized
+                end
+              end
+
+              context "when the customer's payment provider was removed" do
+                let(:payment_intent) { create(:payment_intent, invoice:, status: :active, provider_session_id: "cs_test_123") }
+
+                before { invoice.customer.update!(payment_provider: nil) }
+
+                it "expires the link on Lago's side and voids the invoice" do
+                  result = void_service.call
+
+                  expect(result).to be_success
+                  expect(invoice.reload).to be_voided
+                  expect(payment_intent.reload).to be_expired
+                  expect(pending_top_up.reload).to be_failed
+                end
+              end
+
+              context "when the customer moved to a provider that cannot expire links" do
+                before do
+                  allow(PaymentIntents::ExpireService).to receive(:call!)
+                    .and_raise(ArgumentError, "Invoices::Payments::GocardlessService: :expire_payment_url is not declared in RESULTS")
+                end
+
+                it "expires the link on Lago's side and voids the invoice" do
+                  result = void_service.call
+
+                  expect(result).to be_success
+                  expect(payment_intent.reload).to be_expired
+                  expect(pending_top_up.reload).to be_failed
+                end
+              end
+
+              context "when an unrelated ArgumentError is raised" do
+                before { allow(PaymentIntents::ExpireService).to receive(:call!).and_raise(ArgumentError, "bug") }
+
+                it "does not hide it" do
+                  expect { void_service.call }.to raise_error(ArgumentError, "bug")
+                end
+              end
+            end
+
+            context "when its payment is still processing, as a SEPA debit" do
+              before do
+                create(:payment, payable: invoice, customer: invoice.customer, organization: invoice.organization,
+                  status: "processing", payable_payment_status: :processing)
+              end
+
+              it "leaves the top-up pending for the provider's webhook to settle or fail" do
+                void_service.call
+
+                expect(pending_top_up.reload).to be_pending
+                expect(SendWebhookJob).not_to have_been_enqueued.with("wallet_transaction.updated", pending_top_up)
+              end
+            end
+          end
+        end
+
+        context "when a subscription invoice has a pending top-up fee" do
+          let(:payment_status) { :pending }
+          let(:pending_top_up) do
+            create(:wallet_transaction, status: :pending, settled_at: nil, transaction_status: :purchased)
+          end
+
+          before { create(:credit_fee, invoice:, wallet_transaction: pending_top_up) }
+
+          it "leaves the top-up alone" do
+            void_service.call
+
+            expect(pending_top_up.reload).to be_pending
+          end
         end
       end
     end
@@ -241,6 +419,132 @@ RSpec.describe Invoices::VoidService do
           expect(result).not_to be_success
           expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
           expect(result.error.code).to eq("not_voidable")
+        end
+      end
+
+      context "when the invoice is a credit purchase", :premium do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, status: :finalized, payment_status: :pending, fees_amount_cents: 1000,
+            sub_total_including_taxes_amount_cents: 1000, total_amount_cents: 1000)
+        end
+
+        before { create(:credit_purchase_fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+
+        it "voids the invoice without creating a credit note" do
+          expect { void_service.call }.not_to change(CreditNote, :count)
+
+          expect(invoice.reload).to be_voided
+        end
+
+        context "when the void asks for a credit amount" do
+          let(:params) { {generate_credit_note: true, credit_amount: 100} }
+
+          it "fails without voiding the invoice" do
+            result = nil
+            expect { result = void_service.call }.not_to change(CreditNote, :count)
+
+            expect(result.error).to be_a(BaseService::ValidationFailure)
+            expect(result.error.messages).to eq({credit_refund_amount: ["total_amount_exceeds_invoice_amount"]})
+            expect(invoice.reload).to be_finalized
+          end
+        end
+      end
+
+      context "when a contract wallet paid before tax", :premium do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:fee_count) { 1 }
+        let(:gross) { 100 }
+        let(:coverage) { 50 }
+        let(:net) { fee_count * (gross - coverage) }
+        let(:vat) { 10 } # 20% of the uncovered 50 cents.
+        let(:invoice) do
+          create(:invoice, organization:, invoice_type: :contract, status: :finalized, payment_status: :pending,
+            fees_amount_cents: fee_count * gross, prepaid_credit_before_tax_amount_cents: fee_count * coverage,
+            sub_total_excluding_taxes_amount_cents: net, taxes_amount_cents: vat,
+            sub_total_including_taxes_amount_cents: net + vat, total_amount_cents: net + vat)
+        end
+
+        before do
+          fees = create_list(:product_fee, fee_count, invoice:, subscription: nil, amount_cents: gross, precise_amount_cents: gross,
+            precise_wallet_coverage_before_tax_amount_cents: coverage, taxes_amount_cents: vat, taxes_precise_amount_cents: vat)
+          if vat.positive?
+            tax = create(:tax, organization:, rate: 20)
+            create(:fee_applied_tax, fee: fees.sole, tax:, amount_cents: vat, precise_amount_cents: vat)
+            create(:invoice_applied_tax, invoice:, tax:, amount_cents: vat, fees_amount_cents: net)
+          end
+        end
+
+        it "voids only the uncovered balance and its tax" do
+          expect(void_service.call).to be_success
+          expect(invoice.credit_notes.sole).to have_attributes(credit_status: "voided", total_amount_cents: 50 + 10)
+          expect(invoice.reload.creditable_amount_cents).to eq(0)
+        end
+
+        context "when an earlier credit rounded up both the subtotal and VAT" do
+          let(:gross) { 10_000 }
+          let(:coverage) { 5_000 }
+          let(:vat) { 1_000 } # 20% of the uncovered 5,000 cents
+
+          before do
+            CreditNotes::CreateService.call!(invoice:, reason: :other, credit_amount_cents: 1_263 + 253,
+              items: [{fee_id: invoice.fees.sole.id, amount_cents: 2_525}])
+          end
+
+          # 2,525 / 2 and its 20% VAT round up to 1,263 and 253. That leaves 3,737 + 747.
+          [4_484 / 2, 3_000, 4_484 - 1].each do |amount|
+            context "with a requested credit of #{amount} cents" do
+              let(:params) { {generate_credit_note: true, credit_amount: amount} }
+
+              it "splits the booked balance between the requested credit and the void" do
+                expect(invoice.reload.creditable_amount_cents).to eq(6_000 - 1_516)
+                expect(void_service.call).to be_success
+
+                tax = amount - (3_737.to_d * amount / 4_484).round
+                expect(invoice.credit_notes.order(:sequential_id).pluck(:credit_status, :total_amount_cents, :taxes_amount_cents)).to eq([
+                  ["available", 1_263 + 253, 253],
+                  ["available", amount, tax],
+                  ["voided", 4_484 - amount, 747 - tax]
+                ])
+                expect(invoice.reload.creditable_amount_cents).to be_zero
+              end
+            end
+          end
+        end
+
+        context "when the requested cent is split between three untaxed fees" do
+          let(:fee_count) { 3 }
+          let(:coverage) { 10 }
+          let(:vat) { 0 }
+          let(:params) { {generate_credit_note: true, credit_amount: 1} }
+
+          it "rounds once for the invoice and voids the exact balance" do
+            expect(void_service.call).to be_success
+            expect(invoice.credit_notes.order(:sequential_id).pluck(:total_amount_cents)).to eq([1, net - 1])
+            expect(invoice.credit_notes.order(:sequential_id).map(&:wallet_adjustment_amount_cents)).to eq([0, 3 * 10])
+            expect(invoice.reload.creditable_amount_cents).to eq(0)
+          end
+
+          it "preserves the single credited cent across the three CII lines" do
+            expect(void_service.call).to be_success
+            credit_note = invoice.credit_notes.order(:sequential_id).first
+            xml = EInvoices::CreditNotes::Cii::CreateService.call!(credit_note:).xml
+            lines = Nokogiri::XML(xml).remove_namespaces!.xpath("//IncludedSupplyChainTradeLineItem//LineTotalAmount")
+
+            expect(lines.map { |line| line.text.to_d }).to match_array(["-0.01".to_d, 0, 0])
+          end
+        end
+
+        context "with a requested credit of one quarter of the balance" do
+          let(:params) { {generate_credit_note: true, credit_amount: 60 / 4} }
+
+          it "credits the requested amount and voids the remainder without rounding up twice" do
+            expect(void_service.call).to be_success
+            expect(invoice.credit_notes.order(:sequential_id).pluck(:credit_status, :total_amount_cents)).to eq([
+              ["available", 60 / 4], ["voided", 60 - 60 / 4]
+            ])
+            expect(invoice.credit_notes.sum(:taxes_amount_cents)).to eq(10)
+            expect(invoice.reload.creditable_amount_cents).to eq(0)
+          end
         end
       end
 
@@ -404,7 +708,7 @@ RSpec.describe Invoices::VoidService do
 
           threads = invoice_instances.map do |inv|
             Thread.new do
-              results << described_class.new(invoice: inv).call
+              results << described_class.call(invoice: inv)
             end
           end
 

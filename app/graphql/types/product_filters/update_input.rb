@@ -3,6 +3,8 @@
 module Types
   module ProductFilters
     class UpdateInput < BaseInputObject
+      graphql_name "UpdateInput"
+
       description "Update product filter input arguments"
 
       argument :id, ID, required: true

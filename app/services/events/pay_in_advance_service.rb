@@ -11,6 +11,9 @@ module Events
 
     def call
       return result unless billable_metric
+      # The REST gate refuses the events of a deactivated organization, but those already queued or sent straight to
+      # Kafka still get here. They are not billed after its reactivation either.
+      return result if event.organization.billing_paused?
       return result unless can_create_fee?
       return result if all_already_processed?
 
@@ -70,7 +73,8 @@ module Events
       # NOTE: `custom_agg` and `count_agg` are the only 2 aggregations
       #       that don't require a field set in property.
       #       For other aggregation, if the field isn't set we shouldn't create a fee/invoice.
-      billable_metric.count_agg? || billable_metric.custom_agg? || properties[billable_metric.field_name].present?
+      billable_metric.count_agg? || billable_metric.custom_agg? ||
+        (properties[billable_metric.field_name].present? && billable_metric.pay_in_advance_value_valid?(properties))
     end
 
     def enqueue_pay_in_advance_job(selection)

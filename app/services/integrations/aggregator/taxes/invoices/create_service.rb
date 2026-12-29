@@ -5,6 +5,16 @@ module Integrations
     module Taxes
       module Invoices
         class CreateService < BaseService
+          THROTTLED_PROVIDERS = %i[anrok avalara].freeze
+
+          # A wallet can still cover the whole invoice. Only an actual request consumes quota.
+          def rate_limit_error
+            name = provider&.to_sym if integration
+            return unless THROTTLED_PROVIDERS.include?(name)
+
+            throttling_error(name) unless Throttling.for(name).check(:client, throttle_key, false)
+          end
+
           def action_name
             case provider
             when "anrok"
@@ -19,7 +29,7 @@ module Integrations
             return result unless ::Integrations::BaseIntegration::INTEGRATION_TAX_TYPES.include?(integration.type)
             return no_taxable_fees_result if taxable_fees.empty?
 
-            throttle!(:anrok, :avalara)
+            throttle!(*THROTTLED_PROVIDERS)
 
             response = trigger_action(payload)
             body = parse_response(response)
@@ -65,14 +75,18 @@ module Integrations
           end
 
           def create_integration_resource
-            IntegrationResource.create!(
+            attributes = {
               organization_id: integration.organization_id,
               syncable_id: invoice.id,
               syncable_type: "Invoice",
-              external_id: result.succeeded_id,
               integration_id: integration.id,
               resource_type: :invoice
-            )
+            }
+            if invoice.contract? && invoice.pending?
+              IntegrationResource.find_or_initialize_by(attributes).update!(external_id: result.succeeded_id)
+            else
+              IntegrationResource.create!(**attributes, external_id: result.succeeded_id)
+            end
           end
         end
       end

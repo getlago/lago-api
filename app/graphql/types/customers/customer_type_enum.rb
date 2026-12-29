@@ -3,6 +3,8 @@
 module Types
   module Customers
     class CustomerTypeEnum < Types::BaseEnum
+      graphql_name "CustomerTypeEnum"
+
       Customer::CUSTOMER_TYPES.keys.each do |type|
         value type
       end

@@ -7,7 +7,7 @@ RSpec.describe UsageMonitoring::DispatchWalletAlertsService do
 
   include_context "with realtime usage availability"
 
-  let_it_be(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let_it_be(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:wallet) { create(:wallet, organization:, customer:) }
 

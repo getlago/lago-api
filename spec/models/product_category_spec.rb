@@ -11,6 +11,8 @@ RSpec.describe ProductCategory do
 
   it_behaves_like "a catalog code", :product_category
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "associations" do
     it do
       expect(product_category).to belong_to(:organization)

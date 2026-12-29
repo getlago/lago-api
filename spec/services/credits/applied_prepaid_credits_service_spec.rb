@@ -426,6 +426,78 @@ RSpec.describe Credits::AppliedPrepaidCreditsService do
       end
     end
 
+    context "when a limited wallet and an unlimited wallet share fees carrying half a cent of coupon" do
+      let(:fee) { nil }
+      let(:amount_cents) { 1997 } # 2 x 1000 - 3 cents of coupon
+      let(:billable_metric_a) { create(:billable_metric, organization: customer.organization) }
+      let(:billable_metric_b) { create(:billable_metric, organization: customer.organization) }
+      let(:limited_wallet) do
+        create(:wallet, :with_inbound_transaction, name: "limited A", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 1)
+      end
+      let(:unlimited_wallet) do
+        create(:wallet, :with_inbound_transaction, name: "unlimited", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
+      end
+      let(:wallets) { [limited_wallet, unlimited_wallet] }
+
+      before do
+        create(:wallet_target, wallet: limited_wallet, billable_metric: billable_metric_a)
+
+        [billable_metric_a, billable_metric_b].each do |billable_metric|
+          charge = create(:standard_charge, organization: customer.organization, billable_metric:)
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 1000, precise_amount_cents: 1000,
+            taxes_precise_amount_cents: 0, precise_coupons_amount_cents: 1.5)
+        end
+      end
+
+      it "pays the invoice total, the limited wallet never above its 998.5-cent fee" do
+        expect(result).to be_success
+        expect(result.wallet_transactions.map { [it.wallet_id, it.amount_cents] }).to match_array([
+          [limited_wallet.id, 998], # 1000 - 1.5 coupon, rounded down so it stays within its fee
+          [unlimited_wallet.id, 999] # round(998.5 + 998.5) - 998
+        ])
+        expect(result.prepaid_credit_amount_cents).to eq(1997)
+        expect(invoice.prepaid_credit_amount_cents).to eq(1997)
+      end
+    end
+
+    context "when two limited wallets and an unlimited wallet share fees carrying a fraction of a cent of coupon" do
+      let(:fee) { nil }
+      let(:amount_cents) { 2998 } # 3 x 1000 - 2 cents of coupon
+      let(:billable_metrics) { create_list(:billable_metric, 3, organization: customer.organization) }
+      let(:limited_wallet_a) do
+        create(:wallet, :with_inbound_transaction, name: "limited A", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 1)
+      end
+      let(:limited_wallet_b) do
+        create(:wallet, :with_inbound_transaction, name: "limited B", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 2)
+      end
+      let(:unlimited_wallet) do
+        create(:wallet, :with_inbound_transaction, name: "unlimited", customer:, balance_cents: 10_000, credits_balance: 100.0, priority: 3)
+      end
+      let(:wallets) { [limited_wallet_a, limited_wallet_b, unlimited_wallet] }
+
+      before do
+        create(:wallet_target, wallet: limited_wallet_a, billable_metric: billable_metrics.first)
+        create(:wallet_target, wallet: limited_wallet_b, billable_metric: billable_metrics.second)
+
+        billable_metrics.each do |billable_metric|
+          charge = create(:standard_charge, organization: customer.organization, billable_metric:)
+          create(:charge_fee, invoice:, subscription:, charge:, amount_cents: 1000, precise_amount_cents: 1000,
+            taxes_precise_amount_cents: 0, precise_coupons_amount_cents: BigDecimal("0.66667"))
+        end
+      end
+
+      it "pays the invoice total without a cent left over" do
+        expect(result).to be_success
+        expect(result.wallet_transactions.map { [it.wallet_id, it.amount_cents] }).to match_array([
+          [limited_wallet_a.id, 999], # round(1000 - 0.66667)
+          [limited_wallet_b.id, 999], # floor(2 x 999.33333) - 999, as round would go above its fee
+          [unlimited_wallet.id, 1000] # 2998 - 1998, the last wallet takes the difference
+        ])
+        expect(result.prepaid_credit_amount_cents).to eq(2998)
+        expect(invoice.total_amount_cents - invoice.prepaid_credit_amount_cents).to eq(0)
+      end
+    end
+
     context "when wallet is traceable" do
       let(:wallets) { [traceable_wallet] }
       let(:traceable_wallet) do

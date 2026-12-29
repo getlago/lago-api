@@ -11,6 +11,8 @@ module Integrations
               Integrations::Aggregator::Payments::Payloads::Netsuite.new(integration:, payment:)
             when "Integrations::XeroIntegration"
               Integrations::Aggregator::Payments::Payloads::Xero.new(integration:, payment:)
+            when "Integrations::QuickbooksIntegration"
+              Integrations::Aggregator::Payments::Payloads::Quickbooks.new(integration:, payment:)
             else
               raise(NotImplementedError)
             end

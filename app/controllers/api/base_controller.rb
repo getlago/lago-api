@@ -17,6 +17,7 @@ module Api
     prepend_before_action :set_beta_header!, if: :api_v2_request?
 
     before_action :authenticate
+    before_action :refuse_inactive_organization
     before_action :set_context_source
     before_action :track_api_key_usage
     before_action :authorize
@@ -44,6 +45,21 @@ module Api
 
       @current_organization = organization
       true
+    end
+
+    # An organization pending deletion, or its sandbox, stays closed until the purge. A self-serve production
+    # organization waiting for a payment method opens only once billing-accounts activates it. A production
+    # deactivated by CS stays closed until reactivated, and so does its sandbox when the reason locks it.
+    # Whatever changes one of these states clears the API key cache, so the cached copy can be trusted.
+    # The deactivation reason is never in the response.
+    def refuse_inactive_organization
+      if current_organization.pending_deletion?
+        forbidden_error(code: "organization_pending_deletion")
+      elsif current_organization.awaiting_payment_method?
+        forbidden_error(code: "organization_inactive")
+      elsif current_organization.deactivated? || current_organization.sandbox_locked?
+        forbidden_error(code: "organization_deactivated")
+      end
     end
 
     def auth_token

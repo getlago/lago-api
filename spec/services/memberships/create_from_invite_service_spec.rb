@@ -20,6 +20,37 @@ RSpec.describe Memberships::CreateFromInviteService do
       expect(result.membership.roles.pluck(:code)).to eq(%w[admin])
     end
 
+    context "when the organization has a sandbox" do
+      let(:organization) { create(:organization, :with_sandbox) }
+
+      it "does not add the user to the sandbox" do
+        expect(create_service.call).to be_success
+        expect(organization.sandbox_organization.memberships).to be_empty
+      end
+    end
+
+    context "when the organization is a sandbox" do
+      let(:organization) { create(:organization, :sandbox) }
+
+      it "adds the user to the sandbox only" do
+        result = create_service.call
+
+        expect(result.membership).to have_attributes(user:, organization:)
+        expect(Membership.where(organization: organization.production_organization)).to be_empty
+      end
+    end
+
+    context "when the invite was revoked meanwhile" do
+      before { Invite.find(invite.id).update!(status: :revoked, revoked_at: Time.current) }
+
+      it "answers that the invite is not found" do
+        result = create_service.call
+
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(Membership.where(organization:)).to be_empty
+      end
+    end
+
     context "when the user is already an active member" do
       before { create(:membership, organization:, user:) }
 

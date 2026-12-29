@@ -20,5 +20,6 @@ RSpec.describe Types::IntegrationCollectionMappings::Object do
     expect(subject).to have_field(:tax_type).of_type("String")
 
     expect(subject).to have_field(:currencies).of_type("[CurrencyMappingItem!]")
+    expect(subject).to have_field(:tax_code_error).of_type("String")
   end
 end

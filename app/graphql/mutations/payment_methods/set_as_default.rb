@@ -3,6 +3,8 @@
 module Mutations
   module PaymentMethods
     class SetAsDefault < BaseMutation
+      graphql_name "SetAsDefault"
+
       include AuthenticableApiUser
       include RequiredOrganization
 

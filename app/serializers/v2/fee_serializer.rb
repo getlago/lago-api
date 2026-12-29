@@ -34,8 +34,11 @@ module V2
         fee_type: model.fee_type,
         lago_customer_id: customer&.id,
         external_customer_id: customer&.external_id,
-        lago_contract_id: model.contract_id,
-        external_contract_id: model.contract&.external_id,
+        lago_contract_id: billed_contract_id,
+        external_contract_id: billed_contract&.external_id,
+        lago_wallet_id: credit_purchase_entry&.catalog_wallet_id,
+        wallet_code: credit_purchase_entry&.catalog_wallet&.code,
+        lago_wallet_transaction_id: credit_purchase_entry&.id,
         lago_product_id: product&.id,
         product_code: product&.code,
         lago_product_category_id: product_category&.id,
@@ -66,9 +69,12 @@ module V2
         # fee, is fractional, and unit_amount_cents rounds it.
         precise_unit_amount_cents: model.precise_unit_amount * model.amount.currency.subunit_to_unit,
         amount_cents: model.amount_cents,
+        wallet_credit_before_tax_amount_cents: model.wallet_credit_before_tax_amount_cents,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
         taxes_amount_cents: model.taxes_amount_cents,
+        wallet_credit_after_tax_amount_cents: model.wallet_credit_after_tax_amount_cents,
         total_amount_cents: model.total_amount_cents,
+        total_after_credits_amount_cents: model.total_after_credits_amount_cents,
         amount_details: ::RateProperties.present(model.amount_details),
         pricing_unit_details:,
         payment_status: model.payment_status
@@ -82,10 +88,26 @@ module V2
       model.invoice&.customer || model.contract&.customer
     end
 
+    # A credit purchase fee has no contract of its own: it tops up a wallet of one.
+    def billed_contract_id
+      model.contract_id || credit_purchase_entry&.catalog_wallet&.contract_id
+    end
+
+    def billed_contract
+      model.contract || credit_purchase_entry&.catalog_wallet&.contract
+    end
+
+    # Reading invoiceable on any other fee type would load its product.
+    def credit_purchase_entry
+      return @credit_purchase_entry if defined?(@credit_purchase_entry)
+
+      @credit_purchase_entry = model.credit_purchase? ? model.invoiceable : nil
+    end
+
     def product
       return @product if defined?(@product)
 
-      @product = record_or_discarded(model.billed_product, Product, model.invoiceable_id)
+      @product = model.product? ? record_or_discarded(model.billed_product, Product, model.invoiceable_id) : nil
     end
 
     def product_category

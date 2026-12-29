@@ -21,7 +21,7 @@ module Invoices
     def call(invoice_ids)
       processed_invoices = []
       Invoice.where(id: invoice_ids).find_each do |invoice|
-        result = Invoices::RetryService.new(invoice:).call
+        result = Invoices::RetryService.call(invoice:)
 
         return result unless result.success?
 
@@ -38,7 +38,7 @@ module Invoices
     attr_reader :organization
 
     def invoices
-      @invoices ||= organization.invoices.where(status: :failed)
+      @invoices ||= organization.invoices.retryable_in_batch
     end
   end
 end

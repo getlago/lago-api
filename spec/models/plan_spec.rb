@@ -38,6 +38,35 @@ RSpec.describe Plan do
     it { is_expected.to have_many(:activity_logs).class_name("Clickhouse::ActivityLog") }
   end
 
+  describe "constants" do
+    it "defines the intervals in their enum order" do
+      expect(described_class::INTERVALS).to eq(%i[weekly monthly yearly quarterly semiannual])
+    end
+  end
+
+  describe "monetization" do
+    it "returns amount_cents as money" do
+      expect(build(:plan, amount_cents: 1_000, amount_currency: "EUR").amount).to eq(Money.new(1_000, "EUR"))
+    end
+
+    it "returns nil without amount_cents" do
+      expect(build(:plan, amount_cents: nil).amount).to be_nil
+    end
+  end
+
+  describe "Scopes" do
+    describe ".parents" do
+      let(:parent) { create(:plan) }
+      let(:child) { create(:plan, parent:) }
+
+      before { child }
+
+      it "returns plans without a parent only" do
+        expect(described_class.parents.where(id: [parent.id, child.id])).to eq([parent])
+      end
+    end
+  end
+
   it_behaves_like "paper_trail traceable"
 
   describe "Validations" do

@@ -3,10 +3,11 @@
 module FixedCharges
   class UpdateService < BaseService
     include CascadeUpdatable
+    include Plans::NotifiesPlanUpdate
 
     Result = BaseResult[:fixed_charge]
 
-    def initialize(fixed_charge:, params:, timestamp:, cascade_options: {}, trigger_billing: true, cascade_updates: false)
+    def initialize(fixed_charge:, params:, timestamp:, cascade_options: {}, trigger_billing: true, cascade_updates: false, notify_plan_update: false)
       @fixed_charge = fixed_charge
       @params = params.to_h.deep_symbolize_keys
       @cascade_options = cascade_options
@@ -14,9 +15,12 @@ module FixedCharges
       @timestamp = timestamp
       @trigger_billing = trigger_billing
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { fixed_charge&.plan })
 
     def call
       return result.not_found_failure!(resource: "fixed_charge") unless fixed_charge
@@ -66,6 +70,8 @@ module FixedCharges
             fixed_charge.save!
           end
         end
+
+        notify_plan_update!(plan)
       end
 
       trigger_cascade(old_parent_attrs:)
@@ -81,7 +87,8 @@ module FixedCharges
 
     private
 
-    attr_reader :fixed_charge, :params, :cascade_options, :cascade, :timestamp, :trigger_billing, :cascade_updates
+    attr_reader :fixed_charge, :params, :cascade_options, :cascade, :timestamp, :trigger_billing, :cascade_updates,
+      :notify_plan_update
 
     delegate :plan, to: :fixed_charge
   end

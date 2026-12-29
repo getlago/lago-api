@@ -14,6 +14,8 @@ module Invoices
     end
 
     def call
+      # Its paid fees stay without an invoice: the next run after its reactivation picks them up.
+      return result if customer&.organization&.billing_paused?
       return result if pending_billing_contexts_with_fees.empty?
       return result unless Fees::RegroupingChargeService.call!(
         billing_contexts: pending_billing_contexts_with_fees
@@ -117,7 +119,8 @@ module Invoices
         billing_entity: billing_contexts_group.first.applicable_billing_entity,
         purchase_order_number: billing_contexts_group.first.purchase_order_number,
         payment_term:,
-        payment_term_source:
+        payment_term_source:,
+        connections: billing_contexts_group.first.connection_snapshot
       ) do |invoice|
         Invoices::CreateAdvanceChargesInvoiceService.call!(
           invoice:,

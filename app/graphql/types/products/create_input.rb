@@ -3,6 +3,8 @@
 module Types
   module Products
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create product input arguments"
 
       argument :billable_metric_id, ID, required: false

@@ -7,7 +7,7 @@ require "rake"
 RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:disable RSpec/DescribeClass
   let(:task) { Rake::Task["recipes:realtime_usage:compare_usage"] }
 
-  let(:organization) { create(:organization, clickhouse_events_store: true) }
+  let(:organization) { create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[realtime_usage]) }
   let(:customer) { create(:customer, organization:) }
   let(:plan) { create(:plan, organization:) }
   let(:subscription) { create(:subscription, organization:, customer:, plan:) }
@@ -34,13 +34,17 @@ RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:dis
     )
   end
 
-  def comparison_result(rows:, served_charges_count: 1, declined_reason: nil)
+  def comparison_result(rows:, served_charges_count: 1, declined_reason: nil, recurring_fallback_reasons: {},
+    recurring_eligible_charges_count: 0, recurring_served_charges_count: 0)
     RealtimeUsage::CompareUsageService::Result.new.tap do
       it.rows = rows
       it.differences = rows.select(&:different?)
       it.cutover_risks = rows.select(&:cutover_risk?)
       it.eligible_charges_count = 1
       it.served_charges_count = served_charges_count
+      it.recurring_eligible_charges_count = recurring_eligible_charges_count
+      it.recurring_served_charges_count = recurring_served_charges_count
+      it.recurring_fallback_reasons = recurring_fallback_reasons
       it.duplicate_events_count = 0
       it.declined_reason = declined_reason
       it.rechecked = false
@@ -109,11 +113,84 @@ RSpec.describe "recipes:realtime_usage:compare_usage", :premium do # rubocop:dis
     end
   end
 
+  context "when recurring charges fell back to the events" do
+    let(:comparison) do
+      comparison_result(
+        rows: [row],
+        recurring_fallback_reasons: {"not_adjacent" => 1, "late_ingestion" => 2},
+        recurring_eligible_charges_count: 4,
+        recurring_served_charges_count: 1
+      )
+    end
+
+    it "reports the reasons for the subscription, and the served share in the summary" do
+      expect { task.invoke }.to output(
+        a_string_including(
+          "      recurring charges falling back to events: late_ingestion 2, not_adjacent 1",
+          "  recurring charges served:    1/4 comparable",
+          "  recurring charges falling back to events: late_ingestion 2, not_adjacent 1"
+        )
+      ).to_stdout
+    end
+  end
+
+  context "when the comparison fails" do
+    let(:comparison) do
+      RealtimeUsage::CompareUsageService::Result.new.tap do
+        it.service_failure!(code: "recurring_fallback_during_comparison", message: "fell back twice")
+      end
+    end
+
+    it "counts the subscription as failed and goes on" do
+      expect { task.invoke }.to output(
+        a_string_including("FAILED", "subscriptions compared:      0 (1 failed)")
+      ).to_stdout
+    end
+  end
+
   context "when nothing was served from the buckets" do
     let(:comparison) { comparison_result(rows: [], served_charges_count: 0, declined_reason: "no_buckets") }
 
     it "says the run proves nothing about parity" do
       expect { task.invoke }.to output(/this run says nothing about parity/).to_stdout
+    end
+  end
+
+  context "when the organization does not ingest" do
+    let(:organization) { create(:organization, clickhouse_events_store: true) }
+
+    it "aborts, as its buckets hold nothing to compare" do
+      expect { task.invoke }.to raise_error(SystemExit).and output(/add the realtime_usage flag first/).to_stderr
+      expect(RealtimeUsage::CompareUsageService).not_to have_received(:call)
+    end
+  end
+
+  context "without subscription ids" do
+    let(:subscription) { create(:subscription, organization:, customer:, plan:, started_at: Time.utc(2026, 12, 15)) }
+    let(:uncovered_subscription) { create(:subscription, organization:, customer:, plan:, started_at: Time.utc(2025, 12, 17)) }
+
+    before do
+      travel_to(Time.utc(2026, 12, 17))
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2026, 12, 10))
+      subscription
+      uncovered_subscription
+      stub_stdin(organization.id, "y", "", "", csv_path)
+    end
+
+    it "samples the subscriptions whose window opened after the ingestion started" do
+      expect { task.invoke }.to output(/1 covered subscription\(s\) found among 2 sampled/).to_stdout
+
+      expect(RealtimeUsage::CompareUsageService).to have_received(:call).with(subscription:).once
+      expect(RealtimeUsage::CompareUsageService).not_to have_received(:call).with(subscription: uncovered_subscription)
+    end
+
+    context "when serving is open from a later date" do
+      before { organization.update!(realtime_usage_serving_starts_at: Time.utc(2026, 12, 16, 12)) }
+
+      it "leaves out the windows production does not serve" do
+        expect { task.invoke }.to raise_error(SystemExit).and output(/No subscription to compare/).to_stderr
+          .and output(/0 covered subscription/).to_stdout
+      end
     end
   end
 end

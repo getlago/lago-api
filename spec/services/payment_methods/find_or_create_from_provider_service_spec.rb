@@ -49,6 +49,31 @@ RSpec.describe PaymentMethods::FindOrCreateFromProviderService do
         expect(result.payment_method.provider_method_type).to eq("card")
       end
 
+      it "sets the created PaymentMethod as default" do
+        result = service.call
+
+        expect(result.payment_method.is_default).to be(true)
+      end
+
+      context "with set_created_as_default: false" do
+        subject(:service) do
+          described_class.new(customer:, payment_provider_customer:, provider_method_id:, params:, set_created_as_default: false)
+        end
+
+        let(:existing_default) do
+          create(:payment_method, customer:, payment_provider_customer:, provider_method_id: "pm_default", is_default: true)
+        end
+
+        before { existing_default }
+
+        it "creates the PaymentMethod without setting it as default" do
+          result = service.call
+
+          expect(result.payment_method.is_default).to be(false)
+          expect(existing_default.reload.is_default).to be(true)
+        end
+      end
+
       context "with provider_payment_methods in params" do
         let(:params) { {provider_payment_methods: %w[sepa_debit card]} }
 

@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class RetryPaymentInput < BaseInputObject
+      graphql_name "RetryPaymentInput"
+
       description "Retry payment input arguments"
 
       argument :id, ID, required: true

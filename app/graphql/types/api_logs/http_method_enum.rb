@@ -3,6 +3,8 @@
 module Types
   module ApiLogs
     class HttpMethodEnum < Types::BaseEnum
+      graphql_name "HttpMethodEnum"
+
       description "Api Logs http method enums"
 
       Clickhouse::ApiLog::HTTP_METHODS.keys.without(:get).each do |key|

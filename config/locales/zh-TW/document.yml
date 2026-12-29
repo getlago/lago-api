@@ -2,3 +2,10 @@
 zh-TW:
   document:
     page_numbering: 第 %{current} 頁，共 %{total} 頁
+    sandbox_watermark:
+      not_valid:
+        credit_note: 非有效折讓單
+        document: 非有效文件
+        invoice: 非有效發票
+        payment_receipt: 非有效收據
+      sandbox: 沙盒

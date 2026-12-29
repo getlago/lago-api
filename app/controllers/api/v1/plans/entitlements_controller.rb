@@ -4,6 +4,8 @@ module Api
   module V1
     module Plans
       class EntitlementsController < BaseController
+        include Api::ForbidsLegacyBilling
+
         before_action :find_entitlement, only: %i[show destroy]
 
         def index

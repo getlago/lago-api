@@ -2,6 +2,9 @@
 
 module IntegrationMappings
   class XeroMapping < BaseMapping
+    def self.supported_mappable_types
+      MAPPABLE_TYPES.map(&:to_s)
+    end
   end
 end
 
@@ -23,6 +26,7 @@ end
 #
 # Indexes
 #
+#  index_integration_mappings_on_billing_entity_id                  (billing_entity_id) WHERE (billing_entity_id IS NOT NULL)
 #  index_integration_mappings_on_integration_id                     (integration_id)
 #  index_integration_mappings_on_mappable                           (mappable_type,mappable_id)
 #  index_integration_mappings_on_organization_id                    (organization_id)

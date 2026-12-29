@@ -12,7 +12,9 @@ html lang=I18n.locale
 
       - single_event_fee = catalog.single_event_fee?
       .document-section
-        - if single_event_fee
+        - if credit_purchase?
+          == SlimHelper.render('templates/invoices/product_catalog/_details_table', self, section: nil, rows: ProductCatalogInvoiceHelper.credit_purchase_rows(self), spaced: false)
+        - elsif single_event_fee
           - catalog.contract_blocks.flat_map(&:sections).each do |section|
             == SlimHelper.render('templates/invoices/product_catalog/_details_table', self, section:, spaced: false)
         - else
@@ -39,6 +41,10 @@ html lang=I18n.locale
               tr.row--summary
                 td.document-cell.cell--description.cell--summary.body-2 = credit.invoice_coupon_display_name
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(credit.amount)
+            - if prepaid_credit_before_tax_amount_cents.positive?
+              tr.row--summary
+                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.wallet_credits')
+                td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(prepaid_credit_before_tax_amount)
             tr.row--summary
               td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.sub_total_without_tax')
               td.document-cell.cell--amount.cell--summary.body-2.numeric = MoneyHelper.format(sub_total_excluding_taxes_amount)
@@ -54,6 +60,10 @@ html lang=I18n.locale
               tr.row--summary
                 td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.credit_notes')
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(credit_notes_amount)
+            - if prepaid_credit_after_tax_amount_cents.positive?
+              tr.row--summary
+                td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.wallet_credits')
+                td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(prepaid_credit_after_tax_amount)
             - if prepaid_granted_credit_amount_cents.present? || prepaid_purchased_credit_amount_cents.present?
               - if prepaid_granted_credit_amount_cents&.positive?
                 tr.row--summary
@@ -68,9 +78,9 @@ html lang=I18n.locale
                 td.document-cell.cell--description.cell--summary.body-2 = I18n.t('invoice.prepaid_credits')
                 td.document-cell.cell--amount.cell--summary.body-2.numeric = '-' + MoneyHelper.format(prepaid_credit_amount)
             tr.row--total
-              td.document-cell.cell--description.cell--total.body-2-emphasis = advance_charges? ? I18n.t('invoice.already_paid') : I18n.t('invoice.total')
+              td.document-cell.cell--description.cell--total.body-2-emphasis = paid_advance_charges? ? I18n.t('invoice.already_paid') : I18n.t('invoice.total')
               td.document-cell.cell--amount.cell--total.body-2-emphasis.numeric = MoneyHelper.format(total_amount)
-            - unless advance_charges?
+            - unless paid_advance_charges?
               tr.row--total
                 td.document-cell.cell--description.cell--total.body-2-emphasis = I18n.t('invoice.total_due_amount')
                 td.document-cell.cell--amount.cell--total.body-2-emphasis.numeric = MoneyHelper.format(total_due_amount)

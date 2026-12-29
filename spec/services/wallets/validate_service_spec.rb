@@ -207,7 +207,33 @@ RSpec.describe Wallets::ValidateService do
 
       it "returns false and result has errors if fee type is invalid" do
         expect(validate_service).not_to be_valid
-        expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+        expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+      end
+
+      context "with add_on fee type" do
+        let(:limitations) do
+          {
+            fee_types: %w[add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+        end
+      end
+
+      context "with valid and add_on fee types" do
+        let(:limitations) do
+          {
+            fee_types: %w[charge add_on]
+          }
+        end
+
+        it "returns false and result has errors" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
+        end
       end
 
       context "with billable metric limitations" do
@@ -226,7 +252,7 @@ RSpec.describe Wallets::ValidateService do
 
         it "returns false and result has errors if BM is invalid" do
           expect(validate_service).not_to be_valid
-          expect(result.error.messages[:applies_to]).to eq(["invalid_limitations"])
+          expect(result.error.messages).to eq(applies_to: ["invalid_limitations"])
         end
       end
 
@@ -332,6 +358,17 @@ RSpec.describe Wallets::ValidateService do
           granted_credits:,
           payment_method: payment_method_params
         }
+      end
+
+      context "when the payment method is a shared payment token row" do
+        let(:payment_method) { create(:payment_method, customer:, organization:, is_default: false, provider_method_type: "shared_payment_token", provider_method_id: "spt_123", details: {}) }
+
+        before { result.payment_method = payment_method }
+
+        it "adds an error" do
+          expect(validate_service).not_to be_valid
+          expect(result.error.messages[:payment_method]).to eq(["invalid_payment_method"])
+        end
       end
 
       context "when provider payment method is valid" do

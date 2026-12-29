@@ -6,18 +6,36 @@ module Events
       BillingSegment = Data.define(:billing_segment, :filter) do
         include FilterSource
 
-        def initialize(billing_segment:, filter: nil)
-          @cache = {}
-          super
-        end
-
         delegate :billable_metric, to: :product
         delegate :target_key, to: :billing_segment
 
         # A filter the contract prices wins over one it does not, which has no bucket to bill on.
         # Usage matching only unpriced filters still stays out of the default bucket.
-        def filter_precedence(filter)
-          [priced_filter_ids.include?(filter.id) ? 0 : 1, *super]
+        #
+        # An event ranks the filters as priced at its own instant, the segment's start by default, so
+        # a card starting, or a version without a rate yet taking over, during the segment only
+        # changes the rank of the events from then on. The other aggregations cannot be split that
+        # way, so they rank them as priced at the segment's end: a recurring metric, a weighted sum or
+        # a custom aggregation carries state from one event to the next, and a unique count would
+        # count a value seen on both sides of the instant twice.
+        def filter_precedence(filter, at: nil)
+          at = event_wise? ? (at || billing_segment.started_at) : billing_segment.ended_at
+          windows = billing_segment.priced_product_filters[filter.id]
+          priced = windows&.any? { |from, to| from <= at && (to.nil? || at < to) }
+
+          [priced ? 0 : 1, *super(filter)]
+        end
+
+        # The [from, to) parts of the segment the filter ranks the same in, each with that rank, when
+        # its rank changes inside the segment.
+        def precedence_windows(filter)
+          return unless event_wise?
+
+          windows = billing_segment.priced_product_filters[filter.id]
+          return if windows.nil? || windows == [[billing_segment.started_at, nil]]
+
+          instants = [billing_segment.started_at, *windows.flatten.compact].sort.slice_when { |a, b| a != b }.map(&:first)
+          instants.zip(instants.drop(1)).map { |from, to| [from, to, filter_precedence(filter, at: from)] }
         end
 
         def with_filter(filter)
@@ -26,16 +44,18 @@ module Events
 
         private
 
+        # Aggregations pricing each event on its own, so their events can be split at an instant.
+        def event_wise?
+          metric = billable_metric
+          !metric.recurring? && (metric.count_agg? || metric.sum_agg? || metric.max_agg? || metric.latest_agg?)
+        end
+
         def filter_owner
           product
         end
 
         def product
           billing_segment.contract_rate_card.product
-        end
-
-        def priced_filter_ids
-          @cache[:priced_filter_ids] ||= billing_segment.priced_product_filter_ids.to_set
         end
       end
     end

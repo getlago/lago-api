@@ -8,6 +8,7 @@ RSpec.describe "Advance standard pricing across rate changes" do
       api_call(perform_jobs: false) do
         post_with_token(organization, "/api/v2/contracts", {contract: {
           external_id: "advance-standard-contract",
+          code: "default",
           external_customer_id: customer.external_id,
           plan_code: "standard-plan",
           started_at: cycle_started_at.iso8601
@@ -40,7 +41,7 @@ RSpec.describe "Advance standard pricing across rate changes" do
           properties: {"quantity" => event_input.fetch(:quantity)}
         }, perform_jobs: false)
         # Processing a stored segment is a separate lifecycle from event-time invoicing.
-        perform_all_enqueued_jobs(except: [BillingSegments::ScheduleJob, BillingSegments::ProcessJob])
+        perform_all_enqueued_jobs(except: [BillingOperations::ProcessJob])
       end
     end
 
@@ -118,7 +119,6 @@ RSpec.describe "Advance standard pricing across rate changes" do
       "from_datetime" => cycle_started_at.iso8601(6),
       "to_datetime" => BillingSegment.inclusive_end(second_rate_start).iso8601(6)
     )
-    expect(BillingSegment.where(contract:, cycle_started_at:)).to be_empty
     expect(fees.sole.invoice).to be_finalized
     expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(1)
   end
@@ -235,7 +235,7 @@ RSpec.describe "Advance standard pricing across rate changes" do
         ]
       end
 
-      it "issues one invoice at each rate without persisting event segments" do
+      it "issues one invoice at each rate" do
         expect(fees.map { |fee| [fee.rate_card_rate, fee.amount_cents, fee.units] }).to eq([
           [first_rate, 1_000, 10], [second_rate, 2_000, 10], [third_rate, 3_000, 10]
         ])
@@ -249,7 +249,6 @@ RSpec.describe "Advance standard pricing across rate changes" do
           ["finalized", 1], ["finalized", 1], ["finalized", 1]
         ])
         expect(Invoice.where(customer:, invoice_type: :contract).count).to eq(3)
-        expect(BillingSegment.where(contract:, cycle_started_at:)).to be_empty
       end
     end
   end

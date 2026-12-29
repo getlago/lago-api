@@ -7,6 +7,7 @@ RSpec.describe ProductCatalogInvoiceHelper do
   let(:customer) { create(:customer, organization:) }
   let(:invoice) { create(:invoice, organization:, customer:, number: "INV-001", purchase_order_number: nil) }
   let(:contract) { create(:contract, organization:, customer:, name: "Platform", purchase_order_number: "PO-42") }
+  let(:billing_timezone) { nil }
 
   let(:infrastructure) { create(:product_category, organization:, name: "Infrastructure", invoice_display_name: nil) }
   let(:compute) { create(:product, organization:, product_category: infrastructure, name: "Compute") }
@@ -21,6 +22,31 @@ RSpec.describe ProductCatalogInvoiceHelper do
         {"from_value" => 100, "to_value" => nil, "rate" => "1.0", "units" => "50.0", "flat_unit_amount" => "0.0", "per_unit_total_amount" => "0.5"}
       ]
     }
+  end
+
+  let(:wallet) do
+    create(:catalog_wallet, organization:, customer:, contract:, name: wallet_name, invoice_display_name: wallet_display_name)
+  end
+  let(:wallet_name) { "Main credits" }
+  let(:wallet_display_name) { "API credits" }
+  let(:entry) do
+    create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, credit_amount_cents: 10_000)
+  end
+  let(:purchase_invoice) { create(:invoice, :credit_purchase, organization:, customer:, currency: "EUR") }
+  let(:purchase_fee) do
+    create(
+      :credit_purchase_fee,
+      organization:,
+      invoice: purchase_invoice,
+      wallet_transaction: entry,
+      invoice_display_name: nil,
+      amount_cents: 8_000,
+      precise_amount_cents: 8_000,
+      amount_currency: "EUR",
+      units: 100,
+      precise_unit_amount: 0.8,
+      unit_amount_cents: 80
+    )
   end
 
   before do
@@ -46,7 +72,7 @@ RSpec.describe ProductCatalogInvoiceHelper do
     else
       create(:rate_card, organization:, product:, product_filter:)
     end
-    contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card:)
+    contract_rate_card = create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone:)
 
     create(
       :fee,
@@ -165,6 +191,23 @@ RSpec.describe ProductCatalogInvoiceHelper do
         ])
         expect(rows.first.amount).to eq(MoneyHelper.format(Money.new(1_800, "EUR")))
         expect(rows.fourth.amount).to eq(MoneyHelper.format(Money.new(1_500, "EUR")))
+      end
+
+      context "when the cards fall back to the customer's billing entity timezone" do
+        let(:billing_entity) { create(:billing_entity, organization:, timezone: "America/New_York") }
+        let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+
+        it "labels the periods without querying after the section is loaded" do
+          section
+
+          queries = capture_sql do
+            labels = rows.select { it.kind == :segment }.map(&:label)
+
+            expect(labels).to eq(["From 30 Sep to 31 Oct 2026"] * 3)
+          end
+
+          expect(queries).to be_empty
+        end
       end
     end
 
@@ -414,6 +457,37 @@ RSpec.describe ProductCatalogInvoiceHelper do
       expect(label).to eq("From 1 Oct to 31 Oct 2026")
     end
 
+    context "when the customer moved to another timezone after the card captured its own" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:billing_timezone) { "UTC" }
+
+      it "uses the fee boundaries in the card's billing timezone" do
+        expect(label).to eq("From 1 Oct to 31 Oct 2026")
+      end
+    end
+
+    context "when the card has no billing timezone" do
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+
+      it "falls back to the customer timezone" do
+        expect(label).to eq("From 30 Sep to 31 Oct 2026")
+      end
+    end
+
+    context "when the fee has no contract rate card" do
+      subject(:label) { described_class.period_label(fee) }
+
+      let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+      let(:fee) do
+        build(:fee, invoice:, contract: nil, contract_rate_card: nil,
+          properties: {"from_datetime" => "2026-10-01T00:00:00Z", "to_datetime" => "2026-10-31T23:59:59Z"})
+      end
+
+      it "uses the customer timezone" do
+        expect(label).to eq("From 30 Sep to 31 Oct 2026")
+      end
+    end
+
     context "with a true-up fee" do
       subject(:label) { described_class.period_label(true_up_fee) }
 
@@ -429,6 +503,102 @@ RSpec.describe ProductCatalogInvoiceHelper do
 
       it "returns an empty label" do
         expect(label).to eq("")
+      end
+    end
+  end
+
+  describe ".credit_purchase_label" do
+    subject(:label) { described_class.credit_purchase_label(purchase_fee) }
+
+    it "names the wallet by its invoice display name" do
+      expect(label).to eq("Prepaid credits - API credits")
+    end
+
+    context "when the wallet has no invoice display name" do
+      let(:wallet_display_name) { nil }
+
+      it "names the wallet by its name" do
+        expect(label).to eq("Prepaid credits - Main credits")
+      end
+
+      context "when the wallet has no name" do
+        let(:wallet_name) { nil }
+
+        it "falls back to the prepaid credits label" do
+          expect(label).to eq("Prepaid credits")
+        end
+      end
+    end
+  end
+
+  describe ".credit_purchase_fees" do
+    subject(:credit_purchase_fees) { described_class.credit_purchase_fees(purchase_invoice) }
+
+    let(:first_purchase_fee) { credit_purchase_fee(purchase_invoice, created_at: 2.days.ago) }
+    let(:second_purchase_fee) { credit_purchase_fee(purchase_invoice, created_at: 1.day.ago) }
+
+    def credit_purchase_fee(fee_invoice, created_at:)
+      fee_entry = create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet)
+      create(:credit_purchase_fee, organization:, invoice: fee_invoice, wallet_transaction: fee_entry, created_at:)
+    end
+
+    before do
+      second_purchase_fee
+      first_purchase_fee
+    end
+
+    it "lists the purchase fees of the invoice by creation date" do
+      expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+    end
+
+    it "preloads the wallet each purchase fee is labelled with" do
+      fees = credit_purchase_fees
+
+      queries = capture_sql { fees.each { described_class.credit_purchase_label(it) } }
+
+      expect(queries).to be_empty
+    end
+
+    context "when the invoice also holds a product fee" do
+      before { product_fee(compute, amount_cents: 400, fee_invoice: purchase_invoice) }
+
+      it "leaves the product fee out" do
+        expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+      end
+    end
+
+    context "when another invoice holds a purchase fee" do
+      before { credit_purchase_fee(create(:invoice, :credit_purchase, organization:, customer:), created_at: Time.current) }
+
+      it "leaves the other invoice's fee out" do
+        expect(credit_purchase_fees).to eq([first_purchase_fee, second_purchase_fee])
+      end
+    end
+  end
+
+  describe ".credit_purchase_rows" do
+    subject(:rows) { described_class.credit_purchase_rows(purchase_invoice) }
+
+    before { purchase_fee }
+
+    it "lists one segment row per purchase fee" do
+      expect(rows).to eq([
+        described_class::Row.new(
+          kind: :segment,
+          indent: 0,
+          label: "Prepaid credits - API credits",
+          units: "100",
+          unit_price: "€0.80",
+          amount: "€80.00"
+        )
+      ])
+    end
+
+    context "when the invoice also holds a product fee" do
+      before { product_fee(compute, amount_cents: 400, fee_invoice: purchase_invoice) }
+
+      it "lists the purchase fee only" do
+        expect(rows.map(&:label)).to eq(["Prepaid credits - API credits"])
       end
     end
   end

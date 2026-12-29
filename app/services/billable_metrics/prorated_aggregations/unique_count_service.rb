@@ -23,6 +23,7 @@ module BillableMetrics
         # For charges that are pay in advance on billing date we always bill full amount
         return aggregation_without_proration if event.nil? && options[:is_pay_in_advance] && !options[:is_current_usage]
 
+        current_usage_count = aggregation_without_proration.options.fetch(:current_usage_count, 0)
         aggregation = event_store.prorated_unique_count.value.ceil(5)
         result.full_units_number = aggregation_without_proration.aggregation if event.nil?
 
@@ -44,7 +45,7 @@ module BillableMetrics
 
         result.pay_in_advance_aggregation = compute_pay_in_advance_aggregation(aggregation_without_proration:)
         result.options = options
-        result.count = result.aggregation
+        result.count = options[:is_current_usage] ? current_usage_count : result.aggregation
         result
       end
 
@@ -92,7 +93,7 @@ module BillableMetrics
             group_result.aggregation = aggregation_value
           end
 
-          group_result.count = group_result.aggregation
+          group_result.count = options[:is_current_usage] ? group_result_without_proration.count : group_result.aggregation
           group_result.options = options
 
           group_result

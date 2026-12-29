@@ -15,8 +15,9 @@ RSpec.describe Invoices::PaidCreditService do
     let(:customer) { create(:customer, organization:, payment_provider: :stripe) }
     let(:subscription) { create(:subscription, plan:, customer:) }
     let(:plan) { create(:plan, organization:) }
-    let(:wallet) { create(:wallet, customer:, purchase_order_number: wallet_purchase_order_number) }
+    let(:wallet) { create(:wallet, customer:, purchase_order_number: wallet_purchase_order_number, payment_term: wallet_payment_term) }
     let(:wallet_purchase_order_number) { nil }
+    let(:wallet_payment_term) { nil }
     let(:wallet_transaction) do
       create(:wallet_transaction, wallet:, amount: "15.00", credit_amount: "15.00", invoice_requires_successful_payment:)
     end
@@ -77,6 +78,30 @@ RSpec.describe Invoices::PaidCreditService do
       end
     end
 
+    context "when the wallet has a payment term" do
+      let(:customer) { create(:customer, organization:, payment_provider: :stripe, payment_term: {term_type: "net", days: 30}) }
+      let(:wallet_payment_term) { {"term_type" => "net", "days" => 10} }
+
+      it "snapshots the wallet term with source wallet" do
+        result = invoice_service.call
+
+        expect(result.invoice.payment_term).to eq("term_type" => "net", "days" => 10)
+        expect(result.invoice.payment_term_source).to eq("wallet")
+        expect(result.invoice.payment_due_date).to eq(result.invoice.issuing_date + 10.days)
+      end
+    end
+
+    context "when the wallet has no payment term" do
+      let(:customer) { create(:customer, organization:, payment_provider: :stripe, payment_term: {term_type: "net", days: 30}) }
+
+      it "falls back to the customer term" do
+        result = invoice_service.call
+
+        expect(result.invoice.payment_term).to eq("term_type" => "net", "days" => 30)
+        expect(result.invoice.payment_term_source).to eq("customer")
+      end
+    end
+
     context "when wallet has purchase_order_number" do
       let(:wallet_purchase_order_number) { "PO-WALLET-123" }
 
@@ -131,10 +156,53 @@ RSpec.describe Invoices::PaidCreditService do
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        create(:billing_object_connection, owner: wallet_transaction, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the wallet transaction connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     it "enqueues a SendWebhookJob" do
       expect do
         invoice_service.call
       end.to have_enqueued_job(SendWebhookJob)
+    end
+
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.paid_credit_added", order: :payment_last,
+      before_commit: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Invoices::Payments::CreateService
+      ] do
+      let(:publish_call) { invoice_service.call }
     end
 
     it "produces an activity log" do

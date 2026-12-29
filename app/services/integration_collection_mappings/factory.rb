@@ -16,6 +16,10 @@ module IntegrationCollectionMappings
         IntegrationCollectionMappings::AvalaraCollectionMapping
       when "Integrations::XeroIntegration"
         IntegrationCollectionMappings::XeroCollectionMapping
+      when "Integrations::QuickbooksIntegration"
+        IntegrationCollectionMappings::QuickbooksCollectionMapping
+      when "Integrations::FonoaIntegration"
+        IntegrationCollectionMappings::FonoaCollectionMapping
       else
         raise(NotImplementedError)
       end

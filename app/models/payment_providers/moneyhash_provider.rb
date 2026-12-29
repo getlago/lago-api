@@ -7,7 +7,8 @@ module PaymentProviders
     # Lago payment_status -> MoneyHash statuses mapping
     PROCESSING_STATUSES = %w[PENDING PENDING_AUTHENTICATION UNPROCESSED].freeze
     SUCCESS_STATUSES = %w[SUCCESSFUL PROCESSED].freeze
-    FAILED_STATUSES = %w[FAILED].freeze
+    FAILED_STATUSES = %w[FAILED TIME_EXPIRED].freeze
+    REFUSAL_STATUSES = %w[FAILED].freeze
 
     # MoneyHash payment status -> Lago payable_payment_status mapping
     PAYABLE_PAYMENT_STATUS_MAP = {
@@ -16,14 +17,15 @@ module PaymentProviders
       "UNPROCESSED" => "pending",
       "SUCCESSFUL" => "succeeded",
       "PROCESSED" => "succeeded",
-      "FAILED" => "failed"
+      "FAILED" => "failed",
+      "TIME_EXPIRED" => "failed"
     }.freeze
-
-    validates :api_key, presence: true
-    validates :flow_id, presence: true, length: {maximum: 20}
 
     secrets_accessors :api_key, :signature_key
     settings_accessors :flow_id
+
+    validates :api_key, presence: true
+    validates :flow_id, presence: true, length: {maximum: 20}
 
     def self.api_base_url
       if Rails.env.production?

@@ -37,6 +37,7 @@ module Coupons
         expiration_at: args[:expiration_at],
         limited_plans: plan_identifiers.present?,
         limited_billable_metrics: billable_metric_identifiers.present?,
+        allowed_fee_types: fee_types || [],
         reusable:
       )
 
@@ -48,7 +49,7 @@ module Coupons
         return result.not_found_failure!(resource: "billable_metrics")
       end
 
-      if billable_metrics.present? && plans.present?
+      if [plans, billable_metrics, fee_types].count(&:present?) > 1
         return result.not_allowed_failure!(code: "only_one_limitation_type_per_coupon_allowed")
       end
 
@@ -67,6 +68,8 @@ module Coupons
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_coupons_on_organization_id_and_code" => :code)
     end
 
     private
@@ -92,6 +95,10 @@ module Coupons
     def billable_metric_identifiers
       key = api_context? ? :billable_metric_codes : :billable_metric_ids
       limitations[key]&.compact&.uniq
+    end
+
+    def fee_types
+      limitations[:fee_types]
     end
 
     def billable_metrics

@@ -80,7 +80,6 @@ RSpec.describe Subscriptions::TerminateService do
           sleep 0.2
           original.call(**arguments)
         end
-        allow(Utils::ActivityLog).to receive(:produce_after_commit)
       end
 
       it "serializes termination and bills the subscription once" do
@@ -92,7 +91,7 @@ RSpec.describe Subscriptions::TerminateService do
         expect(subscription.invoice_subscriptions.subscription_terminating.count).to eq(1)
         expect(Invoices::SubscriptionService).to have_received(:call).once
         expect(SendWebhookJob).to have_been_enqueued.with("subscription.terminated", subscription).once
-        expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(subscription, "subscription.terminated").once
+        expect(Utils::ActivityLog).to have_produced("subscription.terminated").with(subscription).after_commit.once
       end
     end
 
@@ -541,6 +540,61 @@ RSpec.describe Subscriptions::TerminateService do
       it "updates the subscription termination behavior" do
         subject
         expect(subscription.reload.on_termination_credit_note).to eq(nil)
+      end
+    end
+
+    context "with recurring snapshots" do
+      subject(:result) { described_class.call(subscription:, **arguments) }
+
+      let(:arguments) { {} }
+      let(:snapshots) { RecurringAggregationSnapshot.where(subscription:) }
+
+      before do
+        charge = create(:standard_charge, organization: subscription.organization, plan: subscription.plan)
+        create(:recurring_aggregation_snapshot, subscription:, charge:)
+      end
+
+      it "leaves them to the termination invoice, which reads them first" do
+        expect(result).to be_success
+
+        expect(snapshots.count).to eq(1)
+      end
+
+      context "when no termination invoice is generated" do
+        let(:arguments) { {on_termination_invoice: "skip"} }
+
+        it "deletes them" do
+          expect(result).to be_success
+
+          expect(snapshots).to be_empty
+        end
+      end
+
+      context "when the termination is billed synchronously with a pending next subscription" do
+        let(:arguments) { {async: false} }
+
+        before do
+          create(:subscription, :pending, organization: subscription.organization, customer: subscription.customer,
+            plan: subscription.plan, previous_subscription: subscription)
+        end
+
+        it "deletes them once the next subscription is canceled" do
+          expect(result).to be_success
+
+          expect(snapshots).to be_empty
+        end
+      end
+
+      context "when upgraded" do
+        let(:arguments) { {upgrade: true} }
+
+        before { create(:subscription, organization: subscription.organization, customer: subscription.customer, previous_subscription: subscription) }
+
+        it "keeps them for the next subscription" do
+          expect(result).to be_success
+
+          expect(snapshots.count).to eq(1)
+        end
       end
     end
 

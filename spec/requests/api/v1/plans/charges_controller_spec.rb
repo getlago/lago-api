@@ -139,6 +139,17 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(json[:charge][:lago_billable_metric_id]).to eq(billable_metric.id)
     end
 
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:charge][:code]).to eq("new_charge_code")
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+    end
+
     context "when plan does not exist" do
       subject { post_with_token(organization, "/api/v1/plans/invalid_code/charges", {charge: create_params}) }
 
@@ -158,8 +169,8 @@ RSpec.describe Api::V1::Plans::ChargesController do
         }
       end
 
-      it "returns not found error" do
-        subject
+      it "returns not found error and does not notify the plan update" do
+        expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to be_not_found_error("billable_metric")
       end
@@ -415,6 +426,17 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(json[:charge][:properties][:amount]).to eq("200")
     end
 
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:charge][:properties][:amount]).to eq("200")
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+    end
+
     context "when plan does not exist" do
       subject { put_with_token(organization, "/api/v1/plans/invalid_code/charges/#{charge.code}", {charge: update_params}) }
 
@@ -428,8 +450,8 @@ RSpec.describe Api::V1::Plans::ChargesController do
     context "when charge does not exist" do
       subject { put_with_token(organization, "/api/v1/plans/#{plan.code}/charges/invalid_code", {charge: update_params}) }
 
-      it "returns not found error" do
-        subject
+      it "returns not found error and does not notify the plan update" do
+        expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to be_not_found_error("charge")
       end
@@ -587,6 +609,17 @@ RSpec.describe Api::V1::Plans::ChargesController do
       expect(charge.reload.deleted_at).to be_present
     end
 
+    context "with a charge-level write" do
+      it "notifies the plan update like a plan-level write" do
+        expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+        expect(response).to have_http_status(:success)
+        expect(charge.reload).to be_discarded
+        expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+      end
+    end
+
     context "when plan does not exist" do
       subject { delete_with_token(organization, "/api/v1/plans/invalid_code/charges/#{charge.code}") }
 
@@ -600,8 +633,8 @@ RSpec.describe Api::V1::Plans::ChargesController do
     context "when charge does not exist" do
       subject { delete_with_token(organization, "/api/v1/plans/#{plan.code}/charges/invalid_code") }
 
-      it "returns not found error" do
-        subject
+      it "returns not found error and does not notify the plan update" do
+        expect { subject }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to be_not_found_error("charge")
       end

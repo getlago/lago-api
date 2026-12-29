@@ -13,7 +13,12 @@ module Webhooks
     end
 
     def call
+      # Created or queued before the deactivation: it is not sent, now or on a retry, until someone retries it by hand.
+      return mark_webhook_as_failed("Organization is deactivated") if webhook.organization.billing_paused?
+
       webhook.endpoint = webhook.webhook_endpoint.webhook_url
+      # Retrying cannot help until the endpoint gets a key, and a raise would send the job to the dead set.
+      return mark_webhook_as_failed("Webhook endpoint has no signing key") if missing_signing_key?
 
       response = http_client.post_with_response(webhook.payload, webhook.generate_headers)
 
@@ -85,6 +90,18 @@ module Webhooks
       webhook.last_retried_at = Time.zone.now
       webhook.status = retrying ? :retrying : :failed
       webhook.save!
+    end
+
+    def missing_signing_key?
+      webhook.webhook_endpoint.standard_webhooks? && webhook.signing_key.nil?
+    end
+
+    def mark_webhook_as_failed(reason)
+      webhook.store_response(reason)
+      webhook.status = :failed
+      webhook.save!
+
+      result
     end
 
     # Net::HTTP bodies are binary, so invalid UTF-8 would fail the JSON storage after the endpoint got the webhook.

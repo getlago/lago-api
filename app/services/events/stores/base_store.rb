@@ -156,6 +156,11 @@ module Events
         raise NotImplementedError
       end
 
+      # The cutoff limits which deltas are read, not how long they contribute.
+      def weighted_events_values
+        raise NotImplementedError
+      end
+
       def count
         raise NotImplementedError
       end
@@ -208,6 +213,18 @@ module Events
         raise NotImplementedError
       end
 
+      # NOTE: whether an event dated up to the end of `period` was ingested after its watermark. The
+      #       snapshots of the period missed it, so only the events can add it to the next periods.
+      def late_ingestion?(period)
+        raise NotImplementedError
+      end
+
+      # NOTE: whether an event dated up to the end of `period` and ingested after its watermark re-sends one
+      #       ingested by it. The snapshots of the period hold the first copy, so the delta would count it twice.
+      def resent_after_watermark?(period)
+        raise NotImplementedError
+      end
+
       def prorated_sum(period_duration:, persisted_duration: nil)
         raise NotImplementedError
       end
@@ -232,12 +249,25 @@ module Events
         raise NotImplementedError
       end
 
+      def weighted_opening_units(initial_value:)
+        return BigDecimal(0) if initial_value.to_d.zero?
+
+        # PostgreSQL weights from the millisecond-aligned start through the end sentinel.
+        milliseconds = ((to_datetime.ceil.to_r - from_datetime.to_r) * 1000).to_i
+        initial_value.to_d * milliseconds / (charges_duration.days.to_i * 1000)
+      end
+
       def grouped_weighted_sum(initial_values: [])
         raise NotImplementedError
       end
 
       def from_datetime
-        boundaries[:from_datetime]&.to_time&.floor(3)
+        period_start_boundary(boundaries[:from_datetime])
+      end
+
+      # The first instant a window starting at `datetime` counts: events are dated to the millisecond
+      def period_start_boundary(datetime)
+        datetime&.to_time&.floor(3)
       end
 
       def to_datetime
@@ -262,7 +292,7 @@ module Events
       end
 
       def timezone
-        @timezone ||= customer.applicable_timezone
+        @timezone ||= billing_context.timezone
       end
 
       # NOTE: This method is used mainly for WeightedSumQuery and UniqueCountQuery.

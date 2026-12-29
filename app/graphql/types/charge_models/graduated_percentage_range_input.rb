@@ -3,6 +3,8 @@
 module Types
   module ChargeModels
     class GraduatedPercentageRangeInput < Types::BaseInputObject
+      graphql_name "GraduatedPercentageRangeInput"
+
       argument :from_value, Float, required: true
       argument :to_value, Float, required: false
 

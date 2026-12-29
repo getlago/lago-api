@@ -4,9 +4,10 @@ module CreditNotes
   class EstimateService < BaseService
     Result = BaseResult[:credit_note]
 
-    def initialize(invoice:, items:)
+    def initialize(invoice:, items:, prorate_remaining: false)
       @invoice = invoice
       @items = items
+      @prorate_remaining = prorate_remaining
 
       super
     end
@@ -41,7 +42,7 @@ module CreditNotes
 
     private
 
-    attr_reader :invoice, :items, :credit_note
+    attr_reader :invoice, :items, :credit_note, :prorate_remaining
 
     def product_fee_feature_unavailable?
       return false if invoice.organization.feature_flag_enabled?(:product_catalog)
@@ -53,6 +54,7 @@ module CreditNotes
 
     def valid_type_or_status?
       return false if invoice.status.in?(%w[pending failed])
+      return false if invoice.credit_purchase?
       return false if invoice.credit? && (invoice.payment_status != "succeeded" || invoice.associated_active_wallet.nil?)
 
       invoice.version_number >= Invoice::CREDIT_NOTES_MIN_VERSION
@@ -97,7 +99,9 @@ module CreditNotes
     end
 
     def compute_amounts_and_taxes
-      taxes_result = CreditNotes::ComputeTaxesService.call(credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?)
+      taxes_result = CreditNotes::ComputeTaxesService.call(
+        credit_note:, adjust_rounding: credit_note_for_all_remaining_amount?, prorate_remaining:
+      )
       return result.fail_with_error!(taxes_result.error) unless taxes_result.success?
 
       credit_note.credit_amount_cents = compute_creditable_amount(taxes_result)
@@ -112,6 +116,8 @@ module CreditNotes
     end
 
     def compute_creditable_amount(taxes_result)
+      return credit_note.total_amount_cents if credit_note.before_tax_wallet?
+
       (
         credit_note.items.sum(&:amount_cents) -
         taxes_result.coupons_adjustment_amount_cents +

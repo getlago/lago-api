@@ -11,5 +11,6 @@ RSpec.describe Webhooks::Invoices::OneOffCreatedService do
 
   describe ".call" do
     it_behaves_like "creates webhook", "invoice.one_off_created", "invoice"
+    it_behaves_like "omits fees of large invoices", %i[customer applied_taxes applied_invoice_custom_sections], catalog: false
   end
 end

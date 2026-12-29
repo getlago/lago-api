@@ -21,6 +21,9 @@ module ContractRateCards
 
     def call
       return result.not_found_failure!(resource: "applied_rate_card") unless contract_rate_card
+      if params.key?(:apply_units)
+        return ChangeUnitsService.call(contract_rate_card:, params:)
+      end
 
       if params.key?(:billing_anchor_date) && !Utils::Datetime.valid_format?(params[:billing_anchor_date].to_s)
         return result.single_validation_failure!(field: :billing_anchor_date, error_code: "value_is_invalid")
@@ -33,12 +36,19 @@ module ContractRateCards
         end
 
         contract_rate_card.lock!
-        contract_rate_card.units = params[:units] if params.key?(:units)
-        contract_rate_card.billing_anchor_date = params[:billing_anchor_date] if params.key?(:billing_anchor_date)
+        contract_rate_card.terms.delete_all(:delete_all) if params.key?(:units)
+        contract_rate_card.assign_attributes(params.slice(:billing_anchor_date, :billing_scope).compact)
+        contract_rate_card.updated_at = Time.current if params.key?(:units)
         contract_rate_card.save!
+        if params.key?(:units) && params[:units].present?
+          contract_rate_card.terms.create!(
+            organization: contract_rate_card.organization,
+            units: params[:units],
+            effective_date: contract_rate_card.effective_date
+          )
+        end
 
-        # The clock was seeded from the previous anchor.
-        if contract_rate_card.saved_change_to_billing_anchor_date?
+        if contract_rate_card.saved_change_to_billing_anchor_date? || contract_rate_card.saved_change_to_billing_scope?
           ContractRateCards::SeedLifecycleService.call!(
             contract_rate_card:,
             billing_anchor_date: contract_rate_card.billing_anchor_date

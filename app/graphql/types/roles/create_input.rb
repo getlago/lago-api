@@ -3,6 +3,8 @@
 module Types
   module Roles
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Role input arguments"
 
       argument :code, String, required: true

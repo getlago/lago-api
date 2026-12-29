@@ -105,6 +105,77 @@ RSpec.describe DataExports::Csv::InvoiceFees do
       expect(generated_csv).to eq(expected_csv)
     end
 
+    context "with a product fee paid in full by an after-tax wallet" do
+      let(:invoice) { create(:invoice, customer:, organization:, invoice_type: :contract) }
+      let(:fee) do
+        create(:product_fee, invoice:, subscription: nil, amount_cents: 10_000, precise_amount_cents: 10_000,
+          taxes_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 10_000 + 2_000)
+      end
+
+      it "keeps the existing fee total column gross" do
+        file = described_class.new(data_export_part:).call.csv_file
+        row = CSV.parse(file, headers: described_class.base_headers).sole
+
+        expect(row["fee_total_amount_cents"]).to eq((10_000 + 2_000).to_s)
+      ensure
+        file&.close
+        File.unlink(file.path) if file
+      end
+    end
+
+    context "with a credit purchase fee" do
+      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization: customer.organization) }
+      let(:wallet_transaction) { create(:catalog_wallet_transaction, :pending, organization: customer.organization) }
+      let!(:fee) do
+        create(
+          :credit_purchase_fee,
+          invoice:,
+          wallet_transaction:,
+          amount_cents: 8000,
+          precise_amount_cents: 8000,
+          units: 100,
+          precise_unit_amount: 0.8,
+          invoice_display_name: nil
+        )
+      end
+
+      it "exports the fee with the catalog wallet transaction as item" do
+        result = described_class.new(data_export_part:).call
+
+        file = result.csv_file
+        csv_content = file.read
+        file.close
+        File.unlink(file.path)
+
+        expect(CSV.parse(csv_content)).to eq(
+          [
+            [
+              invoice.id,
+              invoice.number,
+              invoice.issuing_date.iso8601,
+              fee.id,
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              "credit_purchase",
+              nil,
+              "{}",
+              nil,
+              nil,
+              nil,
+              nil,
+              "EUR",
+              "100.0",
+              "0.8",
+              "0",
+              "8000"
+            ]
+          ]
+        )
+      end
+    end
+
     shared_examples "exports fee dates in customer timezone" do
       it "exports fee dates in the customer's local timezone, not UTC" do
         result = described_class.new(data_export_part:).call

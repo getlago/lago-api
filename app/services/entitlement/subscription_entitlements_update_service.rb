@@ -3,6 +3,7 @@
 module Entitlement
   class SubscriptionEntitlementsUpdateService < BaseService
     include ::Entitlement::Concerns::CreateOrUpdateConcern
+    include ::Entitlement::Concerns::OwnerLockConcern
 
     Result = BaseResult
 
@@ -22,6 +23,10 @@ module Entitlement
       return result.not_found_failure!(resource: "subscription") unless subscription
 
       ActiveRecord::Base.transaction do
+        lock_subscription!(subscription)
+        @features_by_code = lock_features!(entitlements_params.keys)
+        # Raises before any write, so a code that is unknown or deleted meanwhile stores nothing.
+        result.not_found_failure!(resource: "feature").raise_if_error! if features_by_code.size < entitlements_params.size
         remove_or_delete_missing_features if full?
         update_entitlements
       end
@@ -32,6 +37,8 @@ module Entitlement
       result
     rescue BaseService::FailedResult => e
       result.fail_with_error!(e)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, SUBSCRIPTION_UNIQUE_INDEXES)
     rescue ActiveRecord::RecordInvalid => e
       if e.record.is_a?(EntitlementValue)
         result.record_validation_failure!(record: e.record) { :"privilege.#{it}" }
@@ -50,7 +57,7 @@ module Entitlement
 
     private
 
-    attr_reader :subscription, :entitlements_params, :partial
+    attr_reader :subscription, :entitlements_params, :partial, :features_by_code
     delegate :organization, to: :subscription
     alias_method :partial?, :partial
 
@@ -63,8 +70,9 @@ module Entitlement
 
       # If the feature was added as a subscription override, delete it
       sub_entitlements = subscription.entitlements.joins(:feature).where(feature: {code: missing_codes})
-      EntitlementValue.where(entitlement: sub_entitlements).update_all(deleted_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-      sub_entitlements.update_all(deleted_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      deleted_at = Time.current
+      EntitlementValue.where(entitlement: sub_entitlements).update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
+      sub_entitlements.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
 
       # If the feature is from the plan, create a SubscriptionFeatureRemoval
       plan_entitlements = subscription.plan.entitlements.joins(:feature).where(feature: {code: missing_codes})
@@ -79,23 +87,13 @@ module Entitlement
       # If there was any privilege removal for a removed feature, we clean them up
       subscription.entitlement_removals.where(
         privilege: Privilege.joins(:feature).where(feature: {code: missing_codes})
-      ).update_all(deleted_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      ).update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
     end
 
     def update_entitlements
       return if entitlements_params.blank?
 
       plan = subscription.plan.parent || subscription.plan
-
-      features_by_code = organization.features
-        .where(code: entitlements_params.keys)
-        .includes(:privileges)
-        .index_by(&:code)
-
-      # NOTE: Some feature code were not found
-      if features_by_code.size != entitlements_params.size
-        return result.not_found_failure!(resource: "feature")
-      end
 
       feature_ids = features_by_code.values.map(&:id)
 
@@ -110,10 +108,10 @@ module Entitlement
         .index_by(&:entitlement_feature_id)
 
       entitlements_params.each do |feature_code, privilege_params|
-        feature = features_by_code[feature_code]
+        feature = features_by_code.fetch(feature_code)
 
         SubscriptionEntitlementCoreUpdateService.call!(
-          subscription:,
+          owner: subscription,
           plan:,
           feature:,
           privilege_params:,

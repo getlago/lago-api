@@ -10,6 +10,28 @@ RSpec.describe LifetimeUsage do
   let_it_be(:customer) { create_default(:customer) }
 
   it { is_expected.to belong_to(:organization) }
+  # The monetized amounts read the currency of the subscription plan, so a nil subscription cannot be validated.
+  it { is_expected.to belong_to(:subscription).without_validating_presence }
+
+  describe "monetized amounts" do
+    subject(:lifetime_usage) do
+      create(
+        :lifetime_usage,
+        subscription:,
+        current_usage_amount_cents: 100,
+        invoiced_usage_amount_cents: 200,
+        historical_usage_amount_cents: 300
+      )
+    end
+
+    let(:subscription) { create(:subscription, plan: create(:plan, amount_currency: "USD")) }
+
+    it "returns each amount as money in the plan currency" do
+      expect(lifetime_usage.current_usage_amount).to eq(Money.new(100, "USD"))
+      expect(lifetime_usage.invoiced_usage_amount).to eq(Money.new(200, "USD"))
+      expect(lifetime_usage.historical_usage_amount).to eq(Money.new(300, "USD"))
+    end
+  end
 
   describe "default scope" do
     let!(:deleted_lifetime_usage) { create(:lifetime_usage, :deleted) }

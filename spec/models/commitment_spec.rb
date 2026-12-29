@@ -5,8 +5,8 @@ require "rails_helper"
 RSpec.describe Commitment do
   it { is_expected.to belong_to(:plan) }
   it { is_expected.to belong_to(:organization) }
-  it { is_expected.to have_many(:applied_taxes).dependent(:destroy) }
-  it { is_expected.to have_many(:taxes) }
+  it { is_expected.to have_many(:applied_taxes).class_name("Commitment::AppliedTax").dependent(:destroy) }
+  it { is_expected.to have_many(:taxes).through(:applied_taxes) }
 
   it { is_expected.to validate_numericality_of(:amount_cents) }
 

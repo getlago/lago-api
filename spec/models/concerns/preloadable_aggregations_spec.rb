@@ -5,7 +5,8 @@ require "rails_helper"
 # Exercised through Invoice and Fee, which declare both an own aggregation
 # (offset/refunded amounts) and an associated one (fees' credited amount).
 RSpec.describe PreloadableAggregations do
-  let(:invoice) { create(:invoice) }
+  # Each example needs its own in-memory aggregation cache.
+  let_it_be(:invoice, refind: true) { create(:invoice) }
 
   def count_queries
     count = 0
@@ -16,7 +17,7 @@ RSpec.describe PreloadableAggregations do
     count
   end
 
-  before do
+  before_all do
     create(:credit_note, invoice:, offset_amount_cents: 5_00, refund_amount_cents: 5_00)
     create(:credit_note, invoice:, offset_amount_cents: 10_00, refund_amount_cents: 10_00)
     create(:credit_note, invoice:, offset_amount_cents: 20_00, refund_amount_cents: 20_00, status: :draft)

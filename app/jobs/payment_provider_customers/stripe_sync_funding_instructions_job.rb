@@ -8,9 +8,10 @@ module PaymentProviderCustomers
     retry_on ::Stripe::APIError, wait: :polynomially_longer, attempts: 6
     retry_on ::Stripe::RateLimitError, wait: :polynomially_longer, attempts: 6
     retry_on ActiveJob::DeserializationError
+    retry_on BaseLockService::FailedToAcquireLock, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
 
     def perform(stripe_customer)
-      result = PaymentProviderCustomers::Stripe::SyncFundingInstructionsService.new(stripe_customer).call
+      result = PaymentProviderCustomers::Stripe::SyncFundingInstructionsService.call(stripe_customer)
       result.raise_if_error!
     rescue BaseService::UnauthorizedFailure => e
       Rails.logger.warn(e.message)

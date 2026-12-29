@@ -40,12 +40,11 @@ module Plans
       #       name, invoice_display_name, description, amount_cents
       unless plan.attached_to_subscriptions?
         plan.code = params[:code] if params.key?(:code)
-        plan.interval = params[:interval].to_sym if params.key?(:interval)
+        plan.interval = params[:interval].to_s if params.key?(:interval)
         plan.pay_in_advance = params[:pay_in_advance] if params.key?(:pay_in_advance)
         plan.amount_currency = params[:amount_currency] if params.key?(:amount_currency)
         plan.trial_period = params[:trial_period] if params.key?(:trial_period)
-        plan.bill_charges_monthly = bill_charges_monthly?
-        plan.bill_fixed_charges_monthly = bill_fixed_charges_monthly?
+        assign_monthly_billing_flags
       end
 
       chargeables_validation_result = Plans::ChargeablesValidationService.call(
@@ -57,6 +56,7 @@ module Plans
 
       ActiveRecord::Base.transaction do
         plan.save!
+        rename_in_agent_storefronts if plan.parent_id.nil? && plan.saved_change_to_code?
         update_metadata!
 
         if params[:tax_codes]
@@ -77,11 +77,13 @@ module Plans
           process_downgraded_subscriptions
           process_pending_subscriptions
         end
+
+        Plans::AgentStorefrontGuardService.call(plan:).raise_if_error!
       end
 
       cascade_subscription_fee_update(old_amount_cents)
 
-      flag_draft_invoices_for_refresh
+      Plans::FlagDraftInvoicesForRefreshJob.perform_after_commit(plan.id)
 
       SendWebhookJob.perform_after_commit("plan.updated", plan) if send_webhook
       result.plan = plan.reload
@@ -98,32 +100,6 @@ module Plans
 
     delegate :organization, to: :plan
 
-    def flag_draft_invoices_for_refresh
-      matching_subscription_join = ActiveRecord::Base.sanitize_sql_array([
-        <<~SQL.squish,
-          CROSS JOIN LATERAL (
-            SELECT 1
-            FROM invoice_subscriptions
-            INNER JOIN subscriptions
-              ON subscriptions.id = invoice_subscriptions.subscription_id
-            WHERE invoice_subscriptions.invoice_id = invoices.id
-              AND subscriptions.plan_id = :plan_id
-            LIMIT 1
-          ) matching_subscription
-        SQL
-        {plan_id: plan.id}
-      ])
-
-      # Check subscriptions only for the organization's draft invoices.
-      # LIMIT 1 keeps the lateral lookup dependent on each candidate invoice.
-      invoice_ids = organization.invoices.draft
-        .joins(matching_subscription_join)
-        .select(:id)
-
-      Invoice.where(id: invoice_ids)
-        .update_all(ready_to_be_refreshed: true) # rubocop:disable Rails/SkipsModelValidations
-    end
-
     def update_metadata!
       return unless params.key?(:metadata)
 
@@ -132,20 +108,21 @@ module Plans
       @metadata_changed = result.metadata_changed
     end
 
-    def bill_charges_monthly?
-      return unless billable_monthly?
-
-      params[:bill_charges_monthly] || false
-    end
-
-    def bill_fixed_charges_monthly?
-      return unless billable_monthly?
-
-      params[:bill_fixed_charges_monthly] || false
-    end
-
-    def billable_monthly?
-      @billable_monthly ||= params[:interval]&.to_sym == :yearly || params[:interval]&.to_sym == :semiannual
+    # Uses the effective interval (sent or stored): a flag left out keeps its stored value.
+    def assign_monthly_billing_flags
+      if plan.yearly? || plan.semiannual?
+        if params.key?(:bill_charges_monthly)
+          plan.bill_charges_monthly = params[:bill_charges_monthly]
+        end
+        if params.key?(:bill_fixed_charges_monthly)
+          plan.bill_fixed_charges_monthly = params[:bill_fixed_charges_monthly]
+        end
+        plan.bill_charges_monthly ||= false
+        plan.bill_fixed_charges_monthly ||= false
+      else
+        plan.bill_charges_monthly = nil
+        plan.bill_fixed_charges_monthly = nil
+      end
     end
 
     def cascade_needed?
@@ -389,6 +366,19 @@ module Plans
           ).raise_if_error!
         end
       end
+    end
+
+    # A rename changes nothing about what the storefront sells, so it bypasses the sold-plan validations
+    # (a plan given a fee after it was sold would otherwise block it), as the Stripe code rename does.
+    def rename_in_agent_storefronts
+      old_code, new_code = plan.saved_change_to_code
+
+      plan.organization.agent_storefront_integrations.with_plan_code(old_code).update_all([<<~SQL.squish, old_code, new_code, Time.current]) # rubocop:disable Rails/SkipsModelValidations
+        settings = jsonb_set(settings, '{plans}', (
+          SELECT jsonb_agg(CASE WHEN sold->>'plan_code' = ? THEN jsonb_set(sold, '{plan_code}', to_jsonb(?::text)) ELSE sold END)
+          FROM jsonb_array_elements(settings->'plans') AS sold
+        )), updated_at = ?
+      SQL
     end
   end
 end

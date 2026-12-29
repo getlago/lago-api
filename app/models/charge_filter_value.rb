@@ -4,21 +4,21 @@ class ChargeFilterValue < ApplicationRecord
   include PaperTrailTraceable
   include Discard::Model
 
-  self.discard_column = :deleted_at
-
   ALL_FILTER_VALUES = "__ALL_FILTER_VALUES__"
+
+  self.discard_column = :deleted_at
 
   belongs_to :charge_filter, -> { with_discarded }
   belongs_to :billable_metric_filter, -> { with_discarded }
   belongs_to :organization
 
-  validates :values, presence: true
-  validate :validate_values
+  delegate :key, to: :billable_metric_filter
 
   # NOTE: Ensure filters are keeping the initial ordering
   default_scope -> { kept.order(updated_at: :asc) }
 
-  delegate :key, to: :billable_metric_filter
+  validates :values, presence: true
+  validate :validate_values
 
   private
 

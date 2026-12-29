@@ -104,6 +104,8 @@ RSpec.describe QuoteVersions::ApproveService do
 
       let(:expires_at) { 1.month.from_now }
 
+      before { travel_to(Time.zone.parse("2026-06-01T00:00:00")) }
+
       it "sets expires_at on the created order form" do
         expect(result).to be_success
         expect(result.order_form.expires_at).to be_within(1.second).of(expires_at)

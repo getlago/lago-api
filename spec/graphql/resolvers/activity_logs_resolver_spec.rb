@@ -99,6 +99,28 @@ RSpec.describe Resolvers::ActivityLogsResolver, clickhouse: true do
       end
     end
 
+    context "with an invalid fromDate variable" do
+      let(:query) do
+        <<~GQL
+          query($fromDate: ISO8601Date) {
+            activityLogs(fromDate: $fromDate) {
+              collection { activityId }
+            }
+          }
+        GQL
+      end
+
+      before { allow(ActivityLogsQuery).to receive(:call).and_call_original }
+
+      it "fails GraphQL type validation before the query runs" do
+        result = execute_query(query:, variables: {fromDate: "nope"})
+
+        expect(result["data"]).to be_nil
+        expect(result["errors"].map { it["message"] }).to eq(["Variable $fromDate of type ISO8601Date was provided invalid value"])
+        expect(ActivityLogsQuery).not_to have_received(:call)
+      end
+    end
+
     context "with toDate filter" do
       context "when toDate is a date" do
         let(:query) {}

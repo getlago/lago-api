@@ -11,6 +11,13 @@ RSpec.describe FixedCharge do
   it_behaves_like "paper_trail traceable"
 
   it { expect(described_class).to be_soft_deletable }
+
+  it do
+    expect(subject).to define_enum_for(:charge_model)
+      .backed_by_column_of_type(:enum)
+      .with_values(standard: "standard", graduated: "graduated", volume: "volume")
+  end
+
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to belong_to(:plan) }
   it { is_expected.to belong_to(:add_on) }

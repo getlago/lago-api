@@ -46,6 +46,7 @@ module V1
         description: model.description,
         precise_unit_amount: model.precise_unit_amount,
         precise_coupons_amount_cents: model.precise_coupons_amount_cents,
+        progressive_billing_credit_amount_cents: model.progressive_billing_credit_amount_cents,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
         sub_total_excluding_taxes_precise_amount_cents: model.sub_total_excluding_taxes_precise_amount_cents,
         events_count: model.events_count,
@@ -59,6 +60,12 @@ module V1
         pricing_unit_details:,
         presentation_breakdowns: model.presentation_breakdowns_displayed_in_invoice.map { |breakdown| PresentationBreakdownSerializer.new(breakdown).serialize }
       }
+
+      if model.product?
+        payload[:wallet_credit_before_tax_amount_cents] = model.wallet_credit_before_tax_amount_cents
+        payload[:wallet_credit_after_tax_amount_cents] = model.wallet_credit_after_tax_amount_cents
+        payload[:total_after_credits_amount_cents] = model.total_after_credits_amount_cents
+      end
 
       payload.merge!(model.date_boundaries) if model.charge? || model.subscription? || model.add_on? || model.fixed_charge?
       payload.merge!(pay_in_advance_charge_attributes) if model.pay_in_advance? && model.charge?

@@ -12,6 +12,8 @@ module Webhooks
 
     def call
       return if product_catalog_only_event? && !current_organization.product_catalog_enabled?
+      feature_flag = WebhookEndpoint::FEATURE_FLAG_BY_EVENT_TYPE[webhook_type]
+      return if feature_flag && !current_organization.feature_flag_enabled?(feature_flag)
       return if current_organization.webhook_endpoints.none?
 
       payload = {
@@ -44,8 +46,8 @@ module Webhooks
       webhook_endpoint.event_types.include?(webhook_type)
     end
 
-    # The record's render. `call` sends it through `for_webhook!`, which embeds the expansions its
-    # serializer declares with `webhooks: true`, unless the service built it with `webhook: false`.
+    # The record's render. `call` sends it through `for_webhook!`, which embeds the expansions of its
+    # serializer's `#webhook_includes`, unless the service built it with `webhook: false`.
     def object_serializer
       # Empty
     end

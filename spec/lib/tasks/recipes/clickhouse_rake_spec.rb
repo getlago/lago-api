@@ -12,6 +12,13 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
   let(:subscription) { create(:subscription, customer:, organization:) }
   let(:timestamp) { Time.current.beginning_of_hour - 1.hour }
 
+  # An abort the example does not expect would stop the whole RSpec run instead of failing one example
+  around do |example|
+    example.run
+  rescue SystemExit => e
+    raise "Unexpected abort: #{e.message}"
+  end
+
   before do
     Rake.application.rake_require("tasks/recipes/clickhouse")
     Rake::Task.define_task(:environment)
@@ -50,21 +57,6 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
     it "aborts" do
       expect { task.invoke }.to raise_error(SystemExit)
-    end
-  end
-
-  context "when organization reads recurring aggregation snapshots" do
-    let(:organization) { create(:organization, feature_flags: ["persisted_recurring_values"]) }
-
-    before do
-      allow(Invoices::CustomerUsageService).to receive(:call)
-      stub_stdin(organization.id, "y")
-    end
-
-    it "aborts before comparing usage" do
-      expect { task.invoke }.to raise_error(SystemExit)
-      expect(organization.reload.clickhouse_events_store).to be(false)
-      expect(Invoices::CustomerUsageService).not_to have_received(:call)
     end
   end
 
@@ -153,10 +145,27 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
           expect(RecurringAggregationSnapshot.all).to eq([other_snapshot])
         end
       end
+
+      context "with contract recurring aggregation snapshots" do
+        let(:contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:) }
+        let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization: create(:organization)) }
+
+        before do
+          contract_snapshot
+          other_contract_snapshot
+        end
+
+        it "deletes the organization's contract snapshots only" do
+          task.invoke
+
+          expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
+        end
+      end
     end
 
     context "when a job started before the switch writes a snapshot after it" do
       let(:charge) { create(:standard_charge, organization:) }
+      let(:snapshots_enabled_before_second_deletion) { [] }
 
       before do
         charge
@@ -166,6 +175,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
           next "#{answers.shift}\n" if answers.any?
 
           create(:recurring_aggregation_snapshot, charge:)
+          snapshots_enabled_before_second_deletion << RecurringAggregationSnapshots.enabled?(Organization.find(organization.id))
           "#{second_deletion_answer}\n"
         end
       end
@@ -173,22 +183,74 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
       context "when user confirms the second deletion" do
         let(:second_deletion_answer) { "y" }
 
-        it "deletes the late snapshot" do
+        it "keeps snapshots off until the second deletion, then deletes the late snapshot and turns them back on" do
           task.invoke
 
-          expect(organization.reload.clickhouse_events_store).to be(true)
+          organization.reload
+          expect(snapshots_enabled_before_second_deletion).to eq([false])
+          expect(organization.clickhouse_events_store).to be(true)
           expect(RecurringAggregationSnapshot.where(organization:)).to be_empty
+          expect(RecurringAggregationSnapshots.enabled?(organization)).to be(true)
+        end
+
+        context "when the organization was already opted out" do
+          let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
+
+          it "keeps it opted out" do
+            task.invoke
+
+            expect(RecurringAggregationSnapshots.enabled?(organization.reload)).to be(false)
+          end
+        end
+      end
+
+      context "when the organization's flags change while the task runs" do
+        let(:second_deletion_answer) { "y" }
+        let(:flag_set_before_switch) { "persisted_recurring_values" }
+
+        before do
+          answers = [organization.id, "y", ""]
+
+          allow($stdin).to receive(:gets) do
+            next "#{answers.shift}\n" if answers.any?
+
+            if Organization.find(organization.id).clickhouse_events_store?
+              Organization.find(organization.id).enable_feature_flag!(:recurring_aggregation_snapshots)
+              next "#{second_deletion_answer}\n"
+            end
+
+            Organization.find(organization.id).enable_feature_flag!(flag_set_before_switch)
+            "y\n"
+          end
+        end
+
+        it "keeps the flags set by others" do
+          task.invoke
+
+          expect(organization.reload.feature_flags).to match_array(%w[persisted_recurring_values recurring_aggregation_snapshots])
+        end
+
+        context "when the opt-out is set before the switch" do
+          let(:flag_set_before_switch) { "skip_recurring_aggregation_snapshots" }
+
+          it "keeps it opted out" do
+            task.invoke
+
+            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots])
+          end
         end
       end
 
       context "when user declines the second deletion" do
         let(:second_deletion_answer) { "n" }
 
-        it "keeps the late snapshot and the store switch" do
+        it "keeps the late snapshot, the store switch and the opt-out" do
           task.invoke
 
-          expect(organization.reload.clickhouse_events_store).to be(true)
+          organization.reload
+          expect(organization.clickhouse_events_store).to be(true)
           expect(RecurringAggregationSnapshot.where(organization:).count).to eq(1)
+          expect(RecurringAggregationSnapshots.enabled?(organization)).to be(false)
         end
       end
     end
@@ -260,6 +322,26 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
         timestamp:)
     end
 
+    context "when PG and CH usage totals match" do
+      let(:snapshot_reads) { [] }
+
+      before do
+        allow(Invoices::CustomerUsageService).to receive(:call) do
+          snapshot_reads << RecurringAggregationSnapshots.read_enabled?(organization)
+          BaseResult[:usage].new.tap { |r| r.usage = SubscriptionUsage.new(fees: [Fee.new(amount_cents: 1000)]) }
+        end
+        stub_stdin(organization.id, "y", "", "y", "y")
+      end
+
+      it "compares both stores without reading the Postgres snapshots" do
+        task.invoke
+
+        expect(organization.reload.clickhouse_events_store).to be(true)
+        expect(snapshot_reads).to eq([false, false])
+        expect(RecurringAggregationSnapshots.read_enabled?(organization)).to be(true)
+      end
+    end
+
     context "when PG and CH usage totals diverge and no recent events were received" do
       before do
         stub_usage(1000, 1200)
@@ -274,6 +356,8 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
     context "when PG and CH usage totals diverge but events were received in the last minute" do
       before do
+        # The task counts events up to the start of the hour: the recent one must be after it
+        travel_to(Time.current.beginning_of_hour + 30.minutes)
         create(:event,
           organization_id: organization.id,
           subscription:,

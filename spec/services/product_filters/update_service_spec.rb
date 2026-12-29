@@ -18,8 +18,6 @@ RSpec.describe ProductFilters::UpdateService do
 
   let(:params) { {name: "After", description: "new", invoice_display_name: "Display"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the filter attributes" do
     expect(result).to be_success
     expect(result.product_filter.name).to eq("After")
@@ -129,6 +127,20 @@ RSpec.describe ProductFilters::UpdateService do
     end
   end
 
+  context "when the only contract with a card scoped to the filter was canceled" do
+    before do
+      rate_card = create(:rate_card, organization:, product:, product_filter:)
+      contract = create(:contract, :canceled, organization:, customer: create(:customer, organization:))
+      create(:contract_rate_card, organization:, contract:, rate_card:)
+    end
+
+    let(:params) { {values: [{billable_metric_filter_id: region_filter.id, value: "eu"}]} }
+
+    it "accepts the values change" do
+      expect(result).to be_success
+    end
+  end
+
   context "when a subscription bills through a card scoped to the filter" do
     before do
       rate_card = create(:rate_card, organization:, product:, product_filter:)
@@ -173,7 +185,7 @@ RSpec.describe ProductFilters::UpdateService do
     update_result = described_class.call(product_filter:, params: {name: "After"})
 
     expect(update_result).to be_success
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
   end
 
   it "enqueues a product_filter.updated webhook with the saved filter snapshot" do
@@ -186,7 +198,7 @@ RSpec.describe ProductFilters::UpdateService do
     it "publishes both event channels" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_filter.updated", product_filter)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
     end
   end
 
@@ -196,7 +208,7 @@ RSpec.describe ProductFilters::UpdateService do
     it "updates and publishes the filter event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_filter.updated", product_filter)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.updated").with(product_filter).after_commit
     end
   end
 

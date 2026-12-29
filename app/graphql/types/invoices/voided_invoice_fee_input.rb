@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class VoidedInvoiceFeeInput < BaseInputObject
+      graphql_name "VoidedInvoiceFeeInput"
+
       description "Fee input for creating or updating invoice from voided invoice"
 
       argument :add_on_id, ID, required: false

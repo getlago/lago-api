@@ -18,7 +18,34 @@ RSpec.describe ::BaseService do
 
   it { is_expected.to use_middleware(Middlewares::LogTracerMiddleware) }
 
-  context "with activity_loggable" do
+  describe BaseService::NextWindowThrottlingError do
+    subject(:error) { described_class.new(provider_name: :quickbooks) }
+
+    it "is not a regular throttling error" do
+      expect(error).not_to be_a(BaseService::ThrottlingError)
+    end
+
+    it "carries the provider name and waits 60 seconds by default" do
+      expect(error.provider_name).to eq(:quickbooks)
+      expect(error.retry_after).to eq(60.seconds)
+    end
+
+    it "says the provider is rate limited" do
+      expect(error.message).to eq("Service quickbooks is rate limited. Retrying at the next window.")
+    end
+
+    context "with a retry delay" do
+      subject(:error) { described_class.new(provider_name: :quickbooks, retry_after: 5.minutes) }
+
+      it "carries it" do
+        expect(error.retry_after).to eq(5.minutes)
+      end
+    end
+  end
+
+  context "with activity_loggable", :capture_kafka_messages do
+    include_context "with activity log infrastructure"
+
     let(:service_class) do
       action = activity_loggable_action
       after_commit = activity_loggable_after_commit
@@ -51,28 +78,13 @@ RSpec.describe ::BaseService do
     def test_service_with_activity_loggable(after_commit:, action_match_updated: false)
       expect(service_class).to use_middleware(Middlewares::ActivityLogMiddleware)
 
-      allow(Utils::ActivityLog).to receive(:produce).and_wrap_original do |m, *args, **kwargs, &block|
-        if action_match_updated
-          # For "updated" actions, `Utils::ActivityLog#produce` will execute `BaseService#call` method so subscription is not yet updated here
-          expect(subscription.name).to eq("My Subscription")
-        else
-          # For other actions, `Utils::ActivityLog#produce` is executed after `BaseService#call` method so subscription is already updated here
-          expect(subscription.name).to eq("Updated Subscription")
-        end
-
-        result = m.call(*args, **kwargs, &block)
-
-        # Test that `Utils::ActivityLog#produce` returns the result of the service call
-        expect(result).to be_success
-        expect(result.subscription).to eq(subscription)
-        expect(result.subscription.name).to eq("Updated Subscription")
-
-        result
-      end
-
       result = service_class.call(subscription:)
 
-      expect(Utils::ActivityLog).to have_received(:produce).with(subscription, activity_loggable_action, after_commit:)
+      # Around an updated action, the log diffs the record before and after the service.
+      # After any other action, the record is already updated and the log has no diff.
+      changes = action_match_updated ? a_hash_including(name: ["My Subscription", "Updated Subscription"]) : {}
+      expect(Utils::ActivityLog).to have_produced(activity_loggable_action).with(subscription).after_commit(after_commit)
+        .with_options(changes:)
 
       expect(result).to be_success
       expect(result.subscription).to eq(subscription)
@@ -100,7 +112,7 @@ RSpec.describe ::BaseService do
     end
 
     context "when action does not match /updated/" do
-      let(:activity_loggable_action) { "subscription.created" }
+      let(:activity_loggable_action) { "subscription.started" }
 
       context "when after_commit is true" do
         let(:activity_loggable_after_commit) { true }

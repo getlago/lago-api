@@ -62,17 +62,17 @@ module Credits
       remaining_fee_amounts = {}
       # Use the loaded association so the credit stays visible to the caller's in-memory fees.
       invoice_fees = invoice.fees.select { |fee| fee.charge? && fee.subscription_id == subscription.id }
-      progressive_billing_invoice.fees.order(amount_cents: :desc).each do |progressive_fee|
+      progressive_fees = progressive_billing_invoice.fees.order(amount_cents: :desc).to_a
+      recreated_filter_ids = {}
+      progressive_fees.each do |progressive_fee|
         available_amount = [progressive_fee.creditable_amount_cents, 0].max
-        fee = invoice_fees.find { |f|
-          f.charge_id == progressive_fee.charge_id &&
-            f.charge_filter_id == progressive_fee.charge_filter_id &&
-            f.grouped_by == progressive_fee.grouped_by
-        }
+        fee = matching_fee(invoice_fees, progressive_fee, progressive_fee.charge_filter_id) ||
+          recreated_filter_fee(invoice_fees, progressive_fee, progressive_fees, recreated_filter_ids)
 
         if fee
           amount = [remaining_amount, available_amount, fee.amount_cents - fee.precise_coupons_amount_cents].min.clamp(0, remaining_amount)
           fee.precise_coupons_amount_cents += amount
+          fee.progressive_billing_credit_amount_cents += amount
           fee.save!
           remaining_amount -= amount
           available_amount -= amount
@@ -90,6 +90,37 @@ module Credits
       end
 
       [applied_amount, credit_note_items]
+    end
+
+    def matching_fee(invoice_fees, progressive_fee, charge_filter_id)
+      invoice_fees.find do |fee|
+        fee.charge_id == progressive_fee.charge_id &&
+          fee.charge_filter_id == charge_filter_id &&
+          fee.grouped_by == progressive_fee.grouped_by
+      end
+    end
+
+    # A recreated filter gets a new id: pair the fee with the filter of the same charge that has the same values
+    def recreated_filter_fee(invoice_fees, progressive_fee, progressive_fees, recreated_filter_ids)
+      ids = recreated_filter_ids[progressive_fee.charge_id] ||=
+        recreated_filter_ids_for(progressive_fee.charge_id, progressive_fees, invoice_fees)
+      recreated_filter_id = ids[progressive_fee.charge_filter_id]
+
+      matching_fee(invoice_fees, progressive_fee, recreated_filter_id) if recreated_filter_id
+    end
+
+    # Maps the filters billed by the progressive invoice on a charge to the filters billed now on the same
+    # charge with the same values. Values shared by several filters on either side stay unmapped.
+    def recreated_filter_ids_for(charge_id, progressive_fees, invoice_fees)
+      previous_ids = ChargeFilter.unique_ids_by_values(
+        progressive_fees.filter_map { it.charge_filter_id if it.charge_id == charge_id },
+        with_discarded: true
+      )
+      current_ids = ChargeFilter.unique_ids_by_values(
+        invoice_fees.filter_map { it.charge_filter_id if it.charge_id == charge_id }
+      )
+
+      previous_ids.to_h { |values, previous_id| [previous_id, current_ids[values]] }
     end
   end
 end

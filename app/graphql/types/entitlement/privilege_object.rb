@@ -3,6 +3,8 @@
 module Types
   module Entitlement
     class PrivilegeObject < Types::BaseObject
+      graphql_name "PrivilegeObject"
+
       field :id, ID, null: false
 
       field :code, String, null: false

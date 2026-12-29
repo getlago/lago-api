@@ -18,6 +18,10 @@ module AdjustedFees
     def call
       return result.forbidden_failure! if forbidden?
 
+      if AdjustedFee.unit_precise_amount_out_of_range?(params[:unit_precise_amount], currency: invoice.currency, units: params[:units])
+        return result.single_validation_failure!(field: :unit_precise_amount, error_code: "value_is_out_of_range")
+      end
+
       fee = find_or_create_fee
       return result unless result.success?
       return result.validation_failure!(errors: {adjusted_fee: ["already_exists"]}) if fee.adjusted_fee
@@ -25,7 +29,7 @@ module AdjustedFees
       charge = fee.charge
       return result.validation_failure!(errors: {charge: ["invalid_charge_model"]}) if disabled_charge_model?(charge)
 
-      unit_precise_amount_cents = params[:unit_precise_amount].to_f * fee.amount.currency.subunit_to_unit
+      unit_precise_amount_cents = AdjustedFee.parse_unit_precise_amount(params[:unit_precise_amount]) * fee.amount.currency.subunit_to_unit
       adjusted_fee = AdjustedFee.new(
         fee:,
         invoice: fee.invoice,
@@ -44,6 +48,15 @@ module AdjustedFees
         charge_filter: fee.charge_filter,
         organization:
       )
+      if unit_adjustment?
+        computed_fee = compute_units_only_fee(adjusted_fee)
+        return result unless result.success?
+
+        if computed_fee.amount_cents.abs > AdjustedFee::MAX_AMOUNT_CENTS
+          return result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
+        end
+      end
+
       adjusted_fee.save!
 
       subscription_id = fee.subscription_id
@@ -177,6 +190,26 @@ module AdjustedFees
       return false unless unit_adjustment?
 
       charge.percentage? || (charge.prorated? && charge.graduated?)
+    end
+
+    # The charge model computes the amount of a units-only adjustment, as AdjustedFees::EstimateService does.
+    def compute_units_only_fee(adjusted_fee)
+      fee = adjusted_fee.fee
+      if fee.subscription?
+        return Fee.new(amount_cents: (adjusted_fee.units * fee.unit_amount_cents).round)
+      end
+
+      init_result = if fee.fixed_charge?
+        Fees::InitFromAdjustedFixedChargeFeeService.call(
+          adjusted_fee:, boundaries: adjusted_fee.properties, properties: adjusted_fee.fixed_charge.properties
+        )
+      else
+        Fees::InitFromAdjustedChargeFeeService.call(
+          adjusted_fee:, boundaries: adjusted_fee.properties, properties: adjusted_fee.charge_filter&.properties || fee.charge.properties
+        )
+      end
+      result.fail_with_error!(init_result.error) if init_result.failure?
+      init_result.fee
     end
 
     def unit_adjustment?

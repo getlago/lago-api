@@ -2,13 +2,13 @@
 
 module Integrations
   class AnrokIntegration < BaseIntegration
+    secrets_accessors :connection_id, :api_key
+
     has_many :error_details, -> { where({error_details: {error_code: "tax_error"}}) },
       primary_key: :organization_id,
       foreign_key: :organization_id
 
     validates :connection_id, :api_key, presence: true
-
-    secrets_accessors :connection_id, :api_key
   end
 end
 
@@ -29,8 +29,9 @@ end
 #
 # Indexes
 #
-#  index_integrations_on_code_and_organization_id  (code,organization_id) UNIQUE
-#  index_integrations_on_organization_id           (organization_id)
+#  index_integrations_on_code_and_organization_id                 (code,organization_id) UNIQUE
+#  index_integrations_on_organization_id                          (organization_id)
+#  index_integrations_on_organization_id_and_quickbooks_realm_id  (organization_id, ((settings ->> 'realm_id'::text))) UNIQUE WHERE (((type)::text = 'Integrations::QuickbooksIntegration'::text) AND ((settings ->> 'realm_id'::text) IS NOT NULL))
 #
 # Foreign Keys
 #

@@ -3,6 +3,8 @@
 module Types
   module Invoices
     class UpdateInvoiceInput < BaseInputObject
+      graphql_name "UpdateInvoiceInput"
+
       description "Update Invoice input arguments"
 
       argument :id, ID, required: true

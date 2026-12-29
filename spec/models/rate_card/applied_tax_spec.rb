@@ -7,6 +7,8 @@ RSpec.describe RateCard::AppliedTax do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class.table_name).to eq("rate_cards_taxes") }
+
   describe "associations" do
     it do
       expect(applied_tax).to belong_to(:rate_card)

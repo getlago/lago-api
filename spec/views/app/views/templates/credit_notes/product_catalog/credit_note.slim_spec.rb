@@ -70,6 +70,28 @@ RSpec.describe "templates/credit_notes/product_catalog/credit_note.slim" do
     end
   end
 
+  context "when a wallet covered half the fee before tax" do
+    before do
+      invoice.update!(invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 50)
+      fee.update!(amount_cents: 100, precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 50)
+      credit_note.update!(credit_amount_cents: 25 + 5, total_amount_cents: 25 + 5, taxes_amount_cents: 5)
+      credit(fee, 50)
+      create(:credit_note_applied_tax, credit_note:, organization:, tax_name: "VAT", tax_rate: 20,
+        amount_cents: 5, amount_currency: "USD", base_amount_cents: 25)
+    end
+
+    it "deducts the wallet share between the gross item and the taxable subtotal" do
+      expect(rendered_document.at_css("table.document-table--summary tbody .numeric").text).to eq("$0.50")
+      totals = rendered_document.css("table.document-totals tr").map { |row| row.css("td").map { it.text.squish } }
+      expect(totals.first(3)).to eq([
+        [I18n.t("invoice.wallet_credits"), "-$0.25"],
+        [I18n.t("credit_note.sub_total_without_tax"), "$0.25"],
+        ["VAT (20.0% on $0.25)", "$0.05"]
+      ])
+      expect(totals).to include([I18n.t("credit_note.total"), "$0.30"])
+    end
+  end
+
   context "when taxes are applied" do
     before do
       credit(fee, 500)

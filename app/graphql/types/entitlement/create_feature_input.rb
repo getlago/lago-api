@@ -3,6 +3,8 @@
 module Types
   module Entitlement
     class CreateFeatureInput < Types::BaseInputObject
+      graphql_name "CreateFeatureInput"
+
       description "Input for creating a feature"
 
       argument :code, String, required: true, description: "The code of the feature"

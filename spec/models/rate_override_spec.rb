@@ -7,6 +7,8 @@ RSpec.describe RateOverride do
 
   it_behaves_like "paper_trail traceable"
 
+  it { expect(described_class).to be_soft_deletable }
+
   describe "enums" do
     it do
       expect(rate_override).to define_enum_for(:rate_model)

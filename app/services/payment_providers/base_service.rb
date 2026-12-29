@@ -2,6 +2,9 @@
 
 module PaymentProviders
   class BaseService < BaseService
+    SANDBOX_REQUIRES_TEST_CREDENTIALS = "sandbox_requires_test_credentials"
+    UNAVAILABLE_IN_SANDBOX = "payment_provider_unavailable_in_sandbox"
+
     # Guarantees security logging for payment provider creation and updates.
     # Subclasses are unaware of the logging — the only requirement
     # is that `result.{type}_provider` is set upon the successful `create_or_update`.
@@ -20,6 +23,29 @@ module PaymentProviders
     end
 
     private
+
+    # A sandbox is never billed, so it only connects test-mode credentials, which cannot charge a real card. The
+    # organization is locked as Organizations::LinkSandboxService locks it, so a link either sees this provider or is
+    # seen here. Call it in the transaction that saves the provider, after any call to the provider's API.
+    def live_credentials_in_sandbox?(payment_provider)
+      Organizations::SandboxLockService.call!(organization: payment_provider.organization, allow_sandbox: true)
+      payment_provider.organization.sandbox? && !payment_provider.test_mode_credentials?
+    end
+
+    # Test credentials would pass: the user can fix the field.
+    def refuse_sandbox_credentials(field:)
+      result.single_validation_failure!(field:, error_code: SANDBOX_REQUIRES_TEST_CREDENTIALS)
+    end
+
+    # No credentials of this provider can prove test mode here, so nothing the user sends would pass.
+    def refuse_unavailable_in_sandbox
+      result.forbidden_failure!(code: UNAVAILABLE_IN_SANDBOX)
+    end
+
+    # An update names its provider: an unknown id must not fall back to the code lookup or create a provider.
+    def unknown_update_id?(args, find_result)
+      args[:id].present? && !find_result.payment_provider&.id.to_s.casecmp?(args[:id].to_s)
+    end
 
     def payment_provider_code_changed?(payment_provider, old_code, args)
       payment_provider.persisted? && args.key?(:code) && old_code != args[:code]

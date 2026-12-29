@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
 class CreditNoteItem < ApplicationRecord
+  monetize :amount_cents
+
   belongs_to :credit_note
   belongs_to :fee
   belongs_to :organization
-
-  monetize :amount_cents
 
   validates :amount_cents, numericality: {greater_than_or_equal_to: 0}
 
@@ -38,6 +38,12 @@ class CreditNoteItem < ApplicationRecord
 
     item_proportion_to_fee = amount_cents.to_f / fee.amount_cents
     item_proportion_to_fee * fee.sub_total_excluding_taxes_amount_cents
+  end
+
+  def precise_sub_total_excluding_taxes_amount_cents
+    return 0.to_d if fee.amount_cents.zero?
+
+    precise_amount_cents * fee.sub_total_excluding_taxes_amount_cents / fee.amount_cents
   end
 
   def fee_rate

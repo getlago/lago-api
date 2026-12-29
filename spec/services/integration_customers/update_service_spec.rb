@@ -104,6 +104,29 @@ RSpec.describe IntegrationCustomers::UpdateService do
           end
         end
 
+        context "with fonoa customer" do
+          let(:external_customer_id) { SecureRandom.uuid }
+          let(:integration) { create(:fonoa_integration, organization:) }
+          let(:integration_customer) { create(:fonoa_customer, integration:, customer:) }
+
+          it "keeps the link without calling the aggregator" do
+            result = service_call
+
+            expect(result).to be_success
+            expect(Integrations::Aggregator::Contacts::UpdateService).not_to have_received(:call)
+            expect(integration_customer.reload.external_customer_id).to be_nil
+          end
+
+          context "when a code is provided" do
+            let(:params) { {integration_type: "fonoa", integration_code: integration.code, code: "my_tax"} }
+
+            it "updates the code" do
+              expect(service_call).to be_success
+              expect(integration_customer.reload.code).to eq("my_tax")
+            end
+          end
+        end
+
         context "with salesforce customer" do
           let(:external_customer_id) { SecureRandom.uuid }
           let(:integration) { create(:salesforce_integration, organization:) }
@@ -120,6 +143,74 @@ RSpec.describe IntegrationCustomers::UpdateService do
 
             expect(integration_customer.reload.external_customer_id).not_to eq(external_customer_id)
           end
+        end
+      end
+
+      context "with quickbooks customer" do
+        let(:external_customer_id) { "58" }
+        let(:integration) { create(:quickbooks_integration, organization:) }
+        let(:integration_customer) { create(:quickbooks_customer, integration:, customer:, code: "old_code") }
+        let(:params) { {integration_type: "quickbooks", integration_code: integration.code, external_customer_id:, code: "qb_new"} }
+
+        it "calls aggregator update service" do
+          service_call
+
+          expect(Integrations::Aggregator::Contacts::UpdateService)
+            .to have_received(:call).with(integration:, integration_customer:)
+        end
+
+        it "stores the external customer id and the code" do
+          result = service_call
+
+          expect(result).to be_success
+          expect(result.integration_customer).to eq(integration_customer)
+          expect(integration_customer.reload).to have_attributes(external_customer_id: "58", code: "qb_new")
+        end
+
+        context "when the provider update fails" do
+          let(:update_result) do
+            Integrations::Aggregator::Contacts::UpdateService::Result.new
+              .service_failure!(code: "realm_id_missing", message: "QuickBooks realm id is missing")
+          end
+
+          it "returns the provider failure and keeps the link edit" do
+            result = service_call
+
+            expect(result).not_to be_success
+            expect(result.error.code).to eq("realm_id_missing")
+            expect(integration_customer.reload).to have_attributes(external_customer_id: "58", code: "qb_new")
+          end
+        end
+
+        context "when the link has no external customer id" do
+          let(:external_customer_id) { nil }
+          let(:integration_customer) do
+            create(:quickbooks_customer, integration:, customer:, code: "old_code", external_customer_id: nil)
+          end
+
+          it "does not call aggregator update service" do
+            result = service_call
+
+            expect(Integrations::Aggregator::Contacts::UpdateService).not_to have_received(:call)
+            expect(result).to be_success
+            expect(integration_customer.reload).to have_attributes(external_customer_id: nil, code: "qb_new")
+          end
+        end
+      end
+
+      context "with xero customer" do
+        let(:external_customer_id) { "58" }
+        let(:integration) { create(:xero_integration, organization:) }
+        let(:integration_customer) { create(:xero_customer, integration:, customer:) }
+        let(:params) { {integration_type: "xero", integration_code: integration.code, external_customer_id:} }
+
+        it "calls aggregator update service" do
+          result = service_call
+
+          expect(Integrations::Aggregator::Contacts::UpdateService)
+            .to have_received(:call).with(integration:, integration_customer:)
+          expect(result).to be_success
+          expect(integration_customer.reload.external_customer_id).to eq("58")
         end
       end
 

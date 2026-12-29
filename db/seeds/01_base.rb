@@ -263,4 +263,17 @@ organizations_data.each do |org_data|
       short_name: "XYZ"
     )
   end
+
+  # NOTE: invoice custom sections can only be created through GraphQL; the E2E suite selects these by code.
+  [
+    ["payment_terms", "Payment terms", "Payment is due in the invoice currency.\nBank fees are paid by the customer."],
+    ["currency_note", "Currency note", "All amounts are in US dollars (USD)."]
+  ].each do |code, name, details|
+    next if InvoiceCustomSection.exists?(organization:, code:)
+
+    InvoiceCustomSections::CreateService.call!(
+      organization:,
+      create_params: {code:, name:, display_name: name, details:}
+    )
+  end
 end

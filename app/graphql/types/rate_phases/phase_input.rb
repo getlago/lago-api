@@ -3,6 +3,8 @@
 module Types
   module RatePhases
     class PhaseInput < BaseInputObject
+      graphql_name "PhaseInput"
+
       description "A single rate phase"
 
       argument :billing_interval_cycle_count, Integer, required: false

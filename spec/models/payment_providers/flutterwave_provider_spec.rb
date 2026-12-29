@@ -106,4 +106,14 @@ RSpec.describe PaymentProviders::FlutterwaveProvider do
       expect(provider.webhook_secret).to be_present
     end
   end
+
+  describe "#test_mode_credentials?" do
+    it "is true for a test secret key" do
+      expect(build(:flutterwave_provider, secret_key: "FLWSECK_TEST-abc123-X")).to be_test_mode_credentials
+    end
+
+    it "is false for a live secret key" do
+      expect(build(:flutterwave_provider, secret_key: "FLWSECK-abc123-X")).not_to be_test_mode_credentials
+    end
+  end
 end

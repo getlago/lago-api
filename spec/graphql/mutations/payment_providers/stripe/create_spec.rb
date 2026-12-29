@@ -17,6 +17,7 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
           successRedirectUrl
           supports3ds
           requireTermsOfServiceConsent
+          sellerProfile
         }
       }
     GQL
@@ -46,7 +47,8 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
           name:,
           successRedirectUrl: success_redirect_url,
           supports3ds: true,
-          requireTermsOfServiceConsent: true
+          requireTermsOfServiceConsent: true,
+          sellerProfile: "profile_test_123"
         }
       }
     )
@@ -60,5 +62,27 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
     expect(result_data["successRedirectUrl"]).to eq(success_redirect_url)
     expect(result_data["supports3ds"]).to eq(true)
     expect(result_data["requireTermsOfServiceConsent"]).to eq(true)
+    expect(result_data["sellerProfile"]).to eq("profile_test_123")
+  end
+
+  context "with a sandbox organization" do
+    let(:membership) { create(:membership, organization: create(:organization, :sandbox)) }
+
+    it "refuses a live key" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: [required_permission, "organization:integrations:view"],
+        query: mutation,
+        variables: {input: {secretKey: "sk_live_123", code:, name:}}
+      )
+
+      expect(result["errors"]).to be_present
+      expect(result["errors"].first["extensions"]).to include(
+        "code" => "unprocessable_entity",
+        "details" => {"secretKey" => ["sandbox_requires_test_credentials"]}
+      )
+      expect(membership.organization.payment_providers).to be_empty
+    end
   end
 end

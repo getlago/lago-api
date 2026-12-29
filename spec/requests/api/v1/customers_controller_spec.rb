@@ -316,6 +316,15 @@ RSpec.describe Api::V1::CustomersController do
         subject
       end
 
+      context "when provider payment methods are shared_payment_token" do
+        let(:provider_payment_methods) { %w[shared_payment_token] }
+
+        it "returns an unprocessable entity error" do
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({provider_payment_methods: ["value_is_invalid"]})
+        end
+      end
+
       context "when provider payment methods are not present" do
         let(:provider_payment_methods) { nil }
 
@@ -406,6 +415,45 @@ RSpec.describe Api::V1::CustomersController do
           expect(billing[:document_locale]).to eq("fr")
           expect(billing[:provider_payment_methods]).to eq(%w[sepa_debit])
         end
+      end
+    end
+
+    context "when updating a customer with a payment provider code that matches no connection" do
+      let(:customer) do
+        create(
+          :customer,
+          organization:,
+          name: "Before",
+          payment_provider: "stripe",
+          payment_provider_code: stripe_provider.code
+        )
+      end
+      let(:create_params) do
+        {
+          external_id: customer.external_id,
+          name: "After",
+          billing_configuration: {
+            payment_provider: "stripe",
+            payment_provider_code: "unknown_code",
+            provider_customer_id: "cus_1"
+          }
+        }
+      end
+
+      before do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1")
+      end
+
+      it "returns a validation error and leaves the customer unchanged" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:code]).to eq("validation_errors")
+        expect(json[:error_details]).to eq({base: ["payment_provider_not_found"]})
+
+        customer.reload
+        expect(customer.name).to eq("Before")
+        expect(customer.payment_provider_code).to eq(stripe_provider.code)
       end
     end
 
@@ -546,6 +594,300 @@ RSpec.describe Api::V1::CustomersController do
               expect(customer.integration_customers).to eq([integration_customer])
             end
           end
+        end
+      end
+
+      context "with a QuickBooks integration" do
+        let(:nango_requests) { a_request(:any, %r{\Ahttps://api\.nango\.dev/}) }
+        let(:quickbooks_integration) { create(:quickbooks_integration, organization:) }
+        let(:quickbooks_params) do
+          {
+            integration_type: "quickbooks",
+            integration_code: quickbooks_integration.code,
+            external_customer_id: "58",
+            sync_with_provider: false
+          }
+        end
+        let(:create_params) do
+          {external_id: SecureRandom.uuid, name: "Foo Bar", integration_customers: [quickbooks_params]}
+        end
+
+        it "links the customer to the QuickBooks customer and returns it as type quickbooks" do
+          expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+            integration_customer_params: quickbooks_params,
+            integration: quickbooks_integration,
+            customer: a_kind_of(Customer)
+          )
+          expect(response).to have_http_status(:success)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+          customer = organization.customers.find_by!(external_id: create_params[:external_id])
+          link = customer.integration_customers.sole
+          expect(link).to be_a(IntegrationCustomers::QuickbooksCustomer)
+          expect(link).to have_attributes(
+            integration: quickbooks_integration,
+            external_customer_id: "58",
+            category: "accounting",
+            is_default: true,
+            code: quickbooks_integration.code,
+            sync_with_provider: false
+          )
+          expect(nango_requests).not_to have_been_made
+
+          get_with_token(organization, "/api/v1/customers/#{customer.external_id}")
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:customer][:integration_customers].sole).to include(
+            lago_id: link.id,
+            external_customer_id: "58",
+            type: "quickbooks",
+            integration_code: quickbooks_integration.code,
+            category: "accounting",
+            is_default: true
+          )
+        end
+
+        context "when syncing with the provider without an external customer id" do
+          let(:quickbooks_params) do
+            {integration_type: "quickbooks", integration_code: quickbooks_integration.code, sync_with_provider: true}
+          end
+
+          before do
+            stub_request(:post, "https://api.nango.dev/action/trigger").to_return(
+              status: 200,
+              body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/contacts/quickbooks_create_customer_response.json"))
+            )
+          end
+
+          it "creates the customer in QuickBooks and stores the link to it" do
+            expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+              integration_customer_params: quickbooks_params,
+              integration: quickbooks_integration,
+              customer: a_kind_of(Customer)
+            )
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+            customer = organization.customers.find_by!(external_id: create_params[:external_id])
+            expect(WebMock).to have_requested(:post, "https://api.nango.dev/action/trigger")
+              .with(
+                body: {
+                  action_name: "create-customer",
+                  input: {"DisplayName" => "Foo Bar", "Notes" => "Lago customer: #{customer.id} (#{customer.external_id})"}
+                },
+                headers: {"Provider-Config-Key" => "quickbooks", "Connection-Id" => "quickbooks-test-connection"}
+              ).once
+            expect(customer.integration_customers.sole).to have_attributes(
+              type: "IntegrationCustomers::QuickbooksCustomer",
+              integration: quickbooks_integration,
+              external_customer_id: "58",
+              sync_with_provider: true
+            )
+          end
+        end
+
+        context "when the customer already has a QuickBooks link" do
+          let(:customer) { create(:customer, organization:) }
+          let!(:quickbooks_customer) do
+            create(:quickbooks_customer, customer:, integration: quickbooks_integration, external_customer_id: "58")
+          end
+          let(:quickbooks_params) do
+            {
+              id: quickbooks_customer.id,
+              integration_type: "quickbooks",
+              integration_code: quickbooks_integration.code,
+              external_customer_id: "59"
+            }
+          end
+          let(:create_params) do
+            {external_id: customer.external_id, name: "Foo Bar", integration_customers: [quickbooks_params]}
+          end
+
+          before do
+            stub_request(:get, "https://api.nango.dev/proxy/v3/company/1234567890/customer/59")
+              .to_return(status: 200, body: {Customer: {Id: "59", SyncToken: "3"}}.to_json)
+            stub_request(:post, "https://api.nango.dev/action/trigger")
+              .to_return(status: 200, body: {id: "59", syncToken: "4"}.to_json)
+          end
+
+          it "stores the new QuickBooks customer id and updates that customer in QuickBooks" do
+            expect { subject }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+              integration_customer_params: quickbooks_params,
+              integration: quickbooks_integration,
+              integration_customer: quickbooks_customer
+            )
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::UpdateJob)
+
+            expect(customer.integration_customers.reload).to eq([quickbooks_customer])
+            expect(quickbooks_customer.reload.external_customer_id).to eq("59")
+            expect(WebMock).to have_requested(:get, "https://api.nango.dev/proxy/v3/company/1234567890/customer/59").once
+            expect(WebMock).to have_requested(:post, "https://api.nango.dev/action/trigger")
+              .with(body: {action_name: "update-customer", input: hash_including("Id" => "59", "SyncToken" => "3", "DisplayName" => "Foo Bar", "sparse" => true)})
+              .once
+          end
+        end
+      end
+
+      context "with a Fonoa integration" do
+        let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", code: "my_tax"} }
+        let(:create_params) do
+          {external_id: SecureRandom.uuid, name: "Foo Bar", integration_customers: [fonoa_params]}
+        end
+
+        before { fonoa_integration }
+
+        it "links the customer to Fonoa with the given code and returns the link as type fonoa" do
+          expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+            integration_customer_params: fonoa_params,
+            integration: fonoa_integration,
+            customer: a_kind_of(Customer)
+          )
+          expect(response).to have_http_status(:success)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+          customer = organization.customers.find_by!(external_id: create_params[:external_id])
+          link = customer.integration_customers.sole
+          expect(link).to be_a(IntegrationCustomers::FonoaCustomer)
+          expect(customer.tax_customer).to eq(link)
+          expect(a_request(:any, /.*/)).not_to have_been_made
+
+          get_with_token(organization, "/api/v1/customers/#{customer.external_id}")
+
+          expect(response).to have_http_status(:ok)
+          expect(json[:customer][:integration_customers]).to eq(
+            [
+              {
+                lago_id: link.id,
+                external_customer_id: nil,
+                type: "fonoa",
+                integration_code: "fonoa_prod",
+                code: "my_tax",
+                is_default: true,
+                category: "tax"
+              }
+            ]
+          )
+        end
+
+        context "when the item sends an external_customer_id" do
+          let(:fonoa_params) { {integration_type: "fonoa", integration_code: "fonoa_prod", external_customer_id: "fonoa-58"} }
+
+          it "links the customer to Fonoa and ignores the external id" do
+            subject
+
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+            customer = organization.customers.find_by!(external_id: create_params[:external_id])
+            expect(customer.integration_customers.sole).to have_attributes(
+              type: "IntegrationCustomers::FonoaCustomer",
+              external_customer_id: nil
+            )
+          end
+        end
+
+        context "when no Fonoa integration of the organization matches the integration code" do
+          let(:fonoa_integration) { create(:fonoa_integration, organization: create(:organization), code: "fonoa_prod") }
+
+          it "stores no link and returns the customer" do
+            expect { subject }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+
+            expect(response).to have_http_status(:success)
+            expect(IntegrationCustomers::FonoaCustomer.count).to eq(0)
+          end
+        end
+
+        context "when the customer has an Anrok link" do
+          let(:customer) { create(:customer, organization:) }
+          let(:anrok_customer) { create(:anrok_customer, customer:) }
+          let(:create_params) do
+            {
+              external_id: customer.external_id,
+              name: "Foo Bar",
+              integration_customers: [
+                {id: anrok_customer.id, integration_type: "anrok", integration_code: anrok_customer.integration.code},
+                fonoa_params
+              ]
+            }
+          end
+
+          it "answers success and fails the link job with tax_integration_exists" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect { perform_enqueued_jobs(only: IntegrationCustomers::CreateJob) }
+              .to raise_error(ActiveRecord::RecordInvalid, /tax_integration_exists/)
+            expect(customer.integration_customers.reload).to eq([anrok_customer])
+          end
+        end
+
+        context "when the customer has the Fonoa link" do
+          let(:customer) { create(:customer, organization:) }
+          let(:fonoa_customer) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
+          let(:fonoa_params) do
+            {id: fonoa_customer.id, integration_type: "fonoa", integration_code: "fonoa_prod"}
+          end
+          let(:create_params) do
+            {external_id: customer.external_id, name: "Foo Bar", integration_customers: [fonoa_params]}
+          end
+
+          before { fonoa_customer }
+
+          it "keeps the link without calling a provider" do
+            expect { subject }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+              integration_customer_params: fonoa_params,
+              integration: fonoa_integration,
+              integration_customer: fonoa_customer
+            )
+            expect(response).to have_http_status(:success)
+
+            perform_enqueued_jobs(only: IntegrationCustomers::UpdateJob)
+
+            expect(customer.integration_customers.reload).to eq([fonoa_customer])
+            expect(a_request(:any, /.*/)).not_to have_been_made
+          end
+        end
+      end
+
+      context "when no QuickBooks integration of the organization matches the integration code" do
+        let(:netsuite_params) do
+          {integration_type: "netsuite", integration_code: "netsuite", external_customer_id: "ns-1", sync_with_provider: false}
+        end
+        let(:create_params) do
+          {
+            external_id: SecureRandom.uuid,
+            name: "Foo Bar",
+            integration_customers: [
+              {integration_type: "quickbooks", integration_code: "quickbooks", external_customer_id: "58", sync_with_provider: false},
+              netsuite_params
+            ]
+          }
+        end
+
+        before { create(:quickbooks_integration, organization: create(:organization), code: "quickbooks") }
+
+        it "links the matched integration only and skips the QuickBooks entry" do
+          expect { subject }.to have_enqueued_job(IntegrationCustomers::CreateJob).exactly(:once)
+          expect(IntegrationCustomers::CreateJob).to have_been_enqueued.with(
+            integration_customer_params: netsuite_params,
+            integration:,
+            customer: a_kind_of(Customer)
+          )
+          expect(response).to have_http_status(:success)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+          customer = organization.customers.find_by!(external_id: create_params[:external_id])
+          expect(customer.integration_customers.sole).to be_a(IntegrationCustomers::NetsuiteCustomer)
+          expect(IntegrationCustomers::QuickbooksCustomer.count).to eq(0)
+          expect(a_request(:any, %r{\Ahttps://api\.nango\.dev/})).not_to have_been_made
         end
       end
     end
@@ -752,6 +1094,73 @@ RSpec.describe Api::V1::CustomersController do
       end
     end
 
+    context "when an existing Stripe customer replaces customer_balance" do
+      let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: stripe_provider.code) }
+      let(:funding_section) do
+        create(:invoice_custom_section, :system_generated, organization:, code: "funding_instructions_#{customer.id}")
+      end
+      let(:manual_section) { create(:invoice_custom_section, organization:) }
+      let(:create_params) do
+        {
+          external_id: customer.external_id,
+          billing_configuration: {
+            payment_provider: "stripe",
+            payment_provider_code: stripe_provider.code,
+            provider_customer_id: "cus_funding",
+            provider_payment_methods: %w[sepa_debit card]
+          }
+        }
+      end
+
+      before do
+        create(
+          :stripe_customer,
+          customer:,
+          payment_provider: stripe_provider,
+          provider_customer_id: "cus_funding",
+          provider_payment_methods: %w[customer_balance]
+        )
+        create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: funding_section)
+        create(:customer_applied_invoice_custom_section, organization:, customer:, invoice_custom_section: manual_section)
+
+        allow(::Stripe::Customer).to receive(:update).and_return(BaseService::Result.new)
+      end
+
+      it "detaches the funding instructions section and keeps the manual one" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:customer][:billing_configuration][:provider_payment_methods]).to eq(%w[sepa_debit card])
+        expect(json[:customer][:applicable_invoice_custom_sections].map { it[:code] }).to eq([manual_section.code])
+        expect(customer.reload.system_generated_invoice_custom_sections).to be_empty
+        expect(customer.manual_selected_invoice_custom_sections).to eq([manual_section])
+        expect(InvoiceCustomSection.find_by(id: funding_section.id)).to be_present
+      end
+
+      context "when the payment methods keep customer_balance" do
+        let(:create_params) do
+          {
+            external_id: customer.external_id,
+            billing_configuration: {
+              payment_provider: "stripe",
+              payment_provider_code: stripe_provider.code,
+              provider_customer_id: "cus_funding",
+              provider_payment_methods: %w[customer_balance]
+            }
+          }
+        end
+
+        it "keeps the funding instructions section attached" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:customer][:applicable_invoice_custom_sections].map { it[:code] })
+            .to match_array([manual_section.code, funding_section.code])
+          expect(customer.reload.system_generated_invoice_custom_sections).to eq([funding_section])
+        end
+      end
+    end
+
     context "when billing_entity_code is provided" do
       let(:billing_entity) { create(:billing_entity, organization:) }
       let(:create_params) do
@@ -803,7 +1212,7 @@ RSpec.describe Api::V1::CustomersController do
     let(:params) { {} }
     let(:organization) { create(:organization) }
 
-    before { create_pair(:customer, organization:) }
+    before { create_pair(:customer, organization:, country: "DE", state: "Bavaria", zipcode: "80331") }
 
     include_examples "requires API permission", "customer", "read"
 
@@ -813,6 +1222,114 @@ RSpec.describe Api::V1::CustomersController do
       expect(response).to have_http_status(:ok)
       expect(json[:meta][:total_count]).to eq(2)
       expect(json[:customers][0][:taxes]).not_to be_nil
+    end
+
+    context "with N+1 query detection", bullet: {n_plus_one_query: true, unused_eager_loading: false} do
+      let(:params) { {per_page: 10} }
+      let(:tax) { create(:tax, organization:) }
+      let(:integration) { create(:netsuite_integration, organization:) }
+      let(:other_integration) { create(:netsuite_integration, organization:) }
+
+      # Created after the outer pair and dated in the future, so the newest customers come first.
+      let(:stripe_customer) do
+        create(:customer, organization:, payment_provider: "stripe", created_at: 4.minutes.from_now)
+      end
+      let(:integrated_customer) do
+        create(:customer, organization:, payment_provider: "gocardless", created_at: 3.minutes.from_now)
+      end
+      let(:other_stripe_customer) do
+        create(:customer, organization:, payment_provider: "stripe", created_at: 2.minutes.from_now)
+      end
+      let(:plain_customer) { create(:customer, organization:, created_at: 1.minute.from_now) }
+      let(:cashfree_customer) { create(:customer, organization:, payment_provider: "cashfree") }
+      let(:adyen_customer) { create(:customer, organization:, payment_provider: "adyen") }
+      let(:moneyhash_customer) { create(:customer, organization:, payment_provider: "moneyhash") }
+
+      let(:metadata_by_customer_id) do
+        [stripe_customer, integrated_customer, other_stripe_customer].to_h do |customer|
+          [
+            customer.id,
+            [
+              create(:customer_metadata, customer:, key: "lead_name", value: customer.external_id),
+              create(:customer_metadata, customer:, key: "region", value: "eu")
+            ]
+          ]
+        end
+      end
+
+      def sql_query_count(per_page:)
+        capture_sql { get_with_token(organization, "/api/v1/customers", {per_page:}) }.count
+      end
+
+      before do
+        create(:stripe_customer, customer: stripe_customer)
+        create(:stripe_customer, customer: other_stripe_customer)
+        create(:gocardless_customer, customer: integrated_customer)
+        create(:cashfree_customer, customer: cashfree_customer)
+        create(:adyen_customer, customer: adyen_customer)
+        create(:moneyhash_customer, customer: moneyhash_customer)
+        create(:netsuite_customer, customer: integrated_customer, integration:)
+        create(:netsuite_customer, customer: other_stripe_customer, integration: other_integration)
+        create(:customer_applied_tax, customer: stripe_customer, tax:)
+        create(:customer_applied_tax, customer: other_stripe_customer, tax:)
+        plain_customer
+        metadata_by_customer_id
+      end
+
+      it "renders every customer of the page without N+1 queries" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:customers].count).to eq(9)
+        json[:customers].each do |customer|
+          expected_metadata = metadata_by_customer_id.fetch(customer[:lago_id], []).map do |metadata|
+            {lago_id: metadata.id, key: metadata.key, value: metadata.value}
+          end
+          expect(customer[:metadata].map { it.slice(:lago_id, :key, :value) }).to match_array(expected_metadata)
+        end
+
+        rendered = json[:customers].index_by { it[:lago_id] }
+        expect(rendered[stripe_customer.id][:billing_configuration][:provider_customer_id])
+          .to eq(stripe_customer.stripe_customer.provider_customer_id)
+        expect(rendered[integrated_customer.id][:billing_configuration][:provider_customer_id])
+          .to eq(integrated_customer.gocardless_customer.provider_customer_id)
+        expect(rendered[cashfree_customer.id][:billing_configuration][:provider_customer_id])
+          .to eq(cashfree_customer.cashfree_customer.provider_customer_id)
+        expect(rendered[adyen_customer.id][:billing_configuration][:provider_customer_id])
+          .to eq(adyen_customer.adyen_customer.provider_customer_id)
+        expect(rendered[moneyhash_customer.id][:billing_configuration][:provider_customer_id])
+          .to eq(moneyhash_customer.moneyhash_customer.provider_customer_id)
+        expect(rendered[integrated_customer.id][:integration_customers].map { it[:integration_code] })
+          .to eq([integration.code])
+        expect(rendered[other_stripe_customer.id][:integration_customers].map { it[:integration_code] })
+          .to eq([other_integration.code])
+        expect(rendered[stripe_customer.id][:taxes].map { it[:code] }).to eq([tax.code])
+        expect(rendered[plain_customer.id][:billing_entity_code]).to eq(plain_customer.billing_entity.code)
+      end
+
+      it "loads the metadata of the page in one query" do
+        metadata_queries = capture_sql { subject }.grep(/FROM "customer_metadata"/)
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:customers].count).to eq(9)
+        expect(metadata_queries.count).to eq(1)
+      end
+
+      context "when comparing pages of different sizes" do
+        # Warm schema metadata so only request work differs between page sizes.
+        before { get_with_token(organization, "/api/v1/customers", {per_page: 2}) }
+
+        it "runs the same number of queries for a page of 2 and a page of 4" do
+          small_page_count = sql_query_count(per_page: 2)
+          expect(json[:customers].pluck(:lago_id)).to eq([stripe_customer.id, integrated_customer.id])
+
+          large_page_count = sql_query_count(per_page: 4)
+          expect(json[:customers].pluck(:lago_id))
+            .to eq([stripe_customer.id, integrated_customer.id, other_stripe_customer.id, plain_customer.id])
+
+          expect(large_page_count).to eq(small_page_count)
+        end
+      end
     end
 
     context "with account_type filters" do

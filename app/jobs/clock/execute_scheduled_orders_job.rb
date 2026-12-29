@@ -5,7 +5,7 @@ module Clock
     unique :until_executed, on_conflict: :log
 
     def perform
-      Order.executable.find_each do |order|
+      Order.executable.open_to_new_billing.find_each do |order|
         Orders::ExecuteOrderJob.perform_later(order)
       end
     end

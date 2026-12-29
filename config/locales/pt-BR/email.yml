@@ -50,9 +50,10 @@ pt-BR:
         due_date: total devido %{date}
         invoice_from: Fatura de %{billing_entity_name}
         invoice_number: Número da Fatura
-        issue_date: Data de Emissão
-        issued_on: emitida em %{date}
+        invoice_total: Total da fatura (incl. imposto)
+        issued: Emitida em %{date}
         subject: 'Sua Fatura de %{billing_entity_name} #%{invoice_number}'
+        taxes: Impostos
     password_reset:
       subject: Redefinir sua senha do Lago
     payment_receipt:
@@ -71,3 +72,6 @@ pt-BR:
         total_amount_due: O valor total devido é %{amount}.
     powered_by: Desenvolvido por
     questions: Dúvidas? Entre em contato conosco em
+    sandbox:
+      redirected_notice: Este e-mail teria sido enviado para %{recipients}
+      redirected_notice_with_copy: Este e-mail teria sido enviado para %{recipients}, com cópia para %{copies}

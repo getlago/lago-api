@@ -10,23 +10,28 @@ module Invites
     end
 
     def call
-      return result.forbidden_failure!(code: "cannot_grant_admin") if granting_admin_without_being_admin?
-      return result.forbidden_failure!(code: "cannot_grant_permissions") if granting_permissions_not_held?
-      return result unless valid?(args)
+      ActiveRecord::Base.transaction do
+        Organizations::SandboxLockService.call!(organization: args[:current_organization], allow_sandbox: true)
+        return result.forbidden_failure!(code: "cannot_grant_admin") if granting_admin_without_being_admin?
+        return result.forbidden_failure!(code: "cannot_grant_permissions") if granting_permissions_not_held?
+        return result unless valid?(args)
 
-      result.invite = Invite.create!(
-        organization_id: args[:current_organization].id,
-        email: args[:email],
-        token: generate_token,
-        roles: args[:roles]
-      )
+        result.invite = Invite.create!(
+          organization_id: args[:current_organization].id,
+          email: args[:email],
+          token: generate_token,
+          roles: args[:roles]
+        )
 
-      result.invite_url = build_invite_url(result.invite.token)
-      after_commit { register_security_log }
+        result.invite_url = build_invite_url(result.invite.token)
+        after_commit { register_security_log }
+      end
 
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue BaseService::FailedResult => e
+      result.fail_with_error!(e)
     end
 
     private

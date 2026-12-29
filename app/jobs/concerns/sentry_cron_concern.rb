@@ -12,7 +12,7 @@ module SentryCronConcern
       if ENV["SENTRY_ENABLE_CRONS"] && self.class.sentry.present?
         self.class.sentry_monitor_check_ins(
           slug: self.class.sentry["slug"],
-          monitor_config: Sentry::Cron::MonitorConfig.from_crontab(self.class.sentry["cron"])
+          monitor_config: self.class.build_sentry_monitor_config
         )
       end
     end
@@ -36,6 +36,15 @@ module SentryCronConcern
       end
 
       super
+    end
+
+    def build_sentry_monitor_config
+      if sentry["interval"]
+        # Sentry's shortest unit is the minute. Rounding up never expects a run before it is due.
+        Sentry::Cron::MonitorConfig.from_interval(sentry["interval"].fdiv(60).ceil, :minute)
+      else
+        Sentry::Cron::MonitorConfig.from_crontab(sentry["cron"])
+      end
     end
   end
 end

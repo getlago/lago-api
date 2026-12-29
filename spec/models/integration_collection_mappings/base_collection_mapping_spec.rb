@@ -8,14 +8,16 @@ RSpec.describe IntegrationCollectionMappings::BaseCollectionMapping do
   let_it_be(:organization) { create_default(:organization) }
 
   let(:mapping_types) do
-    %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit credit_note account currencies]
+    %i[fallback_item coupon subscription_fee minimum_commitment tax prepaid_credit credit_note account currencies refund_account]
   end
 
   it_behaves_like "paper_trail traceable"
 
-  it { is_expected.to belong_to(:integration) }
+  it { is_expected.to belong_to(:integration).class_name("Integrations::BaseIntegration") }
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to belong_to(:billing_entity).optional }
+
+  it { expect(described_class.table_name).to eq("integration_collection_mappings") }
 
   it { is_expected.to define_enum_for(:mapping_type).with_values(mapping_types).validating }
 

@@ -50,5 +50,9 @@ module TypedResults
     def call!(method_name, *args, **kwargs, &block)
       call(method_name, *args, **kwargs, &block).raise_if_error!
     end
+
+    def declares?(method_name)
+      self::RESULTS.key?(method_name)
+    end
   end
 end

@@ -9,6 +9,13 @@ RSpec.describe Invite do
 
   it_behaves_like "paper_trail traceable"
 
+  describe "associations" do
+    it do
+      expect(invite).to belong_to(:organization)
+      expect(invite).to belong_to(:recipient).class_name("Membership").with_foreign_key(:membership_id).optional
+    end
+  end
+
   describe "#existing_user?" do
     context "when a user with the invited email exists" do
       before { create(:user, email: invite.email) }

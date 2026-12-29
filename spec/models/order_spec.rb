@@ -123,4 +123,13 @@ RSpec.describe Order do
       expect(order.number).to eq("OR-CUSTOM-0001")
     end
   end
+
+  describe "delegations" do
+    subject(:order) { create(:order) }
+
+    it "reads the order type from the quote and the currency from the quote version" do
+      expect(order.order_type).to eq(order.quote.order_type)
+      expect(order.currency).to eq(order.quote_version.currency)
+    end
+  end
 end

@@ -3,6 +3,8 @@
 module Types
   module BillingEntities
     class CreateInput < BaseInputObject
+      graphql_name "CreateInput"
+
       description "Create Billing Entity input arguments"
 
       argument :code, String, required: true
@@ -21,6 +23,7 @@ module Types
       argument :city, String, required: false
       argument :country, Types::CountryCodeEnum, required: false
       argument :net_payment_term, Integer, required: false
+      argument :payment_term, Types::PaymentTerms::Input, required: false
       argument :phone, String, required: false
       argument :state, String, required: false
       argument :zipcode, String, required: false

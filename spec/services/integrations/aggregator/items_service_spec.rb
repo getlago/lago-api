@@ -35,6 +35,17 @@ RSpec.describe Integrations::Aggregator::ItemsService do
       expect(IntegrationItem.count).to eq(5)
     end
 
+    context "with an existing tax code" do
+      let!(:tax_code) { create(:integration_item, integration:, item_type: :tax, external_id: "TX1", tax_rate: "0") }
+
+      it "keeps the tax code" do
+        items_service.call
+
+        expect(integration.integration_items.tax).to eq([tax_code])
+        expect(integration.integration_items.standard.count).to eq(5)
+      end
+    end
+
     context "when cursor is present" do
       let(:aggregator_response) do
         super().merge("next_cursor" => "abc123")

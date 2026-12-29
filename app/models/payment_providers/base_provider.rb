@@ -7,10 +7,13 @@ module PaymentProviders
     include SettingsStorable
     include Discard::Model
 
+    REFUSAL_STATUSES = [].freeze
+
     self.discard_column = :deleted_at
-    default_scope -> { kept }
 
     self.table_name = "payment_providers"
+
+    settings_accessors :webhook_secret, :success_redirect_url
 
     belongs_to :organization
 
@@ -24,10 +27,15 @@ module PaymentProviders
     has_many :payment_methods, dependent: :nullify, foreign_key: :payment_provider_id
     has_many :refunds, dependent: :nullify, foreign_key: :payment_provider_id
 
+    default_scope -> { kept }
+
     validates :code, uniqueness: {conditions: -> { kept }, scope: :organization_id}
     validates :name, presence: true
 
-    settings_accessors :webhook_secret, :success_redirect_url
+    # Cancellations, expired links and chargebacks can fail a payment without a refusal.
+    def refused_status?(status)
+      self.class::REFUSAL_STATUSES.include?(status)
+    end
 
     def determine_payment_status(payment_status)
       return :processing if self.class::PROCESSING_STATUSES.include?(payment_status)
@@ -38,6 +46,12 @@ module PaymentProviders
     end
 
     def retriable_authentication_failure?(_error_code, payment: nil)
+      false
+    end
+
+    # Whether its credentials are known to be test mode, the only ones a sandbox connects. False for a provider whose
+    # test credentials cannot be told from live ones.
+    def test_mode_credentials?
       false
     end
   end

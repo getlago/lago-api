@@ -8,6 +8,10 @@ RSpec.describe WalletTransaction do
 
   it_behaves_like "a model with a purchase order number"
 
+  it_behaves_like "a connection-resolvable billing object", fallback: true do
+    let(:resolvable) { create(:wallet_transaction) }
+  end
+
   describe "validations" do
     it { is_expected.to validate_presence_of(:priority) }
     it { is_expected.to validate_inclusion_of(:priority).in_range(1..50) }
@@ -52,22 +56,36 @@ RSpec.describe WalletTransaction do
     it { is_expected.to belong_to(:billing_entity).optional }
     it { is_expected.to have_many(:consumptions).class_name("WalletTransactionConsumption").with_foreign_key(:inbound_wallet_transaction_id).inverse_of(:inbound_wallet_transaction).dependent(:destroy) }
     it { is_expected.to have_many(:fundings).class_name("WalletTransactionConsumption").with_foreign_key(:outbound_wallet_transaction_id).inverse_of(:outbound_wallet_transaction).dependent(:destroy) }
+    it { is_expected.to have_many(:billing_object_connections).dependent(:destroy) }
     it { is_expected.to have_many(:applied_invoice_custom_sections).class_name("WalletTransaction::AppliedInvoiceCustomSection").dependent(:destroy) }
     it { is_expected.to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section) }
   end
 
   describe "enums" do
-    it "defines expected enum values" do
-      expect(described_class.defined_enums).to include(
-        "status" => hash_including("pending", "settled", "failed"),
-        "transaction_status" => hash_including("purchased", "granted", "voided", "invoiced"),
-        "transaction_type" => hash_including("inbound", "outbound"),
-        "source" => {"manual" => 0, "interval" => 1, "threshold" => 2, "x402" => 3}
-      )
+    it do
+      expect(subject).to define_enum_for(:status).with_values(%i[pending settled failed])
+      expect(subject).to define_enum_for(:transaction_status).with_values(%i[purchased granted voided invoiced])
+      expect(subject).to define_enum_for(:transaction_type).with_values(%i[inbound outbound])
+      expect(subject).to define_enum_for(:source).with_values(%i[manual interval threshold x402])
     end
   end
 
   describe "Scopes" do
+    describe ".pending" do
+      let(:wallet) { create(:wallet) }
+      let(:pending_transaction) { create(:wallet_transaction, wallet:, status: :pending) }
+
+      before do
+        pending_transaction
+        create(:wallet_transaction, wallet:, status: :settled)
+        create(:wallet_transaction, :failed, wallet:)
+      end
+
+      it "returns only pending transactions" do
+        expect(described_class.pending).to eq([pending_transaction])
+      end
+    end
+
     describe ".available_inbound" do
       let(:wallet) { create(:wallet) }
       let(:inbound_settled_available) { create(:wallet_transaction, wallet:, transaction_type: :inbound, status: :settled, remaining_amount_cents: 1000) }
@@ -169,6 +187,14 @@ RSpec.describe WalletTransaction do
         # 5000 cents = 50.00 EUR, at rate 2.00 => 25.0 credits
         expect(transaction.remaining_credit_amount).to eq("25.0")
       end
+    end
+  end
+
+  describe "#customer" do
+    subject(:wallet_transaction) { build(:wallet_transaction) }
+
+    it "is the customer of the wallet" do
+      expect(wallet_transaction.customer).to eq(wallet_transaction.wallet.customer)
     end
   end
 end
