@@ -43,6 +43,7 @@ class ContractWalletTransactionsQuery < BaseQuery
     escaped_term = "%#{CatalogWalletTransaction.sanitize_sql_like(search_term)}%"
     credit_allocations = CatalogWalletCreditAllocation.with_discarded.where(organization:)
       .where("catalog_wallet_credit_allocations.code ILIKE ?", escaped_term)
+    credit_allocations = credit_allocations.where(catalog_wallet_id: filters.contract_wallet_id) if filters.contract_wallet_id.present?
 
     matches = scope.where("catalog_wallet_transactions.external_id ILIKE ?", escaped_term)
       .or(scope.where(credit_allocation_id: credit_allocations.select(:id)))

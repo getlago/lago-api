@@ -222,6 +222,15 @@ describe ContractWalletTransactionsQuery, type: :query do
       end
     end
 
+    context "when no wallet is given" do
+      let(:filters) { {} }
+      let(:search_term) { "monthly" }
+
+      it "matches the credit allocations of the organization" do
+        expect(result.wallet_transactions).to eq([grant])
+      end
+    end
+
     context "when the credit allocation was removed" do
       let(:search_term) { "legacy" }
       let(:removed_grant) do
