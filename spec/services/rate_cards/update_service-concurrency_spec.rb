@@ -52,6 +52,18 @@ RSpec.describe RateCards::UpdateService, transaction: false do
     expect(rate_card.reload.currency).to eq("EUR")
   end
 
+  it "refuses another currency when the card gets its first rate" do
+    call_during do
+      RateCardRates::CreateService.call!(
+        rate_card: RateCard.find(rate_card.id),
+        params: {code: "first", rate_model: "standard", rate_properties: {"amount" => "10"}, billing_interval_unit: "month"}
+      )
+    end
+
+    expect(result.error.messages).to eq(currency: ["not_editable_with_rates"])
+    expect(rate_card.reload.currency).to eq("EUR")
+  end
+
   it "answers not found when the card is deleted" do
     call_during { RateCards::DestroyService.call!(rate_card: RateCard.find(rate_card.id)) }
 
