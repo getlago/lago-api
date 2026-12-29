@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "csv"
 require_relative "../../task_prompt"
 
 # rubocop:disable Rails/Output,Rails/Exit
@@ -77,6 +78,48 @@ namespace :recipes do
 
       puts ""
       puts "Done. #{organization.name} cleanup complete."
+    end
+
+    desc "List the billing periods skipped while an organization was deactivated, so they can be billed by hand"
+    task skipped_billing_periods: :environment do
+      Rails.logger.level = Logger::Severity::ERROR
+
+      organization = TaskPrompt.ask_for_organization
+      abort "#{organization.name} was never reactivated: no skipped period." if organization.billing_pauses.none?
+      if organization.billing_pauses.unsettled.exists?
+        abort "The last reactivation of #{organization.name} is still being processed: run the task again later."
+      end
+
+      periods = Organizations::SkippedBillingPeriodsService.call!(organization:).periods
+      if periods.empty?
+        puts "No billing period was skipped."
+        next
+      end
+
+      default_path = Rails.root.join("tmp", "skipped_billing_periods_#{organization.id}_#{Time.current.to_i}.csv").to_s
+      csv_path = TaskPrompt.ask("CSV output path [#{default_path}]: ")
+      csv_path = default_path if csv_path.empty?
+
+      content = CSV.generate do |csv|
+        csv << periods.first.to_h.keys
+        periods.each do |period|
+          csv << period.to_h.values.map do |value|
+            case value
+            when Time then value.utc.iso8601
+            when Array then value.join(" ")
+            else value
+            end
+          end
+        end
+      end
+      File.write(csv_path, content)
+
+      puts ""
+      puts content
+      puts ""
+      puts "#{periods.size} skipped period(s), #{periods.count { it.events_before_deactivation_count.positive? }} with " \
+        "usage from before the deactivation."
+      puts "CSV: #{csv_path}"
     end
   end
 end
