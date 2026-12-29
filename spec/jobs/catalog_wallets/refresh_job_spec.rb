@@ -379,6 +379,67 @@ describe CatalogWallets::RefreshJob do
       end
     end
 
+    context "when the customer is linked to Fonoa" do
+      let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR", country: "FR") }
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+      # One event on the 150 EUR card, taxed at 10 %.
+      let(:calculation) do
+        {
+          data: {
+            result: {
+              total_net: "150.0",
+              total_taxes: [{type: "indirect", tax_type: "VAT", amount: "15.0"}],
+              items: [{id: "1", indirect_tax_amount: "15.0", tax_breakdown: [{name: "VAT", rate: "0.1", amount: "15.0", type: "vat"}]}]
+            }
+          }
+        }
+      end
+
+      before do
+        create(:fonoa_customer, integration:, customer:)
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        stub_request(:post, calculations_url)
+          .to_return(status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"})
+      end
+
+      it "refreshes the wallet with the Fonoa taxes and clears the flag" do
+        perform
+
+        expect(wallet.reload.ongoing_balance_cents).to eq(24_000 - 16_500)
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body).dig("transaction", "description") == "lago_contract_usage:#{contract.external_id}"
+        }.once
+      end
+
+      context "when Fonoa is down" do
+        before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+        it "retries the job, then raises with the contract flagged and no sync written" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(contract) }.to raise_error(Integrations::Fonoa::TransientError)
+          end
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+      end
+
+      context "when Fonoa throttles the request" do
+        before { stub_request(:post, calculations_url).to_return(status: 429, body: "") }
+
+        it "retries the job, then gives up without raising, with the contract flagged and no sync written" do
+          assert_performed_jobs(10, only: [described_class]) do
+            expect { described_class.perform_later(contract) }.not_to raise_error
+          end
+
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+      end
+    end
+
     context "when a second ledger move lands while the first one's refresh ends" do
       let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:awaiting_wallet_refresh) { false }
