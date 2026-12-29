@@ -30,9 +30,10 @@ module DailyUsages
     attr_reader :subscription, :from_date, :dry_run
 
     def affected_daily_usages
-      # The row preceding from_date in the same period is the reference of the first row in range
+      # The row preceding from_date in the same period is the reference of the first row in range.
+      # The day of margin keeps a termination on from_date in a timezone ahead of UTC: it can end the day before in UTC.
       daily_usages = subscription.daily_usages
-        .where("to_datetime >= ?", from_date)
+        .where("to_datetime >= ?", from_date - 1.day)
         .order(:from_datetime, :usage_date)
 
       daily_usages.group_by(&:from_datetime).values.flat_map do |period_usages|

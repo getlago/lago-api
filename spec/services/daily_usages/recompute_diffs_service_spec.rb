@@ -168,6 +168,24 @@ RSpec.describe DailyUsages::RecomputeDiffsService do
     end
   end
 
+  context "when the termination is on from_date in a timezone ahead of UTC" do
+    let(:from_date) { Date.new(2025, 3, 3) }
+    let(:filters_after_edit) { filters_before_edit }
+
+    let!(:edited_day) do
+      create_daily_usage(
+        Date.new(2025, 3, 3),
+        usage_payload(filters_after_edit, 1100),
+        period: [from_datetime, Time.zone.parse("2025-03-02T20:00:00Z")]
+      )
+    end
+
+    it "recomputes the termination day's diff" do
+      expect(recompute_service.call.daily_usages).to eq([edited_day])
+      expect(edited_day.reload.usage_diff["amount_cents"]).to eq(100)
+    end
+  end
+
   context "when the previous row belongs to another billing period" do
     let!(:edited_day) do
       create_daily_usage(
