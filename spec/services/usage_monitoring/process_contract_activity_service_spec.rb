@@ -276,6 +276,36 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
         expect(alert.reload).to have_attributes(previous_value: 3, last_processed_at:)
         expect(contract_activity_kept?).to be(false)
       end
+
+      it "keeps the activity that the billing run tracks while the usage is read" do
+        allow(Contracts::CurrentUsageService).to receive(:call!).and_wrap_original do |original, **args|
+          original.call(**args).tap do
+            UsageMonitoring::TrackLifetimeAlertActivitiesService.call!(organization:, contracts: Contract.where(id: contract.id))
+          end
+        end
+
+        expect(result).to be_success
+
+        expect(contract_activity_kept?).to be(false)
+        expect(UsageMonitoring::ContractActivity.where(contract:).sole).to have_attributes(enqueued: false)
+      end
+    end
+
+    context "when only a fixed card waits for the billing run" do
+      let(:fixed_rate_card) { create(:rate_card, :with_rate, organization:, product: create(:product, :fixed, organization:)) }
+
+      before do
+        bill("2027-02-01", "2027-03-01", 2)
+        contract_rate_card.update!(next_billing_at: Time.zone.parse("2027-04-01"))
+        create(:contract_rate_card, organization:, contract:, rate_card: fixed_rate_card,
+          effective_date: Date.new(2027, 1, 1), next_billing_at: Time.zone.parse("2027-03-01"))
+      end
+
+      it "evaluates the alert, which does not read that card" do
+        expect(result).to be_success
+
+        expect(alert.reload).to have_attributes(previous_value: 1 + 2 + 1, last_processed_at: now) # billed + the Mar 1 event
+      end
     end
   end
 

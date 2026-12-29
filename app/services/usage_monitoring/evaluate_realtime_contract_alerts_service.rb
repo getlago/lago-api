@@ -63,8 +63,8 @@ module UsageMonitoring
 
       # The billing run tracks the contract for the sweep once it wrote the fees the held lifetime alerts wait for
       alerts = alerts_moved_by_codes
-      held = contract.lifetime_alerts_held?(alerts, measured_at)
-      alerts = alerts.reject(&:window_lifetime?) if held
+      held = contract.alerts_awaiting_billing(alerts, measured_at)
+      alerts -= held
       return skip(:billing_pending) if alerts.empty?
 
       usage = Contracts::CurrentUsageService.call!(
@@ -84,7 +84,7 @@ module UsageMonitoring
 
       process(served_alerts, usage, measured_at)
 
-      result.reason = (:events_path if events_alerts.any?) || (:billing_pending if held)
+      result.reason = (:events_path if events_alerts.any?) || (:billing_pending if held.any?)
       result.outcome = result.reason ? :partial : :evaluated
     end
 

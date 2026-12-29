@@ -53,14 +53,14 @@ module UsageMonitoring
     end
 
     def cards_in_scope(usage)
-      usage.rate_card_usages.select do |card_usage|
-        rate_card = card_usage.contract_rate_card.rate_card
+      usage.rate_card_usages.select { rate_card_in_scope?(it.contract_rate_card.rate_card) }
+    end
 
-        if product_id.nil?
-          rate_card.product.metered?
-        else
-          rate_card.in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
-        end
+    def rate_card_in_scope?(rate_card)
+      if product_id.nil?
+        rate_card.product.metered?
+      else
+        rate_card.in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
       end
     end
 
