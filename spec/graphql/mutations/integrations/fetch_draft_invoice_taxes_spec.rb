@@ -297,6 +297,28 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       }.once
     end
 
+    context "when the form names another billing entity" do
+      subject(:result) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {customerId: fonoa_customer.id, billingEntityId: billing_entity.id, currency:, fees:}}
+        )
+      end
+
+      let(:billing_entity) { create(:billing_entity, organization:, code: "entity_de", country: "DE") }
+
+      it "sends that billing entity as the supplier" do
+        result
+
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["supplier"].values_at("id", "country") == ["entity_de", "de"]
+        }.once
+      end
+    end
+
     context "when a fee has no display name" do
       before { fees.first.delete(:invoiceDisplayName) }
 

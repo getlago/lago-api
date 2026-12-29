@@ -40,10 +40,8 @@ module Mutations
       # One-off invoices previewed from the UI are not persisted yet, so we build lightweight
       # stand-ins exposing only the subset of the Invoice / Fee interface used by tax reporting.
       # They fail loudly if tax reporting starts reading an attribute we did not anticipate.
-      DraftInvoice = Data.define(:issuing_date, :currency, :customer) do
+      DraftInvoice = Data.define(:issuing_date, :currency, :customer, :billing_entity) do
         def id = nil
-
-        delegate :billing_entity, to: :customer
 
         def voided? = false
 
@@ -80,7 +78,9 @@ module Mutations
         DraftInvoice.new(
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
           currency: args[:currency],
-          customer:
+          customer:,
+          # The invoice is created for the billing entity chosen in the form, the customer's one by default.
+          billing_entity: current_organization.billing_entities.find_by(id: args[:billing_entity_id]) || customer.billing_entity
         )
       end
 
