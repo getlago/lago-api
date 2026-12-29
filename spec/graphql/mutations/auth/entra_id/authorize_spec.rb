@@ -32,6 +32,25 @@ RSpec.describe Mutations::Auth::EntraId::Authorize do
     expect(response["url"]).to include(entra_id_integration.tenant_id)
   end
 
+  it "returns the PKCE challenge without the verifier", cache: :memory do
+    result = execute_graphql(
+      query: mutation,
+      variables: {
+        input: {
+          email: "foo@#{entra_id_integration.domain}"
+        }
+      }
+    )
+
+    url_params = Rack::Utils.parse_query(URI.parse(result["data"]["entraIdAuthorize"]["url"]).query)
+    code_verifier = Rails.cache.read(url_params["state"])["code_verifier"]
+
+    expect(url_params["code_challenge_method"]).to eq("S256")
+    expect(url_params["code_challenge"]).to be_present
+    expect(code_verifier).to be_present
+    expect(result.to_h.to_json).not_to include(code_verifier)
+  end
+
   context "when email domain is not configured with an integration" do
     it "returns an error" do
       result = execute_graphql(

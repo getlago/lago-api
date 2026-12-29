@@ -17,9 +17,21 @@ module Auth
       state.is_a?(String) && state.valid_encoding? && state.match?(Regex::UUID)
     end
 
-    # Caches the state that `consume_sso_state` reads.
+    # Caches the state that `consume_sso_state` reads, and returns the PKCE params of the authorize url.
+    # The url carries the S256 challenge of RFC 7636, so the provider can check the verifier later. The verifier is
+    # a secret: it stays out of the url and of `result`.
     def store_sso_state(state, email:)
-      Rails.cache.write(state, {"email" => email, "integration_id" => sso_integration.id}, expires_in: 90.seconds)
+      code_verifier = SecureRandom.urlsafe_base64(32)
+      Rails.cache.write(
+        state,
+        {"email" => email, "integration_id" => sso_integration.id, "code_verifier" => code_verifier},
+        expires_in: 90.seconds
+      )
+
+      {
+        code_challenge: Base64.urlsafe_encode64(OpenSSL::Digest::SHA256.digest(code_verifier), padding: false),
+        code_challenge_method: "S256"
+      }
     end
 
     # Two callbacks can read the same state, but only one deletes it: the delete decides which one continues.
