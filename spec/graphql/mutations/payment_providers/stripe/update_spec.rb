@@ -15,6 +15,7 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Update do
           supports3ds
           requireTermsOfServiceConsent
           sellerProfile
+          invoiceInStripe
         }
       }
     GQL
@@ -54,6 +55,44 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Update do
     expect(result_data["supports3ds"]).to eq(true)
     expect(result_data["requireTermsOfServiceConsent"]).to eq(true)
     expect(result_data["sellerProfile"]).to eq("profile_test_123")
+    expect(result_data["invoiceInStripe"]).to eq(false)
+    expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+  end
+
+  context "when invoice in Stripe is sent" do
+    def update(invoice_in_stripe)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {id: stripe_provider.id, invoiceInStripe: invoice_in_stripe}}
+      )
+    end
+
+    it "turns the option on and refreshes the webhook endpoint once committed" do
+      result = nil
+
+      expect { result = update(true) }
+        .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+      expect(result["data"]["updateStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
+      expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+    end
+
+    context "when the option is on" do
+      let(:stripe_provider) { create(:stripe_provider, organization: membership.organization, invoice_in_stripe: true) }
+
+      it "turns the option off on null and refreshes the webhook endpoint once committed" do
+        result = nil
+
+        expect { result = update(nil) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+        expect(result["data"]["updateStripePaymentProvider"]["invoiceInStripe"]).to eq(false)
+        expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+      end
+    end
   end
 
   context "when a secret key is sent" do

@@ -18,6 +18,7 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
           supports3ds
           requireTermsOfServiceConsent
           sellerProfile
+          invoiceInStripe
         }
       }
     GQL
@@ -63,6 +64,20 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
     expect(result_data["supports3ds"]).to eq(true)
     expect(result_data["requireTermsOfServiceConsent"]).to eq(true)
     expect(result_data["sellerProfile"]).to eq("profile_test_123")
+    expect(result_data["invoiceInStripe"]).to eq(false)
+  end
+
+  it "stores invoice in Stripe when it is sent" do
+    result = execute_graphql(
+      current_user: membership.user,
+      current_organization: membership.organization,
+      permissions: required_permission,
+      query: mutation,
+      variables: {input: {secretKey: secret_key, code:, name:, invoiceInStripe: true}}
+    )
+
+    expect(result["data"]["addStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
+    expect(membership.organization.stripe_payment_providers.sole.invoice_in_stripe).to be(true)
   end
 
   context "with a sandbox organization" do

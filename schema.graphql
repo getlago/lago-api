@@ -817,6 +817,7 @@ input AddStripePaymentProviderInput {
   """
   clientMutationId: String
   code: String!
+  invoiceInStripe: Boolean
   name: String!
   requireTermsOfServiceConsent: Boolean
   secretKey: String
@@ -17624,6 +17625,7 @@ enum StatusTypeEnum {
 type StripeProvider {
   code: String!
   id: ID!
+  invoiceInStripe: Boolean!
   name: String!
   requireTermsOfServiceConsent: Boolean
   secretKey: ObfuscatedString
@@ -20072,6 +20074,7 @@ input UpdateStripePaymentProviderInput {
   code: String
   flowId: String
   id: ID!
+  invoiceInStripe: Boolean
   name: String
   requireTermsOfServiceConsent: Boolean
   secretKey: String
