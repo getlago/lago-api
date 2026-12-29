@@ -11,8 +11,8 @@ module Mutations
 
         type Types::Payloads::LoginUserType
 
-        def resolve(code:, invite_token:, state:)
-          result = ::Auth::EntraId::AcceptInviteService.call(code:, invite_token:, state:)
+        def resolve(code:, invite_token:, state:, state_secret: nil)
+          result = ::Auth::EntraId::AcceptInviteService.call(code:, invite_token:, state:, state_secret:)
 
           result.success? ? result : result_error(result)
         end

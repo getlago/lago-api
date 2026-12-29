@@ -338,6 +338,119 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
       end
     end
 
+    context "when the state holds a state secret hash" do
+      subject(:result) { described_class.call(code:, state:, state_secret:) }
+
+      let(:cached_state) { {"email" => "foo@bar.com", "state_secret_hash" => state_secret_hash} }
+      let(:state_secret_hash) { "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a" }
+      let(:state_secret) { "A" * 43 }
+
+      it "logs the user in with the matching secret" do
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(result.token).to be_present
+      end
+
+      context "when the secret has the maximum length" do
+        let(:state_secret_hash) { "b6ac3cc10386331c765f04f041c147d0f278f2aed8eaa021e2d0057fc6f6ff9e" }
+        let(:state_secret) { "A" * 128 }
+
+        it "logs the user in" do
+          expect(result).to be_success
+        end
+      end
+
+      [
+        ["nil", nil],
+        ["empty", ""],
+        ["wrong", "B" * 43],
+        ["the hash itself", "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"]
+      ].each do |description, refused_secret|
+        context "when the secret is #{description}" do
+          let(:state_secret) { refused_secret }
+
+          it "returns invalid_state_secret, consumes the state and creates no user" do
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["invalid_state_secret"]})
+            expect(LagoHttpClient::Client).not_to have_received(:new)
+            expect(Rails.cache.exist?(state)).to be(false)
+            expect(User.where(email: "foo@bar.com")).to be_empty
+            expect(entra_id_integration.organization.memberships).to be_empty
+
+            retried_result = described_class.call(code:, state:, state_secret: "A" * 43)
+            expect(retried_result.error.messages).to eq({base: ["state_not_found"]})
+          end
+        end
+      end
+
+      [
+        ["is empty", "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+        ["is over 128 characters", "A" * 129, "e7118c3a89bf814ded2ab232303565239253f59fdea93e27d0206e175492e3a7"]
+      ].each do |description, refused_secret, matching_hash|
+        context "when the secret #{description} and the state holds its hash" do
+          let(:state_secret_hash) { matching_hash }
+          let(:state_secret) { refused_secret }
+
+          it "returns invalid_state_secret and creates no user" do
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["invalid_state_secret"]})
+            expect(LagoHttpClient::Client).not_to have_received(:new)
+            expect(Rails.cache.exist?(state)).to be(false)
+            expect(User.where(email: "foo@bar.com")).to be_empty
+            expect(entra_id_integration.organization.memberships).to be_empty
+          end
+        end
+      end
+
+      context "when the secret is wrong" do
+        let(:state_secret) { "B" * 43 }
+
+        it "compares the hashes in constant time" do
+          allow(ActiveSupport::SecurityUtils).to receive(:secure_compare).and_call_original
+
+          expect(result.error.messages).to eq({base: ["invalid_state_secret"]})
+          expect(ActiveSupport::SecurityUtils).to have_received(:secure_compare)
+            .with("412dc46cc9e3cb26f29f7c1415c556349af62904c5d15b0a2d8cfdc5cfa22b34", state_secret_hash)
+        end
+      end
+
+      context "when the secret is wrong and the code is blank" do
+        let(:state_secret) { "B" * 43 }
+        let(:code) { "" }
+
+        it "returns invalid_state_secret" do
+          expect(result.error.messages).to eq({base: ["invalid_state_secret"]})
+        end
+      end
+
+      context "when the state has no usable email" do
+        let(:cached_state) { {"state_secret_hash" => state_secret_hash} }
+
+        it "returns state_not_found" do
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+        end
+      end
+    end
+
+    context "when the state holds no state secret hash" do
+      [
+        ["a bare email", "foo@bar.com"],
+        ["a Hash without the key", {"email" => "foo@bar.com"}]
+      ].each do |description, payload|
+        context "with #{description}" do
+          let(:cached_state) { payload }
+
+          it "logs the user in without a secret" do
+            expect(described_class.call(code:, state:)).to be_success
+          end
+
+          it "logs the user in and ignores a received secret" do
+            expect(described_class.call(code:, state:, state_secret: "A" * 43)).to be_success
+          end
+        end
+      end
+    end
+
     context "when the state Hash has no usable email" do
       [
         ["no email", {"integration_id" => "x"}],

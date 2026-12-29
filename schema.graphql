@@ -8252,6 +8252,11 @@ input EntraIdAcceptInviteInput {
   code: String!
   inviteToken: String!
   state: String!
+
+  """
+  Secret whose SHA-256 was sent as stateSecretHash, at most 128 characters
+  """
+  stateSecret: String
 }
 
 type EntraIdAuthorize {
@@ -8268,6 +8273,11 @@ input EntraIdAuthorizeInput {
   clientMutationId: String
   email: String!
   inviteToken: String
+
+  """
+  SHA-256 of the state secret, as 64 lower-case hexadecimal characters
+  """
+  stateSecretHash: String
 }
 
 type EntraIdIntegration {
@@ -8292,6 +8302,11 @@ input EntraIdLoginInput {
   clientMutationId: String
   code: String!
   state: String!
+
+  """
+  Secret whose SHA-256 was sent as stateSecretHash, at most 128 characters
+  """
+  stateSecret: String
 }
 
 enum ErrorCodesEnum {
@@ -13277,6 +13292,11 @@ input OktaAcceptInviteInput {
   code: String!
   inviteToken: String!
   state: String!
+
+  """
+  Secret whose SHA-256 was sent as stateSecretHash, at most 128 characters
+  """
+  stateSecret: String
 }
 
 """
@@ -13289,6 +13309,11 @@ input OktaAuthorizeInput {
   clientMutationId: String
   email: String!
   inviteToken: String
+
+  """
+  SHA-256 of the state secret, as 64 lower-case hexadecimal characters
+  """
+  stateSecretHash: String
 }
 
 type OktaIntegration {
@@ -13312,6 +13337,11 @@ input OktaLoginInput {
   clientMutationId: String
   code: String!
   state: String!
+
+  """
+  Secret whose SHA-256 was sent as stateSecretHash, at most 128 characters
+  """
+  stateSecret: String
 }
 
 enum OnTerminationCreditNoteEnum {

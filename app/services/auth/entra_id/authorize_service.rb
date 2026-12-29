@@ -7,17 +7,20 @@ module Auth
     class AuthorizeService < BaseService
       Result = BaseResult[:entra_id_integration, :invite, :url]
 
-      def initialize(email:, invite_token: nil)
+      def initialize(email:, invite_token: nil, state_secret_hash: nil)
         @email = email
         @invite_token = invite_token
+        @state_secret_hash = state_secret_hash
 
         super
       end
 
       def call
+        raise ValidationError, "invalid_state_secret_hash" unless valid_sso_state_secret_hash?(state_secret_hash)
+
         check_invite(email) if invite_token.present?
         check_entra_id_integration(email)
-        flow_params = issue_sso_state(state, email:)
+        flow_params = issue_sso_state(state, email:, state_secret_hash:)
 
         params = {
           client_id: result.entra_id_integration.client_id,
@@ -42,7 +45,7 @@ module Auth
 
       private
 
-      attr_reader :email, :invite_token
+      attr_reader :email, :invite_token, :state_secret_hash
 
       def state
         @state ||= SecureRandom.uuid

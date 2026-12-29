@@ -85,6 +85,67 @@ RSpec.describe Mutations::Auth::Okta::Authorize do
     end
   end
 
+  context "with a state secret hash", cache: :memory do
+    let(:state_secret_hash) { "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a" }
+    let(:log_output) { StringIO.new }
+    let(:result) do
+      execute_graphql(
+        query: mutation,
+        variables: {input: {email: "foo@#{okta_integration.domain}", stateSecretHash: state_secret_hash}}
+      )
+    end
+    let(:url) { result["data"]["oktaAuthorize"]["url"] }
+    let(:cached_state) { Rails.cache.read(Rack::Utils.parse_query(URI.parse(url).query)["state"]) }
+
+    before do
+      okta_integration
+      allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+      allow(Rails.cache).to receive(:write).and_call_original
+    end
+
+    it "stores the hash in the state and exposes it nowhere" do
+      expect(url).to be_present
+      expect(cached_state["state_secret_hash"]).to eq(state_secret_hash)
+      expect(result.to_h.to_json).not_to include(state_secret_hash)
+      expect(log_output.string).not_to include(state_secret_hash)
+    end
+
+    context "when the hash is null" do
+      let(:state_secret_hash) { nil }
+
+      it "returns the url and stores no hash" do
+        expect(url).to be_present
+        expect(cached_state).to include("email" => "foo@#{okta_integration.domain}")
+        expect(cached_state).not_to have_key("state_secret_hash")
+      end
+    end
+
+    context "when the hash is malformed" do
+      let(:state_secret_hash) { "0F007385B6F9D4B7EEB2748605AFE1A984A0A3BFA3F014D09E2A784CE9E5CD1A" }
+
+      it "returns an error, caches nothing and exposes the value nowhere" do
+        response = result["errors"].first["extensions"]
+
+        expect(response["status"]).to eq(422)
+        expect(response["details"]["base"]).to eq(["invalid_state_secret_hash"])
+        expect(result.dig("data", "oktaAuthorize", "url")).to be_nil
+        expect(Rails.cache).not_to have_received(:write)
+        expect(result.to_h.to_json).not_to include(state_secret_hash)
+        expect(log_output.string).not_to include(state_secret_hash)
+      end
+    end
+
+    context "when the hash is empty" do
+      let(:state_secret_hash) { "" }
+
+      it "returns an error and caches nothing" do
+        expect(result["errors"].first["extensions"]["details"]["base"]).to eq(["invalid_state_secret_hash"])
+        expect(result.dig("data", "oktaAuthorize", "url")).to be_nil
+        expect(Rails.cache).not_to have_received(:write)
+      end
+    end
+  end
+
   context "when invite token is provided" do
     let(:invite) { create(:invite, email: "foo@#{okta_integration.domain}") }
 

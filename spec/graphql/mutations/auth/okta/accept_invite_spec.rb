@@ -179,6 +179,80 @@ RSpec.describe Mutations::Auth::Okta::AcceptInvite, :premium, cache: :memory do
       expect(callback_result.to_h.to_json).not_to include(code_verifier)
     end
 
+    context "with a state secret hash" do
+      let(:state_secret) { "A" * 43 }
+      let(:state_secret_hash) { "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a" }
+      let(:authorize_result) do
+        execute_graphql(
+          query: authorize_mutation,
+          variables: {input: {email: "foo@bar.com", inviteToken: invite.token, stateSecretHash: state_secret_hash}}
+        )
+      end
+
+      def callback(**secret_input)
+        execute_graphql(
+          query: mutation,
+          variables: {input: {state: authorize_params["state"], code: "code", inviteToken: invite.token, **secret_input}}
+        )
+      end
+
+      it "completes the invite acceptance with the matching secret and returns neither value" do
+        result = callback(stateSecret: state_secret)
+
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["oktaAcceptInvite"]).to match("user" => {"email" => "foo@bar.com"}, "token" => be_present)
+        [authorize_result, result].each do |response|
+          expect(response.to_h.to_json).not_to include(state_secret)
+          expect(response.to_h.to_json).not_to include(state_secret_hash)
+        end
+      end
+
+      [
+        ["missing", {}],
+        ["null", {stateSecret: nil}],
+        ["wrong", {stateSecret: "B" * 43}]
+      ].each do |description, secret_input|
+        it "refuses the invite acceptance whose secret is #{description} and consumes the state" do
+          response = callback(**secret_input)["errors"].first["extensions"]
+
+          expect(response["status"]).to eq(422)
+          expect(response["details"]["base"]).to eq(["invalid_state_secret"])
+          expect(lago_http_client).not_to have_received(:post_url_encoded)
+          expect(lago_http_client).not_to have_received(:get)
+          expect(invite.reload).to be_pending
+
+          retried_response = callback(stateSecret: state_secret)["errors"].first["extensions"]
+          expect(retried_response["details"]["base"]).to eq(["state_not_found"])
+        end
+      end
+
+      context "with captured logs" do
+        let(:log_output) { StringIO.new }
+
+        before { allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output)) }
+
+        it "exposes neither a wrong secret nor the hash" do
+          result = callback(stateSecret: "B" * 43)
+
+          expect(result["errors"].first["extensions"]["details"]["base"]).to eq(["invalid_state_secret"])
+          ["B" * 43, state_secret_hash].each do |private_value|
+            expect(result.to_h.to_json).not_to include(private_value)
+            expect(log_output.string).not_to include(private_value)
+          end
+        end
+      end
+    end
+
+    it "ignores a state secret when authorize received no hash" do
+      result = execute_graphql(
+        query: mutation,
+        variables: {input: {state: authorize_params["state"], code: "code", inviteToken: invite.token, stateSecret: "A" * 43}}
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["oktaAcceptInvite"]).to match("user" => {"email" => "foo@bar.com"}, "token" => be_present)
+    end
+
     context "when the identity provider refuses the verifier" do
       let(:log_output) { StringIO.new }
       let(:provider_error) do

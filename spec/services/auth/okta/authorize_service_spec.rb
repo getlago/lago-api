@@ -108,6 +108,68 @@ RSpec.describe Auth::Okta::AuthorizeService do
       end
     end
 
+    context "with a state secret hash", cache: :memory do
+      subject(:result) { described_class.call(email:, invite_token:, state_secret_hash:) }
+
+      let(:invite_token) { nil }
+      let(:state_secret_hash) { "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a" }
+      let(:cached_state) { Rails.cache.read(Rack::Utils.parse_query(URI.parse(result.url).query)["state"]) }
+
+      it "stores the hash in the state and keeps it out of the url" do
+        expect(result).to be_success
+        expect(cached_state).to match(
+          "email" => email,
+          "integration_id" => okta_integration.id,
+          "code_verifier" => an_instance_of(String),
+          "nonce" => an_instance_of(String),
+          "state_secret_hash" => state_secret_hash
+        )
+        expect(result.url).not_to include(state_secret_hash)
+      end
+
+      context "with an invite token" do
+        let(:invite_token) { create(:invite, email:).token }
+
+        it "stores the hash in the state" do
+          expect(result).to be_success
+          expect(cached_state["state_secret_hash"]).to eq(state_secret_hash)
+        end
+      end
+
+      context "when the hash is nil" do
+        let(:state_secret_hash) { nil }
+
+        it "stores a state without the key" do
+          expect(result).to be_success
+          expect(cached_state.keys).to eq(%w[email integration_id code_verifier nonce])
+        end
+      end
+
+      [
+        ["empty", ""],
+        ["63 characters long", "a" * 63],
+        ["65 characters long", "a" * 65],
+        ["in upper case", "A" * 64],
+        ["not hexadecimal", "g" * 64],
+        ["followed by a newline", "#{"a" * 64}\n"],
+        ["preceded by another line", "b\n#{"a" * 64}"],
+        ["not valid UTF-8", "\xff" * 64]
+      ].each do |description, malformed_hash|
+        context "when the hash is #{description}" do
+          let(:state_secret_hash) { malformed_hash }
+
+          before { allow(Rails.cache).to receive(:write).and_call_original }
+
+          it "returns invalid_state_secret_hash without a url and caches nothing" do
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["invalid_state_secret_hash"]})
+            expect(result.url).to be_nil
+            expect(Rails.cache).not_to have_received(:write)
+          end
+        end
+      end
+    end
+
     context "when domain is not configured with an integration" do
       let(:email) { "foo@bar.com" }
 
