@@ -317,6 +317,7 @@ RSpec.describe Contracts::UpdateService do
     end
 
     context "when the contract stops following its plan" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:) }
       let(:sync_from_plan) { false }
       let(:plan_tax) { create(:tax, organization:) }
@@ -878,6 +879,18 @@ RSpec.describe Contracts::UpdateService do
         expect(result).not_to be_success
         expect(result.error.messages[:contract]).to eq(["contract_locked"])
         expect(contract.reload.name).to be_nil
+      end
+
+      [true, false].each do |sync_from_plan|
+        context "with sync_from_plan changed to #{!sync_from_plan}" do
+          let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, sync_from_plan:) }
+          let(:params) { {sync_from_plan: !sync_from_plan} }
+
+          it "refuses it and leaves the contract" do
+            expect { result }.not_to change { contract.reload.attributes }
+            expect(result.error.messages).to eq(contract: ["contract_locked"])
+          end
+        end
       end
     end
   end
