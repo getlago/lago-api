@@ -461,7 +461,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
           transaction = JSON.parse(request.body)["transaction"]
           !transaction.key?("id") &&
             transaction["date"] == "2027-02-10T00:00:00+00:00" &&
-            transaction["description"] == "lago_contract_usage:#{contract.external_id}"
+            transaction["description"] == "lago_draft"
         }.once
       end
 

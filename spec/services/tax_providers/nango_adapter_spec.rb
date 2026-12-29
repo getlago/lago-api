@@ -27,12 +27,6 @@ RSpec.describe TaxProviders::NangoAdapter do
       expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call).with(invoice:)
     end
 
-    it "does not forward usage:" do
-      adapter.draft(invoice:, fees:, usage: build_stubbed(:subscription))
-
-      expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call).with(invoice:, fees:)
-    end
-
     it "refuses an unknown argument" do
       allow(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to receive(:call).and_call_original
 

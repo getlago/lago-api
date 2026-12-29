@@ -69,19 +69,6 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       end
     end
 
-    context "with an issuing date and a description" do
-      subject(:payload) do
-        described_class.new(
-          integration:, integration_customer:, invoice:, fees:, finalized:,
-          issuing_date: Date.new(2027, 1, 1), description: "lago_usage:sub_1"
-        )
-      end
-
-      it "sends them instead of the invoice's" do
-        expect(body[:transaction]).to include(date: "2027-01-01T00:00:00+01:00", description: "lago_usage:sub_1")
-      end
-    end
-
     context "when the invoice is not stored" do
       let(:invoice) { build(:invoice, organization:, billing_entity:, customer:, issuing_date:, currency: "EUR") }
 

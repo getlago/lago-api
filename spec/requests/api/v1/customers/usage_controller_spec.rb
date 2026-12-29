@@ -234,7 +234,7 @@ RSpec.describe Api::V1::Customers::UsageController do
       end
 
       context "with a Fonoa customer" do
-        let(:customer) { create(:customer, organization:, country: "FR", timezone: "Asia/Tokyo") }
+        let(:customer) { create(:customer, organization:, country: "FR") }
         let(:integration) { create(:fonoa_integration, organization:) }
         let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
         # The usage is 5 cents (see the graduated charge), taxed at 20 %: 1 cent.
@@ -250,8 +250,6 @@ RSpec.describe Api::V1::Customers::UsageController do
           }
         end
 
-        around { |test| travel_to(Time.utc(2026, 12, 31, 23, 30)) { test.run } }
-
         before do
           create(:fonoa_customer, integration:, customer:)
           create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
@@ -259,17 +257,14 @@ RSpec.describe Api::V1::Customers::UsageController do
             .to_return(status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"})
         end
 
-        it "returns the Fonoa taxes of today's usage" do
+        it "returns the Fonoa taxes of the usage" do
           subject
 
           expect(response).to have_http_status(:success)
           expect(json[:customer_usage]).to include(amount_cents: 5, taxes_amount_cents: 1, total_amount_cents: 6)
-          # 23:30 UTC on Dec 31 is already Jan 1 in Tokyo (UTC+9).
           expect(WebMock).to have_requested(:post, calculations_url).with { |request|
             transaction = JSON.parse(request.body)["transaction"]
-            !transaction.key?("id") &&
-              transaction["date"] == "2027-01-01T00:00:00+09:00" &&
-              transaction["description"] == "lago_usage:#{subscription.external_id}"
+            !transaction.key?("id") && transaction["description"] == "lago_draft"
           }.once
         end
 

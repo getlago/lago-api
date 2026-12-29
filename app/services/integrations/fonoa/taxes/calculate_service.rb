@@ -8,12 +8,9 @@ module Integrations
       class CalculateService < BaseService
         Result = BaseResult[:fees]
 
-        # issuing_date: and description: replace the invoice's in the payload (current usage is taxed today).
-        def initialize(invoice:, fees:, issuing_date: nil, description: nil)
+        def initialize(invoice:, fees:)
           @invoice = invoice
           @fees = fees
-          @issuing_date = issuing_date
-          @description = description
 
           super
         end
@@ -38,7 +35,7 @@ module Integrations
 
         private
 
-        attr_reader :invoice, :fees, :issuing_date, :description
+        attr_reader :invoice, :fees
 
         delegate :customer, to: :invoice
 
@@ -52,7 +49,7 @@ module Integrations
         end
 
         def payload
-          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees, issuing_date:, description:)
+          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees)
         end
 
         def fail_with(code:, message:)

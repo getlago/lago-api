@@ -58,21 +58,6 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     expect(IntegrationResource.where(syncable: invoice)).to be_empty
   end
 
-  context "with an issuing date and a description" do
-    subject(:result) do
-      described_class.call(invoice:, fees:, issuing_date: Date.new(2027, 1, 1), description: "lago_usage:sub_1")
-    end
-
-    it "sends them instead of the invoice's" do
-      result
-
-      expect(WebMock).to have_requested(:post, calculations_url).with { |req|
-        transaction = JSON.parse(req.body)["transaction"]
-        transaction["date"] == "2027-01-01T00:00:00+01:00" && transaction["description"] == "lago_usage:sub_1"
-      }
-    end
-  end
-
   context "when the customer is not stored" do
     let(:customer) do
       build(:customer, organization:, billing_entity:, country: "FR", timezone: "Europe/Paris").tap do |customer|
