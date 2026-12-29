@@ -93,11 +93,7 @@ module Invoices
     attr_accessor :invoice
 
     def skip_payment_gating_for_zero_amount
-      Subscriptions::ActivationRules::Payment::EvaluateService.call!(
-        rule: subscription.activation_rules.payment.sole,
-        status: :satisfied
-      )
-      Subscriptions::ActivationRules::ResolveSubscriptionStatusService.call!(subscription:)
+      Subscriptions::ActivationRules::Payment::SatisfyForZeroAmountService.call!(subscription:)
     end
 
     def fixed_charge_events
