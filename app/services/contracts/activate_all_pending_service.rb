@@ -15,7 +15,7 @@ module Contracts
       Contract.due_for_activation(timestamp)
         .joins(:customer)
         .where(customers: {deleted_at: nil})
-        .where.not(organization_id: Organization.pending_deletion.select(:id))
+        .open_to_new_billing
         .find_each { |contract| Contracts::ActivateJob.perform_later(contract) }
 
       result

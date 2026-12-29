@@ -10,6 +10,8 @@ class PaymentRequestMailer < ApplicationMailer
     @billing_entity = @payment_request.billing_entity
     @show_lago_logo = !@billing_entity.organization.remove_branding_watermark_enabled?
 
+    # `mail` would stop it too, but only after a payment link is created at the provider.
+    return if @payment_request.organization.billing_paused?
     return if @payment_request.email.blank?
     return if @billing_entity.email.blank?
 

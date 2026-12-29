@@ -35,6 +35,24 @@ RSpec.describe WalletTransactions::CreateJob do
     expect(wallet.wallet_transactions.pluck(:purchase_order_number)).to match_array(%w[PO-123 PO-123])
   end
 
+  context "when the organization was deactivated after the job was queued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:customer) { create(:customer, organization:) }
+
+    %w[threshold interval].each do |source|
+      it "does not create the #{source} top-up" do
+        expect { described_class.perform_now(organization_id: organization.id, params: params.merge(source: source.to_sym)) }
+          .not_to change(WalletTransaction, :count)
+      end
+    end
+
+    it "still creates a manual top-up" do
+      expect { described_class.perform_now(organization_id: organization.id, params:) }.to change(WalletTransaction, :count).by(2)
+    end
+  end
+
   describe "#lock_key_arguments" do
     let(:organization_id) { "org-123" }
     let(:wallet_id) { "wallet-456" }

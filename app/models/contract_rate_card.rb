@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class ContractRateCard < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Discard::Model
 

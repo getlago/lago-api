@@ -11,6 +11,9 @@ module WalletTransactions
 
     def perform(organization_id:, params:, unique_transaction: false)
       organization = Organization.find(organization_id)
+      # An automatic top-up queued before the deactivation.
+      return if AUTOMATIC_SOURCES.include?(params[:source].to_s) && organization.billing_paused?
+
       WalletTransactions::CreateFromParamsService.call!(organization:, params:)
     end
 

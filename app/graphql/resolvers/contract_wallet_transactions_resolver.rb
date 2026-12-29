@@ -22,17 +22,19 @@ module Resolvers
 
     argument :limit, Integer, required: false
     argument :page, Integer, required: false
+    argument :search_term, String, required: false
 
     type Types::ContractWalletTransactions::Object.collection_type, null: false
 
-    def resolve(contract_wallet_id:, page: nil, limit: nil, **filters)
+    def resolve(contract_wallet_id:, page: nil, limit: nil, search_term: nil, **filters)
       wallet = ::CatalogWallet.where(organization: current_organization).find_by(id: contract_wallet_id)
       return not_found_error(resource: "contract_wallet") unless wallet
 
       result = ::ContractWalletTransactionsQuery.call(
         organization: current_organization,
         pagination: {page:, limit:},
-        filters: {contract_wallet_id: wallet.id, **filters}.compact
+        filters: {contract_wallet_id: wallet.id, **filters}.compact,
+        search_term:
       )
 
       result.success? ? result.wallet_transactions : result_error(result)
