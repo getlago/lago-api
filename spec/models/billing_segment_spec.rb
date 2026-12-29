@@ -172,6 +172,14 @@ RSpec.describe BillingSegment do
         end
       end
 
+      context "when the contract has no start" do
+        let(:contract_started_at) { nil }
+
+        it "is the segment's start" do
+          expect(usage_started_at).to eq(started_at)
+        end
+      end
+
       context "with a recurring metric" do
         let(:recurring) { true }
 

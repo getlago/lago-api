@@ -12,6 +12,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
   let(:replaced_at) { zone.parse("2026-12-28 14:00:00") }
   let(:billing_timing) { "arrears" }
   let(:rate) { {rate_model: "standard", rate_properties: {amount: "1"}} }
+  let(:next_rates) { [] }
 
   def create_contract(code:, at:)
     travel_to(at) do
@@ -47,7 +48,12 @@ describe "A contract replaced during the day bills each usage event once", :prem
   end
 
   def usage_at(contract, timestamp)
-    travel_to(timestamp) { Contracts::CurrentUsageService.call!(contract:, apply_taxes: false).amount_cents }
+    travel_to(timestamp) do
+      api_call do
+        get_with_token(organization, "/api/v2/contracts/replaced-contract/current_usage", {contract_code: contract.code, apply_taxes: false})
+      end
+      json.dig(:current_usage, :amount_cents)
+    end
   end
 
   around do |example|
@@ -59,7 +65,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
 
   before do
     stub_pdf_generation
-    create_or_update_customer({external_id: "replaced-customer", timezone: "America/New_York", currency: "USD"})
+    create_or_update_customer({external_id: "replaced-customer", timezone: zone.tzinfo.name, currency: "USD"})
     create_metric({name: "API calls", code: "api-calls", aggregation_type: "sum_agg", field_name: "quantity"})
 
     api_call do
@@ -70,7 +76,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
     api_call do
       post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
         name: "API calls", code: "api-calls-card", product_code: "api-calls", currency: "USD", billing_timing:,
-        rates: [{code: "rate", effective_from: started_at.iso8601, billing_interval_unit: "month", **rate}]
+        rates: [{code: "rate", effective_from: started_at.iso8601, billing_interval_unit: "month", **rate}, *next_rates]
       }})
     end
     api_call do
@@ -117,6 +123,24 @@ describe "A contract replaced during the day bills each usage event once", :prem
       end
 
       expect(daily_usages.map { it.usage["amount_cents"] }).to eq([500])
+    end
+
+    context "when the price changes between the local midnight and the replacement" do
+      let(:zone) { Time.find_zone("Asia/Tokyo") }
+      let(:next_rates) do
+        [{code: "new", effective_from: "2026-12-28T00:00:00Z", billing_interval_unit: "month", rate_model: "standard", rate_properties: {amount: "2"}}]
+      end
+
+      it "prices the usage of each contract with the rate of its instant" do
+        send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+
+        expect(usage_at(second_contract, replaced_at + 3.hours)).to eq(1_000)
+
+        bill_first_cycle(second_contract)
+
+        expect(first_contract.fees.sum(:amount_cents)).to eq(12_000) # 100 units * $1 + 10 units * $2
+        expect(second_contract.fees.sum(:amount_cents)).to eq(1_000) # 5 units * $2
+      end
     end
 
     context "when the replacement happens at local midnight" do
