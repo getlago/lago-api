@@ -119,11 +119,11 @@ describe "A contract replaced during the day bills each usage event once", :prem
       second_contract
       send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
 
-      daily_usages = travel_to(zone.parse("2026-12-29 00:30:00")) do
-        DailyUsages::ComputeContractService.call!(contract: second_contract, timestamp: Time.current).daily_usages
+      travel_to(zone.parse("2026-12-29 00:30:00")) do
+        DailyUsages::ComputeContractJob.perform_now(second_contract, timestamp: Time.current)
       end
 
-      expect(daily_usages.map { it.usage["amount_cents"] }).to eq([500])
+      expect(second_contract.daily_usages.map { it.usage["amount_cents"] }).to eq([500]) # 5 units * $1
     end
 
     context "when the second contract starts before the end of the first" do

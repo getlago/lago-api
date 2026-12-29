@@ -117,6 +117,18 @@ RSpec.describe Charges::PayInAdvanceAggregationService do
         allow(BillableMetrics::AggregationFactory).to receive(:new_instance).and_return(aggregator)
       end
 
+      context "when the contract starts during the segment's first day" do
+        let(:contract_started_at) { Time.current.beginning_of_day + 14.hours }
+        let(:contract) { create(:contract, organization:, customer:, started_at: contract_started_at) }
+
+        it "aggregates from the contract's start" do
+          agg_service.call
+
+          expect(BillableMetrics::AggregationFactory).to have_received(:new_instance)
+            .with(hash_including(boundaries: hash_including(from_datetime: contract_started_at)))
+        end
+      end
+
       it "uses the contract billing context" do
         agg_service.call
 
