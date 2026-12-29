@@ -15041,6 +15041,7 @@ type Query {
     limit: Int
     page: Int
     reason: ContractWalletTransactionReasonEnum
+    searchTerm: String
     status: ContractWalletTransactionStatusEnum
   ): ContractWalletTransactionCollection!
 
