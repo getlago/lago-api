@@ -40,7 +40,7 @@ module Fees
 
           if !metered_item.invoiceable? && customer_provider_taxation?
             Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
-              customer: billing_context.customer, fees: result.fees, currency: metered_item.currency
+              customer: billing_context.customer, fees: result.fees, currency: metered_item.currency, estimate:
             )
           end
         end

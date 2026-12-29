@@ -4,19 +4,23 @@ module Fees
   class ApplyProviderTaxesToStandaloneFeesService < BaseService
     Result = BaseResult
 
-    def initialize(customer:, fees:, currency:)
+    # estimate: the fees are only priced, so the provider gets a draft call that records no transaction.
+    def initialize(customer:, fees:, currency:, estimate: false)
       @customer = customer
       @fees = fees
       @currency = currency
+      @estimate = estimate
 
       super
     end
 
     def call
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateService.call(
-        invoice: fake_invoice, fees:
-      )
-      return result unless taxes_result.success?
+      taxes_result = if estimate
+        draft_taxes
+      else
+        Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice: fake_invoice, fees:)
+      end
+      return result unless taxes_result&.success?
 
       fees.each do |fee|
         Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: fee_taxes(fee, taxes_result.fees))
@@ -27,9 +31,24 @@ module Fees
 
     private
 
-    attr_reader :customer, :fees, :currency
+    attr_reader :customer, :fees, :currency, :estimate
 
-    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity)
+    FakeInvoice = Data.define(:id, :issuing_date, :currency, :customer, :billing_entity) do
+      # CreateDraftService reads it before it sends a tax error webhook.
+      def credit_purchase?
+        false
+      end
+    end
+
+    # NOTE: The draft call raises on a provider server error, where the finalized call fails its
+    #       result. The estimate keeps answering without provider taxes, as it did before.
+    def draft_taxes
+      Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
+        invoice: fake_invoice, fees:, reuse_tax_rates: false
+      )
+    rescue Integrations::Aggregator::ServerError
+      nil
+    end
 
     # NOTE: Fees of a charge split by filters share one item_id when they are not persisted,
     #       since it falls back to the billable metric. item_key stays unique either way.

@@ -1371,6 +1371,15 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           allow(response).to receive(:body) { body }
         end
 
+        it "calls the finalized tax action" do
+          fee_service.call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-or-update-transaction"), anything).once
+          expect(lago_client).not_to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-ephemeral-transaction"), anything)
+        end
+
         it "applies provider taxes instead of local taxes" do
           result = fee_service.call
 
