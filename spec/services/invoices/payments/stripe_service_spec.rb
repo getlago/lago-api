@@ -283,6 +283,25 @@ RSpec.describe Invoices::Payments::StripeService do
       )
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:customer) { create(:customer, organization: create(:organization, :deactivated), payment_provider_code: code) }
+
+      it "still records the payment already made" do
+        result = described_class.call(
+          :update_payment_status,
+          organization_id: organization.id,
+          status: "succeeded",
+          stripe_payment:
+        )
+
+        expect(result).to be_success
+        expect(payment.reload.payable_payment_status).to eq("succeeded")
+        expect(invoice.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
+      end
+    end
+
     it "enqueues a SendWebhookJob for payment.succeeded" do
       expect do
         described_class.call(

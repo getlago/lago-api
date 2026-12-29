@@ -14,6 +14,38 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
   describe "#call" do
     let_it_be(:plan, refind: true) { create(:plan, trial_period: 10, pay_in_advance: true) }
 
+    context "with an ending trial of a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_subscription) do
+        create(:subscription, customer: create(:customer, organization: paused_organization),
+          plan: create(:plan, organization: paused_organization, trial_period: 10, pay_in_advance: true), started_at: 15.days.ago)
+      end
+      let(:live_subscription) { create(:subscription, plan:, started_at: 15.days.ago) }
+
+      before do
+        paused_subscription
+        live_subscription
+      end
+
+      it "ends the trials of the other organizations only" do
+        expect { service.call }
+          .to change { live_subscription.reload.trial_ended_at }.from(nil)
+          .and have_enqueued_job(BillSubscriptionJob).once
+        expect(paused_subscription.reload.trial_ended_at).to be_nil
+      end
+
+      it "ends the skipped trial once the organization is reactivated" do
+        service.call
+        paused_organization.update!(activation_status: "active", deactivation_reason: nil, deactivated_at: nil)
+
+        expect { service.call }
+          .to have_enqueued_job(BillSubscriptionJob).with([paused_subscription], timestamp, invoicing_reason: :subscription_starting, skip_charges: true)
+        expect(paused_subscription.reload.trial_ended_at).to be_present
+      end
+    end
+
     context "with a plan witout trial period" do
       it "does not set trial_ended_at" do
         sub = create(:subscription, plan: create(:plan, trial_period: 0, pay_in_advance: true), started_at: 2.days.ago)

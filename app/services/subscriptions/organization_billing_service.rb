@@ -12,6 +12,9 @@ module Subscriptions
     end
 
     def call
+      # A job queued before the organization was deactivated.
+      return result if organization.billing_paused?
+
       billable_subscriptions.group_by(&:customer_id).each do |_customer_id, customer_subscriptions|
         billing_subscriptions = []
         customer_subscriptions.each do |subscription|

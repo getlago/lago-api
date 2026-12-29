@@ -18,6 +18,10 @@ module Customers
     unique :until_and_while_executing, on_conflict: :log
 
     def perform(customer)
+      # A completed check finalizes the invoices waiting for it. The pending check of a deactivated organization is kept,
+      # so Clock::RetryPendingViesChecksJob runs it after the reactivation.
+      return if customer.organization.billing_paused?
+
       vies_check_result = Customers::ViesCheckService.call(customer:)
 
       if vies_check_result.success?
