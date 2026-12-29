@@ -268,6 +268,16 @@ RSpec.describe Api::V1::Customers::UsageController do
           }.once
         end
 
+        context "with the cache", cache: :memory do
+          it "answers a second identical request without calling Fonoa" do
+            subject
+            get_with_token(organization, "/api/v1/customers/#{customer.external_id}/current_usage", params)
+
+            expect(json[:customer_usage]).to include(taxes_amount_cents: 1, total_amount_cents: 6)
+            expect(WebMock).to have_requested(:post, calculations_url).once
+          end
+        end
+
         context "when Fonoa is down" do
           before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
 

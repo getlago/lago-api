@@ -21,13 +21,10 @@ module Integrations
             return result
           end
 
-          client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
-          unless client_result.success?
-            error = client_result.error
-            return fail_with(code: error.error_code, message: error.error_message)
-          end
+          calculation = cache.call { request_calculation }
+          return fail_with(code: client_error.error_code, message: client_error.error_message) if calculation.nil?
 
-          result.fees = ResponseMapper.new(payload:, calculation: client_result.calculation).call
+          result.fees = ResponseMapper.new(payload:, calculation:).call
           result
         rescue Integrations::Fonoa::Taxes::Error => e
           fail_with(code: e.code, message: e.message)
@@ -35,7 +32,7 @@ module Integrations
 
         private
 
-        attr_reader :invoice, :fees
+        attr_reader :invoice, :fees, :client_error
 
         delegate :customer, to: :invoice
 
@@ -50,6 +47,23 @@ module Integrations
 
         def payload
           @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees)
+        end
+
+        def cache
+          DraftTaxesCacheService.new(integration:, payload: payload.body)
+        end
+
+        # Returns nil when Fonoa refuses the request. A refused answer raises in the mapper,
+        # so neither is stored in the cache.
+        def request_calculation
+          client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
+          unless client_result.success?
+            @client_error = client_result.error
+            return
+          end
+
+          ResponseMapper.new(payload:, calculation: client_result.calculation).call
+          client_result.calculation
         end
 
         def fail_with(code:, message:)
