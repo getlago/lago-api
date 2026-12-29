@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Auth
-  # Shared by the Okta and Entra ID services, which define `sso_integration`.
+  # Shared by the Okta and Entra ID services and SsoProviderKeys, which define `sso_integration`.
   module SsoProviderRequests
     # Counted in production: keep it the same for every provider and endpoint.
     PROVIDER_REQUEST_FAILED_EVENT = "sso_provider_request_failed"
@@ -14,8 +14,8 @@ module Auth
 
     private
 
-    # Returns the parsed response of the block, or nil once its failure is logged. The caller raises its own error
-    # after the rescue, so that error has no `cause` holding the response body.
+    # Returns the parsed response of the block, or nil once its failure is logged. The caller handles the nil: one that
+    # raises its own error does so outside the rescue, so that error has no `cause` holding the response body.
     def sso_provider_request(endpoint)
       response = yield
       if response.is_a?(Hash)

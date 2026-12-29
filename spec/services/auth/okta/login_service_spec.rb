@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Auth::Okta::LoginService, cache: :memory do
+  include SsoIdTokenHelper
+
   let(:service) { described_class.new(code:, state:) }
   let(:okta_integration) { create(:okta_integration, domain: "bar.com", organization_name: "foo") }
   let(:lago_http_client) { instance_double(LagoHttpClient::Client) }
@@ -745,6 +747,216 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
 
         expect { service.call }.to raise_error(ActiveRecord::StatementInvalid)
         expect(Rails.logger).not_to have_received(:warn)
+      end
+    end
+
+    context "when Okta answers with an ID token" do
+      let(:cached_state) { {"email" => "foo@bar.com", "nonce" => "state-nonce"} }
+      let(:userinfo) { {"sub" => "okta-user-sub", "email" => "foo@bar.com"} }
+      let(:claims) do
+        {
+          "iss" => "https://foo.okta.com",
+          "aud" => okta_integration.client_id,
+          "exp" => 5.minutes.from_now.to_i,
+          "nonce" => "state-nonce",
+          "sub" => "okta-user-sub"
+        }
+      end
+      let(:id_token) { sign_sso_id_token(claims) }
+      let(:token_response) { {status: 200, body: {access_token: "access_token", id_token:}.compact.to_json} }
+      let(:keys_response) { {status: 200, body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json} }
+      let(:keys_request) { stub_request(:get, "https://foo.okta.com/oauth2/v1/keys").to_return(keys_response) }
+      let(:logged_events) { [] }
+
+      before do
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
+        stub_request(:post, "https://foo.okta.com/oauth2/v1/token").to_return(token_response)
+        stub_request(:get, "https://foo.okta.com/oauth2/v1/userinfo").to_return(status: 200, body: userinfo.to_json)
+        keys_request
+
+        %i[info warn error].each do |level|
+          allow(Rails.logger).to receive(level) do |message|
+            logged_events << [level, message] if message.to_s.start_with?("sso_")
+          end
+        end
+      end
+
+      def expect_completed_login
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(result.user.memberships.active.where(organization: okta_integration.organization).count).to eq(1)
+        expect(Utils::AuthToken.decode(token: result.token)).to match(
+          "sub" => result.user.id,
+          "exp" => be_an(Integer),
+          "alg" => "HS256",
+          "login_method" => Organizations::AuthenticationMethods::OKTA,
+          "sso_organization_id" => okta_integration.organization_id,
+          "sso_issuer" => "foo.okta.com"
+        )
+      end
+
+      def expect_only_event(level, name, **fields)
+        details = {integration_id: okta_integration.id, organization_id: okta_integration.organization_id, **fields}
+        expect(logged_events).to eq([[level, "#{name} #{details.to_json}"]])
+      end
+
+      def expect_failed_keys_request(status: nil, error_class: nil)
+        expect_only_event(
+          :warn, "sso_provider_request_failed", endpoint: "keys", status:, provider_error_code: nil, error_class:
+        )
+      end
+
+      it "logs the user in and logs the accepted token" do
+        expect_completed_login
+        expect_only_event(:info, "sso_id_token_accepted", nonce_checked: true)
+        expect(keys_request).to have_been_requested.once
+      end
+
+      it "keeps the token out of the result" do
+        expect(service.call.instance_values.to_s).not_to include(id_token)
+      end
+
+      context "without the ID token" do
+        let(:id_token) { nil }
+
+        it "logs the user in and logs that it is missing" do
+          expect_completed_login
+          expect_only_event(:warn, "sso_id_token_refused", mode: "observed", reason: "missing")
+          expect(keys_request).not_to have_been_requested
+        end
+      end
+
+      context "with a wrong signature and wrong claims" do
+        let(:claims) { {"iss" => "https://other.example.com", "aud" => "other", "exp" => 1, "nonce" => "other", "sub" => "other"} }
+        let(:id_token) { sign_sso_id_token(claims, key: OpenSSL::PKey::RSA.new(2048)) }
+
+        it "logs the user in and logs the signature" do
+          expect_completed_login
+          expect_only_event(:warn, "sso_id_token_refused", mode: "observed", reason: "signature")
+        end
+      end
+
+      context "with the nonce of another login" do
+        let(:id_token) { sign_sso_id_token(claims.merge("nonce" => "other-nonce")) }
+
+        it "logs the user in and logs the nonce" do
+          expect_completed_login
+          expect_only_event(:warn, "sso_id_token_refused", mode: "observed", reason: "nonce")
+        end
+      end
+
+      context "with another sub in the userinfo" do
+        let(:userinfo) { {"sub" => "other-user-sub", "email" => "foo@bar.com"} }
+
+        it "logs the user in and logs the subject" do
+          expect_completed_login
+          expect_only_event(:warn, "sso_id_token_refused", mode: "observed", reason: "subject")
+        end
+      end
+
+      context "when the keys request fails" do
+        let(:keys_response) { {status: 500, body: ""} }
+
+        it "logs the user in and logs the failed request" do
+          expect_completed_login
+          expect_failed_keys_request(status: "500")
+        end
+      end
+
+      context "when the keys request takes longer than the time limit" do
+        let(:keys_response) do
+          lambda do |_request|
+            sleep(5)
+            {status: 200, body: "{}"}
+          end
+        end
+
+        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.05) }
+
+        it "logs the user in and logs the timeout" do
+          expect_completed_login
+          expect_failed_keys_request(error_class: "Timeout::Error")
+        end
+      end
+
+      context "when the check raises an error" do
+        let(:provider_keys) { instance_double(Auth::SsoProviderKeys) }
+
+        before do
+          allow(Auth::SsoProviderKeys).to receive(:new).and_return(provider_keys)
+          allow(provider_keys).to receive(:signing_keys).and_raise(StandardError, "foo@bar.com")
+        end
+
+        it "logs the user in and logs only the error class" do
+          expect_completed_login
+          expect_only_event(:warn, "sso_id_token_check_failed", error_class: "StandardError")
+        end
+      end
+
+      {
+        "a bare email" => "foo@bar.com",
+        "a Hash without a nonce" => {"email" => "foo@bar.com"}
+      }.each do |description, payload|
+        context "when the state holds #{description}" do
+          let(:cached_state) { payload }
+
+          it "logs the user in and logs that the nonce was not checked" do
+            expect_completed_login
+            expect_only_event(:info, "sso_id_token_accepted", nonce_checked: false)
+          end
+
+          context "with a wrong signature" do
+            let(:id_token) { sign_sso_id_token(claims, key: OpenSSL::PKey::RSA.new(2048)) }
+
+            it "logs the user in and logs the signature" do
+              expect_completed_login
+              expect_only_event(:warn, "sso_id_token_refused", mode: "observed", reason: "signature")
+            end
+          end
+        end
+      end
+
+      context "when the integration organization does not allow the login method" do
+        before { okta_integration.organization.disable_okta_authentication! }
+
+        it "logs the accepted token and returns the same error" do
+          expect(service.call.error.messages).to eq({okta: ["login_method_not_authorized"]})
+          expect_only_event(:info, "sso_id_token_accepted", nonce_checked: true)
+        end
+      end
+
+      context "when the callback is refused before the check" do
+        def expect_refused_without_check(error_code)
+          expect(service.call.error.messages).to eq({base: [error_code]})
+          expect(logged_events.join).not_to match(/sso_id_token_(accepted|refused|check_failed)/)
+          expect(keys_request).not_to have_been_requested
+        end
+
+        context "with an unknown state" do
+          before { Rails.cache.delete(state) }
+
+          it "does not check the ID token" do
+            expect_refused_without_check("state_not_found")
+          end
+        end
+
+        context "with a failed token request" do
+          let(:token_response) { {status: 400, body: {error: "invalid_grant", id_token:}.to_json} }
+
+          it "does not check the ID token" do
+            expect_refused_without_check("okta_request_error")
+          end
+        end
+
+        context "with another email in the userinfo" do
+          let(:userinfo) { {"sub" => "okta-user-sub", "email" => "foo@test.com"} }
+
+          it "does not check the ID token" do
+            expect_refused_without_check("okta_userinfo_error")
+          end
+        end
       end
     end
   end

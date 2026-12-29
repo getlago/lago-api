@@ -24,13 +24,18 @@ RSpec.describe Auth::EntraId::AuthorizeService do
     context "when caching the state" do
       before { allow(Rails.cache).to receive(:write).and_call_original }
 
-      it "caches the email, the integration id and the code verifier in a Hash under the state for 90 seconds" do
+      it "caches the email, the integration id, the code verifier and the nonce in a Hash under the state for 90 seconds" do
         result = service.call
         state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
 
         expect(Rails.cache).to have_received(:write).with(
           state,
-          {"email" => email, "integration_id" => entra_id_integration.id, "code_verifier" => an_instance_of(String)},
+          {
+            "email" => email,
+            "integration_id" => entra_id_integration.id,
+            "code_verifier" => an_instance_of(String),
+            "nonce" => an_instance_of(String)
+          },
           expires_in: 90.seconds
         )
       end
@@ -96,6 +101,31 @@ RSpec.describe Auth::EntraId::AuthorizeService do
         result = described_class.call(email: "foo@EXAMPLE.COM")
 
         expect(result.entra_id_integration).to eq(upper_integration)
+      end
+    end
+
+    context "when reading the cached nonce", cache: :memory do
+      def authorize
+        url_params = Rack::Utils.parse_query(URI.parse(described_class.call(email:).url).query)
+
+        [url_params, Rails.cache.read(url_params["state"])["nonce"]]
+      end
+
+      it "sends the nonce of the state, a new one for each authorize" do
+        first_params, first_nonce = authorize
+        second_params, second_nonce = authorize
+
+        expect(first_params["nonce"]).to eq(first_nonce)
+        expect(second_params["nonce"]).to eq(second_nonce)
+        expect([first_nonce, second_nonce]).to all(match(/\A[A-Za-z0-9\-_]{43,}\z/))
+        expect(first_nonce).not_to eq(second_nonce)
+      end
+
+      it "reads the nonce back when the state is consumed" do
+        url_params, nonce = authorize
+
+        expect(service.send(:consume_sso_state, url_params["state"])).to eq(email)
+        expect(service.send(:sso_nonce)).to eq(nonce)
       end
     end
 

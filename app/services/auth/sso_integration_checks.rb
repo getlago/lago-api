@@ -8,6 +8,9 @@ module Auth
     # Set by `consume_sso_state` when the state holds a PKCE verifier. Kept off `result`, as it is a secret.
     attr_reader :sso_code_verifier
 
+    # Set by `consume_sso_state` when the state holds a nonce: the one sent in the authorize url of this login.
+    attr_reader :sso_nonce
+
     # Set by `consume_sso_state` when the state holds the id of the integration it was issued for.
     attr_reader :sso_state_integration_id
 
@@ -17,20 +20,27 @@ module Auth
       state.is_a?(String) && state.valid_encoding? && state.match?(Regex::UUID)
     end
 
-    # Caches the state that `consume_sso_state` reads, and returns the PKCE params of the authorize url.
+    # Caches the state that `consume_sso_state` reads, and returns the PKCE params and the nonce of the authorize url.
     # The url carries the S256 challenge of RFC 7636, so the provider can check the verifier later. The verifier is
-    # a secret: it stays out of the url and of `result`.
-    def store_sso_state(state, email:)
+    # a secret: it stays out of the url and of `result`. The provider copies the nonce into the ID token.
+    def issue_sso_state(state, email:)
       code_verifier = SecureRandom.urlsafe_base64(32)
+      nonce = SecureRandom.urlsafe_base64(32)
       Rails.cache.write(
         state,
-        {"email" => email, "integration_id" => sso_integration.id, "code_verifier" => code_verifier},
+        {
+          "email" => email,
+          "integration_id" => sso_integration.id,
+          "code_verifier" => code_verifier,
+          "nonce" => nonce
+        },
         expires_in: 90.seconds
       )
 
       {
         code_challenge: Base64.urlsafe_encode64(OpenSSL::Digest::SHA256.digest(code_verifier), padding: false),
-        code_challenge_method: "S256"
+        code_challenge_method: "S256",
+        nonce:
       }
     end
 
@@ -42,6 +52,9 @@ module Auth
 
       code_verifier = value["code_verifier"] if value.is_a?(Hash)
       @sso_code_verifier = code_verifier.presence if code_verifier.is_a?(String)
+
+      nonce = value["nonce"] if value.is_a?(Hash)
+      @sso_nonce = nonce.presence if nonce.is_a?(String)
 
       @sso_state_integration_id = value["integration_id"] if value.is_a?(Hash)
 

@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Mutations::Auth::EntraId::AcceptInvite, :premium, cache: :memory do
+  include SsoIdTokenHelper
+
   let_it_be(:organization, refind: true) { create_default(:organization, premium_integrations: ["entra_id"]) }
   let(:invite) { create(:invite, email: "foo@bar.com", organization:) }
   let(:entra_id_integration) { create(:entra_id_integration, domain: "bar.com", organization:) }
@@ -197,6 +199,92 @@ RSpec.describe Mutations::Auth::EntraId::AcceptInvite, :premium, cache: :memory 
         expect(log_output.string).to include("sso_provider_request_failed")
         expect(log_output.string).not_to include(code_verifier)
         expect(callback_result.to_h.to_json).not_to include(code_verifier)
+      end
+    end
+
+    context "when the identity provider returns an ID token" do
+      let(:log_output) { StringIO.new }
+      let(:tenant_url) { "https://login.microsoftonline.com/#{entra_id_integration.tenant_id}" }
+      let(:id_tokens) { [] }
+      let(:token_nonces) { [] }
+      let(:responses) { [] }
+      let(:discovery_request) do
+        stub_request(:get, "#{tenant_url}/v2.0/.well-known/openid-configuration?appid=#{entra_id_integration.client_id}")
+          .to_return(body: {issuer: "#{tenant_url}/v2.0", jwks_uri: "#{tenant_url}/keys"}.to_json)
+      end
+      let(:keys_request) do
+        stub_request(:get, "#{tenant_url}/keys")
+          .to_return(body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json)
+      end
+
+      before do
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
+        allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+        stub_request(:post, "#{tenant_url}/oauth2/v2.0/token")
+          .to_return { {body: {access_token: "access_token", id_token: id_tokens.last}.to_json} }
+        stub_request(:get, "https://graph.microsoft.com/oidc/userinfo")
+          .to_return(body: {email: "foo@bar.com", sub: "entra-user-sub"}.to_json)
+        discovery_request
+        keys_request
+      end
+
+      # Runs both mutations, as the front does, with a token holding the nonce of the authorize url or the given one.
+      def complete_flow(nonce: nil)
+        authorize_response = execute_graphql(query: authorize_mutation, variables: {input: {email: "foo@bar.com", inviteToken: invite.token}})
+        url_params = Rack::Utils.parse_query(URI.parse(authorize_response["data"]["entraIdAuthorize"]["url"]).query)
+        token_nonces << (nonce || url_params["nonce"])
+        claims = {
+          "iss" => "#{tenant_url}/v2.0",
+          "aud" => entra_id_integration.client_id,
+          "exp" => 5.minutes.from_now.to_i,
+          "nonce" => token_nonces.last,
+          "sub" => "entra-user-sub",
+          "email" => "foo@bar.com"
+        }
+        id_tokens << sign_sso_id_token(claims)
+        responses << execute_graphql(query: mutation, variables: {input: {state: url_params["state"], code: "code", inviteToken: invite.token}})
+        responses.last
+      end
+
+      def expect_completed(result)
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["entraIdAcceptInvite"]).to match("user" => {"email" => "foo@bar.com"}, "token" => be_present)
+      end
+
+      def expect_no_private_value
+        expect(log_output.string).not_to include(*id_tokens, *token_nonces, "entra-user-sub", "foo@bar.com")
+        expect(responses.map(&:to_h).to_json).not_to include(*id_tokens)
+      end
+
+      def sso_events
+        log_output.string.lines(chomp: true).grep(/\Asso_/)
+      end
+
+      it "completes the invite acceptance and logs that the token is accepted" do
+        expect_completed(complete_flow)
+
+        details = {
+          integration_id: entra_id_integration.id,
+          organization_id: entra_id_integration.organization_id,
+          nonce_checked: true
+        }
+        expect(sso_events).to eq(["sso_id_token_accepted #{details.to_json}"])
+        expect(discovery_request).to have_been_requested.once
+        expect(keys_request).to have_been_requested.once
+        expect_no_private_value
+      end
+
+      it "completes the invite acceptance and logs the reason when the token has another nonce" do
+        expect_completed(complete_flow(nonce: "other-nonce-value"))
+
+        details = {
+          integration_id: entra_id_integration.id,
+          organization_id: entra_id_integration.organization_id,
+          mode: "observed",
+          reason: "nonce"
+        }
+        expect(sso_events).to eq(["sso_id_token_refused #{details.to_json}"])
+        expect_no_private_value
       end
     end
   end

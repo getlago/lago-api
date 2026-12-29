@@ -19,6 +19,7 @@ module Auth
 
         query_entra_id_access_token
         check_userinfo(result.email)
+        check_id_token
 
         return login_method_not_authorized_failure unless integration_organization_allows_login_method?
         return result.forbidden_failure!(code: "sandbox_managed_by_production") if sandbox_refuses_new_member?

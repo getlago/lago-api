@@ -8,6 +8,9 @@ module Auth
 
       private
 
+      # Set by `query_okta_access_token`. Kept off `result`, as it is a secret and holds personal data.
+      attr_reader :sso_id_token
+
       def check_code
         raise ValidationError, "code_not_found" if code.blank?
       end
@@ -62,6 +65,7 @@ module Auth
         token_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/token", block_private_addresses: true)
         response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
           raise(ValidationError, "okta_request_error")
+        @sso_id_token = response["id_token"]
         result.okta_access_token = response["access_token"]
       end
 
@@ -75,6 +79,16 @@ module Auth
         raise ValidationError, "okta_userinfo_error" unless response["email"]&.casecmp?(email)
 
         result.userinfo = response
+      end
+
+      # The check only observes: it logs its outcome, and the callback continues whatever its result.
+      def check_id_token
+        CheckIdTokenService.call(
+          integration: result.okta_integration,
+          id_token: sso_id_token,
+          nonce: sso_nonce,
+          userinfo: result.userinfo
+        )
       end
     end
 
