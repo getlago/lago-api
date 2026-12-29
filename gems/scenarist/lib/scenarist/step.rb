@@ -4,8 +4,11 @@ module Scenarist
   # One step of a scenario, once loaded: the action to run, its argument and options, the name its result is
   # bound under, `collect` (`[name, index]`) for a run of a repeat with `as`, and where it is in the file.
   Step = Struct.new(:action, :args, :options, :name, :collect, :line, :label, keyword_init: true) do
+    # A copy with other values: the loader copies a step several times, so the copy builds no hash.
     def with(**changes)
-      self.class.new(**to_h, **changes)
+      copy = dup
+      changes.each { |member, value| copy[member] = value }
+      copy
     end
   end
 

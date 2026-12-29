@@ -11,8 +11,8 @@ module Scenarios
     def install(config)
       config.kind "flow"
       config.kind_required = true
-      config.policy(stage: :source) do |file, invalid|
-        unless File.foreach(file).first.to_s.start_with?("#")
+      config.policy(stage: :source) do |_file, invalid, source|
+        unless source.start_with?("#")
           invalid.call("the file must start with a comment: what it checks and the code that decides it")
         end
       end

@@ -126,6 +126,54 @@ RSpec.describe Scenarist::Loader do
       ])
       expect(scenarios.map { |each_scenario| each_scenario.key("tenant") }).to eq([{"name" => "globex"}, {"name" => "initech"}])
     end
+
+    it "reads and parses the file once for all its tests" do
+      allow(File).to receive(:read).and_call_original
+      allow(Scenarist::Lines).to receive(:load).and_call_original
+
+      expect(scenarios.size).to eq(2)
+      expect(File).to have_received(:read).with(path).once
+      expect(Scenarist::Lines).to have_received(:load).once
+    end
+  end
+
+  context "with tests that have the same keys" do
+    subject(:scenarios) { config.load_all(path) }
+
+    let(:yaml) do
+      <<~YAML
+        setup:
+          shared: order
+        tests:
+          - description: first
+            steps: [{ get: orders/$shared.code, as: read }]
+          - description: second
+            steps: [{ get: orders/$shared.code }]
+          - description: another tenant
+            tenant: { name: initech }
+            steps: [{ get: orders/$shared.code }]
+          - description: its own setup
+            setup:
+              own: order
+            steps: [{ get: orders/$own.code }]
+      YAML
+    end
+
+    it "shares the setup steps between them, and not with a test that has other keys or its own setup" do
+      setups = scenarios.map { |each_scenario| each_scenario.steps.first(each_scenario.setup_size) }
+
+      expect(setups.map { |steps| steps.map(&:label) }).to eq([["setup shared (order)"]] * 3 + [["setup shared (order)", "setup own (order)"]])
+      expect(setups[1].first).to be(setups[0].first)
+      expect(setups[2].first).not_to be(setups[0].first)
+      expect(setups[3].first).not_to be(setups[0].first)
+      expect(scenarios).to eq(scenarios.each_index.map { |test| config.load(path, test:) })
+    end
+
+    it "keeps the names of a test out of the next one" do
+      path = scenario_file(yaml.sub("steps: [{ get: orders/$shared.code }]", "steps: [{ expect: { $read: {} } }]"))
+
+      expect { config.load_all(path) }.to raise_error(Scenarist::InvalidScenario, /test 2 step 1 \(expect\): `\$read`: no resource or step is bound as `read` before/)
+    end
   end
 
   context "with a named action that has default params" do
@@ -168,7 +216,7 @@ RSpec.describe Scenarist::Loader do
   describe "policies" do
     let(:config) do
       Scenarist.build do |each_config|
-        each_config.policy(stage: :source) { |file, invalid| invalid.call("the file must start with a comment") unless File.read(file).start_with?("#") }
+        each_config.policy(stage: :source) { |_file, invalid, source| invalid.call("the file must start with a comment") unless source.start_with?("#") }
         each_config.policy { |data, invalid| invalid.call("a description ends without a period") if data["description"].end_with?(".") }
       end
     end

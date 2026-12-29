@@ -14,6 +14,19 @@ require_relative "../../gems/scenarist/lib/scenarist"
 module Scenarios
   ROOT = File.expand_path("../scenarios", __dir__)
   ACTIONS_FILE = File.expand_path("scenarios/actions.yml", __dir__)
+  # A loaded file is kept in tmp/, since a rerun then skips its parse and its checks. What a load reads
+  # besides the file: this code, the actions and the app lists the extensions check names against.
+  CACHE = {
+    dir: File.expand_path("../../tmp/cache/scenarios", __dir__),
+    depends_on: [
+      __FILE__,
+      File.expand_path("scenarios/*.{rb,yml}", __dir__),
+      lambda {
+        [FeatureFlag::DEFINITION.keys, Organization::PREMIUM_INTEGRATIONS, Permission::DATA.keys, ApiKey::RESOURCES,
+          ApiKey::MODES, SendWebhookJob::WEBHOOK_SERVICES.keys, Clickhouse::ActivityLog::ACTIVITY_TYPES.values]
+      }
+    ]
+  }.freeze
 
   # The `setup` builders that call the API: the endpoint, the root key of the
   # body and of the response, and the defaults merged under the attributes.
@@ -65,7 +78,7 @@ end
 end
 
 # The order matters for the hooks: the organization exists before the recorders that need it start.
-Scenarist.configure(:lago, root: Scenarios::ROOT) do |config|
+Scenarist.configure(:lago, root: Scenarios::ROOT, cache: Scenarios::CACHE) do |config|
   api_keys = Scenarios::ApiKeys.new
   interfaces = Scenarios::Interfaces.new
   members = Scenarios::Members.new

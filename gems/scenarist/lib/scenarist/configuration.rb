@@ -18,15 +18,16 @@ module Scenarist
 
     HOOKS = %i[before_scenario after_setup before_step after_action after_step after_scenario].freeze
 
-    attr_reader :name, :root, :pattern, :actions, :options, :keys, :matchers, :formats, :resolvers, :kinds,
+    attr_reader :name, :root, :pattern, :cache, :actions, :options, :keys, :matchers, :formats, :resolvers, :kinds,
       :conflicts, :normalizers, :extensions
     attr_accessor :adapter, :tags
     attr_writer :kind_required
 
-    def initialize(name, root: nil, pattern: "**/*.yml")
+    def initialize(name, root: nil, pattern: "**/*.yml", cache: nil)
       @name = name
       @root = root
       @pattern = pattern
+      @cache = cache.is_a?(Hash) ? Cache.new(**cache) : cache
       @actions = Registry.new("action")
       @options = Registry.new("option")
       @keys = Registry.new("key")
@@ -43,6 +44,7 @@ module Scenarist
       @adapter = Adapters::Plain.new
       @tags = [:scenario]
       @kind_required = false
+      @allowed = {}
     end
 
     # Installs an extension: an instance, or a class built with the settings.
@@ -186,11 +188,13 @@ module Scenarist
       @policies.fetch(stage)
     end
 
-    # The options a step of this action can take.
+    # The options a step of this action can take. The answer depends on the action, its tags and what it
+    # takes, and the loader asks for every step: it is computed once for each of them.
     def allowed_options(action, step, load)
       tags = value_of(action.tags, step, load)
       takes = value_of(action.takes, step, load)
-      options.select { |option| takes.include?(option.name) || attached?(option, action, tags) }.map(&:name)
+      @allowed[[action.name, tags, takes]] ||=
+        options.select { |option| takes.include?(option.name) || attached?(option, action, tags) }.map(&:name).freeze
     end
 
     def owns?(file)

@@ -296,6 +296,8 @@ A scenario that finds a bug expects the correct behaviour and carries `pins: [BU
 
 ## Load errors
 
+A file under `spec/scenarios` is cached in `tmp/cache/scenarios`, keyed by its content, the code of the runner and of the Lago extensions, `actions.yml` and the app lists the extensions check names against (`CACHE` in spec/support/scenarios.rb), so a change to any of them loads it again. An extension that checks names against a new app list adds it there. Delete the folder to drop the cache.
+
 A load error (unknown key, action or option, invalid reference, unknown flag, permission, webhook type or format) names the file and the line of the step. Some keys of a step cannot go together: `error` with `expect`, `as` or `raw`, and `body` on a `get`.
 
 ## Extending the vocabulary

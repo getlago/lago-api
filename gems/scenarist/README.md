@@ -29,6 +29,7 @@ steps:
 - [Writing an extension](#writing-an-extension)
 - [Canaries](#canaries)
 - [Load errors](#load-errors)
+- [Load time](#load-time)
 - [Development](#development)
 
 ## Setting up
@@ -51,6 +52,7 @@ end
 
 - `require "scenarist"` loads the core and `Scenarist::Standard`, with the Ruby standard library only. Each other extension and each adapter is one more `require`.
 - `root` and `pattern` (default `**/*.yml`) say which files belong to the configuration. A suite can hold several configurations, one per directory, each with its own vocabulary and its own file suffix. A file belongs to the configuration with the longest root.
+- `cache` keeps the loaded files on disk between runs, see [Load time](#load-time).
 - A configuration is frozen once its block ends.
 - `Scenarist.build { |config| ... }` builds a configuration without registering it, for a spec.
 
@@ -483,9 +485,11 @@ paths: [orders, tenants]
 ### A file policy
 
 ```ruby
-config.policy(stage: :source) { |file, invalid| invalid.call("the file must start with a comment") unless File.read(file).start_with?("#") }
+config.policy(stage: :source) { |_file, invalid, source| invalid.call("the file must start with a comment") unless source.start_with?("#") }
 config.policy { |data, invalid| invalid.call("`description` is too long") if data["description"].to_s.size > 80 }
 ```
+
+A `:source` policy gets the path of the file, `invalid` and the text of the file, which is read once. A `:data` policy gets the parsed content.
 
 ### A test framework adapter
 
@@ -509,6 +513,31 @@ A file is validated before any step runs. An unknown key, action, option, matche
 ```
 spec/scenarios/orders.yml:7: step 2 (get): `get` does not take ["variables"]
 ```
+
+## Load time
+
+The scenario files are parsed, checked and turned into examples when the suite loads, so their cost grows with the number of files. The loader keeps it low:
+
+- a file is read, parsed and checked once, whatever its number of tests;
+- the content and the line numbers come from one pass over the events of the YAML parser. The result is what `YAML.safe_load` gives with aliases allowed, and a tag that asks for another class is refused;
+- tests with the same values for the keys, and no `setup` or prelude of their own, share their setup steps. An extension reads a loaded step and never changes it.
+
+A configuration can also keep the loaded files on disk, so that a rerun skips the parse and the checks:
+
+```ruby
+Scenarist.configure(:orders, root: File.expand_path("scenarios", __dir__),
+  cache: {dir: "tmp/cache/scenarios", depends_on: [File.expand_path("orders/*.rb", __dir__), -> { Order::STATES }]}) do |config|
+```
+
+An entry is found by the path and the content of the file, the code of the library, the Ruby version and `depends_on`. The library cannot know what the extensions of a configuration read at load time, so `depends_on` lists it:
+
+| Item | What counts |
+|---|---|
+| a text | the content of the files the glob matches. A glob that matches no file is refused |
+| a lambda | its result, computed once at the first load: a list of names an extension checks values against |
+| another value | the value |
+
+A change to any of them loads every file again. A dependency left out means a file that is not checked again after a change, so the list holds the files of every extension of the team and of its action catalogs. Only the files under `root` are kept, and a scenario whose steps hold an object with code is loaded at each run. An entry is never removed: the folder is deleted to drop them.
 
 ## Development
 

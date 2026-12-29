@@ -21,41 +21,69 @@ module Scenarist
       @matching = Matching.new(config)
     end
 
-    # One Scenario per test of `tests`, or the one Scenario of a plain file.
+    # One Scenario per test of `tests`, or the one Scenario of a plain file. The file is read, parsed and
+    # checked once for all its tests, and a configuration with a cache keeps the result on disk.
     def load_all(file)
-      data = YAML.safe_load_file(file, aliases: true)
-      return [load(file)] unless data.is_a?(Hash)
+      source = File.read(file)
+      cache = @config.cache if @config.owns?(file)
+      path = cache&.path(file, source)
+      cached = path && cache.read(path)
+      return cached.each { |scenario| scenario.config = @config } if cached
 
-      data = translated(data)
-      tests = data["tests"].is_a?(Array) ? data["tests"].each_index.to_a : [nil]
-      tests.map { |test| load(file, test:) }
+      scenarios = parse_all(file, source)
+      cache.write(path, scenarios) if path
+      scenarios
+    end
+
+    # The scenarios of a file from its text, without the cache.
+    def parse_all(file, source = File.read(file))
+      data, lines, invalid = read(file, source)
+      setups = {}
+      tests = data.key?("tests") ? data["tests"].each_index.to_a : [nil]
+      tests.map { |test| build(file, data, lines, test, invalid, setups) }
     end
 
     def load(file, test: nil)
+      data, lines, invalid = read(file, File.read(file))
+      test ||= 0 if data.key?("tests")
+      invalid.call("the file has no test #{test}") unless test.nil? || data.fetch("tests", nil)&.[](test)
+      build(file, data, lines, test, invalid, {})
+    end
+
+    private
+
+    # The checked content of a file and its line numbers, from one parse.
+    def read(file, source)
       # A value whose line is unknown is reported on the first line.
       invalid = ->(message, line = 1) { raise InvalidScenario, "#{file}:#{line || 1}: #{message}" }
-      @config.policies(:source).each { |policy| policy.call(file, invalid) }
-      data = YAML.safe_load_file(file, aliases: true)
+      @config.policies(:source).each { |policy| policy.call(file, invalid, source) }
+      data, lines = Lines.load(source, file)
       invalid.call("the file must hold a hash") unless data.is_a?(Hash)
       data = translated(data)
       validate_file(data, invalid)
       @config.policies(:data).each { |policy| policy.call(data, invalid) }
+      [data, lines, invalid]
+    end
 
-      test ||= 0 if data.key?("tests")
-      invalid.call("the file has no test #{test}") unless test.nil? || data.fetch("tests", nil)&.[](test)
+    # One example of the file. `setups` keeps the checked setup steps of the file and the names they bind,
+    # for the tests that share them.
+    def build(file, data, lines, test, invalid, setups)
       base = test ? data["tests"][test] : data
       base_path = test ? ["tests", test] : []
-
-      lines = Lines.parse(file)
       keys = merged_keys(data, test && base)
-      bound = bound_names(keys)
-      load = Load.new(config: @config, file:, keys:, bound: Set.new(bound))
-      setup = prelude_steps(keys, base, lines, base_path, invalid, load) +
-        setup_steps(setup_resources(data, test), lines, invalid, load)
-      steps = setup + flow_steps(base.fetch("steps", nil), lines, base_path + ["steps"], invalid, load,
+      names = bound_names(keys)
+      setup, bound = setups[setup_key(keys, base, test)] ||= begin
+        load = Load.new(config: @config, file:, keys:, bound: Set.new(names))
+        steps = prelude_steps(keys, base, lines, base_path, invalid, load) +
+          setup_steps(setup_resources(data, test), lines, invalid, load)
+        checked(steps, names, invalid, load)
+        [steps, load.bound.dup]
+      end
+      load = Load.new(config: @config, file:, keys:, bound: bound.dup)
+      flow = flow_steps(base.fetch("steps", nil), lines, base_path + ["steps"], invalid, load,
         prefix: test && "test #{test + 1}")
-      steps.each { |step| validate_step(step, invalid, load) }
-      validate_references(steps, bound, invalid)
+      checked(flow, bound, invalid, load)
+      steps = setup + flow
 
       Scenario.new(
         file:,
@@ -70,7 +98,16 @@ module Scenarist
       )
     end
 
-    private
+    # Tests with the same values for the keys, and no setup or prelude of their own, have the same setup steps.
+    def setup_key(keys, base, test)
+      own = test && (base.fetch("setup", nil) || @config.keys.any? { |key| key.prelude && base.key?(key.name) })
+      [keys, own ? test : nil]
+    end
+
+    def checked(steps, bound, invalid, load)
+      steps.each { |step| validate_step(step, invalid, load) }
+      validate_references(steps, bound, invalid)
+    end
 
     ### File
 

@@ -428,6 +428,30 @@ RSpec.describe Scenarios do
     end
   end
 
+  describe "the cache of loaded files" do
+    let(:path) { Rails.root.join("spec/scenarios/invoices/draft_refresh_after_charge_update.yml").to_s }
+    let(:cache_dir) { Dir.mktmpdir }
+
+    # The cache of the Lago configuration, in a folder of its own.
+    before { allow(config).to receive(:cache).and_return(Scenarist::Cache.new(**Scenarios::CACHE, dir: cache_dir)) }
+    after { FileUtils.rm_rf(cache_dir) }
+
+    it "reads a scenario file back as it was loaded" do
+      loaded = config.loader.parse_all(path)
+
+      expect(config.load_all(path)).to eq(loaded)
+      expect(Dir.children(cache_dir).size).to eq(1)
+      allow(config.loader).to receive(:parse_all)
+      expect(config.load_all(path)).to eq(loaded)
+      expect(config.loader).not_to have_received(:parse_all)
+    end
+
+    it "keeps nothing for a file outside spec/scenarios" do
+      expect(config.load_all(scenario_file("kind: flow\ndescription: lists features\nsteps: [{ get: features }]\n")).size).to eq(1)
+      expect(Dir.children(cache_dir)).to be_empty
+    end
+  end
+
   describe "the examples of a file" do
     # Records the examples the group would define.
     let(:examples) { [] }

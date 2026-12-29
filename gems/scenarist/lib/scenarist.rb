@@ -26,15 +26,16 @@ module Scenarist
     end
 
     # Builds a configuration and registers it for the scenario files under `root` that match `pattern`.
-    def configure(name, root:, pattern: "**/*.yml", &block)
+    # `cache` (`{dir:, depends_on:}`, see Cache) keeps the loaded files on disk between runs.
+    def configure(name, root:, pattern: "**/*.yml", cache: nil, &block)
       raise ConfigurationError, "configuration `#{name}` is already registered" if configurations.key?(name)
 
-      configurations[name] = build(name, root: File.expand_path(root.to_s), pattern:, &block)
+      configurations[name] = build(name, root: File.expand_path(root.to_s), pattern:, cache:, &block)
     end
 
     # Builds a configuration without registering it.
-    def build(name = :anonymous, root: nil, pattern: "**/*.yml")
-      configuration = Configuration.new(name, root:, pattern:)
+    def build(name = :anonymous, root: nil, pattern: "**/*.yml", cache: nil)
+      configuration = Configuration.new(name, root:, pattern:, cache:)
       yield configuration
       configuration.finish
     end
@@ -49,6 +50,7 @@ end
 require_relative "scenarist/errors"
 require_relative "scenarist/registry"
 require_relative "scenarist/step"
+require_relative "scenarist/cache"
 require_relative "scenarist/configuration"
 require_relative "scenarist/lines"
 require_relative "scenarist/references"
