@@ -1742,6 +1742,16 @@ RSpec.describe Contracts::UpdateService do
       end
     end
 
+    context "with tax codes" do
+      let(:tax) { create(:tax, organization:) }
+      let(:params) { super().merge(tax_codes: [tax.code]) }
+
+      it "leaves the taxes as they were too" do
+        expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+        expect(contract.reload.taxes).to be_empty
+      end
+    end
+
     context "when the contract is a draft" do
       let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
 
