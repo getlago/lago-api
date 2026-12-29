@@ -17,15 +17,69 @@ RSpec.describe Scim::BaseController do
     [result, queries]
   end
 
-  def expect_scim_error(status, detail)
+  def expect_scim_error(status, detail, scim_type: nil)
     expect(response.status).to eq(status)
     expect(response.media_type).to eq("application/scim+json")
-    expect(json).to eq(schemas: error_schema, status: status.to_s, detail:)
+    expect(json).to eq({schemas: error_schema, status: status.to_s, detail:, scimType: scim_type}.compact)
   end
 
   def expect_unauthorized
     expect_scim_error(401, "Unauthorized")
     expect(response.headers["WWW-Authenticate"]).to eq("Bearer")
+  end
+
+  # Every input that Rails itself refuses with a 400 as soon as something reads the params or the format.
+  malformed_bodies = {
+    "a malformed application/json body" => {
+      headers: {"Content-Type" => "application/json"}, params: '{"userName": "a@b.example'
+    },
+    "a malformed application/scim+json body" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: '{"userName": "a@b.example'
+    },
+    "a body that is not an object" => {headers: {"Content-Type" => "application/scim+json"}, params: "[1]"},
+    "a body that is not valid UTF-8" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: "{\"userName\": \"\xff\"}"
+    },
+    "a body with invalid UTF-8 outside any string" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: "{\"userName\": \"foo\" /* \xff */}"
+    },
+    "a lone surrogate escape in a value" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: '{"userName": "\udc00"}'
+    },
+    "a lone surrogate escape followed by a null byte" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: '{"userName": "\udc00\u0000"}'
+    },
+    "a lone surrogate escape in a key" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: '{"userName\udc00": "foo"}'
+    },
+    "a lone surrogate escape in an array" => {
+      headers: {"Content-Type" => "application/scim+json"}, params: '{"emails": [{"value": "\udc00"}]}'
+    }
+  }
+  malformed_envelopes = {
+    "an invalid query string" => {path: "/scim/v2/Users?a[=1&a=%ff"},
+    "an invalid Content-Type" => {headers: {"Content-Type" => "foo"}},
+    "an invalid Accept" => {headers: {"Accept" => "foo"}}
+  }
+  malformed_requests = malformed_bodies.merge(malformed_envelopes)
+
+  def send_malformed(variant, auth_headers)
+    post(
+      variant.fetch(:path, "/scim/v2/Users"),
+      params: variant[:params],
+      headers: auth_headers.merge(variant.fetch(:headers, {}))
+    )
+  end
+
+  describe "callback order" do
+    it "parses the body last, after every refusal and the usage tracking" do
+      before_callbacks = described_class._process_action_callbacks.select { it.kind == :before }.map(&:filter)
+
+      expect(before_callbacks.last(5)).to eq(
+        %i[authenticate throttle_token authorize_organization track_usage parse_body]
+      )
+      expect(before_callbacks).not_to include(:set_json_format)
+    end
   end
 
   describe "authentication", :premium do
@@ -92,6 +146,16 @@ RSpec.describe Scim::BaseController do
 
       expect_unauthorized
     end
+
+    malformed_requests.each do |label, variant|
+      it "answers 401, not 400, to #{label} without a valid token" do
+        send_malformed(variant, {})
+        expect_unauthorized
+
+        send_malformed(variant, {"Authorization" => "Bearer foo"})
+        expect_unauthorized
+      end
+    end
   end
 
   describe "authorization" do
@@ -103,6 +167,14 @@ RSpec.describe Scim::BaseController do
 
         expect_scim_error(403, "Forbidden")
         expect(scim_token.reload.last_used_at).to be_nil
+      end
+
+      malformed_requests.each do |label, variant|
+        it "answers 403 to #{label}" do
+          send_malformed(variant, headers)
+
+          expect_scim_error(403, "Forbidden")
+        end
       end
     end
 
@@ -250,6 +322,154 @@ RSpec.describe Scim::BaseController do
     end
   end
 
+  describe "request parsing", :premium do
+    malformed_bodies.each do |label, variant|
+      it "answers 400 invalidSyntax to #{label}" do
+        send_malformed(variant, headers)
+
+        expect_scim_error(400, "Request body must be a valid JSON object", scim_type: "invalidSyntax")
+      end
+    end
+
+    malformed_envelopes.each do |label, variant|
+      it "answers 400 without scimType to #{label}" do
+        send_malformed(variant, headers)
+
+        expect_scim_error(400, "Invalid request")
+      end
+    end
+
+    it "accepts an empty body" do
+      post("/scim/v2/Users", params: "", headers: headers.merge("Content-Type" => "application/scim+json"))
+
+      expect_scim_error(404, "Resource not found")
+    end
+
+    it "ignores a body of another media type" do
+      post("/scim/v2/Users", params: "{", headers: headers.merge("Content-Type" => "text/plain"))
+
+      expect_scim_error(404, "Resource not found")
+    end
+
+    it "reports the json format to the instrumentation, whatever the Accept header" do
+      formats = []
+      recorder = ->(*, payload) { formats << payload[:format] }
+
+      ActiveSupport::Notifications.subscribed(recorder, "process_action.action_controller") do
+        get("/scim/v2/Users", headers: headers.merge("Accept" => "text/html"))
+      end
+
+      expect(formats).to eq([:json])
+    end
+
+    # No action of the base controller reads its params, so this one renders them.
+    context "with an action that reads its params" do
+      let(:controller) do
+        Class.new(described_class) do
+          def create
+            render(json: params.to_unsafe_h)
+          end
+        end
+      end
+      let(:path_parameters) { {controller: "scim/echo", action: "create", id: "from-path"} }
+
+      before { stub_const("Scim::EchoController", controller) }
+
+      def params_seen_by_action(body, content_type:, query: "")
+        env = Rack::MockRequest.env_for(
+          "/scim/v2/Echo/#{CGI.escape(path_parameters[:id])}#{query}",
+          :method => "POST",
+          :input => body,
+          "CONTENT_TYPE" => content_type,
+          "HTTP_AUTHORIZATION" => headers["Authorization"],
+          "action_dispatch.request.path_parameters" => path_parameters
+        )
+        status, _headers, response_body = Scim::EchoController.action(:create).call(env)
+        rendered = +""
+        response_body.each { rendered << it }
+
+        expect(status).to eq(200)
+        JSON.parse(rendered)
+      end
+
+      ["application/scim+json", "application/scim+json; charset=utf-8", "application/json"].each do |content_type|
+        it "gives it the body sent as #{content_type}" do
+          body = {userName: "zoé@acme.example", name: {givenName: "Zoé"}, emails: [{primary: true}]}.to_json
+
+          expect(params_seen_by_action(body, content_type:, query: "?count=5")).to eq(
+            "userName" => "zoé@acme.example",
+            "name" => {"givenName" => "Zoé"},
+            "emails" => [{"primary" => true}],
+            "count" => "5",
+            "controller" => "scim/echo",
+            "action" => "create",
+            "id" => "from-path"
+          )
+        end
+      end
+
+      it "keeps the path parameters over body keys of the same name" do
+        body = {id: "from-body", controller: "other", action: "destroy"}.to_json
+
+        expect(params_seen_by_action(body, content_type: "application/scim+json")).to eq(
+          "id" => "from-path", "controller" => "scim/echo", "action" => "create"
+        )
+      end
+
+      it "strips the null bytes of the body" do
+        body = '{"userName": "a\u0000b"}'
+
+        expect(params_seen_by_action(body, content_type: "application/scim+json")).to include("userName" => "ab")
+      end
+
+      it "strips the null bytes of the query string of a request without a body" do
+        expect(params_seen_by_action("", content_type: "application/scim+json", query: "?filter=a%00b")).to eq(
+          "filter" => "ab", "controller" => "scim/echo", "action" => "create", "id" => "from-path"
+        )
+      end
+
+      it "keeps the path parameters over a body key that only differs by a null byte" do
+        body = '{"id\u0000": "from-body"}'
+
+        expect(params_seen_by_action(body, content_type: "application/scim+json")).to eq(
+          "id" => "from-path", "controller" => "scim/echo", "action" => "create"
+        )
+      end
+
+      it "keeps the path parameters over a query key that only differs by a null byte" do
+        expect(params_seen_by_action("", content_type: "application/scim+json", query: "?id%00=from-query")).to eq(
+          "id" => "from-path", "controller" => "scim/echo", "action" => "create"
+        )
+      end
+
+      context "when a path parameter holds a null byte" do
+        let(:path_parameters) { super().merge(id: "from\u0000-path") }
+
+        it "strips it" do
+          expect(params_seen_by_action("", content_type: "application/scim+json")).to eq(
+            "id" => "from-path", "controller" => "scim/echo", "action" => "create"
+          )
+        end
+      end
+
+      context "when a callback has read the params before the body is parsed" do
+        let(:controller) { Class.new(super()) { prepend_before_action { params } } }
+
+        it "still gives it the body" do
+          body = {userName: "foo"}.to_json
+
+          expect(params_seen_by_action(body, content_type: "application/scim+json")).to include("userName" => "foo")
+        end
+      end
+
+      it "gives it no body keys for another media type" do
+        expect(params_seen_by_action("userName=foo", content_type: "application/x-www-form-urlencoded")).to eq(
+          "id" => "from-path", "controller" => "scim/echo", "action" => "create"
+        )
+      end
+    end
+  end
+
   describe "throttling", :premium do
     context "when the per-token limit is 0" do
       before do
@@ -266,6 +486,34 @@ RSpec.describe Scim::BaseController do
 
         expect_scim_error(429, "Too many requests")
         expect(scim_token.reload.last_used_at).to be_nil
+      end
+
+      malformed_requests.each do |label, variant|
+        it "answers 429 to #{label}" do
+          send_malformed(variant, headers)
+
+          expect_scim_error(429, "Too many requests")
+        end
+      end
+    end
+
+    malformed_requests.each do |label, variant|
+      context "when one IP has sent 30 requests with #{label} and a missing or malformed token" do
+        before do
+          freeze_time
+          15.times do
+            send_malformed(variant, {})
+            send_malformed(variant, {"Authorization" => "Bearer foo"})
+          end
+        end
+
+        it "has counted each of them, so the next one answers 429" do
+          expect_unauthorized
+
+          send_malformed(variant, {})
+
+          expect_scim_error(429, "Too many requests")
+        end
       end
     end
 

@@ -12,4 +12,17 @@ RSpec.describe Scim::ErrorSerializer do
       detail: "Resource not found"
     )
   end
+
+  context "with a scim_type" do
+    subject(:serializer) { described_class.new(status: 400, detail: "Invalid body", scim_type: "invalidSyntax") }
+
+    it "adds the scimType" do
+      expect(serializer.serialize).to eq(
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"],
+        status: "400",
+        detail: "Invalid body",
+        scimType: "invalidSyntax"
+      )
+    end
+  end
 end

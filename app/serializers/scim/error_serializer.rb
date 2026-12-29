@@ -5,21 +5,23 @@ module Scim
   class ErrorSerializer
     SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 
-    def initialize(status:, detail:)
+    def initialize(status:, detail:, scim_type: nil)
       @status = status
       @detail = detail
+      @scim_type = scim_type
     end
 
     def serialize
       {
         schemas: [SCHEMA],
         status: status.to_s,
-        detail:
-      }
+        detail:,
+        scimType: scim_type
+      }.compact
     end
 
     private
 
-    attr_reader :status, :detail
+    attr_reader :status, :detail, :scim_type
   end
 end
