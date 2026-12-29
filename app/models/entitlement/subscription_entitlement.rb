@@ -44,7 +44,7 @@ module Entitlement
         organization: contract.organization,
         filters: {
           contract_id: contract.id,
-          catalog_plan_id: contract.catalog_plan_id,
+          catalog_plan_id: contract.synced_plan_id,
           entitlement_feature_ids: feature_ids,
           without_privileges:
         }

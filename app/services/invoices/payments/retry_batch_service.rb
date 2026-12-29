@@ -12,6 +12,8 @@ module Invoices
       end
 
       def call_async
+        return result.forbidden_failure!(code: "organization_deactivated") if organization.billing_paused?
+
         Invoices::Payments::RetryAllJob.perform_later(organization_id:, invoice_ids: invoices.ids)
 
         result.invoices = invoices
@@ -20,6 +22,9 @@ module Invoices
       end
 
       def call(invoice_ids)
+        # The job was queued before the deactivation: a failure would only make it retry.
+        return result if organization.billing_paused?
+
         processed_invoices = []
         Invoice.where(id: invoice_ids).find_each do |invoice|
           result = Invoices::Payments::RetryService.call(invoice:)

@@ -191,6 +191,62 @@ RSpec.describe Entitlement::FeatureDestroyService do
       end
     end
 
+    context "when several plans hold entitlements of the feature" do
+      let(:entitlements) { create_list(:entitlement, 3, feature:) }
+      let(:values) do
+        entitlements.flat_map do |entitlement|
+          [
+            create(:entitlement_value, entitlement:, privilege: privilege1, value: "10"),
+            create(:entitlement_value, entitlement:, privilege: privilege2, value: "true")
+          ]
+        end
+      end
+      let(:discarded_at) { 2.days.ago.beginning_of_day }
+      let(:discarded_entitlement) { create(:entitlement, feature:, deleted_at: discarded_at, updated_at: discarded_at) }
+      let(:discarded_value) do
+        create(
+          :entitlement_value,
+          entitlement: entitlements.first,
+          privilege: privilege1,
+          value: "5",
+          deleted_at: discarded_at,
+          updated_at: discarded_at
+        )
+      end
+      let(:other_feature) { create(:feature, organization:) }
+      let(:other_entitlement) { create(:entitlement, feature: other_feature, plan: entitlements.first.plan) }
+      let(:other_value) do
+        create(:entitlement_value, entitlement: other_entitlement, privilege: create(:privilege, feature: other_feature), value: "1")
+      end
+
+      before do
+        discarded_entitlement
+        discarded_value
+        values
+        other_value
+      end
+
+      it "discards the kept entitlements and values of the feature only" do
+        travel_to(1.hour.from_now.beginning_of_hour) do
+          subject
+
+          expect((entitlements + values).map { it.reload.attributes.values_at("deleted_at", "updated_at") })
+            .to all(eq([Time.current, Time.current]))
+          expect(discarded_entitlement.reload).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
+          expect(discarded_value.reload).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
+          expect(other_entitlement.reload.deleted_at).to be_nil
+          expect(other_value.reload.deleted_at).to be_nil
+        end
+      end
+
+      it "sends one UPDATE per table" do
+        statements = capture_sql { subject }
+
+        expect(statements.grep(/UPDATE "entitlement_entitlement_values"/).size).to eq(1)
+        expect(statements.grep(/UPDATE "entitlement_entitlements"/).size).to eq(1)
+      end
+    end
+
     context "when a plan entitlement is committed while the delete waits for the feature lock" do
       let(:plan) { create(:plan, organization:) }
 

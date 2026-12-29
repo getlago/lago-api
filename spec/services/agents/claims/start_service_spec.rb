@@ -44,6 +44,20 @@ RSpec.describe Agents::Claims::StartService, :premium do
     expect(verification.error.messages).to eq(verification_code: ["invalid_verification_code"])
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, premium_integrations: %w[agent_storefront]) }
+
+    it "refuses instead of announcing a code that is never mailed" do
+      expect { result }.not_to have_enqueued_mail(Agents::ClaimMailer, :verification)
+
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("organization_deactivated")
+      expect(claim.reload.email).to be_nil
+    end
+  end
+
   context "when the code is unknown" do
     let(:params) { {claim_code: "ABCD2346", email: "owner@example.com"} }
 

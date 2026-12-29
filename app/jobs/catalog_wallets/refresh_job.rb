@@ -51,6 +51,8 @@ module CatalogWallets
     def perform(contract, wallet_ids: nil)
       # A retry runs whatever the flag: the failed refresh sets it back, unless that write timed out too.
       return if executions == 1 && wallet_ids.nil? && !contract.awaiting_wallet_refresh?
+      # A refresh starts top-ups, alerts and webhooks: it waits for the reactivation, when the clock picks up the flag.
+      return contract.update_awaiting_wallet_refresh!(true) if contract.organization.billing_paused?
       return if contract.customer.error_details.tax_error.exists?
 
       address = contract.customer.slice(*Customer::ADDRESS_FIELDS)

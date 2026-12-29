@@ -13,11 +13,16 @@ module Clock
 
     def due_customer_ids
       timestamp = Time.current
-      due_cards = ContractRateCard.due_for_billing(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
+      # A deactivated organization bills no contract until it is reactivated.
+      due_cards = ContractRateCard.due_for_billing(timestamp).without_paused_billing
+        .where.not(contracts: {customer_id: closing_customer_ids})
         .distinct.order("contracts.customer_id").pluck("contracts.customer_id")
-      due_terms = ContractRateCardTerm.due_for_reconciliation(timestamp).where.not(contracts: {customer_id: closing_customer_ids})
+      due_terms = ContractRateCardTerm.due_for_reconciliation(timestamp).without_paused_billing
+        .where.not(contracts: {customer_id: closing_customer_ids})
         .distinct.pluck("contracts.customer_id")
-      (due_terms | due_cards | Customer.with_due_billing_operations(timestamp).where.not(id: closing_customer_ids).order(:id).ids).sort
+      due_operations = Customer.with_due_billing_operations(timestamp).without_paused_billing
+        .where.not(id: closing_customer_ids).order(:id).ids
+      (due_terms | due_cards | due_operations).sort
     end
 
     # A contract of an organization pending deletion waits for its termination, which keeps its overdue coverage on the
