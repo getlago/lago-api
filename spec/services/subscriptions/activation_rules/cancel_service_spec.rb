@@ -67,6 +67,28 @@ RSpec.describe Subscriptions::ActivationRules::CancelService do
       expect(result.subscription).to eq(subscription)
     end
 
+    context "when the payment is processing" do
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider:, organization:, customer:,
+          provider_payment_id: "pi_test", payable_payment_status: :processing)
+      end
+
+      it "enqueues a PSP cancel job for the processing payment" do
+        expect { result }.to have_enqueued_job_after_commit(PaymentProviders::CancelPaymentJob).with(payment)
+      end
+    end
+
+    context "when the payment has failed" do
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider:, organization:, customer:,
+          provider_payment_id: "pi_test", payable_payment_status: :failed)
+      end
+
+      it "does not enqueue a PSP cancel job for the failed payment" do
+        expect { result }.not_to have_enqueued_job(PaymentProviders::CancelPaymentJob)
+      end
+    end
+
     context "when the rule status and cancellation reason describe an activation timeout" do
       let(:rule_status) { :expired }
       let(:cancellation_reason) { :timeout }

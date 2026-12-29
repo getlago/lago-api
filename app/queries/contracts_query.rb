@@ -99,7 +99,8 @@ class ContractsQuery < BaseQuery
   end
 
   def with_plan_code(scope)
-    scope.where(catalog_plan_id: organization.catalog_plans.where(code: filters.plan_code).select(:id))
+    # Deleted plans too: a contract that didn't follow its plan outlives it and still shows its code.
+    scope.where(catalog_plan_id: organization.catalog_plans.with_discarded.where(code: filters.plan_code).select(:id))
   end
 
   def with_external_id(scope)
@@ -150,13 +151,12 @@ class ContractsQuery < BaseQuery
     filters.has_rate_overrides
   end
 
-  # Every contract with a plan follows it until a contract can be created without syncing, so the
-  # filter reads the plan.
+  # False returns the contracts without a plan and those that only came from one.
   def with_sync_from_plan(scope)
     if sync_from_plan_filter
-      scope.where.not(catalog_plan_id: nil)
+      scope.synced_from_plan
     else
-      scope.where(catalog_plan_id: nil)
+      scope.not_synced_from_plan
     end
   end
 

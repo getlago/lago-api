@@ -4372,6 +4372,7 @@ input CreateContractInput {
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
   status: CreateContractStatusEnum
+  syncFromPlan: Boolean
   taxCodes: [String!]
 }
 
@@ -15040,6 +15041,7 @@ type Query {
     limit: Int
     page: Int
     reason: ContractWalletTransactionReasonEnum
+    searchTerm: String
     status: ContractWalletTransactionStatusEnum
   ): ContractWalletTransactionCollection!
 
@@ -19049,6 +19051,7 @@ input UpdateContractInput {
   planCode: String
   purchaseOrderNumber: String
   startedAt: ISO8601DateTime
+  syncFromPlan: Boolean
   taxCodes: [String!]
 }
 

@@ -81,6 +81,22 @@ RSpec.describe PaymentRequests::Payments::CreateService do
         .and_return(service_result)
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "charges nothing and does not email the customer" do
+        result = nil
+
+        expect { result = create_service.call }.not_to have_enqueued_mail(PaymentRequestMailer, :requested)
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_service).not_to have_received(:call!)
+        expect(payment_request.reload).to have_attributes(payment_status: "pending", payment_attempts: 0)
+      end
+    end
+
     context "with adyen payment provider" do
       let(:provider) { "adyen" }
       let(:payment_provider) { create(:adyen_provider, code: payment_provider_code, organization:) }

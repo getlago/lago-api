@@ -27,6 +27,22 @@ describe Clock::RefreshContractWalletsOngoingBalanceJob, job: true do
         expect(CatalogWallets::RefreshJob).to have_been_enqueued.with(terminated_contract)
       end
 
+      context "when the organization is deactivated" do
+        include_context "with self-serve enabled"
+
+        let(:paused_organization) { create(:organization, :deactivated) }
+        let!(:paused_contract) do
+          create(:contract, organization: paused_organization, customer: create(:customer, organization: paused_organization),
+            awaiting_wallet_refresh: true)
+        end
+
+        it "leaves its contracts awaiting" do
+          subject
+          expect(CatalogWallets::RefreshJob).not_to have_been_enqueued.with(paused_contract)
+          expect(CatalogWallets::RefreshJob).to have_been_enqueued.with(active_contract)
+        end
+      end
+
       it "does not enqueue a refresh job for unflagged, pending or canceled contracts" do
         subject
         expect(CatalogWallets::RefreshJob).not_to have_been_enqueued.with(unflagged_contract)

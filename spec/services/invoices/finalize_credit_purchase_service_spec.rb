@@ -400,6 +400,35 @@ describe Invoices::FinalizeCreditPurchaseService do
     end
   end
 
+  context "when every publish step of a paid purchase runs", :premium do
+    let(:organization) { create(:organization, premium_integrations: %w[issue_receipts]) }
+    let(:tax_status) { :succeeded }
+    let(:payment) do
+      create(
+        :payment,
+        payable: invoice,
+        amount_cents: 8_000,
+        status: "succeeded",
+        payable_payment_status: :succeeded,
+        provider_payment_method_data: {"type" => "card", "brand" => "visa", "last4" => "4242"}
+      )
+    end
+
+    before { create(:anrok_customer, integration: create(:anrok_integration, organization:), customer:) }
+
+    it_behaves_like "publishes an invoice in order", webhook: "invoice.paid_credit_added", steps: [
+      SendWebhookJob,
+      Utils::ActivityLog,
+      Invoices::GenerateDocumentsJob,
+      Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+      Integrations::Aggregator::Taxes::Invoices::CreateJob,
+      PaymentProviders::UpdatePaymentReferenceJob,
+      PaymentReceipts::CreateJob
+    ] do
+      let(:publish_call) { described_class.call(invoice:) }
+    end
+  end
+
   context "when the purchase was closed by a refused payment" do
     let(:invoice_status) { :closed }
     let(:wallet_transaction) do
@@ -463,6 +492,18 @@ describe Invoices::FinalizeCreditPurchaseService do
         .to have_enqueued_job_after_commit(Invoices::Payments::CreateJob)
         .exactly(:once)
         .with(invoice:, payment_provider: :stripe, payment_method_params: {})
+    end
+
+    # Current behaviour: the payment is requested inside the transaction, so before the other steps.
+    # Only its job waits for the commit.
+    it_behaves_like "publishes an invoice in order", webhook: "invoice.paid_credit_added", in_transaction: [Invoices::Payments::CreateService], steps: [
+      Invoices::Payments::CreateService,
+      SendWebhookJob,
+      Utils::ActivityLog,
+      Invoices::GenerateDocumentsJob,
+      Integrations::Aggregator::Invoices::Hubspot::CreateJob
+    ] do
+      let(:publish_call) { described_class.call(invoice:) }
     end
 
     context "when the organization issues receipts", :premium do
