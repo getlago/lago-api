@@ -765,6 +765,14 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
       let(:id_token) { sign_sso_id_token(claims) }
       let(:token_response) { {status: 200, body: {access_token: "access_token", id_token:}.compact.to_json} }
       let(:keys_response) { {status: 200, body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json} }
+      let(:discovery_response) do
+        {status: 200, body: {issuer: "https://foo.okta.com", jwks_uri: "https://foo.okta.com/oauth2/v1/keys"}.to_json}
+      end
+      let(:discovery_request) do
+        stub_request(:get, "https://foo.okta.com/.well-known/openid-configuration")
+          .with(query: {client_id: okta_integration.client_id})
+          .to_return(**discovery_response)
+      end
       let(:keys_request) { stub_request(:get, "https://foo.okta.com/oauth2/v1/keys").to_return(keys_response) }
       let(:logged_events) { [] }
 
@@ -772,6 +780,7 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
         allow(LagoHttpClient::Client).to receive(:new).and_call_original
         stub_request(:post, "https://foo.okta.com/oauth2/v1/token").to_return(token_response)
         stub_request(:get, "https://foo.okta.com/oauth2/v1/userinfo").to_return(status: 200, body: userinfo.to_json)
+        discovery_request
         keys_request
 
         %i[info warn error].each do |level|
@@ -856,6 +865,23 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
         end
       end
 
+      context "when the discovery request fails" do
+        let(:discovery_response) { {status: 500, body: "{}"} }
+
+        it "logs the user in and logs the failed request" do
+          expect_completed_login
+          expect_only_event(
+            :warn,
+            "sso_provider_request_failed",
+            endpoint: "discovery",
+            status: "500",
+            provider_error_code: nil,
+            error_class: nil
+          )
+          expect(keys_request).not_to have_been_requested
+        end
+      end
+
       context "when the keys request fails" do
         let(:keys_response) { {status: 500, body: ""} }
 
@@ -886,7 +912,7 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
 
         before do
           allow(Auth::SsoProviderKeys).to receive(:new).and_return(provider_keys)
-          allow(provider_keys).to receive(:signing_keys).and_raise(StandardError, "foo@bar.com")
+          allow(provider_keys).to receive(:discovery).and_raise(StandardError, "foo@bar.com")
         end
 
         it "logs the user in and logs only the error class" do

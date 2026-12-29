@@ -10,8 +10,11 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
   let(:integration) { build_stubbed(:okta_integration, settings:) }
   let(:settings) { {client_id: "client-id", domain: "foo.test", organization_name: "Foobar", host:} }
   let(:host) { "login.foo.test" }
-  let(:keys_url) { "https://login.foo.test/oauth2/v1/keys" }
+  let(:discovery_url) { "https://login.foo.test/.well-known/openid-configuration?client_id=client-id" }
+  let(:keys_url) { "https://login.foo.test/oauth2/v1/keys?client_id=client-id" }
+  let(:published_issuer) { "https://login.foo.test" }
   let(:published_keys) { [sso_public_jwk(sso_signing_key, kid: "key-1")] }
+  let(:discovery_response) { {status: 200, body: {issuer: published_issuer, jwks_uri: keys_url}.to_json} }
   let(:keys_response) { {status: 200, body: {keys: published_keys}.to_json} }
   let(:other_key) { OpenSSL::PKey::RSA.new(2048) }
 
@@ -30,9 +33,11 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
   let(:id_token) { sign_sso_id_token(claims) }
 
   let(:logged_events) { [] }
+  let(:discovery_request) { stub_request(:get, discovery_url).to_return(**discovery_response) }
   let(:keys_request) { stub_request(:get, keys_url).to_return(**keys_response) }
 
   before do
+    discovery_request
     keys_request
     %i[info warn error].each do |level|
       allow(Rails.logger).to receive(level) do |message|
@@ -69,8 +74,9 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
     "#{signing_input}.#{signature}"
   end
 
-  it "accepts a token that passes every check" do
+  it "accepts a valid token, with the client_id in the discovery request and the query of the jwks_uri" do
     expect_accepted
+    expect(discovery_request).to have_been_requested.once
     expect(keys_request).to have_been_requested.once
   end
 
@@ -97,6 +103,7 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
 
         it "refuses it without any request" do
           expect_refused("missing")
+          expect(discovery_request).not_to have_been_requested
           expect(keys_request).not_to have_been_requested
         end
       end
@@ -129,6 +136,7 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
 
         it "refuses it without any request" do
           expect_refused("malformed")
+          expect(discovery_request).not_to have_been_requested
           expect(keys_request).not_to have_been_requested
         end
       end
@@ -159,6 +167,7 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
 
         it "refuses it without any request" do
           expect_refused("algorithm")
+          expect(discovery_request).not_to have_been_requested
           expect(keys_request).not_to have_been_requested
         end
       end
@@ -172,6 +181,7 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
 
         it "refuses it without any request" do
           expect_refused("unknown_key")
+          expect(discovery_request).not_to have_been_requested
           expect(keys_request).not_to have_been_requested
         end
       end
@@ -244,37 +254,58 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
   end
 
   describe "issuer" do
-    %w[
-      https://login.foo.test
-      https://foobar.okta.com
-      https://foobar.oktapreview.com
-      https://foobar.okta-emea.com
-      https://foobar.okta-gov.com
-    ].each do |issuer|
-      context "when the issuer is #{issuer}" do
-        let(:claims) { super().merge("iss" => issuer) }
+    context "when the host is a custom domain that issues tokens under the Okta domain" do
+      let(:published_issuer) { "https://foobar.okta.com" }
+      let(:claims) { super().merge("iss" => "https://foobar.okta.com") }
 
-        it "accepts the token" do
-          expect_accepted
+      it "accepts the published issuer" do
+        expect_accepted
+      end
+
+      context "when the issuer of the token is the custom domain" do
+        let(:claims) { super().merge("iss" => "https://login.foo.test") }
+
+        it "refuses the token" do
+          expect_refused("issuer", issuer: "https://login.foo.test")
         end
       end
     end
 
-    context "when the host setting has upper case letters" do
-      let(:host) { "Login.Foo.Test" }
+    context "when the host is a custom domain that issues tokens under itself" do
+      let(:published_issuer) { "https://login.foo.test" }
 
-      it "accepts the issuer in lower case" do
+      it "accepts the published issuer" do
+        expect_accepted
+      end
+
+      context "when the issuer of the token is the Okta domain" do
+        let(:claims) { super().merge("iss" => "https://foobar.okta.com") }
+
+        it "refuses the token" do
+          expect_refused("issuer", issuer: "https://foobar.okta.com")
+        end
+      end
+    end
+
+    context "when the organization name differs from the Okta subdomain" do
+      let(:published_issuer) { "https://foobar-login.okta.com" }
+      let(:claims) { super().merge("iss" => "https://foobar-login.okta.com") }
+
+      it "accepts the published issuer" do
         expect_accepted
       end
     end
 
     context "when the integration has no host setting" do
       let(:host) { nil }
-      let(:keys_url) { "https://foobar.okta.com/oauth2/v1/keys" }
+      let(:discovery_url) { "https://foobar.okta.com/.well-known/openid-configuration?client_id=client-id" }
+      let(:keys_url) { "https://foobar.okta.com/oauth2/v1/keys?client_id=client-id" }
+      let(:published_issuer) { "https://foobar.okta.com" }
       let(:claims) { super().merge("iss" => "https://foobar.okta.com") }
 
-      it "requests the keys of the default host and accepts its issuer" do
+      it "requests the discovery of the default host" do
         expect_accepted
+        expect(discovery_request).to have_been_requested.once
         expect(keys_request).to have_been_requested.once
       end
     end
@@ -498,6 +529,36 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
 
     it "gives the reasons like for any other wrong value" do
       expect_refused("issuer,nonce,subject", issuer: nil)
+    end
+  end
+
+  context "when the client id has characters that are not safe in a url" do
+    let(:settings) { super().merge(client_id: "client id&x=1") }
+    let(:discovery_url) { "https://login.foo.test/.well-known/openid-configuration?client_id=client+id%26x%3D1" }
+    let(:claims) { super().merge("aud" => "client id&x=1") }
+
+    it "encodes it in the discovery request" do
+      expect_accepted
+      expect(discovery_request).to have_been_requested.once
+    end
+  end
+
+  context "when the discovery is unavailable" do
+    let(:discovery_response) { {status: 503, body: {email: "jane@foo.test"}.to_json} }
+
+    it "logs only the failed request and does not request the keys" do
+      expect(result).to be_success
+      expect(result.outcome).to eq(:unavailable)
+      expect_only_event(
+        :warn,
+        "sso_provider_request_failed",
+        endpoint: "discovery",
+        status: "503",
+        provider_error_code: nil,
+        error_class: nil
+      )
+      expect(discovery_request).to have_been_requested.once
+      expect(keys_request).not_to have_been_requested
     end
   end
 

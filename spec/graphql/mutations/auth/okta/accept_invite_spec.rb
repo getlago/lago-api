@@ -216,6 +216,14 @@ RSpec.describe Mutations::Auth::Okta::AcceptInvite, :premium, cache: :memory do
         }
       end
       let(:id_token) { sign_sso_id_token(claims) }
+      let(:discovery_request) do
+        stub_request(:get, "https://foo.okta.com/.well-known/openid-configuration")
+          .with(query: {client_id: okta_integration.client_id})
+          .to_return(
+            status: 200,
+            body: {issuer: "https://foo.okta.com", jwks_uri: "https://foo.okta.com/oauth2/v1/keys"}.to_json
+          )
+      end
       let(:keys_request) do
         stub_request(:get, "https://foo.okta.com/oauth2/v1/keys")
           .to_return(status: 200, body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json)
@@ -227,6 +235,7 @@ RSpec.describe Mutations::Auth::Okta::AcceptInvite, :premium, cache: :memory do
         stub_token_response(id_token)
         stub_request(:get, "https://foo.okta.com/oauth2/v1/userinfo")
           .to_return(status: 200, body: {sub: "okta-user-sub", email: "foo@bar.com"}.to_json)
+        discovery_request
         keys_request
       end
 
