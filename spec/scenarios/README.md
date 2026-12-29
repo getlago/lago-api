@@ -75,7 +75,8 @@ organization:
   feature_flags: [product_catalog]           # keys of app/config/feature_flags.yaml
   premium: true                              # License.premium? (default false)
   premium_integrations: [api_permissions]    # Organization::PREMIUM_INTEGRATIONS
-  webhook_endpoint: false                    # default true: one endpoint, see `webhooks`
+  webhook_endpoint: true                     # default: one endpoint when a step reads
+                                             # `webhooks`, none otherwise
   self_serve: true                           # self-serve enabled, as the shared context
                                              # "with self-serve enabled" does
   sandbox:                                   # a sandbox of the organization

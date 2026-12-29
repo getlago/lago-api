@@ -2,7 +2,7 @@
 
 module Scenarios
   # The `webhooks` step: the bodies the app posts to the endpoint of the organization, in order. The
-  # endpoint is created with the organization, unless its `webhook_endpoint` is false.
+  # endpoint is created with the organization when a step reads `webhooks`, or when `webhook_endpoint` is true.
   class Webhooks
     # The endpoint of the organization: the runner records what the app posts to it.
     URL = "https://webhooks.scenarios.test/lago"
@@ -15,7 +15,9 @@ module Scenarios
           at.call("`webhooks` needs the webhook endpoint of the organization") if load.key("organization")["webhook_endpoint"] == false
         },
         start: lambda { |context, recorder|
-          next if context.scenario.key("organization")["webhook_endpoint"] == false
+          # The endpoint makes every request that sends a webhook slower: only a scenario that reads them gets it.
+          reads = context.scenario.steps.any? { |step| step.action == "webhooks" }
+          next unless context.scenario.key("organization").fetch("webhook_endpoint", reads)
 
           context.bindings["organization"].webhook_endpoints.create!(webhook_url: URL)
           Scenarist::RecordedCalls::WebMock.capture(context, recorder, URL)

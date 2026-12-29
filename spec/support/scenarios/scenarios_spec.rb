@@ -408,6 +408,26 @@ RSpec.describe Scenarios do
     end
   end
 
+  describe "the webhook endpoint of the organization", :scenario, type: :request do
+    def endpoints(yaml)
+      runner = Scenarist::Runner.new(config.load(scenario_file("kind: flow\ndescription: lists features\n#{yaml}")), host: self)
+      runner.run
+      runner.context.bindings["organization"].webhook_endpoints.count
+    end
+
+    it "is left out when no step reads `webhooks`" do
+      expect(endpoints("steps: [{ get: features }]\n")).to eq(0)
+    end
+
+    it "is created when a step reads `webhooks`" do
+      expect(endpoints("steps: [{ get: features }, { webhooks: { types: [feature.*] } }]\n")).to eq(1)
+    end
+
+    it "is created when `webhook_endpoint` asks for it" do
+      expect(endpoints("organization: { webhook_endpoint: true }\nsteps: [{ get: features }]\n")).to eq(1)
+    end
+  end
+
   describe "the examples of a file" do
     # Records the examples the group would define.
     let(:examples) { [] }
