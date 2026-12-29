@@ -565,12 +565,23 @@ RSpec.describe Fees::InitFromAdjustedFixedChargeFeeService do
           fee_type: "fixed_charge",
           adjusted_amount: true,
           units: 15,
-          unit_precise_amount_cents: 200
+          unit_precise_amount_cents: 200,
+          grouped_by: {"cloud" => "aws"},
+          invoice_display_name: "Adjusted name"
         )
       end
 
-      it "ignores the charge model" do
-        expect(result.fee).to have_attributes(amount_cents: 3_000, amount_details: {}) # 15 * 200
+      it "ignores the charge model and keeps the name and the period" do
+        expect(result.fee).to have_attributes(
+          invoice_display_name: "Adjusted name",
+          grouped_by: {}, # the group of the adjusted fee is not copied
+          amount_cents: 3_000, # 15 * 200
+          properties: {
+            "fixed_charges_from_datetime" => "2022-03-15T00:00:00.000Z",
+            "fixed_charges_to_datetime" => "2022-03-31T23:59:59.999Z"
+          },
+          amount_details: {}
+        )
       end
     end
   end

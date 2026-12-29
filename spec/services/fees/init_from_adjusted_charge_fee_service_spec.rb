@@ -476,11 +476,31 @@ RSpec.describe Fees::InitFromAdjustedChargeFeeService do
 
     context "when the amount is adjusted" do
       let(:adjusted_fee) do
-        create(:adjusted_fee, invoice:, subscription:, charge:, fee_type: :charge, adjusted_amount: true, units: 15, unit_precise_amount_cents: 200)
+        create(
+          :adjusted_fee,
+          invoice:,
+          subscription:,
+          charge:,
+          fee_type: :charge,
+          adjusted_amount: true,
+          units: 15,
+          unit_precise_amount_cents: 200,
+          grouped_by: {"cloud" => "aws"},
+          invoice_display_name: "Adjusted name"
+        )
       end
 
-      it "ignores the charge model" do
-        expect(init_service.call.fee).to have_attributes(amount_cents: 3000, amount_details: {}) # 15 * 200
+      it "ignores the charge model and keeps the attributes of the adjusted fee" do
+        expect(init_service.call.fee).to have_attributes(
+          invoice_display_name: "Adjusted name",
+          grouped_by: {"cloud" => "aws"},
+          amount_cents: 3000, # 15 * 200
+          properties: {
+            "charges_from_datetime" => "2022-03-15T00:00:00.000Z",
+            "charges_to_datetime" => "2022-03-31T23:59:59.999Z"
+          },
+          amount_details: {}
+        )
       end
     end
   end
