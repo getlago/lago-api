@@ -55,6 +55,14 @@ describe CatalogWallets::ThresholdTopUp::CreateService do
     end
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, feature_flags: %w[product_catalog catalog_wallets]) }
+
+    it_behaves_like "a skipped top-up"
+  end
+
   shared_examples "an automatic top-up webhook" do |status, event_types|
     it "sends one creation event with the #{status} entry" do
       perform_enqueued_jobs(only: SendWebhookJob) { result }

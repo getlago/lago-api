@@ -122,4 +122,23 @@ RSpec.describe Clock::ProcessDedicatedOrgsSubscriptionActivitiesJob, job: true d
       end
     end
   end
+
+  context "when a dedicated organization is deactivated", :premium do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    before do
+      stub_const("Utils::DedicatedWorkerConfig::ORGANIZATION_IDS", [organization.id])
+      create(:subscription_activity, organization:, enqueued: false)
+      create(:contract_activity, organization:, enqueued: false)
+    end
+
+    it "enqueues nothing" do
+      described_class.perform_now
+
+      expect(UsageMonitoring::ProcessOrganizationSubscriptionActivitiesJob).not_to have_been_enqueued
+      expect(UsageMonitoring::ProcessOrganizationContractActivitiesJob).not_to have_been_enqueued
+    end
+  end
 end

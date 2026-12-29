@@ -19,6 +19,20 @@ RSpec.describe UsageMonitoring::ProcessSubscriptionActivityService, :premium do
     allow(LifetimeUsages::CheckThresholdsService).to receive(:call!)
   end
 
+  context "when the organization was deactivated after the activity was enqueued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create_default(:organization, :deactivated) }
+    let(:subscription_activity) { create(:subscription_activity, subscription:, organization:, enqueued: true, enqueued_at: Time.current) }
+
+    it "computes nothing and leaves the activity to the sweep" do
+      expect(service.call).to be_success
+
+      expect(::Invoices::CustomerUsageService).not_to have_received(:call)
+      expect(subscription_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+    end
+  end
+
   context "when both lifetime_usage and progressive_billing are enabled" do
     let(:premium_integrations) { %w[lifetime_usage progressive_billing] }
 

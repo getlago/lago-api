@@ -278,6 +278,44 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with a coupon, a credit note and a wallet" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 1, unit_amount_cents: 10}]
+      end
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
+      let(:credit_note) do
+        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), total_amount_cents: 300, credit_amount_cents: 300, balance_amount_cents: 300)
+      end
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 1000, credits_balance: 10) }
+
+      before do
+        tax
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies the coupon before taxes, then the credit note, then the prepaid credits" do
+        invoice = regenerate_result.invoice.reload
+
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 1000, # 1 unit * 10.00
+          coupons_amount_cents: 13,
+          sub_total_excluding_taxes_amount_cents: 987, # 1000 - 13
+          taxes_amount_cents: 197, # 20 % of 987 = 197.4, rounded
+          sub_total_including_taxes_amount_cents: 1184, # 987 + 197
+          credit_notes_amount_cents: 300,
+          prepaid_credit_amount_cents: 884, # 1184 - 300, what the credit note leaves
+          total_amount_cents: 0, # 1184 - 300 - 884
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(credit_note.reload.balance_amount_cents).to eq(0) # 300 - 300
+        expect(wallet.reload.balance_cents).to eq(116) # 1000 - 884
+      end
+    end
+
     context "with the payment term" do
       it "inherits the voided invoice's snapshotted term instead of the live customer term" do
         voided_invoice.update!(payment_term: {term_type: "net", days: 60}, net_payment_term: 60)
@@ -505,6 +543,65 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(regenerated_invoice.fees.sum(:progressive_billing_credit_amount_cents))
           .to eq(regenerated_invoice.progressive_billing_credit_amount_cents)
         expect(original_fee.reload.progressive_billing_credit_amount_cents).to eq(200)
+      end
+
+      context "with a coupon larger than what the progressive billing credit leaves" do
+        let(:fees_params) do
+          [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 1}]
+        end
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 900, amount_currency: "EUR") }
+
+        before { applied_coupon }
+
+        it "caps the coupon at what the progressive billing credit leaves" do
+          invoice = regenerate_result.invoice.reload
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 1000, # 10 units * 1.00
+            progressive_billing_credit_amount_cents: 300,
+            coupons_amount_cents: 700, # 1000 - 300, less than the coupon of 900
+            sub_total_excluding_taxes_amount_cents: 0, # 1000 - 300 - 700
+            total_amount_cents: 0,
+            payment_status: "succeeded"
+          )
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 1000 # 300 progressive billing credit + 700 coupon
+          )
+          expect(applied_coupon.reload.status).to eq("active") # 200 left of 900
+        end
+      end
+
+      context "with a coupon smaller than what the progressive billing credit leaves" do
+        let(:fees_params) do
+          [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 1}]
+        end
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 250, amount_currency: "EUR") }
+
+        before do
+          tax
+          applied_coupon
+        end
+
+        it "adds the coupon to the progressive billing credit and taxes what is left" do
+          invoice = regenerate_result.invoice.reload
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 1000, # 10 units * 1.00
+            progressive_billing_credit_amount_cents: 300,
+            coupons_amount_cents: 250,
+            sub_total_excluding_taxes_amount_cents: 450, # 1000 - 300 - 250
+            taxes_amount_cents: 90, # 20 % of 450
+            total_amount_cents: 540, # 450 + 90
+            payment_status: "pending"
+          )
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 550, # 300 progressive billing credit + 250 * (1000 - 300) / 700 coupon
+            taxes_amount_cents: 90 # 20 % of (1000 - 550)
+          )
+          expect(applied_coupon.reload.status).to eq("terminated")
+        end
       end
     end
 
