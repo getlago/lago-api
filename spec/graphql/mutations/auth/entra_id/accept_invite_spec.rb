@@ -76,4 +76,53 @@ RSpec.describe Mutations::Auth::EntraId::AcceptInvite, :premium, cache: :memory 
       expect(response["details"]["base"]).to include("domain_not_configured")
     end
   end
+
+  context "when the identity provider answers with an HTTP error" do
+    let(:log_output) { StringIO.new }
+    let(:provider_error) do
+      LagoHttpClient::HttpError.new(
+        "400",
+        {error: "invalid_grant", error_description: "person@idp.example.com", access_token: "leaked-body-token"}.to_json,
+        URI("https://idp.example.com/token"),
+        response_headers: {"x-user" => "person@idp.example.com", "x-token" => "leaked-header-token"}
+      )
+    end
+
+    before do
+      allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+      allow(lago_http_client).to receive(:post_url_encoded).and_raise(provider_error)
+    end
+
+    it "returns a clean error and exposes no secret or email" do
+      result = execute_graphql(
+        query: mutation,
+        variables: {
+          input: {
+            state:,
+            code: "secret-authorization-code",
+            inviteToken: invite.token
+          }
+        }
+      )
+
+      response = result["errors"].first["extensions"]
+
+      expect(response["status"]).to eq(422)
+      expect(response["details"]["base"]).to eq(["entra_id_request_error"])
+      expect(log_output.string.scan("sso_provider_request_failed").size).to eq(1)
+
+      [
+        "leaked-body-token",
+        "leaked-header-token",
+        "person@idp.example.com",
+        "foo@bar.com",
+        "secret-authorization-code",
+        state,
+        entra_id_integration.client_secret
+      ].each do |sensitive_value|
+        expect(result.to_h.to_json).not_to include(sensitive_value)
+        expect(log_output.string).not_to include(sensitive_value)
+      end
+    end
+  end
 end

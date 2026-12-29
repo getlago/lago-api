@@ -243,6 +243,66 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
       end
     end
 
+    context "when another callback deletes the state after this one read it" do
+      before do
+        allow(Rails.cache).to receive(:delete).and_call_original
+        allow(Rails.cache).to receive(:delete).with(state).and_return(false)
+      end
+
+      it "returns state_not_found without calling the identity provider" do
+        result = service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+        expect(lago_http_client).not_to have_received(:post_url_encoded)
+        expect(lago_http_client).not_to have_received(:get)
+      end
+    end
+
+    context "when two callbacks read the same state" do
+      before do
+        allow(Rails.cache).to receive(:read).and_call_original
+        allow(Rails.cache).to receive(:read).with(state).and_return(cached_state)
+      end
+
+      it "completes one login and refuses the other" do
+        first_result = service.call
+        second_result = described_class.call(code:, state:)
+
+        expect(first_result).to be_success
+        expect(second_result).not_to be_success
+        expect(second_result.error.messages).to eq({base: ["state_not_found"]})
+        expect(lago_http_client).to have_received(:post_url_encoded).once
+      end
+    end
+
+    context "when the state holds a code_verifier" do
+      let(:cached_state) { {"email" => "foo@bar.com", "code_verifier" => "v" * 43} }
+
+      it "sends it in the token request" do
+        expect(service.call).to be_success
+        expect(lago_http_client).to have_received(:post_url_encoded).with(hash_including(code_verifier: "v" * 43), {})
+      end
+    end
+
+    context "when the state holds no usable code_verifier" do
+      [
+        ["a bare email", "foo@bar.com"],
+        ["a Hash without the key", {"email" => "foo@bar.com"}],
+        ["a blank code_verifier", {"email" => "foo@bar.com", "code_verifier" => ""}],
+        ["a non-String code_verifier", {"email" => "foo@bar.com", "code_verifier" => 1}]
+      ].each do |description, payload|
+        context "with #{description}" do
+          let(:cached_state) { payload }
+
+          it "logs the user in without a code_verifier in the token request" do
+            expect(service.call).to be_success
+            expect(lago_http_client).to have_received(:post_url_encoded).with(hash_excluding(:code_verifier), {})
+          end
+        end
+      end
+    end
+
     context "when the state Hash has no usable email" do
       [
         ["no email", {"integration_id" => "x"}],
@@ -553,6 +613,107 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
 
       it "does not create a new membership" do
         expect { service.call }.not_to change(Membership, :count)
+      end
+    end
+
+    context "when a request to the identity provider fails" do
+      before { allow(Rails.logger).to receive(:warn) }
+
+      def provider_failure_log(endpoint, status: nil, provider_error_code: nil, error_class: nil)
+        details = {
+          integration_id: okta_integration.id,
+          organization_id: okta_integration.organization_id,
+          endpoint:,
+          status:,
+          provider_error_code:,
+          error_class:
+        }
+        "sso_provider_request_failed #{details.to_json}"
+      end
+
+      {"token" => :post_url_encoded, "userinfo" => :get}.each do |endpoint, request_method|
+        {
+          "an HTTP error" => [
+            LagoHttpClient::HttpError.new("400", {error: "invalid_grant"}.to_json, URI("https://idp.example.com")),
+            {status: "400", provider_error_code: "invalid_grant"}
+          ],
+          "a timeout" => [Net::ReadTimeout.new, {error_class: "Net::ReadTimeout"}],
+          "a DNS error" => [SocketError.new("getaddrinfo"), {error_class: "SocketError"}],
+          "a TLS error" => [OpenSSL::SSL::SSLError.new("handshake"), {error_class: "OpenSSL::SSL::SSLError"}],
+          "an interrupted connection" => [IOError.new("closed stream"), {error_class: "IOError"}],
+          "an unreachable network" => [Errno::ENETUNREACH.new, {error_class: "Errno::ENETUNREACH"}],
+          "an exceeded time limit" => [Timeout::Error.new, {error_class: "Timeout::Error"}],
+          "a malformed status line" => [Net::HTTPBadResponse.new("wrong status line"), {error_class: "Net::HTTPBadResponse"}],
+          "a malformed header" => [Net::HTTPHeaderSyntaxError.new, {error_class: "Net::HTTPHeaderSyntaxError"}],
+          "a protocol error" => [Net::ProtocolError.new, {error_class: "Net::ProtocolError"}],
+          "a truncated compressed response" => [Zlib::BufError.new, {error_class: "Zlib::BufError"}],
+          "an unparsable response" => [JSON::ParserError.new("foo@bar.com"), {error_class: "JSON::ParserError"}],
+          "a blocked address" => [
+            LagoHttpClient::BlockedAddressError.new("idp.example.com"),
+            {error_class: "LagoHttpClient::BlockedAddressError"}
+          ]
+        }.each do |description, (error, logged_fields)|
+          it "returns the request error, logs one warning and creates no user with #{description} on the #{endpoint} request" do
+            allow(lago_http_client).to receive(request_method).and_raise(error)
+
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages[:base]).to eq(["okta_request_error"])
+            expect(Rails.logger).to have_received(:warn).once.with(provider_failure_log(endpoint, **logged_fields))
+            expect(User.where(email: "foo@bar.com")).not_to exist
+          end
+        end
+
+        [[], nil, "foo@bar.com", 42].each do |response|
+          it "returns the request error, logs one warning and creates no user when the #{endpoint} response is #{response.inspect}" do
+            allow(lago_http_client).to receive(request_method).and_return(response)
+
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages[:base]).to eq(["okta_request_error"])
+            expect(Rails.logger).to have_received(:warn).once
+              .with(provider_failure_log(endpoint, error_class: "JSON::ParserError"))
+            expect(User.where(email: "foo@bar.com")).not_to exist
+          end
+        end
+      end
+
+      {
+        "an OAuth error" => ['{"error":"invalid_grant"}', "invalid_grant"],
+        "an Okta error" => ['{"errorCode":"E0000011"}', "E0000011"],
+        "a Microsoft Graph error" => ['{"error":{"code":"InvalidAuthenticationToken"}}', "InvalidAuthenticationToken"],
+        "a dot and a hyphen in the error code" => ['{"error":"Request_Bad-Request.v2"}', "Request_Bad-Request.v2"],
+        "an error code of 64 characters" => [{error: "a" * 64}.to_json, "a" * 64],
+        "an error code of 65 characters" => [{error: "a" * 65}.to_json, nil],
+        "an email as the error code" => ['{"error":"foo@bar.com"}', nil],
+        "a line break after the error code" => ['{"error":"invalid_grant\\n"}', nil],
+        "a number as the error code" => ['{"error":{"code":401}}', nil],
+        "no error code" => ["{}", nil],
+        "no body" => [nil, nil],
+        "a body that is not JSON" => ["<html>foo@bar.com</html>", nil],
+        "a JSON array" => ['["invalid_grant"]', nil],
+        "invalid UTF-8 bytes in the error code" => ["{\"error\":\"invalid\xFF\"}".b, nil],
+        "a body that cannot be converted to UTF-8" => ["\xD8\x00".dup.force_encoding("UTF-16BE"), nil]
+      }.each do |description, (body, provider_error_code)|
+        it "logs #{provider_error_code ? "the" : "an empty"} provider error code with #{description}" do
+          error = LagoHttpClient::HttpError.new("401", body, URI("https://idp.example.com"))
+          allow(lago_http_client).to receive(:post_url_encoded).and_raise(error)
+
+          result = service.call
+
+          expect(result.error.messages[:base]).to eq(["okta_request_error"])
+          expect(Rails.logger).to have_received(:warn).once
+            .with(provider_failure_log("token", status: "401", provider_error_code:))
+        end
+      end
+
+      it "does not hide an error that is not a provider failure" do
+        allow(lago_http_client).to receive(:post_url_encoded).and_raise(ActiveRecord::StatementInvalid)
+
+        expect { service.call }.to raise_error(ActiveRecord::StatementInvalid)
+        expect(Rails.logger).not_to have_received(:warn)
       end
     end
   end
