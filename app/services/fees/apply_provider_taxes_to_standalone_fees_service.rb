@@ -41,7 +41,7 @@ module Fees
     end
 
     # NOTE: The draft call raises on a provider server error, where the finalized call fails its
-    #       result. The estimate keeps answering without provider taxes, as it did before.
+    #       result. An estimate answers without provider taxes rather than with a server error.
     def draft_taxes
       Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
         invoice: fake_invoice, fees:, reuse_tax_rates: false
