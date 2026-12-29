@@ -8,9 +8,9 @@ module Scim
     def serialize
       {
         schemas: [SCHEMA],
-        patch: {supported: true},
+        patch: {supported: false},
         bulk: {supported: false, maxOperations: 0, maxPayloadSize: 0},
-        filter: {supported: true, maxResults: Scim::ListPagination::MAX_COUNT},
+        filter: {supported: false, maxResults: 0},
         changePassword: {supported: false},
         sort: {supported: false},
         etag: {supported: false},

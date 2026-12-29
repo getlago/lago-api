@@ -10,9 +10,9 @@ RSpec.describe Scim::ServiceProviderConfigSerializer do
   it "serializes the RFC 7643 service provider configuration" do
     expect(serializer.serialize).to eq(
       schemas: ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
-      patch: {supported: true},
+      patch: {supported: false},
       bulk: {supported: false, maxOperations: 0, maxPayloadSize: 0},
-      filter: {supported: true, maxResults: 100},
+      filter: {supported: false, maxResults: 0},
       changePassword: {supported: false},
       sort: {supported: false},
       etag: {supported: false},
