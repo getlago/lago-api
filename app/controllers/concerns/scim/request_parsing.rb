@@ -41,7 +41,10 @@ module Scim
     def parse_body
       return render_scim_error(status: 400, detail: "Invalid request") if invalid_request
 
-      if request.raw_post.present? && JSON_MEDIA_TYPES.include?(request.media_type)
+      if request.raw_post.present?
+        # Ignored, the body would reach the action as an empty one, and a PUT would then clear the resource.
+        return render_unsupported_media_type unless JSON_MEDIA_TYPES.include?(request.media_type)
+
         body = parse_json_object(request.raw_post)
         return render_invalid_syntax unless body
 
@@ -75,6 +78,10 @@ module Scim
       when Array then value.all? { valid_strings?(it) }
       else true
       end
+    end
+
+    def render_unsupported_media_type
+      render_scim_error(status: 415, detail: "Content-Type must be #{JSON_MEDIA_TYPES.join(" or ")}")
     end
 
     def render_invalid_syntax

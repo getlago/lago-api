@@ -61,7 +61,11 @@ RSpec.describe Scim::BaseController do
     "an invalid Content-Type" => {headers: {"Content-Type" => "foo"}},
     "an invalid Accept" => {headers: {"Accept" => "foo"}}
   }
-  malformed_requests = malformed_bodies.merge(malformed_envelopes)
+  unsupported_bodies = {
+    "a text/plain body" => {headers: {"Content-Type" => "text/plain"}, params: '{"userName": "foo"}'},
+    "a form body" => {headers: {"Content-Type" => "application/x-www-form-urlencoded"}, params: "userName=foo"}
+  }
+  malformed_requests = malformed_bodies.merge(malformed_envelopes, unsupported_bodies)
 
   def send_malformed(variant, auth_headers)
     post(
@@ -148,7 +152,7 @@ RSpec.describe Scim::BaseController do
     end
 
     malformed_requests.each do |label, variant|
-      it "answers 401, not 400, to #{label} without a valid token" do
+      it "answers 401 to #{label} without a valid token" do
         send_malformed(variant, {})
         expect_unauthorized
 
@@ -242,7 +246,11 @@ RSpec.describe Scim::BaseController do
     end
 
     it "answers the SCIM 404 on POST /scim/v2/Groups/abc" do
-      post("/scim/v2/Groups/abc", headers:, params: {displayName: "Admins"}.to_json)
+      post(
+        "/scim/v2/Groups/abc",
+        params: {displayName: "Admins"}.to_json,
+        headers: headers.merge("Content-Type" => "application/scim+json")
+      )
 
       expect_scim_error(404, "Resource not found")
     end
@@ -345,8 +353,35 @@ RSpec.describe Scim::BaseController do
       expect_scim_error(404, "Resource not found")
     end
 
-    it "ignores a body of another media type" do
-      post("/scim/v2/Users", params: "{", headers: headers.merge("Content-Type" => "text/plain"))
+    unsupported_bodies.each do |label, variant|
+      it "answers 415 to #{label}" do
+        send_malformed(variant, headers)
+
+        expect_scim_error(415, "Content-Type must be application/scim+json or application/json")
+      end
+    end
+
+    # The request helpers always set a Content-Type.
+    context "when a body has no Content-Type" do
+      def status_without_content_type(authorization)
+        env = Rack::MockRequest.env_for(
+          "/scim/v2/Users", :method => "POST", :input => '{"userName": "foo"}', "HTTP_AUTHORIZATION" => authorization
+        )
+        expect(env).not_to have_key("CONTENT_TYPE")
+        status, _headers, body = Rails.application.call(env)
+        # Runs the end of the request, which would otherwise happen during another example.
+        body.close
+        status
+      end
+
+      it "answers 415, or 401 without a valid token" do
+        expect(status_without_content_type(headers["Authorization"])).to eq(415)
+        expect(status_without_content_type("Bearer foo")).to eq(401)
+      end
+    end
+
+    it "accepts an empty body of another media type" do
+      post("/scim/v2/Users", params: "", headers: headers.merge("Content-Type" => "text/plain"))
 
       expect_scim_error(404, "Resource not found")
     end
@@ -460,12 +495,6 @@ RSpec.describe Scim::BaseController do
 
           expect(params_seen_by_action(body, content_type: "application/scim+json")).to include("userName" => "foo")
         end
-      end
-
-      it "gives it no body keys for another media type" do
-        expect(params_seen_by_action("userName=foo", content_type: "application/x-www-form-urlencoded")).to eq(
-          "id" => "from-path", "controller" => "scim/echo", "action" => "create"
-        )
       end
     end
   end
