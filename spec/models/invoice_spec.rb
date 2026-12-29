@@ -3369,6 +3369,16 @@ RSpec.describe Invoice do
       end
     end
 
+    context "with an open payment that is not a provider payment" do
+      let(:invoice) { create(:invoice, organization:, total_amount_cents: 200) }
+
+      before { create(:payment, :x402_payment, payable: invoice, payable_payment_status: "pending") }
+
+      it "ignores the payment" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
     context "with an open payment on a payment request covering the invoice" do
       let(:payment_request) { create(:payment_request, customer: invoice.customer, invoices: [invoice]) }
 

@@ -38,7 +38,7 @@ module WalletTransactions
       # A merchant recorded part of the amount: they are collecting it, so its payment paths stay open
       return result if partly_paid?
 
-      payment = open_payment
+      payment = invoice.open_provider_payment
       return result if payment && !stop_payment(payment)
 
       PaymentIntents::ExpireService.call!(invoice:)
@@ -52,7 +52,7 @@ module WalletTransactions
           # Recorded meanwhile: closing would bury that money on an invisible invoice that can no longer be paid
           next false if partly_paid?
           # Started meanwhile (a retry): it can still pay the invoice
-          next false if open_payment
+          next false if invoice.open_provider_payment
 
           invoice.closed!
           true
@@ -99,11 +99,6 @@ module WalletTransactions
 
     def partly_paid?
       invoice.total_paid_amount_cents.positive?
-    end
-
-    # A partial unique index allows at most one provider payment in (pending, processing) per invoice
-    def open_payment
-      invoice.payments.payment_type_provider.find_by(payable_payment_status: OPEN_PAYMENT_STATUSES)
     end
 
     # Returns whether the payment can no longer pay the invoice
