@@ -111,7 +111,8 @@ end
 # The host group defines `publish_call`, `organization` and `customer` as above, and `published_invoice` when
 # the result of the service has no invoice.
 # `steps` lists the job classes, `Utils::ActivityLog` for the log and `Invoices::Payments::CreateService` for the
-# payment request. Every job of `recorded_jobs` is recorded, so one that is missing from `steps` fails the example.
+# payment request. Every enqueued job is recorded, so one that is missing from `steps` fails the example. Only the jobs
+# of `ignored_jobs` and the webhooks of another type are left out.
 # `in_transaction` lists the steps that run before the commit of the service.
 # `before_commit` adds an example that calls the service inside a transaction of the caller. It lists the steps that run
 # before the commit of that transaction: `[]` for a service that defers every step. The other steps must run after the
@@ -121,16 +122,13 @@ RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_t
   let(:transactions_at_steps) { [] }
   let(:publish_webhook) { webhook }
   let(:published_invoice) { publish_call.invoice }
-  let(:recorded_jobs) do
+  let(:ignored_jobs) do
     [
-      SendWebhookJob,
-      Invoices::GenerateDocumentsJob,
-      Integrations::Aggregator::Invoices::CreateJob,
-      Integrations::Aggregator::Invoices::Hubspot::CreateJob,
-      Integrations::Aggregator::Taxes::Invoices::CreateJob,
-      PaymentProviders::UpdatePaymentReferenceJob,
-      PaymentReceipts::CreateJob,
-      Payments::ManualCreateJob
+      # Syncs the refresh of a draft, before its finalization.
+      Integrations::Aggregator::Invoices::Hubspot::UpdateJob,
+      # Sync and bill the subscription that the payment of the invoice activates, not the invoice.
+      Integrations::Aggregator::Subscriptions::Hubspot::CreateJob,
+      Subscriptions::ActivationRules::BillCurrentPeriodJob
     ]
   end
 
@@ -158,16 +156,18 @@ RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_t
 
   def record_publish_steps(&)
     recorder = lambda do |*, payload|
-      job = payload[:job]
-      next if recorded_jobs.exclude?(job.class)
-      next if job.is_a?(SendWebhookJob) && job.arguments.first != publish_webhook
+      (payload[:jobs] || [payload[:job]]).each do |job|
+        next if ignored_jobs.include?(job.class)
+        next if job.is_a?(SendWebhookJob) && job.arguments.first != publish_webhook
 
-      record_publish_step(job.class)
+        record_publish_step(job.class)
+      end
     end
 
     # The setup of a host can publish another invoice.
     ActivityLogRecorder.reset
-    ActiveSupport::Notifications.subscribed(recorder, "enqueue.active_job", &)
+    # A delayed job and `perform_all_later` have their own notifications.
+    ActiveSupport::Notifications.subscribed(recorder, /\Aenqueue(_at|_all)?\.active_job\z/, &)
   end
 
   def logged_record_ids
