@@ -11,11 +11,14 @@ module Subscriptions
     end
 
     def call
-      paused_organization_ids = Organization.billing_paused.ids.to_set
+      paused_organization_ids = Organization.billing_on_hold.ids.to_set
 
       ending_trial_subscriptions.each do |subscription|
         # Picked up again once the organization is reactivated: the query takes every trial ended until now.
         next if paused_organization_ids.include?(subscription.organization_id)
+
+        # Saved first: the invoice prorates its fee from the end of the trial.
+        subscription.update!(trial_ended_at: subscription.trial_end_utc_date_from_query)
 
         if !subscription.was_billed_since_trial_end &&
             !already_billed_on_day_one?(subscription)
@@ -29,8 +32,6 @@ module Subscriptions
             )
           end
         end
-
-        subscription.update!(trial_ended_at: subscription.trial_end_utc_date_from_query)
 
         SendWebhookJob.perform_later("subscription.trial_ended", subscription)
 
@@ -117,10 +118,24 @@ module Subscriptions
       SQL
     end
 
+    # NOTE: A trial that ended while the organization was deactivated ends at its reactivation, as the pause is not
+    #       billed.
     def trial_end_date
       <<-SQL
-        (initial_started_at + plans.trial_period * INTERVAL '1 day')
+        COALESCE(
+          (
+            SELECT MAX(organization_billing_pauses.ended_at)
+            FROM organization_billing_pauses
+            WHERE organization_billing_pauses.organization_id = subscriptions.organization_id
+              AND #{planned_trial_end_date} BETWEEN organization_billing_pauses.started_at AND organization_billing_pauses.ended_at
+          ),
+          #{planned_trial_end_date}
+        )
       SQL
+    end
+
+    def planned_trial_end_date
+      "(initial_started_at + plans.trial_period * INTERVAL '1 day')"
     end
 
     # NOTE: Matches a recurring invoice issued from the trial end day through the run day.

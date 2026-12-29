@@ -107,6 +107,7 @@ module Organizations
       "memberships" => {},
       "order_forms" => {},
       "orders" => {},
+      "organization_billing_pauses" => {},
       "payment_intents" => {},
       "payment_methods" => {},
       "payment_provider_customers" => {},

@@ -40,6 +40,20 @@ RSpec.describe Organizations::ReactivateService do
     expect(Admin::SlackNotificationJob).to have_been_enqueued.with(result.audit_log.id)
   end
 
+  it "saves the pause of its billing and settles it in a job" do
+    deactivated_at = organization.reload.deactivated_at
+
+    travel_to(2.days.from_now) do
+      expect { result }.to have_enqueued_job_after_commit(Organizations::ResumeBillingJob)
+      expect(organization.billing_pauses.sole).to have_attributes(
+        started_at: deactivated_at, ended_at: Time.current, caught_up_at: nil
+      )
+    end
+    expect(Organizations::ResumeBillingJob).to have_been_enqueued.with(organization.billing_pauses.sole)
+    expect(organization.billing_paused?).to be(false)
+    expect(organization.billing_on_hold?).to be(true)
+  end
+
   context "without a note" do
     let(:note) { " " }
 
@@ -85,6 +99,7 @@ RSpec.describe Organizations::ReactivateService do
 
       expect(result).to be_success
       expect(sandbox.reload.sandbox_locked?).to be(false)
+      expect(sandbox.billing_pauses.catching_up.count).to eq(1)
       expect(ApiKeys::CacheService).to have_received(:expire_all_cache).with(sandbox).twice
       expect(CsAdminAuditLog.newest_first.first).to have_attributes(action: "org_reactivated", feature_key: "compliance")
     end
@@ -98,6 +113,7 @@ RSpec.describe Organizations::ReactivateService do
     it "does not clear the sandbox's API key cache" do
       expect(result).to be_success
       expect(ApiKeys::CacheService).not_to have_received(:expire_all_cache).with(organization.sandbox_organization)
+      expect(organization.sandbox_organization.billing_pauses).to be_empty
     end
   end
 

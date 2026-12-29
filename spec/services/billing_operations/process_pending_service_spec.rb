@@ -60,6 +60,15 @@ RSpec.describe BillingOperations::ProcessPendingService do
     end
   end
 
+  context "when the pause of a reactivated organization is not settled" do
+    before { create(:organization_billing_pause, organization:) }
+
+    it "leaves the due operations unprocessed" do
+      expect(result).to be_success
+      expect(periodic.reload.processed_at).to be_nil
+    end
+  end
+
   context "when the organization requests deletion before the next renewal" do
     let(:next_cycle) { Time.utc(2026, 2, 1) }
     let(:change_time) { next_cycle - 10.minutes }

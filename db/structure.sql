@@ -456,6 +456,7 @@ ALTER TABLE IF EXISTS ONLY public.entitlement_entitlements DROP CONSTRAINT IF EX
 ALTER TABLE IF EXISTS ONLY public.scim_identities DROP CONSTRAINT IF EXISTS fk_rails_1603fc230f;
 ALTER TABLE IF EXISTS ONLY public.api_keys DROP CONSTRAINT IF EXISTS fk_rails_15f2e97278;
 ALTER TABLE IF EXISTS ONLY public.scim_tokens DROP CONSTRAINT IF EXISTS fk_rails_15d713f682;
+ALTER TABLE IF EXISTS ONLY public.organization_billing_pauses DROP CONSTRAINT IF EXISTS fk_rails_15a786cdec;
 ALTER TABLE IF EXISTS ONLY public.usage_monitoring_contract_alerts DROP CONSTRAINT IF EXISTS fk_rails_15945195e4;
 ALTER TABLE IF EXISTS ONLY public.catalog_wallet_applied_taxes DROP CONSTRAINT IF EXISTS fk_rails_151bc921a9;
 ALTER TABLE IF EXISTS ONLY public.invoice_subscriptions DROP CONSTRAINT IF EXISTS fk_rails_150139409e;
@@ -852,6 +853,8 @@ DROP INDEX IF EXISTS public.index_organizations_on_api_key;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_status_and_purge_at;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_requested_by_user_id;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_organization_id;
+DROP INDEX IF EXISTS public.index_organization_billing_pauses_on_organization_id;
+DROP INDEX IF EXISTS public.index_organization_billing_pauses_catching_up;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_status;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_created_at;
 DROP INDEX IF EXISTS public.index_orders_on_order_form_id;
@@ -1504,6 +1507,7 @@ ALTER TABLE IF EXISTS ONLY public.payment_intents DROP CONSTRAINT IF EXISTS paym
 ALTER TABLE IF EXISTS ONLY public.password_resets DROP CONSTRAINT IF EXISTS password_resets_pkey;
 ALTER TABLE IF EXISTS ONLY public.organizations DROP CONSTRAINT IF EXISTS organizations_pkey;
 ALTER TABLE IF EXISTS ONLY public.organization_deletion_requests DROP CONSTRAINT IF EXISTS organization_deletion_requests_pkey;
+ALTER TABLE IF EXISTS ONLY public.organization_billing_pauses DROP CONSTRAINT IF EXISTS organization_billing_pauses_pkey;
 ALTER TABLE IF EXISTS ONLY public.orders DROP CONSTRAINT IF EXISTS orders_pkey;
 ALTER TABLE IF EXISTS ONLY public.order_forms DROP CONSTRAINT IF EXISTS order_forms_pkey;
 ALTER TABLE IF EXISTS ONLY public.memberships DROP CONSTRAINT IF EXISTS memberships_pkey;
@@ -1671,6 +1675,7 @@ DROP TABLE IF EXISTS public.payment_methods;
 DROP TABLE IF EXISTS public.payment_intents;
 DROP TABLE IF EXISTS public.password_resets;
 DROP TABLE IF EXISTS public.organization_deletion_requests;
+DROP TABLE IF EXISTS public.organization_billing_pauses;
 DROP TABLE IF EXISTS public.orders;
 DROP TABLE IF EXISTS public.order_forms;
 DROP TABLE IF EXISTS public.memberships;
@@ -7195,6 +7200,22 @@ CREATE TABLE public.orders (
 
 
 --
+-- Name: organization_billing_pauses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.organization_billing_pauses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    organization_id uuid NOT NULL,
+    started_at timestamp(6) without time zone NOT NULL,
+    ended_at timestamp(6) without time zone NOT NULL,
+    caught_up_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL,
+    CONSTRAINT check_organization_billing_pauses_on_dates CHECK ((ended_at >= started_at))
+);
+
+
+--
 -- Name: organization_deletion_requests; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -9192,6 +9213,14 @@ ALTER TABLE ONLY public.order_forms
 
 ALTER TABLE ONLY public.orders
     ADD CONSTRAINT orders_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: organization_billing_pauses organization_billing_pauses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_billing_pauses
+    ADD CONSTRAINT organization_billing_pauses_pkey PRIMARY KEY (id);
 
 
 --
@@ -13873,6 +13902,20 @@ CREATE INDEX index_orders_on_organization_id_and_status ON public.orders USING b
 
 
 --
+-- Name: index_organization_billing_pauses_catching_up; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organization_billing_pauses_catching_up ON public.organization_billing_pauses USING btree (organization_id) WHERE (caught_up_at IS NULL);
+
+
+--
+-- Name: index_organization_billing_pauses_on_organization_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organization_billing_pauses_on_organization_id ON public.organization_billing_pauses USING btree (organization_id);
+
+
+--
 -- Name: index_organization_deletion_requests_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -16654,6 +16697,14 @@ ALTER TABLE ONLY public.catalog_wallet_applied_taxes
 
 ALTER TABLE ONLY public.usage_monitoring_contract_alerts
     ADD CONSTRAINT fk_rails_15945195e4 FOREIGN KEY (product_id) REFERENCES public.products(id);
+
+
+--
+-- Name: organization_billing_pauses fk_rails_15a786cdec; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.organization_billing_pauses
+    ADD CONSTRAINT fk_rails_15a786cdec FOREIGN KEY (organization_id) REFERENCES public.organizations(id);
 
 
 --
@@ -20239,6 +20290,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261229110000'),
 ('20261223170512'),
 ('20261223144100'),
 ('20261222161258'),

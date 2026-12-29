@@ -13,7 +13,7 @@ module Subscriptions
 
     def call
       # A job queued before the organization was deactivated.
-      return result if organization.billing_paused?
+      return result if organization.billing_on_hold?
 
       billable_subscriptions.group_by(&:customer_id).each do |_customer_id, customer_subscriptions|
         billing_subscriptions = []
@@ -111,6 +111,15 @@ module Subscriptions
 
           -- Exclude subscriptions already billed today
           AND already_billed_today.invoiced_count IS NULL
+
+          -- A billing day that started while the organization was deactivated is skipped, even on the reactivation day
+          AND NOT EXISTS (
+            SELECT 1
+            FROM organization_billing_pauses
+            WHERE organization_billing_pauses.organization_id = organizations.id
+              AND organization_billing_pauses.started_at#{at_time_zone} <= DATE(:today#{at_time_zone})
+              AND organization_billing_pauses.ended_at#{at_time_zone} >= DATE(:today#{at_time_zone})
+          )
 
           -- Do not bill subscriptions that have started _after_ :today (excludes subscriptions starting today! and also importantly invoices that might have started after this service is run)
           AND DATE(subscriptions.started_at#{at_time_zone}) < DATE(:today#{at_time_zone})

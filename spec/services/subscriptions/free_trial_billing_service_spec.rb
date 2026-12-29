@@ -46,6 +46,40 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
       end
     end
 
+    context "with a trial that ended while the organization was deactivated" do
+      let(:timestamp) { Time.zone.parse("2026-03-10T14:35:00") }
+      let(:reactivated_at) { Time.zone.parse("2026-03-10T14:00:00") }
+      let(:organization) { create(:organization) }
+      let(:subscription) do
+        create(:subscription, :calendar, organization:, customer: create(:customer, organization:),
+          plan: create(:plan, organization:, trial_period: 10, pay_in_advance: true, amount_cents: 3100, interval: "monthly"),
+          started_at: Time.zone.parse("2026-01-10"), subscription_at: Time.zone.parse("2026-01-10"))
+      end
+
+      before do
+        subscription
+        create(:organization_billing_pause, :caught_up, organization:,
+          started_at: Time.zone.parse("2026-01-15"), ended_at: reactivated_at)
+      end
+
+      it "ends the trial at the reactivation and bills from there" do
+        travel_to(timestamp) do
+          service.call
+          expect(subscription.reload.trial_ended_at).to eq(reactivated_at)
+
+          perform_enqueued_jobs(only: BillSubscriptionJob)
+          # 3100 cents over the 31 days of March, from March 10 to 31: 22 days.
+          expect(subscription.fees.subscription.sole.amount_cents).to eq(2200)
+        end
+      end
+
+      it "keeps the planned end of a trial that ended before the pause" do
+        subscription.update!(started_at: Time.zone.parse("2026-01-02"))
+        service.call
+        expect(subscription.reload.trial_ended_at).to eq(Time.zone.parse("2026-01-12"))
+      end
+    end
+
     context "with a plan witout trial period" do
       it "does not set trial_ended_at" do
         sub = create(:subscription, plan: create(:plan, trial_period: 0, pay_in_advance: true), started_at: 2.days.ago)

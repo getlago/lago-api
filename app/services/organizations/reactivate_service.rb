@@ -42,6 +42,7 @@ module Organizations
 
     def reactivate!
       reason = organization.deactivation_reason
+      billing_pauses = create_billing_pauses(reason)
 
       # Skips the other validations so a row a later release made invalid still reopens; callbacks still run.
       organization.assign_attributes(
@@ -71,7 +72,19 @@ module Organizations
         expire_sandbox_cache(reason)
         Rails.logger.info("Organization #{organization.id} reactivated")
         ::Admin::SlackNotificationJob.perform_later(result.audit_log.id)
+        billing_pauses.each { ResumeBillingJob.perform_later(it) }
       end
+    end
+
+    # Saved with the new status, so no billing clock sees the organization open before its pause is settled.
+    def create_billing_pauses(reason)
+      paused = [organization]
+      paused << organization.sandbox_organization if Organization.deactivation_locks_sandbox?(reason)
+      started_at = organization.deactivated_at
+      # The clocks of two servers can differ by a little.
+      ended_at = [Time.current, started_at].max
+
+      paused.compact.map { it.billing_pauses.create!(started_at:, ended_at:) }
     end
 
     # Its sandbox is locked or unlocked with it for some reasons, and its gate reads the sandbox's cache too.

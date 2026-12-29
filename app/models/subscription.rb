@@ -191,13 +191,15 @@ class Subscription < ApplicationRecord
   def trial_end_date
     return unless plan.has_trial?
 
-    initial_started_at.to_date + plan.trial_period.days
+    # Same as in #trial_end_datetime for a trial that ended while the organization was deactivated.
+    [initial_started_at.to_date + plan.trial_period.days, trial_ended_at&.to_date].compact.max
   end
 
   def trial_end_datetime
     return unless plan.has_trial?
 
-    initial_started_at + plan.trial_period.days
+    # A trial that ended while the organization was deactivated ends at its reactivation.
+    [initial_started_at + plan.trial_period.days, trial_ended_at].compact.max
   end
 
   def in_trial_period?

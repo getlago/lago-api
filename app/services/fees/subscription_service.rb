@@ -165,7 +165,7 @@ module Fees
 
         # NOTE: from_date is the trial end date if it happens during the period
         if (subscription.trial_end_date > from_datetime) && (subscription.trial_end_date < to_datetime)
-          from_datetime = subscription.initial_started_at + plan.trial_period.days
+          from_datetime = subscription.trial_end_datetime
         end
       end
 

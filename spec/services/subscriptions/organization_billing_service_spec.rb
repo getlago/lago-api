@@ -39,6 +39,46 @@ RSpec.describe Subscriptions::OrganizationBillingService do
 
     before { subscription }
 
+    context "when the billing day started while the organization was deactivated" do
+      let(:current_date) { DateTime.parse("01 Jul 2022 16:10") }
+      let(:customer_timezone) { "America/New_York" }
+      let(:paused_from) { Time.utc(2022, 6, 15) }
+      let(:billing_pause) do
+        create(:organization_billing_pause, :caught_up, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 15))
+      end
+
+      before { billing_pause }
+
+      it "skips it on the reactivation day and bills the next one" do
+        billing_service.call
+        expect(BillSubscriptionJob).not_to have_been_enqueued
+
+        next_date = DateTime.parse("01 Aug 2022 16:10")
+        described_class.call!(organization:, billing_at: next_date)
+        expect_to_bill_together([subscription], next_date)
+      end
+
+      context "when the pause started after the billing day did" do
+        # Midnight in New York is 04:00 UTC.
+        let(:paused_from) { Time.utc(2022, 7, 1, 4, 30) }
+
+        it "bills it" do
+          billing_service.call
+          expect_to_bill_together([subscription], current_date)
+        end
+      end
+
+      context "when the pause is not settled yet" do
+        let(:paused_from) { Time.utc(2022, 7, 1, 4, 30) }
+        let(:billing_pause) { create(:organization_billing_pause, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 15)) }
+
+        it "waits" do
+          billing_service.call
+          expect(BillSubscriptionJob).not_to have_been_enqueued
+        end
+      end
+    end
+
     def expect_to_bill_together(subscriptions, date)
       expect(BillSubscriptionJob).to have_been_enqueued
         .with(subscriptions, date.to_i, invoicing_reason: :subscription_periodic)

@@ -98,6 +98,12 @@ module Clockwork
     end
   end
 
+  every(1.hour, "schedule:resume_organizations_billing", at: "*:02") do
+    Clock::ResumeOrganizationsBillingJob
+      .set(sentry: {"slug" => "lago_resume_organizations_billing", "cron" => "2 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:terminate_ended_subscriptions", at: "*:05") do
     Clock::TerminateEndedSubscriptionsJob
       .set(sentry: {"slug" => "lago_terminate_ended_subscriptions", "cron" => "5 */1 * * *"})
