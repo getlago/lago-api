@@ -30,8 +30,7 @@ module Invoices
           invoice.preload_contract_fee_taxes
           Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
         end
-        invoice.issuing_date = invoice.issuing_date_on_finalization
-        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+        invoice.assign_finalization_dates
 
         Invoices::ComputeAmountsFromFees.call!(invoice:)
         # The purchase builder applied the contract's sections; this service only adds more.
