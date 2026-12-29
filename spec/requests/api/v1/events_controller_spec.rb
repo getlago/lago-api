@@ -1085,14 +1085,14 @@ RSpec.describe Api::V1::EventsController do
       context "when the tax provider is unavailable" do
         before { stub_request(:post, endpoint).to_return(status: 503, body: "") }
 
-        it "returns a tax provider error" do
+        it "returns the fees without taxes" do
           subject
 
-          expect(response).to have_http_status(:unprocessable_content)
-          expect(json[:code]).to eq("third_party_error")
-          expect(json[:error_details]).to eq(
-            third_party: "anrok", thirdparty_error: Integrations::Aggregator::Taxes::ProviderFailures::UNAVAILABLE_MESSAGE
-          )
+          expect(response).to have_http_status(:success)
+
+          fee = json[:fees].sole
+          expect(fee[:taxes_amount_cents]).to eq(0)
+          expect(fee[:applied_taxes]).to be_empty
         end
       end
     end

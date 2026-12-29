@@ -40,11 +40,6 @@ module Fees
       result
     rescue BaseService::FailedResult => e
       result.fail_with_error!(e)
-    # A request cannot wait for the retries of the tax jobs: answer a provider error instead.
-    rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => e
-      Integrations::Aggregator::Taxes::ProviderFailures.fail!(
-        result:, error: e, provider: customer.tax_customer.integration.provider_key
-      )
     end
 
     private
@@ -140,6 +135,10 @@ module Fees
       else
         fees.each { |fee| Fees::ApplyTaxesService.call!(fee:) }
       end
+    # A request cannot wait for the retries of the tax jobs: when the provider is unavailable, the
+    # estimate answers without provider taxes, as an invoice preview does.
+    rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => e
+      Integrations::Aggregator::Taxes::ProviderFailures.report(e, customer.tax_customer.integration.provider_key)
     end
   end
 end
