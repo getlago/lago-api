@@ -51,15 +51,39 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
       let(:reactivated_at) { Time.zone.parse("2026-03-10T14:00:00") }
       let(:organization) { create(:organization) }
       let(:subscription) do
-        create(:subscription, :calendar, organization:, customer: create(:customer, organization:),
+        create(:subscription, :calendar, organization:, customer: create(:customer, organization:, timezone:),
           plan: create(:plan, organization:, trial_period: 10, pay_in_advance: true, amount_cents: 3100, interval: "monthly"),
-          started_at: Time.zone.parse("2026-01-10"), subscription_at: Time.zone.parse("2026-01-10"))
+          started_at: Time.zone.parse("2026-01-10"), subscription_at: Time.zone.parse("2026-01-10"),
+          created_at: Time.zone.parse("2026-01-10"))
+      end
+      let(:timezone) { "UTC" }
+      let(:paused_organization) { organization }
+      let(:billing_pause) do
+        create(:organization_billing_pause, :settled, organization: paused_organization,
+          started_at: Time.zone.parse("2026-01-15"), ended_at: reactivated_at)
       end
 
       before do
         subscription
-        create(:organization_billing_pause, :caught_up, organization:,
-          started_at: Time.zone.parse("2026-01-15"), ended_at: reactivated_at)
+        billing_pause
+      end
+
+      context "when the pause is not settled yet" do
+        before { billing_pause.update!(settled_at: nil) }
+
+        it "waits" do
+          expect { service.call }.not_to have_enqueued_job(BillSubscriptionJob)
+          expect(subscription.reload.trial_ended_at).to be_nil
+        end
+      end
+
+      context "when another organization was paused" do
+        let(:paused_organization) { create(:organization) }
+
+        it "keeps the planned end" do
+          service.call
+          expect(subscription.reload.trial_ended_at).to eq(Time.zone.parse("2026-01-20"))
+        end
       end
 
       it "ends the trial at the reactivation and bills from there" do
@@ -70,6 +94,18 @@ RSpec.describe Subscriptions::FreeTrialBillingService do
           perform_enqueued_jobs(only: BillSubscriptionJob)
           # 3100 cents over the 31 days of March, from March 10 to 31: 22 days.
           expect(subscription.fees.subscription.sole.amount_cents).to eq(2200)
+        end
+      end
+
+      context "with a customer west of UTC" do
+        let(:timezone) { "America/New_York" }
+
+        it "bills from the local day of the reactivation" do
+          travel_to(timestamp) do
+            service.call
+            perform_enqueued_jobs(only: BillSubscriptionJob)
+            expect(subscription.fees.subscription.sole.amount_cents).to eq(2200)
+          end
         end
       end
 

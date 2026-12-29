@@ -46,7 +46,7 @@ RSpec.describe Organizations::ReactivateService do
     travel_to(2.days.from_now) do
       expect { result }.to have_enqueued_job_after_commit(Organizations::ResumeBillingJob)
       expect(organization.billing_pauses.sole).to have_attributes(
-        started_at: deactivated_at, ended_at: Time.current, caught_up_at: nil
+        started_at: deactivated_at, ended_at: Time.current, settled_at: nil
       )
     end
     expect(Organizations::ResumeBillingJob).to have_been_enqueued.with(organization.billing_pauses.sole)
@@ -99,7 +99,12 @@ RSpec.describe Organizations::ReactivateService do
 
       expect(result).to be_success
       expect(sandbox.reload.sandbox_locked?).to be(false)
-      expect(sandbox.billing_pauses.catching_up.count).to eq(1)
+      production_pause = organization.billing_pauses.sole
+      expect(sandbox.billing_pauses.sole).to have_attributes(
+        started_at: production_pause.started_at, ended_at: production_pause.ended_at, settled_at: nil
+      )
+      expect(Organizations::ResumeBillingJob).to have_been_enqueued.with(production_pause)
+      expect(Organizations::ResumeBillingJob).to have_been_enqueued.with(sandbox.billing_pauses.sole)
       expect(ApiKeys::CacheService).to have_received(:expire_all_cache).with(sandbox).twice
       expect(CsAdminAuditLog.newest_first.first).to have_attributes(action: "org_reactivated", feature_key: "compliance")
     end

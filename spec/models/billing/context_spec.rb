@@ -117,7 +117,7 @@ RSpec.describe Billing::Context do
     let(:before) { Time.utc(2026, 4, 1) }
 
     def pause(started_at, ended_at, organization: self.organization)
-      create(:organization_billing_pause, :caught_up, organization:, started_at:, ended_at:)
+      create(:organization_billing_pause, :settled, organization:, started_at:, ended_at:)
     end
 
     it "returns the end of the latest pause started before the time" do

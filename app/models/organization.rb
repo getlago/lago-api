@@ -286,7 +286,7 @@ class Organization < ApplicationRecord
   }
   # The billing clocks also wait for a reactivated organization until what fell due during its pause is settled.
   scope :billing_on_hold, -> {
-    billing_paused.or(where(id: OrganizationBillingPause.catching_up.select(:organization_id)))
+    billing_paused.or(where(id: OrganizationBillingPause.unsettled.select(:organization_id)))
   }
   scope :without_paused_billing, -> { where.not(id: billing_on_hold.select(:id)) }
   # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
@@ -513,7 +513,7 @@ class Organization < ApplicationRecord
 
   # Matches the `billing_on_hold` scope, for the services that bill recurring periods.
   def billing_on_hold?
-    billing_paused? || billing_pauses.catching_up.exists?
+    billing_paused? || billing_pauses.unsettled.exists?
   end
 
   # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to

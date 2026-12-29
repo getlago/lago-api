@@ -6,7 +6,7 @@ module Clock
     unique :until_executed, on_conflict: :log
 
     def perform
-      OrganizationBillingPause.catching_up.find_each do |billing_pause|
+      OrganizationBillingPause.unsettled.find_each do |billing_pause|
         Organizations::ResumeBillingJob.perform_later(billing_pause)
       end
     end

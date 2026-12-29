@@ -15,7 +15,7 @@ RSpec.describe Organizations::ResumeBillingService do
 
   it "settles the pause, so the billing clocks take the organization again" do
     expect(result).to be_success
-    expect(billing_pause.reload.caught_up_at).to eq(Time.current)
+    expect(billing_pause.reload.settled_at).to eq(Time.current)
     expect(organization.billing_on_hold?).to be(false)
   end
 
@@ -129,6 +129,18 @@ RSpec.describe Organizations::ResumeBillingService do
       end
     end
 
+    context "when its start arrived just before the pause" do
+      let(:status) { :pending }
+      let(:started_at) { Time.utc(2026, 1, 14, 23, 58) }
+
+      it "bills nothing for the pause" do
+        expect(result).to be_success
+        2.times { run_contract_clocks }
+        expect(contract.reload).to be_active
+        expect(customer.invoices).to be_empty
+      end
+    end
+
     context "when it was due to start during the pause" do
       let(:status) { :pending }
       let(:started_at) { Time.utc(2026, 2, 1) }
@@ -143,6 +155,54 @@ RSpec.describe Organizations::ResumeBillingService do
         # 31.00 for the 31 days of March, from March 10 to 31: 22 days.
         expect(customer.invoices.sole.fees.sole.amount_cents).to eq(2200)
       end
+    end
+  end
+
+  context "when a record keeps failing past a billing date" do
+    let(:billing_pause) do
+      create(:organization_billing_pause, organization:, started_at: Time.utc(2026, 1, 15), ended_at: Time.utc(2026, 3, 31, 14))
+    end
+    let(:dates) { {started_at: Time.utc(2025, 12, 1), subscription_at: Time.utc(2025, 12, 1), created_at: Time.utc(2025, 12, 1)} }
+    let(:renewing) { create(:subscription, :calendar, organization:, customer:, **dates) }
+    let(:ended) { create(:subscription, :calendar, organization:, customer:, ending_at: Time.utc(2026, 2, 15), **dates) }
+    let(:incomplete) do
+      create(:subscription, :incomplete, organization:, customer:, previous_subscription: ended, external_id: ended.external_id)
+    end
+
+    before do
+      renewing
+      incomplete
+    end
+
+    it "still bills that date once the pause is settled" do
+      travel_to(Time.utc(2026, 4, 1, 0, 10)) do
+        expect(described_class.call(billing_pause:)).to be_failure
+        expect(billing_pause.reload.settled_at).to be_nil
+        Subscriptions::OrganizationBillingService.call!(organization:)
+      end
+      expect(BillSubscriptionJob).not_to have_been_enqueued
+
+      travel_to(Time.utc(2026, 4, 2, 0, 10)) do
+        incomplete.update!(status: :canceled)
+        described_class.call!(billing_pause: billing_pause.reload)
+        expect(organization.reload.billing_on_hold?).to be(false)
+        Subscriptions::OrganizationBillingService.call!(organization: organization.reload)
+      end
+
+      expect(BillSubscriptionJob).to have_been_enqueued
+        .with([renewing], anything, invoicing_reason: :subscription_periodic).once
+    end
+
+    it "ends a subscription whose end date passed in between, with its final invoice" do
+      renewing.update!(ending_at: Time.utc(2026, 4, 1, 9))
+
+      travel_to(Time.utc(2026, 4, 2, 0, 10)) do
+        incomplete.update!(status: :canceled)
+        described_class.call!(billing_pause:)
+      end
+
+      expect(renewing.reload).to have_attributes(status: "terminated", terminated_at: Time.utc(2026, 4, 1, 9))
+      expect(BillSubscriptionJob).to have_been_enqueued.with([renewing], anything, invoicing_reason: :subscription_terminating).once
     end
   end
 
@@ -165,6 +225,44 @@ RSpec.describe Organizations::ResumeBillingService do
     end
   end
 
+  context "with two pauses not settled" do
+    let(:later_pause) do
+      create(:organization_billing_pause, organization:, started_at: Time.utc(2026, 4, 10), ended_at: Time.utc(2026, 5, 20, 14))
+    end
+    let(:renewing) do
+      create(:subscription, :calendar, organization:, customer:, started_at: Time.utc(2025, 12, 1),
+        subscription_at: Time.utc(2025, 12, 1), created_at: Time.utc(2025, 12, 1))
+    end
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, units: 1, next_billing_at: Time.utc(2026, 2, 1),
+        rate_card: create(:rate_card, organization:, product: create(:product, :fixed, organization:), billing_timing: "arrears", currency: "USD"),
+        effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+    end
+
+    before do
+      renewing
+      create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card, effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"})
+      billing_pause
+      later_pause
+      travel_to(Time.utc(2026, 5, 20, 14, 1))
+    end
+
+    it "settles both together and still bills the dates between them" do
+      expect(result).to be_success
+      expect(organization.billing_pauses.unsettled).to be_empty
+
+      expect(BillSubscriptionJob).to have_been_enqueued
+        .with([renewing], Time.utc(2026, 4, 1, 12).to_i, invoicing_reason: :subscription_periodic).once
+      expect(contract_rate_card.billing_operations.pending.sole.billing_at).to eq(Time.utc(2026, 4, 1))
+    end
+
+    it "does nothing for the second job" do
+      result
+      expect { described_class.call!(billing_pause: later_pause.reload) }.not_to have_enqueued_job(BillSubscriptionJob)
+    end
+  end
+
   context "when the organization is deactivated again" do
     include_context "with self-serve enabled"
 
@@ -172,7 +270,7 @@ RSpec.describe Organizations::ResumeBillingService do
 
     it "waits for the next reactivation" do
       expect(result).to be_success
-      expect(billing_pause.reload.caught_up_at).to be_nil
+      expect(billing_pause.reload.settled_at).to be_nil
     end
   end
 

@@ -853,8 +853,8 @@ DROP INDEX IF EXISTS public.index_organizations_on_api_key;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_status_and_purge_at;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_requested_by_user_id;
 DROP INDEX IF EXISTS public.index_organization_deletion_requests_on_organization_id;
+DROP INDEX IF EXISTS public.index_organization_billing_pauses_unsettled;
 DROP INDEX IF EXISTS public.index_organization_billing_pauses_on_organization_id;
-DROP INDEX IF EXISTS public.index_organization_billing_pauses_catching_up;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_status;
 DROP INDEX IF EXISTS public.index_orders_on_organization_id_and_created_at;
 DROP INDEX IF EXISTS public.index_orders_on_order_form_id;
@@ -7208,7 +7208,7 @@ CREATE TABLE public.organization_billing_pauses (
     organization_id uuid NOT NULL,
     started_at timestamp(6) without time zone NOT NULL,
     ended_at timestamp(6) without time zone NOT NULL,
-    caught_up_at timestamp(6) without time zone,
+    settled_at timestamp(6) without time zone,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     CONSTRAINT check_organization_billing_pauses_on_dates CHECK ((ended_at >= started_at))
@@ -13902,17 +13902,17 @@ CREATE INDEX index_orders_on_organization_id_and_status ON public.orders USING b
 
 
 --
--- Name: index_organization_billing_pauses_catching_up; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_organization_billing_pauses_catching_up ON public.organization_billing_pauses USING btree (organization_id) WHERE (caught_up_at IS NULL);
-
-
---
 -- Name: index_organization_billing_pauses_on_organization_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX index_organization_billing_pauses_on_organization_id ON public.organization_billing_pauses USING btree (organization_id);
+
+
+--
+-- Name: index_organization_billing_pauses_unsettled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_organization_billing_pauses_unsettled ON public.organization_billing_pauses USING btree (organization_id) WHERE (settled_at IS NULL);
 
 
 --

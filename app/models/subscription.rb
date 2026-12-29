@@ -191,15 +191,13 @@ class Subscription < ApplicationRecord
   def trial_end_date
     return unless plan.has_trial?
 
-    # Same as in #trial_end_datetime for a trial that ended while the organization was deactivated.
-    [initial_started_at.to_date + plan.trial_period.days, trial_ended_at&.to_date].compact.max
+    [initial_started_at.to_date + plan.trial_period.days, postponed_trial_end&.to_date].compact.max
   end
 
   def trial_end_datetime
     return unless plan.has_trial?
 
-    # A trial that ended while the organization was deactivated ends at its reactivation.
-    [initial_started_at + plan.trial_period.days, trial_ended_at].compact.max
+    [planned_trial_end, postponed_trial_end].compact.max
   end
 
   def in_trial_period?
@@ -207,6 +205,17 @@ class Subscription < ApplicationRecord
     return false if initial_started_at.future?
 
     trial_end_datetime.present? && trial_end_datetime.future?
+  end
+
+  # Due to start while its organization was deactivated: it started later, at the reactivation. A subscription created
+  # after its planned start is not concerned, as it was backdated.
+  def start_postponed_by_pause?
+    return false if started_at.nil? || subscription_at.nil? || subscription_at.to_date < created_at.to_date
+
+    timezone = customer.applicable_timezone
+    return false if started_at.in_time_zone(timezone).to_date <= subscription_at.in_time_zone(timezone).to_date
+
+    organization.billing_pauses.where(started_at: ..started_at, ended_at: subscription_at..).exists?
   end
 
   def started_in_past?
@@ -329,6 +338,21 @@ class Subscription < ApplicationRecord
 
   def last_subscription_fee
     fees.subscription.order(created_at: :desc).first
+  end
+
+  private
+
+  def planned_trial_end
+    initial_started_at + plan.trial_period.days
+  end
+
+  # A trial that ended while the organization was deactivated ends at its reactivation. `trial_ended_at` keeps that
+  # date once `Subscriptions::FreeTrialBillingService` ran; until then it is read from the pause, with the same rule.
+  def postponed_trial_end
+    return trial_ended_at if trial_ended_at
+    return if planned_trial_end.future?
+
+    organization.billing_pauses.where(started_at: ..planned_trial_end, ended_at: planned_trial_end..).maximum(:ended_at)
   end
 end
 

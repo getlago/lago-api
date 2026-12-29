@@ -593,7 +593,7 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       end
 
       before do
-        create(:organization_billing_pause, :caught_up, organization:, started_at: Time.zone.parse("2023-06-15"), ended_at: paused_until)
+        create(:organization_billing_pause, :settled, organization:, started_at: Time.zone.parse("2023-06-15"), ended_at: paused_until)
       end
 
       it "starts from the units of the skipped periods too" do

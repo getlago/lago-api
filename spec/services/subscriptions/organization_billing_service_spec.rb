@@ -44,7 +44,7 @@ RSpec.describe Subscriptions::OrganizationBillingService do
       let(:customer_timezone) { "America/New_York" }
       let(:paused_from) { Time.utc(2022, 6, 15) }
       let(:billing_pause) do
-        create(:organization_billing_pause, :caught_up, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 15))
+        create(:organization_billing_pause, :settled, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 15))
       end
 
       before { billing_pause }
@@ -68,6 +68,27 @@ RSpec.describe Subscriptions::OrganizationBillingService do
         end
       end
 
+      # Midnight in New York is 04:00 UTC.
+      context "when the pause started just before the billing day did" do
+        let(:paused_from) { Time.utc(2022, 7, 1, 3, 59) }
+
+        it "skips it" do
+          billing_service.call
+          expect(BillSubscriptionJob).not_to have_been_enqueued
+        end
+      end
+
+      context "when the pause ended just before the billing day started" do
+        let(:billing_pause) do
+          create(:organization_billing_pause, :settled, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 3, 59))
+        end
+
+        it "bills it" do
+          billing_service.call
+          expect_to_bill_together([subscription], current_date)
+        end
+      end
+
       context "when the pause is not settled yet" do
         let(:paused_from) { Time.utc(2022, 7, 1, 4, 30) }
         let(:billing_pause) { create(:organization_billing_pause, organization:, started_at: paused_from, ended_at: Time.utc(2022, 7, 1, 15)) }
@@ -75,6 +96,11 @@ RSpec.describe Subscriptions::OrganizationBillingService do
         it "waits" do
           billing_service.call
           expect(BillSubscriptionJob).not_to have_been_enqueued
+        end
+
+        it "bills it when the pause is being settled" do
+          described_class.call!(organization:, billing_at: current_date, settling_pause: true)
+          expect_to_bill_together([subscription], current_date)
         end
       end
     end

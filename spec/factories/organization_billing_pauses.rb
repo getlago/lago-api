@@ -6,8 +6,8 @@ FactoryBot.define do
     started_at { 1.month.ago }
     ended_at { Time.current }
 
-    trait :caught_up do
-      caught_up_at { Time.current }
+    trait :settled do
+      settled_at { Time.current }
     end
   end
 end

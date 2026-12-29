@@ -7,7 +7,7 @@ RSpec.describe Clock::ResumeOrganizationsBillingJob do
 
   before do
     billing_pause
-    create(:organization_billing_pause, :caught_up)
+    create(:organization_billing_pause, :settled)
   end
 
   it "enqueues a job for each pause that is not settled" do

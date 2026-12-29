@@ -10,13 +10,13 @@ RSpec.describe OrganizationBillingPause do
   end
 
   describe "Scopes" do
-    describe ".catching_up" do
-      let(:catching_up) { create(:organization_billing_pause) }
+    describe ".unsettled" do
+      let(:unsettled) { create(:organization_billing_pause) }
 
-      before { create(:organization_billing_pause, :caught_up) }
+      before { create(:organization_billing_pause, :settled) }
 
       it "returns the pauses that are not settled" do
-        expect(described_class.catching_up).to eq([catching_up])
+        expect(described_class.unsettled).to eq([unsettled])
       end
     end
   end

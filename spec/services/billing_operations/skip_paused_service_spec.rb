@@ -85,6 +85,36 @@ RSpec.describe BillingOperations::SkipPausedService do
     end
   end
 
+  context "with an operation that only groups paid fees" do
+    let(:regroup) do
+      create(:billing_operation, organization:, contract_rate_card:, action_type: "regroup_paid_fees",
+        reason: :periodic_continuation, billing_at: Time.utc(2026, 2, 1), target_cycle_started_at: Time.utc(2026, 1, 1))
+    end
+
+    before { regroup }
+
+    it "leaves it to be invoiced" do
+      expect(result).to be_success
+      expect(result.billing_operations).not_to include(regroup)
+      expect(regroup.reload.processed_at).to be_nil
+    end
+  end
+
+  context "with a contract terminated during the pause" do
+    let(:snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract:) }
+
+    before do
+      snapshot
+      Contracts::TerminateService.call!(contract:, timestamp: Time.utc(2026, 2, 15))
+    end
+
+    it "deletes its aggregation snapshots" do
+      expect(result).to be_success
+      expect(contract_rate_card.reload.next_billing_at).to be_nil
+      expect(ContractRecurringAggregationSnapshot.where(id: snapshot.id)).to be_empty
+    end
+  end
+
   context "without a customer" do
     it "fails with not found" do
       expect(described_class.call(customer: nil, paused_from:, paused_until:).error).to be_a(BaseService::NotFoundFailure)
