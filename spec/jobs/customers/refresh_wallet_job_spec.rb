@@ -475,7 +475,7 @@ RSpec.describe Customers::RefreshWalletJob do
         expect(wallet.ongoing_balance_cents).to eq(1000 - 330)
         expect(customer.reload.awaiting_wallet_refresh).to be(false)
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
-          JSON.parse(request.body).dig("transaction", "description") == "lago_usage:#{subscription.external_id}"
+          JSON.parse(request.body).dig("transaction", "description") == "lago_draft"
         }.once
       end
 

@@ -409,7 +409,7 @@ describe CatalogWallets::RefreshJob do
         expect(wallet.reload.ongoing_balance_cents).to eq(24_000 - 16_500)
         expect(contract.reload.awaiting_wallet_refresh).to be(false)
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
-          JSON.parse(request.body).dig("transaction", "description") == "lago_contract_usage:#{contract.external_id}"
+          JSON.parse(request.body).dig("transaction", "description") == "lago_draft"
         }.once
       end
 
