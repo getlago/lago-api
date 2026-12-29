@@ -175,11 +175,12 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Anrok do
       end
 
       context "when coupons leave fractional cents on the fees" do
-        let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 100.4) }
-        let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 200, precise_coupons_amount_cents: 0.4) }
+        let(:first_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 300, precise_coupons_amount_cents: 100.2) }
+        let(:second_fee) { create(:charge_fee, invoice:, charge:, amount_cents: 200, precise_coupons_amount_cents: 0.2) }
 
         it "rounds the subtotal of the charge" do
-          expect(fees_payload.sole["amount_cents"]).to eq(399)
+          # Fees of 199.8 and 199.8 add up to 399.6, where truncation sent 399.
+          expect(fees_payload.sole["amount_cents"]).to eq(400)
         end
       end
 
