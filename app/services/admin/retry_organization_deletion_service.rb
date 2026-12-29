@@ -6,7 +6,7 @@ module Admin
   # deleted yet, and its `last_error` until the purge starts again, without its count of temporary failures, so the
   # retry gets the full count. `failed_at` is cleared, so the request shows only its current attempt: the
   # `deletion_retried` audit log keeps the history. A request that failed because unsettled billing held its
-  # purge past `HOLD_LIMIT` is refused while it still does (`deletion_request_on_hold`): it would fail again within the
+  # purge past its limit is refused while it still does (`deletion_request_on_hold`): it would fail again within the
   # hour, so the billing is settled first. A request whose production organization is gone is refused too:
   # its purge would fail again, and the retry could not be audited on any organization.
   class RetryOrganizationDeletionService < ::BaseService
@@ -50,8 +50,8 @@ module Admin
     attr_reader :actor, :deletion_request, :reason
 
     def held_past_limit?
-      Time.current >= deletion_request.purge_at + OrganizationDeletionRequests::PurgeService::HOLD_LIMIT &&
-        deletion_request.hold_reason.present?
+      reason = deletion_request.hold_reason
+      reason.present? && deletion_request.hold_limit_passed?(reason)
     end
   end
 end

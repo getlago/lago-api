@@ -47,44 +47,50 @@ RSpec.describe OrganizationDeletionRequest do
       end
     end
 
-    it "is nil when nothing holds the purge" do
-      create(:invoice, organization:, status: :finalized)
-      create(:payment, organization:, payable_payment_status: :succeeded)
+    context "when nothing holds the purge" do
+      before do
+        create(:invoice, organization:, status: :finalized)
+        create(:payment, organization:, payable_payment_status: :succeeded)
+      end
 
-      expect(deletion_request.hold_reason).to be_nil
+      it { expect(deletion_request.hold_reason).to be_nil }
     end
 
-    it "is nil with a draft invoice, deleted with the rest" do
-      create(:invoice, organization:, status: :draft)
+    context "with a draft invoice, deleted with the rest" do
+      before { create(:invoice, organization:, status: :draft) }
 
-      expect(deletion_request.hold_reason).to be_nil
+      it { expect(deletion_request.hold_reason).to be_nil }
     end
 
-    it "is nil once the subscriptions and wallets are terminated" do
-      customer = create(:customer, organization:)
-      create(:subscription, :terminated, organization:, customer:)
-      create(:wallet, :terminated, organization:, customer:)
+    context "with terminated subscriptions and wallets" do
+      let(:customer) { create(:customer, organization:) }
 
-      expect(deletion_request.hold_reason).to be_nil
+      before do
+        create(:subscription, :terminated, organization:, customer:)
+        create(:wallet, :terminated, organization:, customer:)
+      end
+
+      it { expect(deletion_request.hold_reason).to be_nil }
     end
 
-    it "names a subscription not terminated yet" do
-      create(:subscription, organization:, customer: create(:customer, organization:))
+    context "with a subscription not terminated yet" do
+      before { create(:subscription, organization:, customer: create(:customer, organization:)) }
 
-      expect(deletion_request.hold_reason).to eq("billing_live")
+      it { expect(deletion_request.hold_reason).to eq("billing_live") }
     end
 
-    it "names a contract of the sandbox not terminated yet" do
-      sandbox = organization.sandbox_organization
-      create(:contract, organization: sandbox, customer: create(:customer, organization: sandbox))
+    context "with a contract of the sandbox not terminated yet" do
+      let(:sandbox) { organization.sandbox_organization }
 
-      expect(deletion_request.hold_reason).to eq("billing_live")
+      before { create(:contract, organization: sandbox, customer: create(:customer, organization: sandbox)) }
+
+      it { expect(deletion_request.hold_reason).to eq("billing_live") }
     end
 
-    it "names a wallet not terminated yet" do
-      create(:wallet, organization:, customer: create(:customer, organization:))
+    context "with a wallet not terminated yet" do
+      before { create(:wallet, organization:, customer: create(:customer, organization:)) }
 
-      expect(deletion_request.hold_reason).to eq("billing_live")
+      it { expect(deletion_request.hold_reason).to eq("billing_live") }
     end
 
     context "with a terminated contract" do
@@ -176,22 +182,93 @@ RSpec.describe OrganizationDeletionRequest do
       end
     end
 
-    it "names an invoice of the sandbox still generating" do
-      create(:invoice, organization: organization.sandbox_organization, status: :generating)
+    context "with an invoice of the sandbox still generating" do
+      before { create(:invoice, organization: organization.sandbox_organization, status: :generating) }
 
-      expect(deletion_request.hold_reason).to eq("invoice_generating")
+      it { expect(deletion_request.hold_reason).to eq("invoice_generating") }
     end
 
-    it "names a payment still processing" do
-      create(:payment, organization:, payable_payment_status: :processing)
+    context "with a payment still processing" do
+      before { create(:payment, organization:, payable_payment_status: :processing) }
 
-      expect(deletion_request.hold_reason).to eq("payment_pending")
+      it { expect(deletion_request.hold_reason).to eq("payment_pending") }
     end
 
-    it "ignores another organization" do
-      create(:invoice, organization: create(:organization), status: :generating)
+    context "with a refund not sent to the payment provider yet" do
+      let(:customer) { create(:customer, organization:) }
+      let(:invoice) { create(:invoice, organization:, customer:, payment_status: :succeeded, payment_dispute_lost_at:) }
+      let(:payment_dispute_lost_at) { nil }
+      let(:payment_provider) { create(:stripe_provider, organization:) }
+      let(:payment_attributes) { {payment_provider:} }
+      let(:created_at) { Time.current }
+      let(:credit_note) do
+        create(:credit_note, organization:, customer:, invoice:, refund_status: :pending, refund_amount_cents: 120,
+          credit_amount_cents: 0, balance_amount_cents: 0, created_at:)
+      end
 
-      expect(deletion_request.hold_reason).to be_nil
+      before do
+        create(:payment, organization:, customer:, payable: invoice, payable_payment_status: :succeeded, **payment_attributes)
+        credit_note
+      end
+
+      it "names the refund" do
+        expect(deletion_request.hold_reason).to eq("refund_pending")
+      end
+
+      context "when it has reached the provider" do
+        before { create(:refund, organization:, credit_note:, payment: invoice.payments.sole, payment_provider:) }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when it has failed" do
+        before { credit_note.update!(refund_status: :failed) }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when the payment is manual, as no job sends it" do
+        let(:payment_attributes) do
+          {payment_provider: nil, payment_provider_customer: nil, payment_type: :manual, reference: "transfer", amount_cents: invoice.total_due_amount_cents}
+        end
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when the provider has no refund job" do
+        let(:payment_provider) { create(:cashfree_provider, organization:) }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when the payment dispute is lost, as the job skips it" do
+        let(:payment_dispute_lost_at) { 1.day.ago }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when it was created long before the request, as its job is gone" do
+        let(:created_at) { 2.days.ago }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+    end
+
+    context "with an invoice of another organization" do
+      before { create(:invoice, organization: create(:organization), status: :generating) }
+
+      it { expect(deletion_request.hold_reason).to be_nil }
+    end
+  end
+
+  describe "#hold_limit_passed?" do
+    it "leaves more time to a payment than to the other reasons" do
+      deletion_request.purge_at = 7.days.ago
+      expect(deletion_request.hold_limit_passed?("refund_pending")).to be(true)
+      expect(deletion_request.hold_limit_passed?("payment_pending")).to be(false)
+
+      deletion_request.purge_at = 30.days.ago
+      expect(deletion_request.hold_limit_passed?("payment_pending")).to be(true)
     end
   end
 end

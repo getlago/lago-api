@@ -144,6 +144,20 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
     end
   end
 
+  context "when a payment holds the purge past the limit of the other reasons" do
+    let(:deletion_request) do
+      create(:organization_deletion_request, organization_id: organization.id, status: :failed, purge_at: 8.days.ago,
+        failed_at: 1.hour.ago, last_error: {"reason" => "payment_pending"})
+    end
+
+    before { create(:payment, organization:, payable_payment_status: :processing) }
+
+    it "sets the request back to pending: the payment has more time to settle" do
+      expect(result).to be_success
+      expect(deletion_request.reload).to be_pending
+    end
+  end
+
   context "when the request was retried meanwhile" do
     before do
       deletion_request

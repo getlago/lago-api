@@ -7,6 +7,11 @@
 class OrganizationDeletionRequest < ApplicationRecord
   STATUSES = {pending: "pending", purging: "purging", purged: "purged", failed: "failed"}.freeze
   PENDING_PAYMENT_STATUSES = %w[pending processing].freeze
+  # How long the purge can be held before the request fails. A bank debit or transfer can take weeks to settle.
+  HOLD_LIMIT = 7.days
+  PAYMENT_HOLD_LIMIT = 30.days
+  # An older refund still unsent has lost its job: waiting for it would hold the purge forever.
+  UNSENT_REFUND_WINDOW = 1.day
 
   enum :status, STATUSES, validate: true
 
@@ -17,8 +22,8 @@ class OrganizationDeletionRequest < ApplicationRecord
   validates :purge_at, :reason, presence: true
   validates :attempts, numericality: {only_integer: true, greater_than_or_equal_to: 0}
 
-  # What holds the purge back, if anything: the terminations, their final invoices and the payments must settle first, as
-  # the purge would delete them midway. Draft invoices do not hold it: they are deleted with the rest.
+  # What holds the purge back, if anything: the terminations, their final invoices, the refunds and the payments must settle
+  # first, as the purge would delete them midway. Draft invoices do not hold it: they are deleted with the rest.
   def hold_reason
     organization_ids = [organization_id, *Organization.where(production_organization_id: organization_id).ids]
 
@@ -30,9 +35,15 @@ class OrganizationDeletionRequest < ApplicationRecord
       "invoice_generating"
     elsif Invoice.where(organization_id: organization_ids, status: :pending).without_paused_billing.exists?
       "invoice_pending"
+    elsif refund_unsent?(organization_ids)
+      "refund_pending"
     elsif Payment.where(organization_id: organization_ids, payable_payment_status: PENDING_PAYMENT_STATUSES).exists?
       "payment_pending"
     end
+  end
+
+  def hold_limit_passed?(reason)
+    Time.current >= purge_at + ((reason == "payment_pending") ? PAYMENT_HOLD_LIMIT : HOLD_LIMIT)
   end
 
   private
@@ -52,6 +63,28 @@ class OrganizationDeletionRequest < ApplicationRecord
       ContractRateCardTerm.due_for_reconciliation(now).merge(Contract.terminated),
       Customer.with_due_billing_operations(now)
     ].any? { it.without_paused_billing.where(organization_id: organization_ids).exists? }
+  end
+
+  # A refund, such as one of the terminations, whose job has not reached the payment provider yet. Once sent, the
+  # provider completes it without Lago.
+  def refund_unsent?(organization_ids)
+    CreditNote.finalized
+      .where(organization_id: organization_ids, refund_status: :pending, created_at: (purge_at - UNSENT_REFUND_WINDOW)..)
+      .where.missing(:refunds)
+      .joins(:invoice).where(invoices: {payment_dispute_lost_at: nil})
+      .find_each.any? { sent_by_job?(it) }
+  end
+
+  # The providers `CreditNotes::CreateService#handle_refund` enqueues a job for: nothing sends the other refunds, such as
+  # the one of a manual payment.
+  def sent_by_job?(credit_note)
+    case credit_note.invoice.refundable_payment&.payment_provider
+    when PaymentProviders::StripeProvider, PaymentProviders::GocardlessProvider,
+      PaymentProviders::AdyenProvider, PaymentProviders::WhopProvider
+      true
+    else
+      false
+    end
   end
 end
 
