@@ -9,6 +9,7 @@
 - A webhook or serializer spec compares the whole serialized object with `eq`, with an explicit value per field. The `creates webhook` shared example only checks the keys it is given, so a missing or renamed field still passes.
 - An expected value computed by hand (proration, weighted sum, tiers) shows its derivation: write the arithmetic, or the literal with the arithmetic in a comment, and name where each term comes from (`eq((1000 + 7 + 20 * 18.fdiv(28)).ceil(5)) # snapshot + late event + 11 Feb event over 18 of 28 days`).
 - A run counts only when its summary shows the expected number of examples and no "errors occurred outside of examples": a spec file that fails to load is left out of the count. Run new spec files on their own first. Running specs with pending migrations migrates the test database and rewrites `db/structure.sql` and the model annotations: revert that churn.
+- `log/test.log` is not written by default, because writing it slows the specs down. Run with `LAGO_TEST_LOG=1` to get the log of a local run: `LAGO_TEST_LOG=1 bundle exec rspec spec/path/to_spec.rb`.
 - Knapsack queue mode resets RSpec filters between batches. Mirror default tag exclusions in the CI runner arguments and manual-only file exclusions in both runners' file selection (`.github/workflows/spec.yml`).
 - When a migration spec recreates a column or PostgreSQL type, reset the affected model's column information in an `after` hook so later examples do not reuse stale prepared statements.
 - Helpers:
