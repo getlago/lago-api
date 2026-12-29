@@ -11,7 +11,8 @@ module Invoices
       RESULTS = {
         update_payment_status: BaseResult[:payment, :invoice],
         generate_payment_url: BaseResult[:payment_url, :provider_session_id],
-        expire_payment_url: BaseResult
+        expire_payment_url: BaseResult,
+        close_payment_url: BaseResult[:closed]
       }.freeze
 
       private
@@ -112,6 +113,33 @@ module Invoices
         result
       rescue ::Stripe::InvalidRequestError # the other ones are on the retry job
         result
+      end
+
+      # NOTE: Closes the Checkout Session of a link that another link replaces. closed is false when the
+      #       payer completed it, or when the customer's current Stripe account does not hold it.
+      def close_payment_url(invoice, payment_intent)
+        @invoice = invoice
+
+        session = ::Stripe::Checkout::Session.retrieve(payment_intent.provider_session_id, {api_key: stripe_api_key})
+        if session.status == "open"
+          ::Stripe::Checkout::Session.expire(payment_intent.provider_session_id, {}, {api_key: stripe_api_key})
+        end
+
+        result.closed = session.status != "complete"
+        result
+      rescue ::Stripe::InvalidRequestError => e
+        if e.code == "resource_missing"
+          result.closed = false
+          result
+        else
+          result.third_party_failure!(third_party: PROVIDER_NAME, error_code: e.code, error_message: e.message)
+        end
+      # v2 answers a 429, as when Stripe refuses to create a session.
+      rescue ::Stripe::RateLimitError
+        raise
+      # The replaced link stays active, so that the invoice never has two payable links.
+      rescue ::Stripe::StripeError => e
+        result.third_party_failure!(third_party: PROVIDER_NAME, error_code: e.code, error_message: e.message)
       end
 
       attr_accessor :invoice

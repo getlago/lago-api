@@ -14,16 +14,30 @@ module PaymentIntents
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
 
-      PaymentIntent.awaiting_expiration.find_by(invoice:)&.expired!
-      expire_link_to_another_url
-      payment_intent = PaymentIntent.non_expired.find_or_create_by!(invoice:, organization: invoice.organization) do |new_intent|
-        new_intent.success_redirect_url = success_redirect_url
-      end
+      PaymentIntents::LockService.call(invoice:) { fetch_payment_intent }
+      result
+    rescue ActiveRecord::RecordInvalid => e
+      result.record_validation_failure!(record: e.record)
+    # A concurrent request created the active intent first. Retried, the request uses it.
+    rescue ActiveRecord::RecordNotUnique => e
+      raise unless violated_unique_index(e) == "index_payment_intents_on_invoice_id_and_status"
 
-      # A concurrent request created the active intent first, for another URL.
-      if payment_intent.success_redirect_url != success_redirect_url
-        return result.lock_acquisition_failure!(message: "payment link requested for another success URL")
-      end
+      result.lock_acquisition_failure!(message: e.message, error: e)
+    rescue BaseLockService::FailedToAcquireLock => e
+      result.lock_acquisition_failure!(message: e.message, error: e)
+    rescue BaseService::FailedResult => e
+      e.result
+    end
+
+    private
+
+    attr_reader :invoice, :success_redirect_url
+
+    def fetch_payment_intent
+      PaymentIntent.awaiting_expiration.find_by(invoice:)&.expired!
+
+      payment_intent = reusable_payment_intent ||
+        PaymentIntent.create!(invoice:, organization: invoice.organization, success_redirect_url:)
 
       if payment_intent.payment_url.blank?
         payment_url_result = Invoices::Payments::PaymentProviders::Factory
@@ -34,7 +48,7 @@ module PaymentIntents
           return result.single_validation_failure!(error_code: "payment_provider_error")
         end
 
-        # Only Stripe returns a checkout session, which expire_payment_url closes later.
+        # Only Stripe returns a checkout session, which a later request for another URL closes.
         payment_intent.update!(
           payment_url: payment_url_result.payment_url,
           provider_session_id: payment_url_result.try(:provider_session_id)
@@ -42,30 +56,25 @@ module PaymentIntents
       end
 
       result.payment_intent = payment_intent
-      result
-    rescue ActiveRecord::RecordInvalid => e
-      result.record_validation_failure!(record: e.record)
-    # A concurrent request created the active intent first. Retried, the request uses it.
-    rescue ActiveRecord::RecordNotUnique => e
-      raise unless violated_unique_index(e) == "index_payment_intents_on_invoice_id_and_status"
-
-      result.lock_acquisition_failure!(message: e.message, error: e)
-    # Closing the replaced session failed. The intent stays active, so that no second session is payable.
-    rescue ::Stripe::AuthenticationError, ::Stripe::PermissionError => e
-      result.third_party_failure!(third_party: "Stripe", error_code: e.code, error_message: e.message)
-    rescue BaseService::FailedResult => e
-      e.result
     end
 
-    private
+    # The active intent, unless it returns to another URL and its link can no longer be paid. A link
+    # that a payer has completed, or that the customer's current Stripe account cannot close, is
+    # returned as it is, so that the invoice never has two payable links.
+    def reusable_payment_intent
+      payment_intent = PaymentIntent.non_expired.find_by(invoice:)
+      return payment_intent if payment_intent.nil? || payment_intent.success_redirect_url == success_redirect_url
+      return payment_intent unless link_closed?(payment_intent)
 
-    attr_reader :invoice, :success_redirect_url
+      payment_intent.update!(status: :expired, expires_at: Time.current)
+      nil
+    end
 
-    def expire_link_to_another_url
-      active_intent = PaymentIntent.active.find_by(invoice:)
-      return if active_intent.nil? || active_intent.success_redirect_url == success_redirect_url
+    def link_closed?(payment_intent)
+      return true if payment_intent.payment_url.blank?
+      return false if payment_intent.provider_session_id.blank? || invoice.customer.payment_provider&.to_s != "stripe"
 
-      PaymentIntents::ExpireService.call!(invoice:)
+      Invoices::Payments::StripeService.call!(:close_payment_url, invoice, payment_intent).closed
     end
   end
 end

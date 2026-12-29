@@ -81,13 +81,16 @@ RSpec.describe Api::V2::Invoices::PaymentUrlsController do
 
         before do
           allow(::Stripe::Checkout::Session).to receive(:create).and_return({"url" => "https://example.com/v1"})
-          create(:payment_intent, invoice: v1_invoice, payment_url: "https://example.com/v2", success_redirect_url: params[:success_redirect_url])
+          allow(::Stripe::Checkout::Session).to receive(:retrieve).and_return(::Stripe::Checkout::Session.construct_from(status: "open"))
+          allow(::Stripe::Checkout::Session).to receive(:expire)
+          create(:payment_intent, invoice: v1_invoice, payment_url: "https://example.com/v2", provider_session_id: "cs_123", success_redirect_url: params[:success_redirect_url])
         end
 
-        it "returns a link to the provider URL" do
+        it "closes the link of the v2 request and returns a link to the provider URL" do
           post_with_token(organization, "/api/v1/invoices/#{v1_invoice.id}/payment_url")
 
           expect(json[:invoice_payment_details][:payment_url]).to eq("https://example.com/v1")
+          expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_123", {}, anything)
           expect(::Stripe::Checkout::Session).to have_received(:create)
             .with(hash_including(success_url: stripe_provider.success_redirect_url), anything)
         end
