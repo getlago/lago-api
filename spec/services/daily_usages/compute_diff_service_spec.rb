@@ -801,6 +801,20 @@ RSpec.describe DailyUsages::ComputeDiffService do
       end
     end
 
+    context "when the latest prior daily usage has no usage snapshot" do
+      let(:daily_usage) do
+        create(:daily_usage, subscription:, from_datetime:, to_datetime:, usage_date: Date.new(2022, 7, 16), usage:)
+      end
+
+      before do
+        create(:daily_usage, subscription:, from_datetime:, to_datetime:, usage_date: Date.new(2022, 7, 15), usage: "{}")
+      end
+
+      it "diffs against the latest prior daily usage that has one" do
+        expect(diff_service.call.usage_diff["amount_cents"]).to eq(50)
+      end
+    end
+
     context "when a prior daily usage exists in a different billing period" do
       # The prior daily_usage belongs to the previous billing period (different from_datetime /
       # to_datetime); it must NOT be used as the diff baseline for the current period's first

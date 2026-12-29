@@ -33,6 +33,7 @@ module DailyUsages
       # The row preceding from_date in the same period is the reference of the first row in range.
       # The day of margin keeps a termination on from_date in a timezone ahead of UTC: it can end the day before in UTC.
       daily_usages = subscription.daily_usages
+        .with_usage_snapshot
         .where("to_datetime >= ?", from_date - 1.day)
         .order(:from_datetime, :usage_date)
 
@@ -56,9 +57,6 @@ module DailyUsages
     end
 
     def filter_values_index(usage)
-      # usage defaults to the JSON string "{}" on rows that never got a snapshot
-      return {} unless usage.is_a?(Hash)
-
       usage.fetch("charges_usage", []).each_with_object({}) do |charge_usage, index|
         charge_id = charge_usage.dig("charge", "lago_id")
         index[[charge_id]] = filter_values(charge_usage)

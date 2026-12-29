@@ -10,6 +10,9 @@ class DailyUsage < ApplicationRecord
   belongs_to :contract, optional: true
   belongs_to :contract_rate_card, -> { with_discarded }, optional: true
 
+  # usage defaults to the JSON string "{}" on rows that never got a snapshot
+  scope :with_usage_snapshot, -> { where("daily_usages.usage ? 'charges_usage'") }
+
   scope :usage_date_in_timezone, ->(timestamp) do
     at_time_zone = Utils::Timezone.at_time_zone_sql(customer: "cus", billing_entity: "billing_entities")
 

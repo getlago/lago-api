@@ -72,8 +72,11 @@ module DailyUsages
     # so the immediately preceding row may live several days back. Falling back to "full usage"
     # in those cases would double-count the gap days in downstream analytics that sum
     # `usage_diff` (see lago-data `data_pipeline/models/usage/usage_daily_base.sql`).
+    #
+    # Rows without a usage snapshot are skipped: they hold nothing to compare with.
     def previous_daily_usage
       @previous_daily_usage ||= previous_daily_usages
+        .with_usage_snapshot
         .where("usage_date < ?", usage_date)
         .order(usage_date: :desc)
         .first
