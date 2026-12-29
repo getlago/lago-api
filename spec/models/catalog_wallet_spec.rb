@@ -33,6 +33,47 @@ describe CatalogWallet do
     end
   end
 
+  describe "Scopes" do
+    describe ".in_spending_order" do
+      let(:contract) { create(:contract) }
+      let(:owner) { {organization: contract.organization, customer: contract.customer, contract:} }
+      let(:same_creation) { 3.days.ago }
+      let(:consumption_first) { create(:catalog_wallet, **owner, priority: 1) }
+      let(:purchase_last) { create(:catalog_wallet, **owner, priority: 50, tax_application: "tax_on_purchase") }
+      let(:purchase_first) { create(:catalog_wallet, **owner, priority: 10, tax_application: "tax_on_purchase") }
+      let(:newer) { create(:catalog_wallet, **owner, priority: 20, created_at: 1.day.ago, id: "00000000-0000-0000-0000-000000000003") }
+      let(:older) { create(:catalog_wallet, **owner, priority: 20, created_at: 2.days.ago, id: "00000000-0000-0000-0000-000000000004") }
+      let(:higher_id) { create(:catalog_wallet, **owner, priority: 30, created_at: same_creation, id: "00000000-0000-0000-0000-000000000002") }
+      let(:lower_id) { create(:catalog_wallet, **owner, priority: 30, created_at: same_creation, id: "00000000-0000-0000-0000-000000000001") }
+
+      before do
+        higher_id
+        lower_id
+        newer
+        older
+        consumption_first
+        purchase_last
+        purchase_first
+      end
+
+      it "orders tax on purchase first, then by priority, oldest first, then by id" do
+        expect(contract.wallets.in_spending_order).to eq([purchase_first, purchase_last, consumption_first, older, newer, lower_id, higher_id])
+      end
+    end
+
+    describe ".not_terminated" do
+      let(:contract) { create(:contract) }
+      let(:owner) { {organization: contract.organization, customer: contract.customer, contract:} }
+      let(:live) { create(:catalog_wallet, **owner) }
+
+      before { create(:catalog_wallet, **owner, terminated_at: 1.day.ago) }
+
+      it "keeps only the wallets without a termination time" do
+        expect(contract.wallets.not_terminated).to eq([live])
+      end
+    end
+  end
+
   describe "validations" do
     it do
       expect(catalog_wallet).to validate_presence_of(:code)
@@ -120,6 +161,28 @@ describe CatalogWallet do
         it "accepts other changes" do
           expect(catalog_wallet.update(name: "Renamed")).to be(true)
         end
+      end
+    end
+  end
+
+  describe "#current_ongoing_balance_cents" do
+    subject(:catalog_wallet) do
+      build(:catalog_wallet, balance_cents: 500, ongoing_balance_cents: 200, last_ongoing_balance_sync_at:)
+    end
+
+    context "when the ongoing balance was never synced" do
+      let(:last_ongoing_balance_sync_at) { nil }
+
+      it "returns the balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(500)
+      end
+    end
+
+    context "when the ongoing balance was synced" do
+      let(:last_ongoing_balance_sync_at) { Time.current }
+
+      it "returns the stored ongoing balance" do
+        expect(catalog_wallet.current_ongoing_balance_cents).to eq(200)
       end
     end
   end

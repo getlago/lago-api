@@ -74,6 +74,14 @@ module Organizations
         flagged_with_sso_organization?(sso_organization_id)
     end
 
+    # The SSO methods this organization signs users in with: turned on, with its premium integration and an
+    # integration of its own. Only these can open its sandbox.
+    def served_sso_authentication_methods
+      PREMIUM_AUTHENTICATION_METHODS.select do |method|
+        public_send("#{method}_authentication_enabled?") && integrations.exists?(type: SSO_INTEGRATION_TYPES[method])
+      end
+    end
+
     private
 
     # NOTE: Reads the loaded association so a list of organizations can preload integrations.

@@ -26,11 +26,12 @@ RSpec.describe Mutations::Contracts::Update do
     <<-GQL
       mutation($input: UpdateContractInput!) {
         updateContract(input: $input) {
-          id externalId name
+          id externalId name currency syncFromPlan
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
           appliedRateCards { id }
+          taxes { code }
         }
       }
     GQL
@@ -53,6 +54,82 @@ RSpec.describe Mutations::Contracts::Update do
     it "returns the existing concurrency error without changing the contract" do
       expect { execution }.not_to change { contract.reload.attributes }
       expect(execution["errors"].sole["extensions"]["code"]).to eq("lock_acquisition_failed")
+    end
+  end
+
+  context "with a currency" do
+    let(:input) { super().merge(currency: "USD") }
+
+    it "refuses another one without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {currency: ["value_is_invalid"]})
+    end
+
+    context "when it is the current one" do
+      let(:input) { super().merge(currency: "EUR") }
+
+      it "updates the contract" do
+        expect(execution["data"]["updateContract"]).to include("name" => "Renamed", "currency" => "EUR")
+      end
+    end
+
+    context "with a new plan" do
+      let(:other_plan) { create(:catalog_plan, organization:, currency: "USD") }
+      let(:input) { super().merge(planCode: other_plan.code) }
+
+      it "accepts the new plan's currency" do
+        expect(execution["data"]["updateContract"]).to include("plan" => {"id" => other_plan.id}, "currency" => "USD")
+      end
+
+      context "when it is the previous plan's" do
+        let(:input) { super().merge(currency: "EUR") }
+
+        it "refuses it without updating the contract" do
+          expect { execution }.not_to change { contract.reload.attributes }
+          expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
+        end
+      end
+    end
+  end
+
+  context "with syncFromPlan" do
+    let(:input) { super().merge(syncFromPlan: false) }
+
+    it "refuses another value without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {syncFromPlan: ["value_is_invalid"]})
+    end
+
+    context "when it is the current one" do
+      let(:input) { super().merge(syncFromPlan: true) }
+
+      it "updates the contract" do
+        expect(execution["data"]["updateContract"]).to include("name" => "Renamed", "syncFromPlan" => true)
+      end
+    end
+  end
+
+  context "with tax codes on an active contract" do
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+    let(:tax) { create(:tax, organization:) }
+    let(:input) { {id: contract.id, taxCodes: [tax.code]} }
+
+    before { create(:contract_applied_tax, contract:) }
+
+    it "replaces the contract's taxes" do
+      result_data = execution["data"]["updateContract"]
+
+      expect(result_data["taxes"]).to eq([{"code" => tax.code}])
+      expect(contract.reload.taxes).to eq([tax])
+    end
+
+    context "when the tax codes are empty" do
+      let(:input) { {id: contract.id, taxCodes: []} }
+
+      it "removes the contract's taxes" do
+        expect(execution["data"]["updateContract"]["taxes"]).to eq([])
+        expect(contract.reload.taxes).to be_empty
+      end
     end
   end
 

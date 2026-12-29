@@ -130,6 +130,25 @@ RSpec.describe CatalogPlans::UpdateService do
     end
   end
 
+  context "when the plan's only contract doesn't follow it" do
+    let(:catalog_plan) { create(:catalog_plan, code: "growth", currency: "EUR") }
+
+    before do
+      customer = create(:customer, organization: catalog_plan.organization)
+      create(:contract, organization: catalog_plan.organization, customer:, catalog_plan:, sync_from_plan: false)
+    end
+
+    [{code: "growth-v2"}, {currency: "USD"}].each do |locked_params|
+      it "rejects #{locked_params}, as the contract still shows its plan's code" do
+        result = described_class.call(catalog_plan:, params: locked_params)
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:plan]).to eq(["plan_locked"])
+        expect(catalog_plan.reload).to have_attributes(code: "growth", currency: "EUR")
+      end
+    end
+  end
+
   context "when the plan's only contract was canceled" do
     let(:catalog_plan) { create(:catalog_plan, name: "Growth", code: "growth") }
 
@@ -445,7 +464,7 @@ RSpec.describe CatalogPlans::UpdateService do
 
           expect(catalog_plan.name).to eq("New")
           expect(SendWebhookJob).to have_been_enqueued.once.with("plan.updated", catalog_plan)
-          expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once
+          expect(Utils::ActivityLog).to have_produced("plan.updated").with(catalog_plan).after_commit.once
         end
       end
 
@@ -457,7 +476,7 @@ RSpec.describe CatalogPlans::UpdateService do
 
           expect(catalog_plan.metadata.value).to eq("crm_id" => "123", "tier" => "gold")
           expect(SendWebhookJob).to have_been_enqueued.once.with("plan.updated", catalog_plan)
-          expect(Utils::ActivityLog).to have_received(:produce).with(catalog_plan, "plan.updated", after_commit: true).once
+          expect(Utils::ActivityLog).to have_produced("plan.updated").with(catalog_plan).after_commit.once
         end
       end
     end
@@ -575,6 +594,46 @@ RSpec.describe CatalogPlans::UpdateService do
           expect(kafka_messages).to be_empty
         end
       end
+    end
+  end
+
+  context "when a contract is being created on the plan", transaction: false do
+    let(:catalog_plan) { create(:catalog_plan, currency: "EUR") }
+    let(:params) { {currency: "USD"} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    # Frees a lock holder left waiting by a failed expectation.
+    after { release << true }
+
+    def hold_contract_creation(external_customer_id, plan_code)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            Contracts::CreateService.call!(
+              organization: Organization.find(catalog_plan.organization_id),
+              params: {external_customer_id:, external_id: "contract-1", code: "initial", plan_code:}
+            )
+            locked << true
+            release.pop
+          end
+        end
+      end
+    end
+
+    it "waits for the contract, then refuses to change the currency it stored" do
+      customer = create(:customer, organization: catalog_plan.organization)
+      holder = hold_contract_creation(customer.external_id, catalog_plan.code)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      [holder, updater].each(&:join)
+      expect(result.error.messages).to eq(plan: ["plan_locked"])
+      expect(catalog_plan.reload.currency).to eq("EUR")
+      expect(Contract.sole.read_attribute(:currency)).to eq("EUR")
     end
   end
 

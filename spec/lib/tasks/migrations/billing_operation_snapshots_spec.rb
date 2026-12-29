@@ -2,9 +2,13 @@
 
 require "rails_helper"
 require "rake"
+require Rails.root.join("db/migrate/20261211092822_add_coverage_not_null_check_constraints_to_billing_operations")
 
 RSpec.describe "migrations:billing_operation_snapshots" do # rubocop:disable RSpec/DescribeClass
-  subject(:run_task) { task.invoke }
+  subject(:run_task) do
+    ActiveRecord::Migration.suppress_messages { AddCoverageNotNullCheckConstraintsToBillingOperations.new.migrate(:up) }
+    task.invoke
+  end
 
   let(:task) { Rake::Task["migrations:billing_operation_snapshots"] }
   let(:organization) { create(:organization) }
@@ -32,6 +36,8 @@ RSpec.describe "migrations:billing_operation_snapshots" do # rubocop:disable RSp
 
   before do
     travel_to(Time.utc(2026, 1, 1))
+    # Set up legacy rows before the checks are applied as they would be on upgrade.
+    ActiveRecord::Migration.suppress_messages { AddCoverageNotNullCheckConstraintsToBillingOperations.new.migrate(:down) }
     Rake.application.rake_require("tasks/migrations/billing_operation_snapshots")
     Rake::Task.define_task(:environment)
     task.reenable

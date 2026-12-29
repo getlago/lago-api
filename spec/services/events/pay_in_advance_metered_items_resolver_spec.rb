@@ -70,6 +70,27 @@ RSpec.describe Events::PayInAdvanceMeteredItemsResolver do
         charges_to_datetime: BillingSegment.inclusive_end(timestamp.beginning_of_day + 1.month)
       )
     end
+
+    context "when the card captured another timezone than the customer's current one" do
+      let(:customer) { create(:customer, organization:, timezone: "Asia/Tokyo") }
+      let(:billing_timezone) { "UTC" }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone:,
+          effective_date: timestamp.to_date, billing_anchor_date: timestamp.to_date)
+      end
+
+      it "prices the segment with a context on the card timezone" do
+        expect(selections.sole.billing_context).to have_attributes(contract:, timezone: "UTC")
+      end
+
+      context "with a legacy card" do
+        let(:billing_timezone) { nil }
+
+        it "falls back to the customer timezone" do
+          expect(selections.sole.billing_context.timezone).to eq("Asia/Tokyo")
+        end
+      end
+    end
   end
 
   context "when a subscription and a contract share the external id" do

@@ -71,6 +71,10 @@ module Events
         end
       end
 
+      def last_event_at_for(charge_id:, charge_filter_id:)
+        totals_for(charge_id:, charge_filter_id:)&.last_event_at
+      end
+
       def precise_total_amount_cents_for(charge_id:, charge_filter_id:)
         totals_for(charge_id:, charge_filter_id:)&.precise_total_amount_cents || BigDecimal(0)
       end

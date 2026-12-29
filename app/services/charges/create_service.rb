@@ -2,15 +2,20 @@
 
 module Charges
   class CreateService < BaseService
+    include Plans::NotifiesPlanUpdate
+
     Result = BaseResult[:charge]
 
-    def initialize(plan:, params:, cascade_updates: false)
+    def initialize(plan:, params:, cascade_updates: false, notify_plan_update: false)
       @plan = plan
       @params = params
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { plan })
 
     def call
       return result.not_found_failure!(resource: "plan") unless plan
@@ -64,6 +69,8 @@ module Charges
 
         Plans::AgentStorefrontGuardService.call(plan:).raise_if_error!
 
+        notify_plan_update!(charge.plan)
+
         result.charge = charge
       end
 
@@ -82,7 +89,7 @@ module Charges
 
     private
 
-    attr_reader :plan, :params, :cascade_updates
+    attr_reader :plan, :params, :cascade_updates, :notify_plan_update
 
     def billable_metric
       @billable_metric ||= plan.organization.billable_metrics.find_by(id: params[:billable_metric_id])

@@ -39,6 +39,11 @@ class WebhookEndpoint < ApplicationRecord
     .to_set
     .freeze
 
+  FEATURE_FLAG_BY_EVENT_TYPE = WEBHOOK_EVENT_TYPE_CONFIG.values
+    .select { |config| config[:feature_flag] }
+    .to_h { |config| [config[:name], config[:feature_flag]] }
+    .freeze
+
   # Former names, still accepted from API clients and mapped to the current one.
   RENAMED_EVENT_TYPES = {"credit_note.provider_refund_failure" => "credit_note.refund_failure"}.freeze
 
@@ -49,6 +54,9 @@ class WebhookEndpoint < ApplicationRecord
   belongs_to :organization
   has_many :webhooks, dependent: :delete_all
   has_many :signing_keys, class_name: "WebhookEndpointSigningKey", dependent: :delete_all
+
+  # SQL form of Webhooks::BaseService#subscribed?: nil event_types listen to every type, [] to none.
+  scope :listening_to, ->(webhook_type) { where("event_types IS NULL OR ? = ANY(event_types)", webhook_type) }
 
   validates :webhook_url, presence: true, url: {block_private_addresses: true}
   validates :webhook_url, uniqueness: {scope: :organization_id}

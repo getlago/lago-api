@@ -20,8 +20,16 @@ module Invoices
     def call
       return result.not_found_failure!(resource: "invoice") unless voided_invoice
       return result.not_allowed_failure!(code: "product_catalog_invoice_not_regenerable") if voided_invoice.product_catalog?
+      # Checked before the transaction: AdjustedFees::CreateService refuses it with call!, which would raise a server error.
+      return result.single_validation_failure!(field: :unit_amount_cents, error_code: "value_is_out_of_range") if unit_amount_out_of_range?
 
       ActiveRecord::Base.transaction do
+        # Locked before the subscription locks, so a concurrent request for the same invoice is
+        # refused below once the first replacement commits, instead of timing out on those locks.
+        voided_invoice.lock!
+        return result.forbidden_failure!(code: "status_not_voided") unless voided_invoice.voided? # rubocop:disable Rails/TransactionExitStatement
+        return result.forbidden_failure!(code: "invoice_already_regenerated") if already_regenerated? # rubocop:disable Rails/TransactionExitStatement
+
         lock_progressive_billing_subscriptions
         create_regenerated_invoice
         create_invoice_subscriptions
@@ -35,10 +43,7 @@ module Invoices
 
         # apply taxes credits and coupons
         Credits::ProgressiveBillingService.call!(invoice: regenerated_invoice)
-        if should_create_coupon_credit?
-          Credits::AppliedCouponsService.call!(invoice: regenerated_invoice)
-          regenerated_invoice.fees.reload
-        end
+        Credits::AppliedCouponsService.call!(invoice: regenerated_invoice) if should_create_coupon_credit?
         totals_result = Invoices::ComputeTaxesAndTotalsService.call(invoice: regenerated_invoice, finalizing: true)
 
         # We intentionally return early from the transaction block if tax computation fails this is an async call,
@@ -65,6 +70,11 @@ module Invoices
       result
     rescue BaseLockService::FailedToAcquireLock
       result.lock_acquisition_failure!(message: "subscription lock not acquired")
+    rescue BaseService::FailedResult => e
+      # The amount of a units-only adjustment comes from the charge model, so it is only known inside the transaction.
+      raise unless units_out_of_range?(e.result.error)
+
+      result.single_validation_failure!(field: :units, error_code: "value_is_out_of_range")
     end
 
     private
@@ -73,6 +83,12 @@ module Invoices
     attr_reader :voided_invoice, :fees_params, :purchase_order_number
 
     delegate :customer, to: :voided_invoice
+
+    # Any replacement counts, whatever its status: a failed one is retried and a tax-pending one
+    # is finalized later, so a second one would bill the customer twice.
+    def already_regenerated?
+      voided_invoice.organization.invoices.where(voided_invoice_id: voided_invoice.id).exists?
+    end
 
     def issuing_date
       @issuing_date ||= Time.current.in_time_zone(customer.applicable_timezone).to_date
@@ -184,7 +200,7 @@ module Invoices
           if adjusted_fee.adjusted_units?
             unit_cents = fee.unit_amount_cents
             amount_cents = (units * unit_cents).round
-            precise_unit_amount = unit_cents.to_f / subunit
+            precise_unit_amount = unit_cents.to_d / subunit
           else
             unit_cents = adjusted_fee.unit_precise_amount_cents
             amount_cents = (units * unit_cents).round
@@ -228,6 +244,17 @@ module Invoices
 
     def voided_invoice_fees
       @voided_invoice_fees ||= voided_invoice.fees.where(id: fees_params.map { |fee| fee[:id] }.compact).index_by(&:id)
+    end
+
+    def unit_amount_out_of_range?
+      fees_params.any? do |fee_params|
+        fee_params[:unit_amount_cents].present? &&
+          AdjustedFee.unit_precise_amount_out_of_range?(fee_params[:unit_amount_cents], currency: voided_invoice.currency, units: fee_params[:units])
+      end
+    end
+
+    def units_out_of_range?(error)
+      error.is_a?(BaseService::ValidationFailure) && error.messages[:units]&.include?("value_is_out_of_range")
     end
 
     def process_fees
@@ -308,7 +335,8 @@ module Invoices
         billing_entity: voided_invoice.billing_entity,
         payment_term: voided_invoice.snapshotted_payment_term,
         payment_term_source: voided_invoice.payment_term_source,
-        progressive_billing_trigger: voided_invoice.progressive_billing_trigger
+        progressive_billing_trigger: voided_invoice.progressive_billing_trigger,
+        connections: voided_invoice_connections
       ).invoice.tap do |invoice|
         invoice.update!(
           voided_invoice_id: voided_invoice.id,
@@ -316,6 +344,12 @@ module Invoices
         )
 
         Invoices::RefreshSearchTermsService.call!(invoice:)
+      end
+    end
+
+    def voided_invoice_connections
+      voided_invoice.invoice_connections.to_h do |invoice_connection|
+        [invoice_connection.category, invoice_connection.connection]
       end
     end
 

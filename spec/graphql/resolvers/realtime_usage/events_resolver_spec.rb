@@ -6,8 +6,10 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
   let(:required_permission) { "analytics:view" }
   let(:query) do
     <<~GQL
-      query($externalCustomerId: String, $fromDatetime: ISO8601DateTime, $toDatetime: ISO8601DateTime) {
-        realtimeUsageEvents(externalCustomerId: $externalCustomerId, fromDatetime: $fromDatetime, toDatetime: $toDatetime) {
+      query($externalContractId: String, $externalCustomerId: String, $fromDatetime: ISO8601DateTime, $toDatetime: ISO8601DateTime) {
+        realtimeUsageEvents(
+          externalContractId: $externalContractId, externalCustomerId: $externalCustomerId, fromDatetime: $fromDatetime, toDatetime: $toDatetime
+        ) {
           fromDatetime toDatetime timezone timeGranularity lastIngestedAt eventsCount
           points { time eventsCount }
         }
@@ -15,7 +17,7 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
     GQL
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:membership) { create(:membership, organization:) }
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:) }
@@ -76,6 +78,41 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
       result = execute_graphql(current_user: membership.user, current_organization: organization, permissions: required_permission, query:, variables:)
 
       expect(result["data"]["realtimeUsageEvents"]["eventsCount"]).to eq("5")
+    end
+  end
+
+  context "with the external id of a contract" do
+    let(:organization) do
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+    end
+    let(:contract) { create(:contract, customer:, organization:) }
+    let(:variables) { super().merge(externalContractId: contract.external_id) }
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+
+      create(:clickhouse_product_usage_bucket, contract:, organization:, bucket: Time.zone.parse("2026-08-24 10:15:00"), events_count: 3)
+      create(:clickhouse_product_usage_bucket, contract: create(:contract, customer:, organization:), organization:,
+        bucket: Time.zone.parse("2026-08-24 10:15:00"), events_count: 8)
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "only counts the events of that contract" do
+      result = execute_graphql(current_user: membership.user, current_organization: organization, permissions: required_permission, query:, variables:)
+
+      expect(result["data"]["realtimeUsageEvents"]["eventsCount"]).to eq("3")
+    end
+
+    context "when the organization is not on the product pipeline" do
+      let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+
+      it "returns a validation error" do
+        result = execute_graphql(current_user: membership.user, current_organization: organization, permissions: required_permission, query:, variables:)
+
+        expect_unprocessable_entity(result)
+        expect(result["errors"].first["extensions"]["details"]).to eq({"externalContractId" => ["not_on_pipeline"]})
+      end
     end
   end
 

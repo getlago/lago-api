@@ -39,7 +39,7 @@ module Organizations
           ).organization
         end
 
-        # On production only: the sandbox gets the owner when the invite is accepted.
+        # On production only: a sandbox has its own members, and an admin-created one starts with none.
         result.invite_url = Invites::CreateService.call!(
           current_organization: result.organization,
           email: owner_email,

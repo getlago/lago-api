@@ -13,6 +13,33 @@ RSpec.describe Billing::Context do
       expect { described_class.from(subscription: build(:subscription), contract: build(:contract)) }
         .to raise_error(ArgumentError, "exactly one of subscription or contract is required")
     end
+
+    it "rejects a timezone for a subscription" do
+      expect { described_class.from(subscription: build(:subscription), timezone: "Asia/Tokyo") }
+        .to raise_error(ArgumentError, "a timezone can only be given for a contract")
+    end
+  end
+
+  describe ".for_contract_rate_card" do
+    subject(:context) { described_class.for_contract_rate_card(card) }
+
+    let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
+    let(:contract) { build_stubbed(:contract, customer:, organization: customer.organization) }
+    let(:card) { build_stubbed(:contract_rate_card, contract:, organization: contract.organization, billing_timezone:) }
+    let(:billing_timezone) { "Europe/Paris" }
+
+    it "builds a contract context on the card timezone" do
+      expect(context.contract).to eq(contract)
+      expect(context.timezone).to eq("Europe/Paris")
+    end
+
+    context "when the card has no stored timezone" do
+      let(:billing_timezone) { nil }
+
+      it "uses the customer's applicable timezone" do
+        expect(context.timezone).to eq("America/New_York")
+      end
+    end
   end
 
   context "with a subscription" do
@@ -42,6 +69,25 @@ RSpec.describe Billing::Context do
       expect(context.anniversary?).to eq(subscription.anniversary?)
       expect(context.active?).to eq(subscription.active?)
       expect(context).not_to respond_to(:plan)
+      expect(context.timezone).to eq(subscription.customer.applicable_timezone)
+    end
+
+    context "with connections" do
+      let(:subscription) { create(:subscription) }
+      let(:stripe) { create(:stripe_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: subscription.customer, organization: subscription.organization) }
+      let(:xero) { create(:xero_customer, customer: subscription.customer, organization: subscription.organization, is_default: true) }
+
+      before do
+        stripe
+        xero
+        create(:billing_object_connection, owner: subscription, organization: subscription.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "returns the subscription overrides over the customer default connections" do
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
+      end
     end
 
     context "when the subscription has a billing entity" do
@@ -189,6 +235,10 @@ RSpec.describe Billing::Context do
       let(:customer) { build_stubbed(:customer, timezone: "America/New_York") }
       let(:contract) { build_stubbed(:contract, customer:, organization: customer.organization) }
 
+      it "uses the customer timezone" do
+        expect(context.timezone).to eq("America/New_York")
+      end
+
       it "uses the customer timezone for date differences" do
         expect(
           context.date_diff_with_timezone(
@@ -196,6 +246,25 @@ RSpec.describe Billing::Context do
             Time.zone.parse("2026-03-31 03:59:59")
           )
         ).to eq(30)
+      end
+
+      context "with a timezone override" do
+        subject(:context) { described_class.from(contract:, timezone: "Asia/Tokyo") }
+
+        # 2026-03-01 05:00Z to 2026-03-31 04:00Z is exactly 30 * 24 hours.
+        let(:from_datetime) { Time.zone.parse("2026-03-01 05:00:00") }
+        let(:to_datetime) { Time.zone.parse("2026-03-31 04:00:00") }
+
+        it "uses the given timezone" do
+          expect(context.timezone).to eq("Asia/Tokyo")
+        end
+
+        it "uses the given timezone for date differences" do
+          # Tokyo keeps UTC+9 all month: 30 days.
+          expect(context.date_diff_with_timezone(from_datetime, to_datetime)).to eq(30)
+          # New York moves from UTC-5 to UTC-4 on 8 March, which adds an hour: 30 days and 1 hour, rounded up to 31.
+          expect(described_class.from(contract:).date_diff_with_timezone(from_datetime, to_datetime)).to eq(31)
+        end
       end
     end
 
@@ -205,6 +274,24 @@ RSpec.describe Billing::Context do
 
       it "delegates termination checks" do
         expect(context.terminated_at?(terminated_at + 1.second)).to be(true)
+      end
+    end
+
+    context "with connections" do
+      let(:contract) { create(:contract) }
+      let(:stripe) { create(:stripe_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer: contract.customer, organization: contract.organization) }
+      let(:xero) { create(:xero_customer, customer: contract.customer, organization: contract.organization, is_default: true) }
+
+      before do
+        stripe
+        xero
+        create(:billing_object_connection, owner: contract, organization: contract.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "returns the contract overrides over the customer default connections" do
+        expect(context.connection_snapshot).to eq("payment" => gocardless, "accounting" => xero)
       end
     end
 

@@ -66,6 +66,37 @@ RSpec.describe Api::V1::PaymentsController do
         expect(json[:error_details]).to eq(error_details)
       end
     end
+
+    context "when invoice is a credit purchase", :premium do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, organization:, customer:, status: :finalized, total_amount_cents: 1000)
+      end
+
+      context "when the invoice is hidden until its payment" do
+        let(:invoice) do
+          create(:invoice, :credit_purchase, organization:, customer:, status: :open, total_amount_cents: 1000)
+        end
+        let(:params) { {invoice_id: invoice.id, amount_cents: 1000, reference: "ref1"} }
+
+        it "returns a not found error without recording a payment" do
+          expect { subject }.not_to change { invoice.reload.attributes }
+
+          expect(response).to have_http_status(:not_found)
+          expect(json[:code]).to eq("invoice_not_found")
+          expect(invoice.payments).to be_empty
+        end
+      end
+
+      context "when the amount does not cover the whole invoice" do
+        it "returns an unprocessable entity error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:code]).to eq("validation_errors")
+          expect(json[:error_details]).to eq({amount_cents: %w[invalid_amount]})
+        end
+      end
+    end
   end
 
   describe "GET /api/v1/payments" do

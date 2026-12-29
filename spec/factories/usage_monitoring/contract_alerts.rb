@@ -17,6 +17,10 @@ FactoryBot.define do
       recurring_threshold { nil }
     end
 
+    trait :lifetime do
+      window_type { "lifetime" }
+    end
+
     after(:create) do |alert, evaluator|
       if evaluator.thresholds
         thresholds_attributes = evaluator.thresholds.map do |v|

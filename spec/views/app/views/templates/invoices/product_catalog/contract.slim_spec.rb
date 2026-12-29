@@ -107,6 +107,40 @@ RSpec.describe "templates/invoices/product_catalog/contract.slim" do
     end
   end
 
+  it "omits both wallet rows when no contract credit was used" do
+    expect(rendered_text).not_to include("Wallet credits")
+  end
+
+  it "shows the full before-tax deduction when the wallet covers all fees" do
+    invoice.update!(fees_amount_cents: 2_800, prepaid_credit_before_tax_amount_cents: 2_800,
+      sub_total_excluding_taxes_amount_cents: 0, sub_total_including_taxes_amount_cents: 0, total_amount_cents: 0)
+
+    expect(rendered_text).to include("Wallet credits -€28.00 Subtotal (excl. tax) €0.00 Total €0.00")
+    expect(rendered_text.scan("Wallet credits").size).to eq(1)
+  end
+
+  it "shows just one deduction before the total when only an after-tax wallet paid" do
+    invoice.fees.sole.update!(amount_cents: 5_000, precise_amount_cents: 5_000, units: 500)
+    invoice.update!(fees_amount_cents: 5_000, sub_total_excluding_taxes_amount_cents: 5_000,
+      sub_total_including_taxes_amount_cents: 5_000, prepaid_credit_after_tax_amount_cents: 2_000, total_amount_cents: 5_000 - 2_000)
+
+    expect(rendered_text).to include("Subtotal (excl. tax) €50.00 Wallet credits -€20.00 Total €30.00")
+    expect(rendered_text.scan("Wallet credits").size).to eq(1)
+  end
+
+  it "deducts wallet credit before the taxable subtotal and after taxes and credit notes" do
+    invoice.update!(fees_amount_cents: 2_800, prepaid_credit_before_tax_amount_cents: 800,
+      sub_total_excluding_taxes_amount_cents: 2_800 - 800, taxes_amount_cents: 400,
+      sub_total_including_taxes_amount_cents: 2_000 + 400, credit_notes_amount_cents: 300,
+      prepaid_credit_after_tax_amount_cents: 500, total_amount_cents: 2_000 + 400 - 300 - 500)
+    create(:invoice_applied_tax, invoice:, tax_name: "VAT", tax_rate: 20, fees_amount_cents: 2_000, amount_cents: 2_000 * 20 / 100)
+
+    expect(rendered_text).to include(
+      "Wallet credits -€8.00 Subtotal (excl. tax) €20.00 " \
+      "VAT (20.0% on €20.00) €4.00 Credit notes -€3.00 Wallet credits -€5.00 Total €16.00"
+    )
+  end
+
   context "when the invoice is partly paid with prepaid credits" do
     let(:prepaid_credit_amount_cents) { 500 }
 

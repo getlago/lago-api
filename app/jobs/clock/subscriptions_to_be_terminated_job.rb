@@ -2,6 +2,9 @@
 
 module Clock
   class SubscriptionsToBeTerminatedJob < ClockJob
+    WEBHOOK_TYPE = "subscription.termination_alert"
+    private_constant :WEBHOOK_TYPE
+
     unique :until_executed, on_conflict: :log, lock_ttl: 4.hours
 
     def perform
@@ -10,11 +13,13 @@ module Clock
 
       Subscription
         .active
-        .where("DATE(ending_at::timestamptz) IN (?)", sent_at_dates(now))
+        .where.not(ending_at: nil)
+        .where(ending_at: sent_at_ranges(now))
+        .where(organization_id: WebhookEndpoint.listening_to(WEBHOOK_TYPE).select(:organization_id))
         .in_batches do |subscriptions|
           subscriptions = subscriptions.to_a
           subscription_ids_already_alerted = Webhook.where(
-            webhook_type: "subscription.termination_alert",
+            webhook_type: WEBHOOK_TYPE,
             object_type: "Subscription",
             object_id: subscriptions.map(&:id)
           )
@@ -23,12 +28,17 @@ module Clock
             .to_set
           subscriptions.filter { |subscription| subscription_ids_already_alerted.exclude?(subscription.id) }
             .each do |subscription|
-              SendWebhookJob.perform_later("subscription.termination_alert", subscription)
+              SendWebhookJob.perform_later(WEBHOOK_TYPE, subscription)
             end
         end
     end
 
     private
+
+    # UTC day ranges instead of DATE(ending_at), so the partial index on ending_at serves the query.
+    def sent_at_ranges(now)
+      sent_at_dates(now).map { |date| date.in_time_zone("UTC")...(date + 1).in_time_zone("UTC") }
+    end
 
     def sent_at_dates(now)
       # NOTE: The alert will be sent 15 and 45 days before the subscription is terminated by default.

@@ -42,6 +42,7 @@ RSpec.describe ::V2::ContractTriggeredAlertSerializer do
         "current_value" => "1200000.0",
         "previous_value" => "800000.0",
         "scope" => [{"type" => "contract", "product_code" => "llm_tokens", "product_filter_codes" => ["opus"]}],
+        "window" => {"type" => "contract_interval"},
         "crossed_thresholds" => [{"code" => "warn", "value" => "1000000.0", "recurring" => false}],
         "triggered_at" => "2026-11-22T12:00:00Z"
       }
@@ -68,10 +69,21 @@ RSpec.describe ::V2::ContractTriggeredAlertSerializer do
           "current_value" => "1200000.0",
           "previous_value" => "800000.0",
           "scope" => [],
+          "window" => {"type" => "contract_interval"},
           "crossed_thresholds" => [{"code" => "warn", "value" => "1000000.0", "recurring" => false}],
           "triggered_at" => "2026-11-22T12:00:00Z"
         }
       )
+    end
+  end
+
+  context "with a lifetime alert" do
+    let(:alert) do
+      create(:contract_usage_units_alert, :lifetime, organization:, contract_external_id: "ctr_123", product:, product_filter:)
+    end
+
+    it "renders the alert's window" do
+      expect(JSON.parse(serializer.to_json)["triggered_alert"]["window"]).to eq("type" => "lifetime")
     end
   end
 

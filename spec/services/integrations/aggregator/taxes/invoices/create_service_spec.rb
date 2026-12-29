@@ -114,6 +114,33 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       .and_return(status: response_status, body:)
   end
 
+  describe "#rate_limit_error" do
+    subject(:error) { described_class.new(invoice:).rate_limit_error }
+
+    let(:body) { "" }
+
+    context "without a tax integration" do
+      let(:integration_customer) { nil }
+
+      it { is_expected.to be_nil }
+    end
+
+    context "with Avalara at its global limit" do
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+      let(:limiter) { instance_double(Throttling::Base) }
+
+      before do
+        allow(Throttling).to receive(:for).with(:avalara).and_return(limiter)
+        allow(limiter).to receive(:check).with(:client, "avalara", false).and_return(false)
+      end
+
+      it "returns the retryable error without consuming a request" do
+        expect(error).to be_a(BaseService::ThrottlingError).and have_attributes(provider_name: :avalara)
+      end
+    end
+  end
+
   describe "#call" do
     context "when service call is successful" do
       context "when taxes are successfully fetched for finalized invoice" do

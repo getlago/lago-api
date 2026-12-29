@@ -156,6 +156,11 @@ module Events
         raise NotImplementedError
       end
 
+      # The cutoff limits which deltas are read, not how long they contribute.
+      def weighted_events_values
+        raise NotImplementedError
+      end
+
       def count
         raise NotImplementedError
       end
@@ -244,6 +249,14 @@ module Events
         raise NotImplementedError
       end
 
+      def weighted_opening_units(initial_value:)
+        return BigDecimal(0) if initial_value.to_d.zero?
+
+        # PostgreSQL weights from the millisecond-aligned start through the end sentinel.
+        milliseconds = ((to_datetime.ceil.to_r - from_datetime.to_r) * 1000).to_i
+        initial_value.to_d * milliseconds / (charges_duration.days.to_i * 1000)
+      end
+
       def grouped_weighted_sum(initial_values: [])
         raise NotImplementedError
       end
@@ -279,7 +292,7 @@ module Events
       end
 
       def timezone
-        @timezone ||= customer.applicable_timezone
+        @timezone ||= billing_context.timezone
       end
 
       # NOTE: This method is used mainly for WeightedSumQuery and UniqueCountQuery.

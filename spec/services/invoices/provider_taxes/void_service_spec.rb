@@ -143,6 +143,38 @@ RSpec.describe Invoices::ProviderTaxes::VoidService do
       end
     end
 
+    context "with before-tax wallet credit" do
+      let(:invoice) do
+        create(:invoice, :voided, invoice_type: :contract, customer:, organization:, prepaid_credit_before_tax_amount_cents: 1_000)
+      end
+      let(:fee_subscription) { nil }
+      let(:fee_charge) { nil }
+
+      before do
+        create(:product_fee, invoice:, subscription: nil, amount_cents: 1_000, precise_wallet_coverage_before_tax_amount_cents: 1_000)
+      end
+
+      it "skips the provider when the wallet covered all fees" do
+        expect(void_service.call).to be_success
+        expect(lago_client).not_to have_received(:post_with_response)
+        expect(invoice.reload.error_details.tax_voiding_error).to be_empty
+      end
+
+      it "voids the transaction when another fee was taxable" do
+        create(:product_fee, invoice:, subscription: nil, amount_cents: 500)
+
+        expect(void_service.call).to be_success
+        expect(lago_client).to have_received(:post_with_response).with(hash_including(action_name: void_action), anything)
+      end
+
+      it "voids an invoice recorded by the provider even if no taxable fees remain" do
+        create(:integration_resource, syncable: invoice, integration:, resource_type: :invoice)
+
+        expect(void_service.call).to be_success
+        expect(lago_client).to have_received(:post_with_response).with(hash_including(action_name: void_action), anything)
+      end
+    end
+
     context "when every fee has a zero amount" do
       let(:fee_subscription) do
         create(:fee, invoice:, subscription:, fee_type: :subscription, amount_cents: 0)

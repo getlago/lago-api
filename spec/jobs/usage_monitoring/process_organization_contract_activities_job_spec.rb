@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesJob do
   subject(:perform) { described_class.perform_now(organization.id) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
 
   let(:contract_activity) { create(:contract_activity, organization:) }
 
@@ -25,20 +25,6 @@ RSpec.describe UsageMonitoring::ProcessOrganizationContractActivitiesJob do
 
       expect(UsageMonitoring::ProcessContractActivityJob).to have_been_enqueued.once.with(contract_activity.id)
       expect(contract_activity.reload.enqueued).to be(true)
-    end
-
-    context "without the contract_alerts flag" do
-      subject(:perform) { described_class.perform_now(unflagged_organization.id) }
-
-      let(:unflagged_organization) { create(:organization, feature_flags: %w[product_catalog]) }
-      let(:contract_activity) { create(:contract_activity, organization: unflagged_organization) }
-
-      it "enqueues no job" do
-        perform
-
-        expect(UsageMonitoring::ProcessContractActivityJob).not_to have_been_enqueued
-        expect(UsageMonitoring::ContractActivity.where(id: contract_activity.id)).not_to exist
-      end
     end
   end
 

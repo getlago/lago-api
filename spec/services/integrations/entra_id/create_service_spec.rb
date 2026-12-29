@@ -95,6 +95,18 @@ RSpec.describe Integrations::EntraId::CreateService do
             expect(organization.reload).to be_entra_id_authentication_enabled
           end
 
+          context "when the organization has a sandbox" do
+            let(:sandbox) { create(:organization, :sandbox, production_organization: organization) }
+
+            before { sandbox }
+
+            it "adds Entra ID to the sandbox's login methods, without an integration of its own" do
+              expect(service_call).to be_success
+              expect(sandbox.reload.authentication_methods).to eq(%w[email_password google_oauth entra_id])
+              expect(sandbox.integrations).to be_empty
+            end
+          end
+
           it_behaves_like "produces a security log", "integration.created" do
             before { service_call }
           end

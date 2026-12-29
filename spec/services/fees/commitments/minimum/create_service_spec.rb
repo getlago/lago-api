@@ -31,6 +31,21 @@ RSpec.describe Fees::Commitments::Minimum::CreateService do
     end
   end
 
+  context "when the minimum commitment amount does not convert exactly to a Float" do
+    before { create(:commitment, :minimum_commitment, plan:, amount_cents: 9032) }
+
+    it "stores the exact precise unit amount" do
+      result = service_call
+
+      expect(result).to be_success
+      expect(result.fee.reload).to have_attributes(
+        amount_cents: 9032,
+        unit_amount_cents: 9032,
+        precise_unit_amount: BigDecimal("90.32") # 9032 cents of shortfall / 100
+      )
+    end
+  end
+
   context "when plan has a minimum commitment" do
     before { create(:commitment, :minimum_commitment, plan:) }
 
@@ -80,6 +95,19 @@ RSpec.describe Fees::Commitments::Minimum::CreateService do
         # Boundaries should match the invoice_subscription's from/to dates
         expect(Time.zone.parse(fee.properties["from_datetime"].to_s).to_date).to eq(from_datetime.to_date)
         expect(Time.zone.parse(fee.properties["to_datetime"].to_s).to_date).to eq(to_datetime.to_date)
+      end
+
+      context "when the fees of the period have distinct rounded and precise amounts" do
+        before { create_list(:fee, 2, invoice:, subscription:, amount_cents: 333, precise_amount_cents: "333.4") }
+
+        it "takes the unit amount from the rounded total" do
+          expect(service_call.fee.reload).to have_attributes(
+            amount_cents: 334, # 1000 - 2 * 333, not 333.2 rounded to 333
+            precise_amount_cents: BigDecimal("333.2"), # 1000 - 2 * 333.4
+            unit_amount_cents: 334, # from the rounded total
+            precise_unit_amount: BigDecimal("3.34") # 334 / 100, not 3.332
+          )
+        end
       end
     end
 

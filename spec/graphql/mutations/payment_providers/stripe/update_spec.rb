@@ -56,6 +56,39 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Update do
     expect(result_data["sellerProfile"]).to eq("profile_test_123")
   end
 
+  context "when a secret key is sent" do
+    let(:stripe_provider) { create(:stripe_provider, organization: membership.organization, secret_key: "sk_test_old") }
+
+    def update(secret_key)
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {id: stripe_provider.id, secretKey: secret_key}}
+      )
+    end
+
+    it "rotates the key of the same provider and hands its webhook endpoint to the rotation job once committed" do
+      result = nil
+
+      expect { result = update("sk_test_new") }
+        .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(stripe_provider)
+
+      expect(result["data"]["updateStripePaymentProvider"]["id"]).to eq(stripe_provider.id)
+      expect(stripe_provider.reload.secret_key).to eq("sk_test_new")
+    end
+
+    it "ignores a masked key" do
+      result = update("#{Types::ObfuscatedStringType::PREFIX}old")
+
+      expect(result["data"]["updateStripePaymentProvider"]["id"]).to eq(stripe_provider.id)
+      expect(stripe_provider.reload.secret_key).to eq("sk_test_old")
+      expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+      expect(PaymentProviders::Stripe::RotateKeyWebhookJob).not_to have_been_enqueued
+    end
+  end
+
   context "when success redirect url is nil" do
     it "removes success redirect url from the provider" do
       result = execute_graphql(

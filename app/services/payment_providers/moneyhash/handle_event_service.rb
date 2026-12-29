@@ -52,8 +52,8 @@ module PaymentProviders
         }
       end
 
-      def payment_service_klass(event_json)
-        payable_type = event_json.dig("intent", "custom_fields", "lago_payable_type") || "Invoice"
+      def payment_service_klass(metadata)
+        payable_type = metadata&.dig("lago_payable_type") || "Invoice"
         PAYMENT_SERVICE_CLASS_MAP.fetch(payable_type) do
           raise NameError, "Invalid lago_payable_type: #{payable_type}"
         end
@@ -61,29 +61,31 @@ module PaymentProviders
 
       def handle_intent_event
         if INTENT_WEBHOOKS_EVENTS.include?(event_code)
-          payment_service_klass(@event_json).call!(
+          metadata = event_json.dig("data", "intent", "custom_fields")
+          payment_service_klass(metadata).call!(
             :update_payment_status,
-            organization_id: @organization.id,
-            provider_payment_id: @event_json.dig("data", "intent_id"),
+            organization_id: organization.id,
+            provider_payment_id: event_json.dig("data", "intent_id"),
             status: event_to_payment_status(event_code),
             amount_cents: intent_amount_cents(
-              @event_json.dig("data", "intent", "amount"),
-              @event_json.dig("data", "intent", "amount_currency")
+              event_json.dig("data", "intent", "amount"),
+              event_json.dig("data", "intent", "amount_currency")
             ),
-            metadata: @event_json.dig("data", "intent", "custom_fields")
+            metadata:
           )
         end
       end
 
       def handle_transaction_event
         if TRANSACTION_WEBHOOKS_EVENTS.include?(event_code)
-          payment_service_klass(@event_json).call!(
+          metadata = event_json.dig("intent", "custom_fields")
+          payment_service_klass(metadata).call!(
             :update_payment_status,
-            organization_id: @organization.id,
-            provider_payment_id: @event_json.dig("intent", "id"),
+            organization_id: organization.id,
+            provider_payment_id: event_json.dig("intent", "id"),
             status: event_to_payment_status(event_code),
-            amount_cents: intent_amount_cents(@event_json.dig("intent", "amount"), nil),
-            metadata: @event_json.dig("intent", "custom_fields")
+            amount_cents: intent_amount_cents(event_json.dig("intent", "amount"), nil),
+            metadata:
           )
         end
       end
@@ -148,7 +150,9 @@ module PaymentProviders
         case event_code
         when "intent.processed", "transaction.purchase.successful"
           "SUCCESSFUL"
-        when "intent.time_expired", "transaction.purchase.failed"
+        when "intent.time_expired"
+          "TIME_EXPIRED"
+        when "transaction.purchase.failed"
           "FAILED"
         when "transaction.purchase.pending_authentication"
           "PENDING"

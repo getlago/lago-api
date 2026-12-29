@@ -21,6 +21,17 @@ RSpec.describe Auth::EntraId::AuthorizeService do
       expect(result.url).to include(entra_id_integration.client_id)
     end
 
+    context "when caching the state" do
+      before { allow(Rails.cache).to receive(:write).and_call_original }
+
+      it "caches the bare email under the state for 90 seconds" do
+        result = service.call
+        state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
+
+        expect(Rails.cache).to have_received(:write).with(state, email, expires_in: 90.seconds)
+      end
+    end
+
     context "when the email domain is an additional domain of the integration" do
       let(:entra_id_integration) { create(:entra_id_integration, domain: "bosch.com", additional_domains: ["de.bosch.com"]) }
       let(:email) { "Michael.Kolb3@DE.bosch.com" }

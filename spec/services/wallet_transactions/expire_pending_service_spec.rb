@@ -189,6 +189,24 @@ RSpec.describe WalletTransactions::ExpirePendingService do
     end
   end
 
+  context "when the invoice has an active payment link and the customer no longer has a payment provider" do
+    let!(:payment_intent) { create(:payment_intent, invoice:, organization:, provider_session_id: "cs_123") }
+
+    before do
+      allow(PaymentIntents::ExpireService).to receive(:call!).and_call_original
+      allow(Rails.logger).to receive(:warn)
+    end
+
+    it "closes the invoice, fails the top-up and expires the payment link in Lago only" do
+      result
+
+      expect(invoice.reload).to be_closed
+      expect(wallet_transaction.reload).to be_failed
+      expect(payment_intent.reload).to be_expired
+      expect(Rails.logger).to have_received(:warn).with(a_string_including(invoice.id, payment_intent.id))
+    end
+  end
+
   context "with a Stripe payment" do
     let(:payment) do
       create(:payment, payable: invoice, customer:, organization:, status: "requires_action",

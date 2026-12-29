@@ -23,6 +23,11 @@ module PaymentProviderCustomers
       provider_payment_methods == ["shared_payment_token"]
     end
 
+    def customer_balance? = Array(provider_payment_methods).include?("customer_balance")
+
+    # Stripe only returns bank transfer details for a customer it knows, paying by customer_balance.
+    def funding_instructions_syncable? = provider_customer_id? && customer_balance?
+
     def provider_payment_methods_with_setup
       provider_payment_methods & PAYMENT_METHODS_WITH_SETUP
     end
@@ -80,6 +85,7 @@ end
 #
 # Indexes
 #
+#  index_payment_provider_customers_on_customer_id           (customer_id)
 #  index_payment_provider_customers_on_customer_id_and_code  (customer_id,code) UNIQUE WHERE (deleted_at IS NULL)
 #  index_payment_provider_customers_on_customer_id_and_type  (customer_id,type) UNIQUE WHERE (deleted_at IS NULL)
 #  index_payment_provider_customers_on_customer_id_default   (customer_id) UNIQUE WHERE (is_default AND (deleted_at IS NULL))

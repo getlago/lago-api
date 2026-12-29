@@ -31,6 +31,9 @@ module Products
       end
 
       ActiveRecord::Base.transaction do
+        # A metric update reads whether a product uses the metric under this row lock.
+        billable_metric&.lock!
+
         product = Product.create!(
           organization:,
           product_category:,

@@ -21,7 +21,7 @@ module CreditAllocationRule
 
     enum :trigger, TRIGGERS, validate: true
 
-    validates :code, presence: true
+    validates :code, presence: true, length: {maximum: 255}
     validates :credit_amount_cents, numericality: {only_integer: true, greater_than: 0}
     validates :priority, inclusion: {in: 1..CatalogWalletSettings::LOWEST_PRIORITY}
     validates :billing_cycles, numericality: {only_integer: true, greater_than: 0}, allow_nil: true
@@ -38,6 +38,21 @@ module CreditAllocationRule
       error: :exactly_one_source_required,
       if: :billing_cycle?
 
+    # The billing_cycle credit allocations on the slice a rate card prices. One on a filter stores only its filter.
+    scope :naming_slice_of, ->(rate_card) {
+      slice = if rate_card.product_filter_id
+        {product_filter_id: rate_card.product_filter_id}
+      else
+        {product_id: rate_card.product_id, product_filter_id: nil}
+      end
+
+      billing_cycle.where(slice)
+    }
+
     default_scope -> { kept }
   end
+
+  def product_code = (product || product_filter&.product)&.code
+
+  def product_filter_code = product_filter&.code
 end

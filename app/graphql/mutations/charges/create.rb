@@ -24,7 +24,7 @@ module Mutations
         params[:filters]&.map!(&:to_h)
         params[:applied_pricing_unit] = params[:applied_pricing_unit].to_h if params[:applied_pricing_unit]
 
-        result = ::Charges::CreateService.call(plan:, params:, cascade_updates:)
+        result = ::Charges::CreateService.call(plan:, params:, cascade_updates:, notify_plan_update: true)
 
         result.success? ? result.charge : result_error(result)
       end

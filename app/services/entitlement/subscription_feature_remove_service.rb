@@ -5,6 +5,7 @@ module Entitlement
   class SubscriptionFeatureRemoveService < BaseService
     include Concerns::OwnerLockConcern
     include Concerns::OverrideOwnerConcern
+    include Concerns::FeatureRemovalsConcern
 
     Result = BaseResult[:feature_code]
 
@@ -26,6 +27,7 @@ module Entitlement
 
       ActiveRecord::Base.transaction do
         lock_subscription!(owner)
+        lock_feature_for_removal!(feature)
         delete_subscription_entitlement_if_exists
         delete_privilege_removals_if_exists
         add_feature_removal_if_feature_is_in_plan

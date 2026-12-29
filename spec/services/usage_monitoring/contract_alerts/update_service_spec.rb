@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   subject(:result) { described_class.call(alert:, params:) }
 
-  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:customer) { create(:customer, organization:) }
 
   let(:contract) { create(:contract, organization:, customer:) }
@@ -83,7 +83,8 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   {
     code: "new_code",
     alert_type: "usage_units",
-    scope: [{type: "contract", product_code: "llm_tokens"}]
+    scope: [{type: "contract", product_code: "llm_tokens"}],
+    window: {type: "lifetime"}
   }.each do |field, value|
     context "with #{field}" do
       let(:params) { {name: "Renamed"}.merge(field => value) }
@@ -97,13 +98,14 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
   end
 
   context "with several fields that cannot be changed" do
-    let(:params) { {code: "new_code", alert_type: "usage_units", scope: []} }
+    let(:params) { {code: "new_code", alert_type: "usage_units", scope: [], window: {type: "contract_interval"}} }
 
     it "returns value_cannot_be_changed on each" do
       expect(result.error.messages).to eq({
         code: ["value_cannot_be_changed"],
         alert_type: ["value_cannot_be_changed"],
-        scope: ["value_cannot_be_changed"]
+        scope: ["value_cannot_be_changed"],
+        window: ["value_cannot_be_changed"]
       })
     end
   end
@@ -288,19 +290,6 @@ RSpec.describe UsageMonitoring::ContractAlerts::UpdateService do
 
       it "does not track the contract" do
         expect(result).to be_failure
-        expect(UsageMonitoring::ContractActivity.count).to eq(0)
-      end
-    end
-
-    context "without the contract_alerts flag" do
-      let(:other_organization) { create(:organization, feature_flags: %w[product_catalog]) }
-      let(:contract) { create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization)) }
-      let(:alert) do
-        create(:contract_alert, organization: other_organization, contract_external_id: contract.external_id, name: "Spend", thresholds: nil)
-      end
-
-      it "does not track the contract" do
-        expect(result).to be_success
         expect(UsageMonitoring::ContractActivity.count).to eq(0)
       end
     end

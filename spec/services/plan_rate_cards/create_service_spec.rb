@@ -16,14 +16,6 @@ RSpec.describe PlanRateCards::CreateService do
 
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
 
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
-
   it "creates a plan product" do
     expect { result }.to change(PlanRateCard, :count).by(1)
 
@@ -42,20 +34,41 @@ RSpec.describe PlanRateCards::CreateService do
     expect(rate_phase.contract_rate_card_id).to be_nil
   end
 
+  context "with a billing scope" do
+    let(:params) { super().merge(billing_scope: "segment") }
+
+    it "stores the scope and supplied units" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload).to have_attributes(billing_scope: "segment", units: 10)
+    end
+  end
+
+  context "with an invalid billing scope" do
+    let(:params) { super().merge(billing_scope: "unknown") }
+
+    it "rejects the scope without creating a card or phases" do
+      expect { result }.to not_change(PlanRateCard, :count).and not_change(RatePhase, :count)
+      expect(result.error.messages[:billing_scope]).to eq(["value_is_invalid"])
+    end
+  end
+
+  context "with a null billing scope" do
+    let(:params) { super().merge(billing_scope: nil) }
+
+    it "uses cycle billing" do
+      expect(result).to be_success
+      expect(result.plan_rate_card.reload.billing_scope).to eq("cycle")
+    end
+  end
+
   it "publishes one plan_rate_card.created pair after creating its phase" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with do |*args|
       expect(args).to eq(["plan_rate_card.created", result.plan_rate_card])
     end
 
     card = result.plan_rate_card
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      card,
-      "plan_rate_card.created",
-      after_commit: true
-    )
-    activity_call = activity_log_calls.find { |call| call[:args] == [card, "plan_rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.created").with(card).after_commit
+    expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
   end
 
   context "when the plan already prices the whole item" do
@@ -118,17 +131,13 @@ RSpec.describe PlanRateCards::CreateService do
     it "creates the entry with the provided phases instead of the default" do
       expect(result).to be_success
       expect(result.plan_rate_card.rate_phases.order(:position).pluck(:name)).to eq(%w[Launch Standard])
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
     end
 
     it "emits only the owning card pair for nested phase creation" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.plan_rate_card,
-        "plan_rate_card.created",
-        after_commit: true
-      )
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("plan_rate_card.created").with(result.plan_rate_card).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated")
     end
   end
 
@@ -149,7 +158,7 @@ RSpec.describe PlanRateCards::CreateService do
       expect(PlanRateCard.count).to eq(existing_count)
       expect(result).not_to be_success
       expect(result.error.messages[:rate_phases]).to eq(["positions_must_be_contiguous"])
-      expect(activity_log_calls).to be_empty
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.created")
     end
   end
 
@@ -178,6 +187,17 @@ RSpec.describe PlanRateCards::CreateService do
     it "returns a not found failure" do
       expect(result).not_to be_success
       expect(result.error.resource).to eq("rate_card")
+    end
+  end
+
+  context "when the plan's contracts don't follow it" do
+    let(:contract) { create(:contract, catalog_plan:, organization:, sync_from_plan: false) }
+
+    before { contract }
+
+    it "adds the rate card to the plan only" do
+      expect(result).to be_success
+      expect(contract.applied_rate_cards).to be_empty
     end
   end
 

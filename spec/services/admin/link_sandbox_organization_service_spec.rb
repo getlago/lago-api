@@ -55,10 +55,20 @@ RSpec.describe Admin::LinkSandboxOrganizationService do
   end
 
   context "when the link is refused" do
-    before { create(:membership, organization: target) }
+    before { create(:organization, :sandbox, production_organization: target) }
 
     it "writes no audit row" do
-      expect(result.error.code).to eq("sandbox_has_other_members")
+      expect(result.error.code).to eq("sandbox_has_sandbox")
+      expect(CsAdminAuditLog.count).to eq(0)
+    end
+  end
+
+  context "when production is pending deletion" do
+    let(:production) { create(:organization, deletion_requested_at: Time.current) }
+
+    it "refuses the link with organization_pending_deletion" do
+      expect(result.error.code).to eq("organization_pending_deletion")
+      expect(target.reload).to be_production
       expect(CsAdminAuditLog.count).to eq(0)
     end
   end

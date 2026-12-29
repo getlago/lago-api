@@ -186,6 +186,8 @@ module Types
           object.adyen_customer
         when :moneyhash
           object.moneyhash_customer
+        when :whop
+          object.whop_customer
         end
       end
 

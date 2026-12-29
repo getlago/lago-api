@@ -205,13 +205,14 @@ module Invoices
         customer:,
         billing_entity: invoice_billing_entity,
         invoice_type: :subscription,
-        invoicing_reason:,
+        recurring:,
         currency:,
         datetime: Time.zone.at(timestamp),
         skip_charges:,
         purchase_order_number: subscriptions.first&.purchase_order_number,
         payment_term: resolved_payment_terms.first&.payment_term,
-        payment_term_source: resolved_payment_term_source
+        payment_term_source: resolved_payment_term_source,
+        connections: subscriptions.first&.connection_snapshot
       ) do |invoice|
         Invoices::CreateInvoiceSubscriptionService
           .call(invoice:, subscriptions:, timestamp:, invoicing_reason:)

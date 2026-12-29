@@ -416,6 +416,43 @@ RSpec.describe Api::V2::BillableMetricsController do
         end
       end
 
+      context "when the metric is attached to a Product" do
+        let(:attributes) do
+          super().merge(
+            code: "changed",
+            aggregation_type: "sum_agg",
+            field_name: "units",
+            recurring: true,
+            rounding_function: "floor",
+            rounding_precision: 3,
+            expression: "event.properties.units * 2"
+          )
+        end
+
+        before { create(:product, organization:, billable_metric: metric) }
+
+        it "refuses the locked fields without updating the metric" do
+          expect { request }.not_to change { metric.reload.attributes }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq(
+            %w[code aggregation_type field_name recurring rounding_function rounding_precision expression]
+              .map { {code: "attached_to_product", field: it, meta: {}} }
+          )
+        end
+
+        context "when the locked fields are sent back unchanged" do
+          let(:attributes) { {name: "Updated requests", code: "api.requests", aggregation_type: "count_agg", field_name: nil} }
+
+          it "updates the editable fields" do
+            request
+
+            expect(response).to have_http_status(:ok)
+            expect(metric.reload).to have_attributes(name: "Updated requests", code: "api.requests", aggregation_type: "count_agg")
+          end
+        end
+      end
+
       context "when the metric belongs to another organization" do
         let(:metric) { create(:billable_metric, organization: create(:organization)) }
 

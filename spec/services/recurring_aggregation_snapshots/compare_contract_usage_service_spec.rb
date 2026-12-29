@@ -55,7 +55,7 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
 
   it "persists nothing and leaves the read gate untouched" do
     expect { result }.not_to change { [Fee.count, CachedAggregation.count, ContractRecurringAggregationSnapshot.count] }
-    expect(RecurringAggregationSnapshots.read_enabled?(organization)).to be(false)
+    expect(Thread.current[RecurringAggregationSnapshots::FORCED_READ_KEY]).to be_nil
   end
 
   context "when the snapshot disagrees with the full history" do
@@ -98,7 +98,8 @@ RSpec.describe RecurringAggregationSnapshots::CompareContractUsageService do
     before do
       create(:product_filter_value, organization:, product_filter:, billable_metric_filter: region, value: "eu",
         created_at: card_created_at, updated_at: card_created_at)
-      ContractRecurringAggregationSnapshot.update_all(product_filter_id: product_filter.id) # rubocop:disable Rails/SkipsModelValidations
+      # The card, started before the segment, prices its filter over it
+      ContractRecurringAggregationSnapshot.update_all(product_filter_id: product_filter.id, priced_product_filter_ids: [product_filter.id]) # rubocop:disable Rails/SkipsModelValidations
       create_event(timestamp: Time.zone.parse("2027-02-06"), value: 7, region: "us")
     end
 

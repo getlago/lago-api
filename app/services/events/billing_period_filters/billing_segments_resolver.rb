@@ -34,9 +34,10 @@ module Events
           end
 
           event_codes = combinations.map(&:first).to_set
+          # Segments of one product share its target key and filters, so their matches are identical.
           contract_targets = segments_by_contract.fetch(contract.id, []).select do |target|
             event_codes.include?(target.billable_metric_code)
-          end
+          end.uniq(&:target_key)
 
           filter_targets_from_combinations(
             combinations:,
@@ -109,7 +110,9 @@ module Events
       end
 
       def current_recurring_targets
-        @current_recurring_targets ||= target_segments.select { |segment| filter_target_for(segment).billable_metric.recurring? }
+        @current_recurring_targets ||= target_segments
+          .select { |segment| filter_target_for(segment).billable_metric.recurring? }
+          .uniq(&:target_key)
       end
 
       def period_start

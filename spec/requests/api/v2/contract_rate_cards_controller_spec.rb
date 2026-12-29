@@ -3,18 +3,17 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::ContractRateCardsController do
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+
   let(:contract) { create(:contract, :pending, organization:, customer:) }
-  let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:flat_keys) do
     %i[
-      lago_id external_contract_id rate_card_code product_code product_filter_code units effective_date billing_anchor_date billing_scope next_billing_at
-      created_at updated_at deleted_at
+      lago_id external_contract_id rate_card_code product_code product_filter_code units scheduled_units effective_date billing_anchor_date billing_scope next_billing_at
+      created_at updated_at deleted_at scheduled_units_effective_at
     ]
   end
-
-  before { organization.enable_feature_flag!(:product_catalog) }
 
   describe "POST /api/v2/contracts/:external_id/applied_rate_cards" do
     subject { post_with_token(organization, "/api/v2/contracts/#{external_id}/applied_rate_cards", {applied_rate_card: create_params}) }
@@ -195,14 +194,16 @@ RSpec.describe Api::V2::ContractRateCardsController do
       end
     end
 
-    it "reads billing cursors without querying operations" do
+    it "reads stored cursors and loads only units history in one query" do
       second_card
       queries = []
       subscriber = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "billing_operations"') }
 
       ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { subject }
 
-      expect(queries).to be_empty
+      expect(queries.size).to eq(1)
+      expect(queries.sole).to include('"billing_operations"."reason" =')
+      expect(queries.sole).to include('"billing_operations"."units"')
       expect(json[:applied_rate_cards].to_h { [it[:lago_id], it[:next_billing_at]] }).to eq(
         contract_rate_card.id => first_billing_at.iso8601(6),
         second_card.id => second_billing_at.iso8601(6)
@@ -239,6 +240,18 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil, total_count: 2)
+      end
+    end
+
+    context "with expands[]=rate_phases" do
+      subject { get_with_token(organization, "/api/v2/contracts/#{external_id}/applied_rate_cards", {expands: %w[rate_phases]}) }
+
+      it "refuses it, as only show expands" do
+        subject
+
+        expect(response).to have_http_status(:bad_request)
+        expect(json[:code]).to eq("expand_not_supported")
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[rate_phases]}}])
       end
     end
 
@@ -284,6 +297,24 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(json[:applied_rate_card].keys).to eq(flat_keys)
     end
 
+    context "when the contract is active before the card's local midnight" do
+      let(:customer) { create(:customer, organization:, timezone: "Europe/Paris") }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2027, 1, 9, 23)) }
+      let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:)) }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, units: 8,
+          billing_timezone: "America/New_York", effective_date: Date.new(2027, 1, 10))
+      end
+
+      it "returns the initial units at activation" do
+        contract_rate_card
+        travel_to(contract.started_at) { subject }
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to include(units: "8.0", scheduled_units: nil, scheduled_units_effective_at: nil)
+      end
+    end
+
     context "when the stored clock is blank" do
       before { contract_rate_card.update!(next_billing_at: nil) }
 
@@ -293,6 +324,30 @@ RSpec.describe Api::V2::ContractRateCardsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:applied_rate_card][:next_billing_at]).to be_nil
+      end
+    end
+
+    context "with expands[]=rate_phases" do
+      subject do
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{code}", {expands: %w[rate_phases]})
+      end
+
+      # Created out of position order, next to a deleted phase.
+      before do
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 2, rate_override: create(:rate_override, organization:))
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 1)
+        create(:rate_phase, :contract_level, organization:, contract_rate_card:, position: 3, deleted_at: Time.current)
+      end
+
+      it "embeds the phases as /rate_phases lists them" do
+        subject
+        expanded = json[:applied_rate_card]
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{code}/rate_phases")
+
+        expect(json[:rate_phases].pluck(:position)).to eq([1, 2])
+        expect(json[:rate_phases].second[:rate_override]).to be_present
+        expect(expanded[:rate_phases]).to eq(json[:rate_phases])
+        expect(expanded.keys).to eq([*flat_keys, :rate_phases])
       end
     end
 
@@ -336,6 +391,64 @@ RSpec.describe Api::V2::ContractRateCardsController do
         expect(contract_rate_card.terms.sole.units).to eq(42)
       end
     end
+
+    context "when scheduling an active contract's units change" do
+      subject do
+        put_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards/#{rate_card.code}",
+          {applied_rate_card: {units: "5", apply_units: application_timing}})
+      end
+
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1)) }
+      let(:rate_card) { create(:rate_card, organization:, product: create(:product, :fixed, organization:), currency: "EUR") }
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, units: 8,
+          effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1))
+      end
+
+      let(:application_timing) { "next_billing_cycle" }
+      let(:rate_effective_from) { Time.utc(2026, 9, 1) }
+
+      around { |example| travel_to(Time.utc(2026, 9, 15)) { example.run } }
+
+      before { create(:rate_card_rate, organization:, rate_card:, effective_from: rate_effective_from) }
+
+      it "returns both the current and scheduled quantities" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:applied_rate_card]).to eq(
+          lago_id: contract_rate_card.id,
+          external_contract_id: contract.external_id,
+          rate_card_code: rate_card.code,
+          product_code: rate_card.product.code,
+          product_filter_code: rate_card.product_filter&.code,
+          units: "8.0",
+          scheduled_units: "5.0",
+          scheduled_units_effective_at: "2026-10-01T00:00:00.000000Z",
+          billing_scope: "cycle",
+          effective_date: "2026-09-01",
+          billing_anchor_date: "2026-09-01",
+          next_billing_at: contract_rate_card.reload.next_billing_at.iso8601(6),
+          created_at: contract_rate_card.created_at.iso8601(6),
+          updated_at: contract_rate_card.updated_at.iso8601(6),
+          deleted_at: nil
+        )
+      end
+
+      context "when applying now before the first price takes effect" do
+        let(:application_timing) { "now" }
+        let(:rate_effective_from) { Time.utc(2026, 9, 20) }
+
+        it "returns a validation error instead of a server error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:details]).to eq([{code: "no_effective_rate", field: "units", meta: {}}])
+          expect(contract_rate_card.reload.units_changes).to be_empty
+          expect(contract_rate_card.terms.sole.units).to eq(8)
+        end
+      end
+    end
   end
 
   describe "DELETE /api/v2/contracts/:external_id/applied_rate_cards/:code" do
@@ -351,6 +464,23 @@ RSpec.describe Api::V2::ContractRateCardsController do
       expect(response).to have_http_status(:success)
       expect(contract_rate_card.reload.discarded?).to be(true)
       expect(json[:applied_rate_card][:deleted_at]).to eq(contract_rate_card.deleted_at.iso8601(6))
+    end
+
+    context "when a contract credit allocation names the rate card's product" do
+      let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+
+      before do
+        organization.enable_feature_flag!(:catalog_wallets)
+        create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: wallet, product: rate_card.product)
+      end
+
+      it "refuses the removal and keeps the applied rate card" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "attached_to_credit_allocations", field: "rate_card", meta: {}}])
+        expect(contract_rate_card.reload).not_to be_discarded
+      end
     end
   end
 end

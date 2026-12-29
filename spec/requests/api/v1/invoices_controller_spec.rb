@@ -194,6 +194,72 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with connections" do
+      let(:gocardless_connection) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:netsuite_connection) { create(:netsuite_customer, customer:, code: "netsuite_main") }
+      let(:connections) do
+        {
+          payment: {code: "gocardless_eu"},
+          tax: {behavior: "skip"},
+          accounting: {code: "netsuite_main"},
+          crm: {behavior: "inherit"}
+        }
+      end
+
+      before do
+        gocardless_connection
+        netsuite_connection
+
+        create_params[:connections] = connections
+        organization.enable_feature_flag!(:multi_connection)
+      end
+
+      it "snapshots the connections on the invoice" do
+        subject
+
+        expect(response).to have_http_status(:success)
+
+        invoice = Invoice.find(json[:invoice][:lago_id])
+        expect(invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless_connection.id, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite_connection.id)
+        ])
+      end
+
+      context "when connections are invalid" do
+        let(:connections) { {payment: {code: "unknown_connection"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when connections are malformed" do
+        let(:connections) { {payment: {behavior: "unknown"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details][:connections]).to eq(["invalid_connection_behavior"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("feature_unavailable")
+        end
+      end
+    end
+
     context "when multi_entity_billing feature flag is enabled" do
       let(:other_billing_entity) { create(:billing_entity, organization:) }
 
@@ -287,6 +353,18 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "when the invoice is a credit purchase hidden until its payment" do
+      let(:invoice) { create(:invoice, :credit_purchase, :open, customer:, organization:) }
+
+      it "returns a not found error without settling it" do
+        expect { subject }.not_to change { invoice.reload.attributes }
+
+        expect(response).to have_http_status(:not_found)
+        expect(json[:code]).to eq("invoice_not_found")
+        expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+      end
+    end
+
     context "when invoice is voided" do
       let(:invoice) { create(:invoice, :voided, customer:, organization:) }
 
@@ -321,6 +399,42 @@ RSpec.describe Api::V1::InvoicesController do
         expect(metadata).to be_present
         expect(metadata.first[:key]).to eq("Hello")
         expect(metadata.first[:value]).to eq("Hi")
+      end
+
+      context "when the database refuses a key that a concurrent update has just added" do
+        let(:invoice) { create(:invoice, customer:, organization:, payment_status: :pending) }
+        let(:invoice_metadata) { create(:invoice_metadata, invoice:, key: "test", value: "1") }
+        let(:update_params) do
+          {
+            payment_status: "succeeded",
+            metadata: [
+              {id: invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        end
+
+        before do
+          # The concurrent request committed between the uniqueness check and the insert:
+          # only the unique index can refuse the key.
+          uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+            .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+          allow(uniqueness_validator).to receive(:validate_each)
+        end
+
+        it "returns a validation error on key without updating the invoice" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            status: 422,
+            error: "Unprocessable Entity",
+            code: "validation_errors",
+            error_details: {key: ["value_already_exist"]}
+          )
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice.metadata.pluck(:key, :value)).to eq([["test", "1"]])
+        end
       end
     end
   end
@@ -831,15 +945,31 @@ RSpec.describe Api::V1::InvoicesController do
 
       it "ignores unknown params for caching" do
         # First request populates the cache
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1)
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         # Add a third invoice
         create(:invoice, customer:, organization:)
 
         # Request with unknown param should return cached count (2), not fresh count (3)
+        travel(1.minute)
         get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, unknown_param: "value")
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
+      end
+    end
+
+    context "with a customer filter after the organization's count is cached", cache: :memory do
+      before do
+        create_list(:invoice, 2, customer: create(:customer, organization:), organization:)
+        create(:invoice, customer:, organization:)
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1)
+      end
+
+      it "counts the customer's invoices apart" do
+        get_with_token(organization, "/api/v1/invoices", page: 1, per_page: 1, external_customer_id: customer.external_id)
+
+        expect(json[:meta][:total_count]).to eq(1)
       end
     end
   end
@@ -1626,6 +1756,56 @@ RSpec.describe Api::V1::InvoicesController do
       end
     end
 
+    context "with connections for the new subscription" do
+      let(:customer) { create(:customer, organization:, currency: "EUR") }
+      let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:xero) { create(:xero_customer, customer:, is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        create(:stripe_customer, customer:, code: "stripe_us", is_default: true)
+        gocardless
+        xero
+
+        preview_params[:customer] = {external_id: customer.external_id}
+        preview_params[:connections] = {payment: {code: "gocardless_eu"}, tax: {behavior: "skip"}}
+      end
+
+      it "previews the subscription with those connections" do
+        expect { subject }.not_to change(BillingObjectConnection, :count)
+
+        expect(response).to have_http_status(:success)
+        expect(json[:invoice][:subscriptions].first[:connections]).to eq(
+          payment: {behavior: "specific", code: "gocardless_eu"},
+          tax: {behavior: "skip", code: nil},
+          accounting: {behavior: "inherit", code: xero.code},
+          crm: {behavior: "inherit", code: nil}
+        )
+      end
+
+      context "when a connection code is unknown" do
+        before { preview_params[:connections] = {payment: {code: "unknown"}} }
+
+        it "returns a validation error" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(json[:error_details][:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("feature_unavailable")
+        end
+      end
+    end
+
     context "with exact time" do
       let(:timestamp) { Time.zone.parse("15 Mar 2024") }
 
@@ -2272,6 +2452,47 @@ RSpec.describe Api::V1::InvoicesController do
             expect(response).to have_http_status(:unprocessable_entity)
             expect(json[:error_details]).to eq(base: ["subscription_payment_terms_do_not_match"])
           end
+        end
+      end
+    end
+
+    context "with a plan upgrade carrying connections" do
+      let(:customer) { create(:customer, organization:) }
+      let(:current_plan) { create(:plan, organization:, pay_in_advance: true, amount_cents: 500) }
+      let(:target_plan) { create(:plan, organization:, pay_in_advance: true, amount_cents: 1000) }
+      let(:subscription) { create(:subscription, customer:, plan: current_plan, organization:) }
+      let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+      let(:preview_params) do
+        {
+          customer: {external_id: customer.external_id},
+          subscriptions: {external_ids: [subscription.external_id], plan_code: target_plan.code},
+          connections: {payment: {code: "gocardless_eu"}}
+        }
+      end
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        create(:gocardless_customer, customer:, code: "gocardless_eu")
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment, behavior: :specific, payment_provider_customer: stripe)
+      end
+
+      it "previews the new subscription with those connections and keeps the current one's" do
+        expect { subject }.not_to change(BillingObjectConnection, :count)
+
+        expect(response).to have_http_status(:success)
+        new_subscription, current_subscription = json[:invoice][:subscriptions].partition { |s| s[:plan_code] == target_plan.code }.map(&:first)
+        expect(new_subscription[:connections][:payment]).to eq(behavior: "specific", code: "gocardless_eu")
+        expect(current_subscription[:connections][:payment]).to eq(behavior: "specific", code: "stripe_us")
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden error" do
+          subject
+
+          expect(response).to have_http_status(:forbidden)
+          expect(json[:code]).to eq("feature_unavailable")
         end
       end
     end

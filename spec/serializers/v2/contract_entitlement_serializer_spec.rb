@@ -35,6 +35,32 @@ RSpec.describe V2::ContractEntitlementSerializer do
     )
   end
 
+  context "with a catalog plan value removed for the contract" do
+    let_it_be(:seats_admins) do
+      create(:privilege, organization:, feature: seats, code: "admins", value_type: "integer", created_at: 36.hours.ago)
+    end
+
+    before do
+      plan_entitlement = Entitlement::Entitlement.find_by!(catalog_plan:, feature: seats)
+      create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: seats_admins, value: "3")
+      create(:subscription_feature_removal, :contract, organization:, contract:, privilege: seats_admins)
+    end
+
+    it "renders it in the privilege order with a null value" do
+      # Privilege created_at DESC: max (1 day ago), admins (36 hours ago), sso (2 days ago).
+      expect(payload).to eq(
+        lago_contract_id: contract.id,
+        feature_code: "seats",
+        source: "plan",
+        values: [
+          {privilege_code: "max", value: 25, plan_value: 10, source: "contract"},
+          {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"}
+        ]
+      )
+    end
+  end
+
   context "with a feature that the catalog plan grants unchanged" do
     let(:contract_entitlement) { contract_entitlements.find { it.code == "storage" } }
 

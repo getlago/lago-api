@@ -30,6 +30,8 @@ module BillableMetrics
         end
 
         result.options = {running_total: running_total(options, aggregation:)}
+        # Prorated current usage needs the active count before advance maxima and metric rounding.
+        result.options[:current_usage_count] = aggregation if options[:is_current_usage]
         result.count = result.aggregation
         result
       end

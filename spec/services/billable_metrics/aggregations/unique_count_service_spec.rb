@@ -434,6 +434,9 @@ RSpec.describe BillableMetrics::Aggregations::UniqueCountService, transaction: f
         result = count_service.aggregate(options:)
 
         expect(result.aggregation).to eq(4)
+        expect(result.count).to eq(4)
+        expect(result.current_usage_units).to eq(2)
+        expect(result.options).to eq(running_total: [], current_usage_count: 2)
       end
 
       context "when cached aggregation does not exist" do

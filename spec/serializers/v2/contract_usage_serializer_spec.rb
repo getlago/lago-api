@@ -44,17 +44,18 @@ RSpec.describe V2::ContractUsageSerializer do
         phase: Billing::Phase.default, calendar: nil)
     end
     let(:obligation) { Billing::Obligation.new(cycle:, segments:, billing_at: nil, terms: nil) }
+    let(:fees) { [build_stubbed(:fee, amount_cents: 700, taxes_amount_cents: 140)] }
+    let(:billing_segment) do
+      build_stubbed(:billing_segment, contract_rate_card:, rate_card_rate: rate,
+        started_at: segments.first.started_at, ended_at: BillingSegment.inclusive_end(segments.first.ended_at))
+    end
     let(:rate_card_usage) do
       RateCardUsage.new(
         contract_rate_card:,
         obligation:,
         rate_phase: nil,
-        segments: [
-          RateCardUsageSegment.new(
-            billing_segment: build_stubbed(:billing_segment, contract_rate_card:, rate_card_rate: rate),
-            fees: [build_stubbed(:fee, amount_cents: 700, taxes_amount_cents: 140)]
-          )
-        ]
+        segments: [RateCardUsageSegment.new(billing_segment:, fees:)],
+        timestamp: Time.utc(2027, 2, 15)
       )
     end
     let(:rate_card_usages) { [rate_card_usage] }

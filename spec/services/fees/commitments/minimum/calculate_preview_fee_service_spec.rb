@@ -219,6 +219,19 @@ RSpec.describe Fees::Commitments::Minimum::CalculatePreviewFeeService do
       end
     end
 
+    context "when the shortfall does not convert exactly to a Float" do
+      let(:preview_fees_amount_cents) { 1_000_00 - 9032 }
+      let(:preview_fees_precise_amount_cents) { (1_000_00 - 9032).to_d }
+
+      it "builds the fee with the exact precise unit amount" do
+        expect(result).to be_success
+        expect(result.fee).to have_attributes(
+          amount_cents: 9032, # 1_000_00 commitment - 90_968 preview fees
+          precise_unit_amount: BigDecimal("90.32") # 9032 cents / 100
+        )
+      end
+    end
+
     context "when historical DB fees exist for the commitment period" do
       let(:preview_fees_amount_cents) { 100_00 }
       let(:preview_fees_precise_amount_cents) { 100_00.0 }

@@ -6,7 +6,7 @@ describe "Recurring sum current usage from usage buckets", clickhouse: true, tra
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, webhook_url: nil, clickhouse_events_store: true, feature_flags:, premium_integrations:)
+    create(:organization, :serving_realtime_usage, webhook_url: nil, clickhouse_events_store: true, feature_flags:, premium_integrations:)
   end
   # The reads where the events count an event the buckets do not have yet
   let(:events_only_reads) { {} }

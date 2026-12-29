@@ -80,6 +80,14 @@ RSpec.describe Fees::CreateTrueUpService do
       end
     end
 
+    it "reuses the subscription and charge its parent fee has loaded" do
+      shared = %i[subscription charge]
+      shared.each { fee.public_send(it) }
+
+      true_up_fee = result.true_up_fee
+      expect(shared.map { true_up_fee.association(it).target.equal?(fee.public_send(it)) }).to eq([true] * shared.size)
+    end
+
     context "with a billing segment" do
       let(:create_service) { described_class.new(fee:, used_amount_cents:, used_precise_amount_cents:, billing_segment:) }
       let(:currency) { "EUR" }
@@ -132,6 +140,21 @@ RSpec.describe Fees::CreateTrueUpService do
           product_filter:, amount_cents: 700, precise_amount_cents: 700,
           units: 7, total_aggregated_units: 7, events_count: 7, true_up_parent_fee_id: nil
         )
+      end
+
+      it "reuses the records its parent fee has loaded" do
+        shared = %i[organization billing_entity invoice contract contract_rate_card rate_card_rate]
+        shared.each { fee.public_send(it) }
+
+        true_up_fee = result.true_up_fee
+        expect(shared.map { true_up_fee.association(it).target.equal?(fee.public_send(it)) }).to eq([true] * shared.size)
+        expect(true_up_fee.association(:product_filter)).not_to be_loaded
+      end
+
+      it "does not reuse a loaded record its parent fee does not point to" do
+        fee.association(:invoice).target = create(:invoice, customer:, organization:)
+
+        expect(result.true_up_fee.invoice).to eq(invoice)
       end
 
       context "when fee is nil" do
@@ -303,11 +326,44 @@ RSpec.describe Fees::CreateTrueUpService do
           )
         end
       end
+
+      context "with distinct rounded and precise usage" do
+        let(:used_precise_amount_cents) { BigDecimal("700.25") }
+
+        it "takes the totals from the rounded usage and the unit amount from the precise usage" do
+          expect(result.true_up_fee.pricing_unit_usage).to have_attributes(
+            amount_cents: 300, # 1000 - 700
+            precise_amount_cents: 300, # also from the rounded usage, not 299.75
+            unit_amount_cents: 299, # 1000 - 700.25 = 299.75, truncated by the integer column
+            precise_unit_amount: BigDecimal("2.9975")
+          )
+          expect(result.true_up_fee).to have_attributes(
+            amount_cents: 75, # 300 * 0.25
+            precise_amount_cents: 75,
+            unit_amount_cents: 74, # 299 * 0.25 = 74.75, truncated
+            precise_unit_amount: BigDecimal("0.7475")
+          )
+        end
+      end
+    end
+
+    context "with distinct rounded and precise usage" do
+      let(:used_precise_amount_cents) { BigDecimal("700.75") }
+
+      it "keeps the rounded and the precise totals apart" do
+        expect(result.true_up_fee).to have_attributes(
+          amount_cents: 300, # 1000 - 700
+          precise_amount_cents: BigDecimal("299.25"), # 1000 - 700.75
+          unit_amount_cents: 300, # from the rounded total
+          precise_unit_amount: BigDecimal("2.9925") # 299.25 / 100, from the precise total
+        )
+      end
     end
 
     context "when prorated" do
       let(:used_amount_cents) { 200 }
       let(:used_precise_amount_cents) { 200.0 }
+      let(:charges_duration) { 31 }
 
       let(:fee) do
         create(
@@ -320,7 +376,7 @@ RSpec.describe Fees::CreateTrueUpService do
             "to_datetime" => DateTime.parse("2022-08-15 23:59:59"),
             "charges_from_datetime" => DateTime.parse("2022-08-01 00:00:00"),
             "charges_to_datetime" => DateTime.parse("2022-08-15 23:59:59"),
-            "charges_duration" => 31
+            "charges_duration" => charges_duration
           }
         )
       end
@@ -332,6 +388,20 @@ RSpec.describe Fees::CreateTrueUpService do
           expect(result.true_up_fee).to have_attributes(
             amount_cents: 284, # (1000 / 31.0 * 15) - 200
             precise_amount_cents: 283.8709677419355
+          )
+        end
+      end
+
+      context "when the total lands on half a cent" do
+        let(:charge) { create(:standard_charge, plan:, min_amount_cents: 1001) }
+        let(:charges_duration) { 30 }
+
+        it "rounds the total half up" do
+          expect(result.true_up_fee).to have_attributes(
+            amount_cents: 301, # (1001 / 30.0 * 15) - 200 = 300.5, 300 with half even
+            precise_amount_cents: BigDecimal("300.5"),
+            unit_amount_cents: 301, # from the rounded total
+            precise_unit_amount: BigDecimal("3.005") # 300.5 / 100, from the precise total
           )
         end
       end

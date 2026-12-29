@@ -10,6 +10,31 @@ RSpec.describe EInvoices::CreditNotes::Common do
       "//ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount",
       "//ram:ApplicableHeaderTradeSettlement/ram:ApplicableTradeTax/ram:BasisAmount"]
   }.each do |format, (serializer, subtotal_path, total_path, basis_path)|
+    context "with #{format} serialization and before-tax wallet credit" do
+      subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, credit_note:) } }
+
+      let(:invoice) { create(:invoice, invoice_type: :contract, prepaid_credit_before_tax_amount_cents: 50) }
+      let(:fee) do
+        create(:product_fee, invoice:, subscription: nil, invoice_display_name: "Exports", amount_cents: 100,
+          precise_amount_cents: 100, precise_wallet_coverage_before_tax_amount_cents: 50, taxes_rate: 20)
+      end
+      let(:credit_note) do
+        create(:credit_note, invoice:, customer: invoice.customer, credit_amount_cents: 25 + 5,
+          total_amount_cents: 25 + 5, taxes_amount_cents: 5, precise_taxes_amount_cents: 5)
+      end
+
+      before { create(:credit_note_item, credit_note:, fee:, amount_cents: 50, precise_amount_cents: 50) }
+
+      it "deducts the wallet share from the credit line and the VAT basis" do
+        # A negative 50-cent line plus the 25-cent wallet adjustment leaves 25 cents subject to 20% VAT.
+        expect(document.at_xpath(basis_path).text).to eq("-0.25")
+        expect(document.at_xpath(subtotal_path).text).to eq("-0.05")
+        expect(document.at_xpath(total_path).text).to eq("-0.05")
+        expect(document.at_xpath("//*[local-name()='ChargeTotalAmount']").text).to eq("0.25")
+        expect(document.at_xpath("//*[local-name()='TaxExclusiveAmount' or local-name()='TaxBasisTotalAmount']").text).to eq("-0.25")
+      end
+    end
+
     context "with #{format} serialization and multiple native tax rates" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, credit_note:) } }
 

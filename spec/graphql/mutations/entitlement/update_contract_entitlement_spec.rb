@@ -13,17 +13,17 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
     )
   end
 
-  let(:required_permission) { "contracts:update" }
   # The organization factory also creates a webhook endpoint.
-  let(:organization) { create(:organization, feature_flags:) }
-  let(:feature_flags) { %w[product_catalog] }
-  let(:membership) { create(:membership, organization:) }
-  let(:customer) { create(:customer, organization:) }
-  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:customer) { create(:customer, organization:) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
+  let_it_be(:seats) { create(:feature, organization:, code: "seats", name: "Seats", description: "Users") }
+  let_it_be(:max) { create(:privilege, organization:, feature: seats, code: "max", name: "Max", value_type: "integer", created_at: 2.days.ago) }
+  let_it_be(:admins) { create(:privilege, organization:, feature: seats, code: "admins", name: nil, value_type: "integer", created_at: 1.day.ago) }
+
+  let(:required_permission) { "contracts:update" }
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
-  let(:seats) { create(:feature, organization:, code: "seats", name: "Seats", description: "Users") }
-  let(:max) { create(:privilege, organization:, feature: seats, code: "max", name: "Max", value_type: "integer", created_at: 2.days.ago) }
-  let(:admins) { create(:privilege, organization:, feature: seats, code: "admins", name: nil, value_type: "integer", created_at: 1.day.ago) }
   let(:feature_code) { "seats" }
   let(:privileges) { [{privilegeCode: "max", value: "60"}] }
 
@@ -49,11 +49,6 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   def effective_values
     Entitlement::SubscriptionEntitlement.for_contract(contract).find { it.code == "seats" }
       &.privileges&.to_h { [it.code, it.value] }
-  end
-
-  before do
-    max
-    admins
   end
 
   it_behaves_like "requires current user"
@@ -129,14 +124,32 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
       end
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    context "with every plan privilege sent" do
       let(:privileges) { [{privilegeCode: "max", value: "60"}, {privilegeCode: "admins", value: "3"}] }
 
       it "sends one contract_entitlement.updated webhook" do
         execution
 
         expect(sent_webhooks).to eq(["contract_entitlement.updated"])
+      end
+
+      context "with a plan privilege left out" do
+        let(:privileges) { [{privilegeCode: "max", value: "60"}] }
+
+        # admins (1 day old) is newer than max (2 days old), so it comes first.
+        it "sends the left-out value with a null value in the webhook, and leaves it out of the mutation output" do
+          values = [
+            {privilege_code: "admins", value: nil, plan_value: 3, source: "contract"},
+            {privilege_code: "max", value: 60, plan_value: 50, source: "contract"}
+          ]
+          contract_entitlement = {lago_contract_id: contract.id, feature_code: "seats", source: "plan", values:}
+
+          expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
+            .with("contract_entitlement.updated", contract, {contract_entitlement:})
+
+          expect(sent_webhooks).to eq(["contract_entitlement.updated"])
+          expect(execution["data"]["updateContractEntitlement"]["privileges"].map { it["code"] }).to eq(["max"])
+        end
       end
 
       context "when the same input was already sent" do
@@ -167,14 +180,10 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
       expect(contract.entitlements.reload.map(&:feature)).to eq([seats])
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    it "sends one contract_entitlement.created webhook" do
+      execution
 
-      it "sends one contract_entitlement.created webhook" do
-        execution
-
-        expect(sent_webhooks).to eq(["contract_entitlement.created"])
-      end
+      expect(sent_webhooks).to eq(["contract_entitlement.created"])
     end
   end
 
@@ -255,7 +264,13 @@ RSpec.describe Mutations::Entitlement::UpdateContractEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    let(:feature_flags) { [] }
+    let(:organization) { create(:organization, feature_flags: []) }
+    let(:membership) { create(:membership, organization:) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:seats) { create(:feature, organization:, code: "seats", name: "Seats") }
+
+    before { create(:privilege, organization:, feature: seats, code: "max", value_type: "integer") }
 
     it "returns a feature unavailable error" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")

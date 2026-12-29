@@ -17,7 +17,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
     # The organization factory also creates a webhook endpoint.
     let(:organization) { create(:organization, feature_flags:) }
-    let(:feature_flags) { %w[entitlement_events] }
+    let(:feature_flags) { [] }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
     let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
@@ -44,7 +44,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
     def expect_no_write_and_no_event
       expect(sent_webhooks).to be_empty
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
 
     context "when the contract is nil" do
@@ -59,10 +59,29 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       end
     end
 
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+      let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "10") }
+
+      before do
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10")
+        contract_value
+      end
+
+      it "discards the value of its copy, keeps the feature and stores no removal, although the plan sets the value" do
+        expect(result).to be_success
+        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(contract_entitlement_render(source: "contract", values: []))
+        expect(contract_value.reload).to be_discarded
+        expect(contract_entitlement.reload).not_to be_discarded
+        expect(removal_rows).to be_empty
+      end
+    end
+
     context "when the catalog plan sets the value and the contract overrides it" do
       let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "20") }
 
-      # max is 20 on the contract over 10 on the plan; sso comes from the plan only.
+      # max is 20 on the contract over 10 on the plan; sso comes from the plan only. sso is the newer privilege.
+      # After the removal, max shows its plan value with a null value.
       let(:before_render) do
         contract_entitlement_render(source: "plan", values: [
           {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
@@ -70,7 +89,10 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         ])
       end
       let(:after_render) do
-        contract_entitlement_render(source: "plan", values: [{privilege_code: "sso", value: true, plan_value: true, source: "plan"}])
+        contract_entitlement_render(source: "plan", values: [
+          {privilege_code: "sso", value: true, plan_value: true, source: "plan"},
+          {privilege_code: "max", value: nil, plan_value: 10, source: "contract"}
+        ])
       end
 
       before do
@@ -104,18 +126,22 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           .with("contract_entitlement.updated", contract, {contract_entitlement: after_render})
 
         expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: after_render,
           changes: {"values" => [before_render[:values], after_render[:values]]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated")
+        expect(Utils::ActivityLog).not_to have_produced("contract.updated")
       end
 
       context "when the value is already removed" do
         before { described_class.call(contract:, feature_code:, privilege_code:) }
+
+        it "still renders the removed value" do
+          expect(V2::ContractEntitlementSerializer.new(Entitlement::SubscriptionEntitlement.for_contract(contract).sole).serialize)
+            .to eq(after_render)
+        end
 
         it "fails with a privilege not found and sends nothing more" do
           expect(result).not_to be_success
@@ -124,7 +150,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect(removal_rows).to eq([[nil, privilege.id]])
           # The first removal only.
           expect(sent_webhooks.size).to eq(1)
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
 
@@ -135,7 +161,10 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect(result).to be_success
           expect(contract_entitlement.reload).not_to be_discarded
           expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(
-            contract_entitlement_render(source: "plan", values: [{privilege_code: "sso", value: false, plan_value: true, source: "contract"}])
+            contract_entitlement_render(source: "plan", values: [
+              {privilege_code: "sso", value: false, plan_value: true, source: "contract"},
+              {privilege_code: "max", value: nil, plan_value: 10, source: "contract"}
+            ])
           )
         end
       end
@@ -147,23 +176,10 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
             activity_object: after_render,
             changes: {"values" => [before_render[:values], after_render[:values]]}
           ).once
-        end
-      end
-
-      context "without the entitlement_events feature flag" do
-        let(:feature_flags) { [] }
-
-        it "removes the value, returns the entitlement after and sends nothing" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
-          expect(contract_value.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
         end
       end
     end
@@ -171,9 +187,11 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
     context "when only the catalog plan sets the value" do
       before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
 
-      it "stores one privilege removal and writes no contract row" do
+      it "stores one privilege removal, writes no contract row and returns the removed value" do
         expect(result).to be_success
-        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(contract_entitlement_render(source: "plan", values: []))
+        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(
+          contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: nil, plan_value: 10, source: "contract"}])
+        )
         expect(removal_rows).to eq([[nil, privilege.id]])
         expect(Entitlement::Entitlement.where(contract:)).to be_empty
       end
@@ -213,8 +231,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         expect(removal_rows).to be_empty
         expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
         expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: after_render,
           changes: {"values" => [[{privilege_code: "max", value: 20, plan_value: nil, source: "contract"}], []]}
         ).once
@@ -228,6 +245,16 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         expect(result.error.resource).to eq("feature")
         expect(removal_rows).to be_empty
         expect_no_write_and_no_event
+      end
+
+      context "with an unknown privilege" do
+        let(:privilege_code) { "unknown" }
+
+        it "fails with a feature not found, as the feature is checked first" do
+          expect(result).not_to be_success
+          expect(result.error.resource).to eq("feature")
+          expect_no_write_and_no_event
+        end
       end
     end
 
@@ -319,6 +346,174 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       end
     end
 
+    context "with require_plan_value" do
+      subject(:result) { described_class.call(contract:, feature_code:, privilege_code:, require_plan_value: true) }
+
+      def expect_value_is_mandatory
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(value: ["value_is_mandatory"])
+      end
+
+      context "when the catalog plan sets the value" do
+        let(:after_render) do
+          contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: nil, plan_value: 10, source: "contract"}])
+        end
+
+        before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
+
+        it "stores one privilege removal, returns the entitlement after and sends one event" do
+          expect(result).to be_success
+          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(after_render)
+          expect(removal_rows).to eq([[nil, privilege.id]])
+          expect(sent_webhooks).to eq([["contract_entitlement.updated", contract, {contract_entitlement: after_render}]])
+        end
+      end
+
+      context "when the catalog plan grants the feature without setting the value" do
+        before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true") }
+
+        it "fails with value_is_mandatory on value, writes nothing and sends nothing" do
+          expect_value_is_mandatory
+          expect(removal_rows).to be_empty
+          expect(Entitlement::Entitlement.where(contract:)).to be_empty
+          expect_no_write_and_no_event
+        end
+
+        context "when the contract sets its own value" do
+          let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "20") }
+
+          before { contract_value }
+
+          it "fails with value_is_mandatory and keeps the contract value" do
+            expect_value_is_mandatory
+            expect(contract_value.reload).not_to be_discarded
+            expect(contract_entitlement.reload).not_to be_discarded
+            expect(removal_rows).to be_empty
+            expect_no_write_and_no_event
+          end
+        end
+      end
+
+      context "when only the contract grants the feature and sets the value" do
+        let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "20") }
+
+        before { contract_value }
+
+        it "fails with value_is_mandatory and keeps the contract value" do
+          expect_value_is_mandatory
+          expect(contract_value.reload).not_to be_discarded
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "when the plan value is already removed from the contract" do
+        let(:removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege:) }
+
+        before do
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10")
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true")
+          removal
+        end
+
+        it "fails with a privilege not found, writes nothing and sends nothing" do
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("privilege")
+          expect(removal_rows).to eq([[nil, privilege.id]])
+          expect(removal.reload).not_to be_discarded
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "with an unknown feature" do
+        let(:feature_code) { "unknown" }
+
+        before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
+
+        it "fails with a feature not found" do
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("feature")
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "when the feature does not apply to the contract and the privilege is unknown" do
+        let(:privilege_code) { "unknown" }
+
+        it "fails with a feature not found, as the feature is checked first" do
+          expect(result).not_to be_success
+          expect(result.error.resource).to eq("feature")
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "with an unknown privilege on a feature that applies" do
+        let(:privilege_code) { "unknown" }
+
+        before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
+
+        it "fails with a privilege not found" do
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("privilege")
+          expect(removal_rows).to be_empty
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "with a privilege of another feature" do
+        let(:other_feature) { create(:feature, organization:, code: "other_feature") }
+        let(:privilege_code) { "other" }
+
+        before do
+          create(:privilege, organization:, feature: other_feature, code: "other", value_type: "integer")
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10")
+        end
+
+        it "fails with a privilege not found" do
+          expect(result).not_to be_success
+          expect(result.error.resource).to eq("privilege")
+          expect_no_write_and_no_event
+        end
+      end
+
+      context "with a terminated contract" do
+        let(:contract) { create(:contract, :terminated, organization:, customer:, catalog_plan:) }
+
+        before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true") }
+
+        it "refuses the write with contract_not_editable" do
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(base: ["contract_not_editable"])
+          expect_no_write_and_no_event
+        end
+
+        context "with an unknown feature and privilege" do
+          let(:feature_code) { "unknown" }
+          let(:privilege_code) { "unknown" }
+
+          it "refuses the write with contract_not_editable" do
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq(base: ["contract_not_editable"])
+          end
+        end
+      end
+
+      context "without a webhook endpoint" do
+        before do
+          organization.webhook_endpoints.destroy_all
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: sso, value: "true")
+        end
+
+        it "still refuses a value the plan does not set" do
+          expect_value_is_mandatory
+          expect(removal_rows).to be_empty
+        end
+      end
+    end
+
     context "when the feature or the privilege is deleted while the removal waits for it", transaction: false do
       let(:locked) { Queue.new }
       let(:release) { Queue.new }
@@ -332,7 +527,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       # Frees the lock holder left waiting by a failed expectation.
       after { release << true }
 
-      def remove_while_deleting(resource, &delete)
+      def remove_while_deleting(resource, **call_args, &delete)
         deleter = Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
             ActiveRecord::Base.transaction do
@@ -347,7 +542,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
         remover = Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
-            described_class.call(contract: Contract.find(contract.id), feature_code:, privilege_code:)
+            described_class.call(contract: Contract.find(contract.id), feature_code:, privilege_code:, **call_args)
           end
         end
         # The removal found the feature and the privilege before the delete committed, then waits on the feature lock.
@@ -367,6 +562,14 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
 
       it "fails with a privilege not found when the privilege is deleted, and stores no removal" do
         remove_while_deleting("privilege") { Entitlement::Privilege.find(privilege.id).discard! }
+      end
+
+      it "fails with a feature not found when the feature is deleted, with require_plan_value, and stores no removal" do
+        remove_while_deleting("feature", require_plan_value: true) { |feature| feature.discard! }
+      end
+
+      it "fails with a privilege not found when the privilege is deleted, with require_plan_value, and stores no removal" do
+        remove_while_deleting("privilege", require_plan_value: true) { Entitlement::Privilege.find(privilege.id).discard! }
       end
     end
 
@@ -413,7 +616,7 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
         expect(results.reject(&:success?).map { it.error.resource }).to eq(["privilege"])
         expect(Entitlement::SubscriptionFeatureRemoval.where(contract_id: contract.id, entitlement_privilege_id: privilege.id).count).to eq(1)
         expect(sent_webhooks.map(&:first)).to eq(["contract_entitlement.updated"])
-        expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract_entitlement.updated", any_args).once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
   end

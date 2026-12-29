@@ -2,16 +2,21 @@
 
 module FixedCharges
   class CreateService < BaseService
+    include Plans::NotifiesPlanUpdate
+
     Result = BaseResult[:fixed_charge]
 
-    def initialize(plan:, params:, timestamp: Time.current.to_i, cascade_updates: false)
+    def initialize(plan:, params:, timestamp: Time.current.to_i, cascade_updates: false, notify_plan_update: false)
       @plan = plan
       @params = params
       @timestamp = timestamp.to_i
       @cascade_updates = cascade_updates
+      @notify_plan_update = notify_plan_update
 
       super
     end
+
+    notifies_plan_update(plan: -> { plan })
 
     def call
       return result.not_found_failure!(resource: "plan") unless plan
@@ -54,6 +59,7 @@ module FixedCharges
         Plans::AgentStorefrontGuardService.call(plan:).raise_if_error!
 
         result.fixed_charge = fixed_charge
+        notify_plan_update!(plan)
       end
 
       if cascade_updates && result.success? && plan.children.exists?
@@ -73,7 +79,7 @@ module FixedCharges
 
     private
 
-    attr_reader :plan, :params, :timestamp, :cascade_updates
+    attr_reader :plan, :params, :timestamp, :cascade_updates, :notify_plan_update
 
     delegate :organization, to: :plan
 

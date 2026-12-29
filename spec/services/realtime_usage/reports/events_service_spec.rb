@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::EventsService, clickhouse: {clean_before:
     described_class.call(organization:, external_customer_id:, external_subscription_id:, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
   let(:plan) { create(:plan, organization:) }
   let(:charge) { create(:standard_charge, plan:, billable_metric:) }
@@ -133,6 +133,47 @@ RSpec.describe RealtimeUsage::Reports::EventsService, clickhouse: {clean_before:
 
     it "ignores them" do
       expect(result.events.events_count).to eq(9)
+    end
+  end
+
+  context "with an organization on the product pipeline" do
+    subject(:result) do
+      described_class.call(organization:, external_contract_id:, from_datetime:, to_datetime:)
+    end
+
+    let(:organization) do
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+    end
+    let(:external_contract_id) { nil }
+    let(:contract) { create(:contract, customer:, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:second_product) { create(:product, organization:, billable_metric:) }
+
+    before do
+      ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
+
+      [product, second_product].each do |metric_product|
+        create(:clickhouse_product_usage_bucket, contract:, organization:, product: metric_product,
+          bucket: Time.zone.parse("2026-08-24 09:30:00"), events_count: 4, last_ingested_at: Time.zone.parse("2026-08-24 09:31:00"))
+      end
+      create(:clickhouse_product_usage_bucket, contract: create(:contract, customer:, organization:), organization:, product:,
+        bucket: Time.zone.parse("2026-08-24 11:15:00"), events_count: 3, last_ingested_at: Time.zone.parse("2026-08-24 11:16:00"))
+    end
+
+    after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
+
+    it "counts the events of a metric once per contract, whatever the products reading it" do
+      # 09:00: the max of the two products' 4 on one contract; 11:00: 3 on the other contract
+      expect(result.events.points.map(&:events_count)).to eq([4, 0, 3, 0])
+      expect(result.events.last_ingested_at).to eq(Time.zone.parse("2026-08-24 11:16:00"))
+    end
+
+    context "with a contract" do
+      let(:external_contract_id) { contract.external_id }
+
+      it "only counts its events" do
+        expect(result.events.events_count).to eq(4)
+      end
     end
   end
 

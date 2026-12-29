@@ -28,6 +28,9 @@ module Integrations
           sync_subscriptions: ActiveModel::Type::Boolean.new.cast(params[:sync_subscriptions])
         )
 
+        failure = claim_connection_failure(integration)
+        return failure if failure
+
         integration.save!
 
         if integration.type == "Integrations::HubspotIntegration"

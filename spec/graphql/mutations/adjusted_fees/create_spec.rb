@@ -114,6 +114,22 @@ RSpec.describe Mutations::AdjustedFees::Create, :premium do
     end
   end
 
+  context "with a unit amount of a huge exponent" do
+    let(:input) { super().merge(unitPreciseAmount: "1e200000000") }
+
+    it "returns a validation error" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input:}
+      )
+
+      expect_unprocessable_entity(result, details: {unitPreciseAmount: ["value_is_out_of_range"]})
+    end
+  end
+
   context "with finalized invoice" do
     before { fee.invoice.finalized! }
 

@@ -61,6 +61,93 @@ RSpec.describe Events::Stores::PostgresStore do
     end
   end
 
+  describe "#grouped_prorated_unique_count" do
+    let(:organization) { create(:organization, feature_flags:) }
+    let(:feature_flags) { [] }
+    let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+    let(:started_at) { Time.utc(2026, 10, 1) }
+    let(:subscription) { create(:subscription, customer:, started_at:) }
+    let(:billing_context) { Billing::Context.from(subscription:) }
+    let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :unique_count_agg, recurring: true, field_name: "unique_id") }
+    let(:from_datetime) { Time.utc(2026, 11, 1, 4) }
+    let(:to_datetime) { Time.utc(2026, 11, 2, 5) - Rational(1, 1_000_000) }
+    let(:charges_duration) { 30 }
+    let(:added_at) { Time.utc(2026, 10, 15) }
+    let(:removed_at) { Time.utc(2026, 11, 1, 4, 30) }
+
+    let(:event_store) do
+      described_class.new(
+        code: billable_metric.code,
+        billing_context:,
+        boundaries: {from_datetime:, to_datetime:, charges_duration:},
+        filters: {grouped_by: ["region"]}
+      ).tap do |store|
+        store.aggregation_property = billable_metric.field_name
+        store.use_from_boundary = false
+      end
+    end
+
+    before do
+      create(:event, organization:, external_subscription_id: billing_context.external_id, code: billable_metric.code,
+        timestamp: added_at, properties: {unique_id: "a", region: "EU"})
+      create(:event, organization:, external_subscription_id: billing_context.external_id, code: billable_metric.code,
+        timestamp: removed_at, properties: {unique_id: "a", region: "EU", operation_type: "remove"})
+    end
+
+    it "includes removal day in the customer timezone across the fall-back transition" do
+      result = event_store.grouped_prorated_unique_count.sole
+
+      # New York's November 1 lasts 25 hours but contributes one of the cycle's 30 calendar days.
+      expect(result.groups).to eq("region" => "EU")
+      expect(result.value.round(8)).to eq((1.to_d / 30).round(8))
+    end
+
+    context "with a historical recurring identifier" do
+      let(:started_at) { Time.utc(2027, 1, 1, 5) }
+      let(:from_datetime) { started_at + 15.days }
+      let(:to_datetime) { started_at + 31.days - Rational(1, 1_000_000) }
+      let(:charges_duration) { 31 }
+      let(:added_at) { started_at + 1.hour }
+
+      shared_examples "grouped historical removal proration" do |days_before_window|
+        [
+          ["several days before", -6.days, days_before_window],
+          ["immediately before", -Rational(1, 1_000_000), days_before_window],
+          ["exactly at", 0, 1]
+        ].each do |timing, offset, expected_days|
+          context "when removal occurs #{timing} the window start" do
+            let(:removed_at) { from_datetime + offset }
+
+            it "includes the removal day only as allowed by the billing context" do
+              result = event_store.grouped_prorated_unique_count.sole
+
+              expect(result.groups).to eq("region" => "EU")
+              expect(result.value.round(8)).to eq((expected_days.to_d / charges_duration).round(8))
+            end
+          end
+        end
+      end
+
+      [false, true].each do |product_catalog_enabled|
+        context "with the product catalog #{product_catalog_enabled ? "enabled" : "disabled"}" do
+          let(:feature_flags) { product_catalog_enabled ? ["product_catalog"] : [] }
+
+          context "with a subscription" do
+            # Legacy proration clamps a historical removal to the window start and includes that day.
+            it_behaves_like "grouped historical removal proration", 1
+          end
+
+          context "with a contract" do
+            let(:contract) { create(:contract, customer:, started_at:) }
+            let(:billing_context) { Billing::Context.from(contract:) }
+
+            it_behaves_like "grouped historical removal proration", 0
+          end
+        end
+      end
+    end
+  end
+
   describe "#count" do
     context "when the upper boundary is a pay-in-advance event (max_timestamp)" do
       let(:billable_metric) { create(:billable_metric) }
@@ -269,6 +356,80 @@ RSpec.describe Events::Stores::PostgresStore do
 
     it "never finds one, as a re-sent transaction_id is rejected" do
       expect(event_store.resent_after_watermark?(period)).to be(false)
+    end
+  end
+
+  describe "with a contract context carrying a timezone" do
+    subject(:event_store) do
+      described_class.new(
+        code: billable_metric.code,
+        billing_context:,
+        # The October 2026 period of Tokyo: 2026-10-01 00:00 to 2026-10-31 23:59:59 local time.
+        boundaries: {
+          from_datetime: Time.zone.parse("2026-09-30T15:00:00Z"),
+          to_datetime: Time.zone.parse("2026-10-31T14:59:59Z"),
+          charges_duration: 31
+        }
+      ).tap { it.aggregation_property = "value" }
+    end
+
+    let(:organization) { create(:organization) }
+    let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "value") }
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, customer:, organization:, started_at: Time.zone.parse("2026-09-30T15:00:00Z")) }
+    let(:billing_context) { Billing::Context.from(contract:, timezone: "Asia/Tokyo") }
+
+    before do
+      # 2026-10-30 16:00Z is 2026-10-31 01:00 in Tokyo, still 2026-10-30 in UTC.
+      create(
+        :event,
+        organization:,
+        external_subscription_id: contract.external_id,
+        code: billable_metric.code,
+        timestamp: Time.zone.parse("2026-10-30T16:00:00Z"),
+        properties: {"value" => "31", "region" => "eu"}
+      )
+    end
+
+    it "prorates a sum on the days of the context timezone" do
+      event_store.numeric_property = true
+
+      # Tokyo: 2026-10-31 to 2026-10-31 inclusive is 1 day: 31 * 1 / 31.
+      expect(event_store.prorated_sum(period_duration: 31).prorated_value.round(5)).to eq(1)
+    end
+
+    it "prorates a unique count on the days of the context timezone" do
+      # Tokyo: from 2026-10-31 to the day after the period end, 2026-11-01: 1 day of 31.
+      expect(event_store.prorated_unique_count.value.round(5)).to eq(1.fdiv(31).round(5))
+      expect(event_store.prorated_unique_count_breakdown.map { it["prorated_value"].round(5) })
+        .to eq([1.fdiv(31).round(5)])
+    end
+
+    it "prorates a grouped unique count on the days of the context timezone" do
+      event_store.grouped_by = ["region"]
+
+      expect(event_store.grouped_prorated_unique_count.map { [it.groups, it.value.round(5)] })
+        .to eq([[{"region" => "eu"}, 1.fdiv(31).round(5)]])
+    end
+
+    it "breaks the sum down on the days of the context timezone" do
+      event_store.numeric_property = true
+
+      expect(event_store.sum_date_breakdown).to eq([{date: Date.new(2026, 10, 31), value: 31}])
+    end
+
+    context "without a timezone in the context" do
+      let(:billing_context) { Billing::Context.from(contract:) }
+
+      it "prorates on the days of the customer timezone" do
+        event_store.numeric_property = true
+
+        # UTC: 2026-10-30 to 2026-10-31 inclusive is 2 days: 31 * 2 / 31.
+        expect(event_store.prorated_sum(period_duration: 31).prorated_value.round(5)).to eq(2)
+        # UTC: from 2026-10-30 to the day after the period end, 2026-11-01: 2 days of 31.
+        expect(event_store.prorated_unique_count.value.round(5)).to eq(2.fdiv(31).round(5))
+        expect(event_store.sum_date_breakdown).to eq([{date: Date.new(2026, 10, 30), value: 31}])
+      end
     end
   end
 end

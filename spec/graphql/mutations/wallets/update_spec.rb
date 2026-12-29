@@ -331,6 +331,30 @@ RSpec.describe Mutations::Wallets::Update, :premium do
     end
   end
 
+  context "when fee types contain add_on" do
+    let(:wallet) { create(:wallet, customer:, allowed_fee_types: %w[charge]) }
+
+    it "returns an error and keeps the wallet limitations" do
+      result = execute_graphql(
+        current_organization: organization,
+        current_user: membership.user,
+        permissions: required_permission,
+        query: mutation,
+        variables: {
+          input: {
+            id: wallet.id,
+            priority: 22,
+            appliesTo: {feeTypes: %w[add_on]}
+          }
+        }
+      )
+
+      expect(result["errors"].first["extensions"]["status"]).to eq(422)
+      expect_unprocessable_entity(result, details: {allowedFeeTypes: ["invalid_fee_types"]})
+      expect(wallet.reload.allowed_fee_types).to eq(%w[charge])
+    end
+  end
+
   context "when updating billing_entity_id with multi_entity_billing enabled" do
     let(:billing_entity) { create(:billing_entity, organization:) }
 

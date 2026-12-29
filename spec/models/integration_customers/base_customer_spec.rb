@@ -5,16 +5,19 @@ require "rails_helper"
 RSpec.describe IntegrationCustomers::BaseCustomer do
   subject(:integration_customer) { described_class.new(integration:, customer:, type:, external_customer_id:, organization:) }
 
+  before_all { create_default(:organization) }
+
+  let_it_be(:customer, refind: true) { create(:customer) }
+  let(:organization) { customer.organization }
   let(:integration) { create(:netsuite_integration) }
   let(:type) { "IntegrationCustomers::NetsuiteCustomer" }
-  let(:customer) { create(:customer) }
-  let(:organization) { customer.organization }
   let(:external_customer_id) { "123" }
 
   it { is_expected.to belong_to(:integration).class_name("Integrations::BaseIntegration") }
   it { is_expected.to belong_to(:customer) }
   it { is_expected.to belong_to(:organization) }
   it { is_expected.to have_many(:billing_object_connections).with_foreign_key(:integration_customer_id).dependent(:destroy) }
+  it { is_expected.to have_many(:invoice_connections).with_foreign_key(:integration_customer_id).dependent(:nullify) }
 
   it { expect(described_class.table_name).to eq("integration_customers") }
 
@@ -62,6 +65,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     it "returns the connection category of the given customer type" do
       expect(described_class.category_for("IntegrationCustomers::AnrokCustomer")).to eq("tax")
       expect(described_class.category_for("IntegrationCustomers::AvalaraCustomer")).to eq("tax")
+      expect(described_class.category_for("IntegrationCustomers::FonoaCustomer")).to eq("tax")
       expect(described_class.category_for("IntegrationCustomers::NetsuiteCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::XeroCustomer")).to eq("accounting")
       expect(described_class.category_for("IntegrationCustomers::QuickbooksCustomer")).to eq("accounting")
@@ -72,22 +76,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
   end
 
   describe ".accounting_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:quickbooks_customer) { create(:quickbooks_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:avalara_customer) { create(:avalara_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
-    let(:salesforce_customer) { create(:salesforce_customer) }
+    let_it_be(:netsuite_customer) { create(:netsuite_customer) }
+    let_it_be(:xero_customer) { create(:xero_customer) }
+    let_it_be(:quickbooks_customer) { create(:quickbooks_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      quickbooks_customer
-      anrok_customer
-      avalara_customer
-      hubspot_customer
-      salesforce_customer
+    before_all do
+      create(:anrok_customer)
+      create(:avalara_customer)
+      create(:salesforce_customer)
     end
 
     it "returns only accounting kind customers" do
@@ -121,32 +118,29 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     let(:xero_customer) { create(:xero_customer) }
     let(:anrok_customer) { create(:anrok_customer) }
     let(:avalara_customer) { create(:avalara_customer) }
+    let(:fonoa_customer) { create(:fonoa_customer) }
 
     before do
       netsuite_customer
       xero_customer
       anrok_customer
       avalara_customer
+      fonoa_customer
     end
 
     it "returns only tax kind customers" do
-      expect(described_class.tax_kind).to contain_exactly(anrok_customer, avalara_customer)
+      expect(described_class.tax_kind).to contain_exactly(anrok_customer, avalara_customer, fonoa_customer)
     end
   end
 
   describe ".hubspot_kind and .salesforce_kind" do
-    let(:netsuite_customer) { create(:netsuite_customer) }
-    let(:xero_customer) { create(:xero_customer) }
-    let(:anrok_customer) { create(:anrok_customer) }
-    let(:hubspot_customer) { create(:hubspot_customer) }
-    let(:salesforce_customer) { create(:salesforce_customer) }
+    let_it_be(:hubspot_customer) { create(:hubspot_customer) }
+    let_it_be(:salesforce_customer) { create(:salesforce_customer) }
 
-    before do
-      netsuite_customer
-      xero_customer
-      anrok_customer
-      hubspot_customer
-      salesforce_customer
+    before_all do
+      create(:netsuite_customer)
+      create(:xero_customer)
+      create(:anrok_customer)
     end
 
     it "returns only hubspot kind customers" do
@@ -254,6 +248,12 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     it { expect(integration_customer.get_from_settings("foo")).to be_nil }
   end
 
+  describe "#public_settings" do
+    before { integration_customer.push_to_settings(key: "key1", value: "val1") }
+
+    it { expect(integration_customer.public_settings).to eq("key1" => "val1") }
+  end
+
   describe "#sync_with_provider" do
     it "assigns and retrieve a setting" do
       integration_customer.sync_with_provider = true
@@ -265,6 +265,15 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
     context "with tax integration" do
       let(:integration) { create(:anrok_integration) }
       let(:type) { "IntegrationCustomers::AnrokCustomer" }
+
+      it "returns true" do
+        expect(integration_customer).to be_tax_kind
+      end
+    end
+
+    context "with fonoa integration" do
+      let(:integration) { create(:fonoa_integration) }
+      let(:type) { "IntegrationCustomers::FonoaCustomer" }
 
       it "returns true" do
         expect(integration_customer).to be_tax_kind
@@ -329,7 +338,7 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
       end
 
       context "when a tax integration already exists for the customer" do
-        let(:integration) { create(:anrok_integration) }
+        let(:integration) { create(:anrok_integration, code: "another_anrok") }
         let(:type) { "IntegrationCustomers::AnrokCustomer" }
 
         context "with existing anrok integration" do
@@ -351,6 +360,38 @@ RSpec.describe IntegrationCustomers::BaseCustomer do
           it "is invalid for a different tax integration" do
             expect(integration_customer).not_to be_valid
             expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+          end
+        end
+
+        context "with existing fonoa integration" do
+          before { create(:fonoa_customer, customer:) }
+
+          it "is invalid for an Anrok link" do
+            expect(integration_customer).not_to be_valid
+            expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+          end
+        end
+
+        context "with a fonoa link requested" do
+          let(:integration) { create(:fonoa_integration, organization:) }
+          let(:type) { "IntegrationCustomers::FonoaCustomer" }
+
+          context "with existing anrok integration" do
+            before { create(:anrok_customer, customer:) }
+
+            it "is invalid" do
+              expect(integration_customer).not_to be_valid
+              expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+            end
+          end
+
+          context "with existing avalara integration" do
+            before { create(:avalara_customer, customer:) }
+
+            it "is invalid" do
+              expect(integration_customer).not_to be_valid
+              expect(integration_customer.errors[:type]).to include("tax_integration_exists")
+            end
           end
         end
 

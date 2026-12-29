@@ -12,6 +12,7 @@ module DataExports
         @data_export_part = data_export_part
         @serializer_klass = serializer_klass
         @progressive_billing_enabled = organization&.progressive_billing_enabled?
+        @catalog_wallets_enabled = organization&.catalog_wallets_enabled?
         super
       end
 
@@ -53,12 +54,16 @@ module DataExports
         base = self.class.base_headers.dup
         base << "progressive_billing_credit_amount_cents" if progressive_billing_enabled
         base << "billing_entity_code" if org_has_multiple_billing_entities?
+        if catalog_wallets_enabled
+          base << "wallet_credit_before_tax_amount_cents"
+          base << "wallet_credit_after_tax_amount_cents"
+        end
         base
       end
 
       private
 
-      attr_reader :data_export_part, :serializer_klass, :progressive_billing_enabled
+      attr_reader :data_export_part, :serializer_klass, :progressive_billing_enabled, :catalog_wallets_enabled
 
       def serialize_item(invoice, csv)
         serialized_invoice = serializer_klass
@@ -99,6 +104,10 @@ module DataExports
 
         row << serialized_invoice[:progressive_billing_credit_amount_cents] if progressive_billing_enabled
         row << serialized_invoice[:billing_entity_code] if org_has_multiple_billing_entities?
+        if catalog_wallets_enabled
+          row << invoice.prepaid_credit_before_tax_amount_cents
+          row << invoice.prepaid_credit_after_tax_amount_cents
+        end
         csv << row
       end
 

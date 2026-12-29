@@ -81,12 +81,12 @@ module AppliedCoupons
     end
 
     def plan_limitation_overlapping?
+      return fee_type_limitation_overlapping? if coupon.limited_fee_types?
       return false if !coupon.limited_plans? && !coupon.limited_billable_metrics?
+      # A customer's coupons limit by fee types or by plans and metrics, never both
+      return true if active_applied_coupons.where("cardinality(coupons.allowed_fee_types) > 0").exists?
 
-      relation = customer
-        .applied_coupons
-        .active
-        .joins(coupon: :coupon_targets)
+      relation = active_applied_coupons.joins(coupon: :coupon_targets)
 
       relation
         .where(coupon_targets: {plan_id: coupon.coupon_targets.select(:plan_id)})
@@ -94,6 +94,18 @@ module AppliedCoupons
         .or(relation.where(coupon_targets: {plan_id: plans_from_billable_metric_limitations}))
         .or(relation.where(coupon_targets: {billable_metric_id: billable_metrics_from_plan_limitations}))
         .exists?
+    end
+
+    def fee_type_limitation_overlapping?
+      active_applied_coupons
+        .where(coupons: {limited_plans: true})
+        .or(active_applied_coupons.where(coupons: {limited_billable_metrics: true}))
+        .or(active_applied_coupons.where("coupons.allowed_fee_types && ARRAY[?]::varchar[]", coupon.allowed_fee_types))
+        .exists?
+    end
+
+    def active_applied_coupons
+      customer.applied_coupons.active.joins(:coupon)
     end
 
     def billable_metrics_from_plan_limitations

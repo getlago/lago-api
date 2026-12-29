@@ -98,35 +98,162 @@ RSpec.describe Resolvers::ActivityLogResolver, clickhouse: true do
       end
     end
 
-    context "when the resource has no GraphQL type" do
+    context "when the resource is a wallet record" do
       let(:query) do
         <<~GQL
           query($activityLogId: ID!) {
             activityLog(activityId: $activityLogId) {
               activityId
-              resource { ... on Customer { id } }
+              resource {
+                __typename
+                ... on PlanWallet { id }
+                ... on ContractWallet { id }
+                ... on WalletCreditAllocation { id walletId }
+              }
             }
           }
         GQL
       end
 
-      [:plan_wallet, :catalog_wallet].each do |factory|
-        context "with a #{factory}" do
-          let(:clickhouse_activity_log) do
-            create(:clickhouse_activity_log, membership:, organization:, resource: create(factory, organization:))
-          end
+      let(:clickhouse_activity_log) do
+        create(:clickhouse_activity_log, membership:, organization:, resource:, activity_type:)
+      end
+      let(:feature_flags) { %w[product_catalog catalog_wallets] }
+      let(:organization) { Organization.find(membership.organization_id).tap { it.update!(feature_flags:) } }
 
-          it "returns the activity log without its resource" do
-            result = execute_graphql(
-              current_user: membership.user,
-              current_organization: organization,
-              permissions: required_permission,
-              query:,
-              variables: {activityLogId: clickhouse_activity_log.activity_id}
-            )
+      context "with a plan wallet" do
+        let(:resource) { create(:plan_wallet, organization:) }
+        let(:activity_type) { "plan_wallet.created" }
 
-            expect(result["errors"]).to be_nil
-            expect(result["data"]["activityLog"]).to eq("activityId" => clickhouse_activity_log.activity_id, "resource" => nil)
+        it "returns the wallet as its resource" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {activityLogId: clickhouse_activity_log.activity_id}
+          )
+
+          expect(result["errors"]).to be_nil
+          expect(result["data"]["activityLog"]).to eq(
+            "activityId" => clickhouse_activity_log.activity_id,
+            "resource" => {"__typename" => "PlanWallet", "id" => resource.id}
+          )
+        end
+      end
+
+      context "with a contract wallet" do
+        let(:resource) { create(:catalog_wallet, organization:) }
+        let(:activity_type) { "contract_wallet.created" }
+
+        it "returns the wallet as its resource" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {activityLogId: clickhouse_activity_log.activity_id}
+          )
+
+          expect(result["errors"]).to be_nil
+          expect(result["data"]["activityLog"]).to eq(
+            "activityId" => clickhouse_activity_log.activity_id,
+            "resource" => {"__typename" => "ContractWallet", "id" => resource.id}
+          )
+        end
+      end
+
+      context "with a deleted contract wallet" do
+        let(:resource) { create(:catalog_wallet, organization:, deleted_at: Time.current) }
+        let(:activity_type) { "contract_wallet.deleted" }
+
+        it "returns the deleted wallet as its resource" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {activityLogId: clickhouse_activity_log.activity_id}
+          )
+
+          expect(result["errors"]).to be_nil
+          expect(result["data"]["activityLog"]).to eq(
+            "activityId" => clickhouse_activity_log.activity_id,
+            "resource" => {"__typename" => "ContractWallet", "id" => resource.id}
+          )
+        end
+      end
+
+      context "with a plan wallet credit allocation" do
+        let(:resource) { create(:plan_wallet_credit_allocation, organization:) }
+        let(:activity_type) { "plan_wallet_credit_allocation.created" }
+
+        it "returns the credit allocation as its resource" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {activityLogId: clickhouse_activity_log.activity_id}
+          )
+
+          expect(result["errors"]).to be_nil
+          expect(result["data"]["activityLog"]).to eq(
+            "activityId" => clickhouse_activity_log.activity_id,
+            "resource" => {"__typename" => "WalletCreditAllocation", "id" => resource.id, "walletId" => resource.plan_wallet_id}
+          )
+        end
+      end
+
+      context "with a contract wallet credit allocation" do
+        let(:resource) { create(:catalog_wallet_credit_allocation, organization:) }
+        let(:activity_type) { "contract_wallet_credit_allocation.created" }
+
+        it "returns the credit allocation as its resource" do
+          result = execute_graphql(
+            current_user: membership.user,
+            current_organization: organization,
+            permissions: required_permission,
+            query:,
+            variables: {activityLogId: clickhouse_activity_log.activity_id}
+          )
+
+          expect(result["errors"]).to be_nil
+          expect(result["data"]["activityLog"]).to eq(
+            "activityId" => clickhouse_activity_log.activity_id,
+            "resource" => {"__typename" => "WalletCreditAllocation", "id" => resource.id, "walletId" => resource.catalog_wallet_id}
+          )
+        end
+      end
+
+      context "without the catalog_wallets flag" do
+        let(:feature_flags) { %w[product_catalog] }
+
+        {
+          plan_wallet: "plan_wallet.created",
+          catalog_wallet: "contract_wallet.created",
+          plan_wallet_credit_allocation: "plan_wallet_credit_allocation.created",
+          catalog_wallet_credit_allocation: "contract_wallet_credit_allocation.created"
+        }.each do |factory, type|
+          context "with a #{factory} resource" do
+            let(:resource) { create(factory, organization:) }
+            let(:activity_type) { type }
+
+            it "returns no resource, as the wallet queries answer feature_unavailable" do
+              result = execute_graphql(
+                current_user: membership.user,
+                current_organization: organization,
+                permissions: required_permission,
+                query:,
+                variables: {activityLogId: clickhouse_activity_log.activity_id}
+              )
+
+              expect(result["errors"]).to be_nil
+              expect(result["data"]["activityLog"]).to eq(
+                "activityId" => clickhouse_activity_log.activity_id,
+                "resource" => nil
+              )
+            end
           end
         end
       end

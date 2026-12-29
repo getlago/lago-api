@@ -223,6 +223,76 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.invoice.fees.sole).to have_attributes(subscription: nil, charge: nil, fee_type: "product")
       end
 
+      context "when the contract plan has taxes" do
+        let(:catalog_plan) { create(:catalog_plan, organization:) }
+        let(:contract) { create(:contract, organization:, customer:, billing_entity:, catalog_plan:) }
+        let(:plan_tax) { create(:tax, organization:, rate: 50) }
+
+        before do
+          create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+          create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 10))
+        end
+
+        it "taxes the invoice with the plan taxes, not the customer's" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.applied_taxes.sole).to have_attributes(tax: plan_tax, amount_cents: 5)
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 10,
+            taxes_amount_cents: 5, # 50% of 10 cents
+            total_amount_cents: 15
+          )
+        end
+      end
+
+      context "with a contract wallet" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:customer) { create(:customer, organization:, currency: "EUR") }
+        let(:wallet) { create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100) }
+
+        before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 100) }
+
+        context "when credit was taxed on purchase" do
+          let(:wallet) do
+            create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100, tax_application: "tax_on_purchase")
+          end
+
+          it "pays the instant fee without its usual two cents of tax" do
+            expect(invoice_service.call.invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 10,
+              taxes_amount_cents: 0, prepaid_credit_amount_cents: 0, total_amount_cents: 0)
+            expect(wallet.reload.balance_cents).to eq(100 - 10)
+          end
+        end
+
+        it "pays the instant invoice from the contract wallet" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice).to have_attributes(
+            prepaid_credit_after_tax_amount_cents: 10 + 2, # the fee and its 20% tax
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 0,
+            payment_status: "succeeded"
+          )
+          expect(wallet.reload.balance_cents).to eq(100 - 12)
+        end
+      end
+
+      context "when the multi_connection flag is enabled" do
+        let!(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+        let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the customer connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+      end
+
       context "with aggregation state" do
         let(:aggregation_result) do
           super().tap do |result|
@@ -293,6 +363,202 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result).not_to be_success
         expect(result.error.messages).to eq(pay_in_advance_event_transaction_id: ["pay_in_advance_fee_already_exists"])
         expect(Fee.where(pay_in_advance_event_transaction_id: event.transaction_id).count).to eq(1)
+      end
+
+      context "with a due contract wallet credit allocation" do
+        let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+        let(:contract) do
+          create(:contract, organization:, customer:, billing_entity:, started_at: Time.utc(2026, 3, 1))
+        end
+        let(:contract_rate_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 3, 1),
+            billing_anchor_date: Date.new(2026, 3, 1))
+        end
+        let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+        let(:next_grant_at) { Time.utc(2026, 3, 1) }
+        let(:credit_allocation) do
+          create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+            next_grant_at:)
+        end
+
+        around { |example| travel_to(Time.utc(2026, 3, 1, 0, 5)) { example.run } }
+
+        before do
+          credit_allocation
+          allow(CatalogWallets::SettleDueGrantsService).to receive(:call).and_call_original
+          allow(Contracts::AdvanceStateLockService).to receive(:call).and_call_original
+          allow(Invoices::CreateGeneratingService).to receive(:call).and_call_original
+          allow(Sentry).to receive(:capture_exception)
+        end
+
+        it "settles the due grant before creating the invoice" do
+          result = nil
+
+          expect { result = invoice_service.call }.to change { catalog_wallet.reload.balance_cents }.by(10_000 - 12) # the grant less the invoice
+          expect(result).to be_success
+          expect(result.invoice).to have_attributes(
+            invoice_type: "contract",
+            prepaid_credit_after_tax_amount_cents: 10 + 2, # the fee and its 20% tax
+            total_amount_cents: 0
+          )
+          expect(CatalogWalletTransaction.where(catalog_wallet:).order(:direction).pluck(:direction, :reason, :allocation_type))
+            .to eq([%w[inbound credit_allocation billing_cycle], ["outbound", "invoice_application", nil]])
+          expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+            status: "settled",
+            credit_allocation:,
+            credit_amount_cents: 10_000,
+            source_cycle_started_at: Time.utc(2026, 3, 1)
+          )
+          expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+            .with(catalog_wallet:, timestamp: Time.current).ordered
+          expect(Contracts::AdvanceStateLockService).to have_received(:call).ordered
+          expect(Invoices::CreateGeneratingService).to have_received(:call).ordered
+          expect(Sentry).not_to have_received(:capture_exception)
+        end
+
+        context "with another contract of the same customer" do
+          let(:other_contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 3, 1)) }
+          let(:other_wallet) { create(:catalog_wallet, organization:, customer:, contract: other_contract) }
+          let(:other_credit_allocation) do
+            create(:catalog_wallet_credit_allocation, catalog_wallet: other_wallet, organization:, product:,
+              credit_amount_cents: 10_000, next_grant_at: Time.utc(2026, 3, 1))
+          end
+
+          before do
+            create(:contract_rate_card, organization:, contract: other_contract, rate_card:,
+              effective_date: Date.new(2026, 3, 1), billing_anchor_date: Date.new(2026, 3, 1))
+            other_credit_allocation
+          end
+
+          it "does not settle another contract's wallet of the same customer" do
+            expect(invoice_service.call).to be_success
+            expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+              status: "settled", source_cycle_started_at: Time.utc(2026, 3, 1)
+            )
+            expect(CatalogWalletTransaction.where(catalog_wallet: other_wallet)).to be_empty
+            expect(other_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+              .with(catalog_wallet: other_wallet, timestamp: anything)
+          end
+        end
+
+        context "with two due wallets of the contract, the first one failing" do
+          let(:catalog_wallet) do
+            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000002", organization:, customer:, contract:)
+          end
+          let(:failing_wallet) do
+            create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000001", organization:, customer:, contract:)
+          end
+          let(:failing_credit_allocation) do
+            create(:catalog_wallet_credit_allocation, catalog_wallet: failing_wallet, organization:, product:,
+              credit_amount_cents: 5_000, next_grant_at: Time.utc(2026, 3, 1))
+          end
+          let(:first_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "first wallet locked") }
+
+          before do
+            failing_credit_allocation
+            allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+              .with(catalog_wallet: failing_wallet, timestamp: anything).and_return(first_failure)
+          end
+
+          it "settles the wallets in id order and reports the failing one" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWalletTransaction.where(catalog_wallet: failing_wallet)).to be_empty
+            expect(CatalogWalletTransaction.where(catalog_wallet:, allocation_type: "billing_cycle").sole).to have_attributes(
+              status: "settled", credit_amount_cents: 10_000, source_cycle_started_at: Time.utc(2026, 3, 1)
+            )
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet: failing_wallet, timestamp: Time.current).ordered
+            expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+              .with(catalog_wallet:, timestamp: Time.current).ordered
+            expect(Sentry).to have_received(:capture_exception).once
+            expect(Sentry).to have_received(:capture_exception).with(
+              first_failure.error,
+              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: failing_wallet.id}
+            )
+          end
+        end
+
+        context "when the credit allocation is not due yet" do
+          let(:next_grant_at) { Time.utc(2026, 3, 1, 0, 5, 1) }
+
+          it "creates the invoice without settling the wallet" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1, 0, 5, 1))
+          end
+        end
+
+        context "when the customer's wallet lock is held" do
+          before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
+
+          around do |test|
+            with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+              test.run
+            end
+          end
+
+          it "reports the failed settle then raises the lock error of the invoice payment" do
+            expect { invoice_service.call }.to raise_error(BaseLockService::FailedToAcquireLock)
+            expect(customer.invoices).to be_empty
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(Sentry).to have_received(:capture_exception).with(
+              an_instance_of(BaseService::LockAcquisitionFailure),
+              extra: {organization_id: organization.id, contract_id: contract.id, catalog_wallet_id: catalog_wallet.id}
+            )
+          end
+        end
+
+        context "without the catalog_wallets flag" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+          it "creates the invoice without settling the grant" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_type).to eq("contract")
+            expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+            expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+          end
+        end
+      end
+    end
+
+    context "with a due contract wallet credit allocation of the customer" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 3, 1)) }
+      let(:product) { create(:product, organization:) }
+      let(:rate_card) { create(:rate_card, organization:, product:) }
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+          next_grant_at: Time.utc(2026, 3, 1))
+      end
+
+      around { |example| travel_to(Time.utc(2026, 3, 1, 0, 5)) { example.run } }
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 3, 1),
+          billing_anchor_date: Date.new(2026, 3, 1))
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 3, 1))
+        credit_allocation
+      end
+
+      it "creates the subscription invoice without settling the grant" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_type).to eq("subscription")
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
       end
     end
 
@@ -373,6 +639,38 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the subscription connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     context "when the subscription has its own payment term" do
       let(:customer) { create(:customer, organization:, payment_term: {"term_type" => "net", "days" => 30}) }
       let(:subscription) do
@@ -417,6 +715,10 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       expect do
         invoice_service.call
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
+    end
+
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created" do
+      let(:publish_call) { invoice_service.call }
     end
 
     it "enqueues a SendWebhookJob for the fees" do
@@ -602,6 +904,159 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.invoice.prepaid_credit_amount_cents).to eq(0)
 
         expect(Credits::AppliedPrepaidCreditsService).not_to have_received(:call)
+      end
+    end
+
+    context "when the charge is worth zero and the customer skips zero amount invoices" do
+      let(:charge_result) do
+        Charges::ApplyPayInAdvanceChargeModelService::Result.new.tap do |result|
+          result.amount = 0
+          result.precise_amount = 0.0
+          result.unit_amount = 0
+          result.count = 1
+          result.units = 9
+          result.amount_details = {}
+        end
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
+    context "with a coupon" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+
+      before { applied_coupon }
+
+      it "applies the coupon before taxes" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 8, # 7 + 1 tax
+          payment_status: "pending",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+      end
+    end
+
+    context "with a coupon and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        wallet
+      end
+
+      it "pays the total after coupon and taxes with the wallet" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 8, # whole total of 8 taken from the wallet
+          total_amount_cents: 0, # 8 - 8 wallet
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+        expect(wallet.reload.balance_cents).to eq(92) # 100 - 8
+      end
+    end
+
+    context "with a coupon larger than the fee" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 50, amount_currency: "EUR") }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        wallet
+      end
+
+      it "caps the coupon at the fee and leaves the wallet unused" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 10, # 50 coupon capped at the 10 fee
+          sub_total_excluding_taxes_amount_cents: 0, # 10 fee - 10 coupon
+          taxes_amount_cents: 0, # 20 % of 0
+          sub_total_including_taxes_amount_cents: 0,
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 0,
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("active") # 50 - 10 = 40 cents remain
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(10)
+        expect(wallet.reload.balance_cents).to eq(100)
+      end
+    end
+
+    context "with a coupon, a credit note and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 5, balance_amount_cents: 5) }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies the credit note before the prepaid credits" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 5, # whole balance of 5
+          prepaid_credit_amount_cents: 3, # 8 - 5 credit note
+          total_amount_cents: 0, # 8 - 5 credit note - 3 wallet
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+        expect(credit_note.reload.balance_amount_cents).to eq(0) # 5 - 5
+        expect(wallet.reload.balance_cents).to eq(97) # 100 - 3
       end
     end
 

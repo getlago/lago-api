@@ -133,6 +133,24 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         )
       end
 
+      context "when the contract plan has taxes" do
+        let(:catalog_plan) { create(:catalog_plan, organization:) }
+        let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+        let(:plan_tax) { create(:tax, organization:, rate: 50) }
+
+        before do
+          create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: plan_tax)
+          create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 10))
+        end
+
+        it "taxes the standalone fee with the plan taxes, not the customer's" do
+          fee = fee_service.call.fees.sole
+
+          expect(fee.applied_taxes.sole).to have_attributes(tax: plan_tax, tax_rate: 50.0, amount_cents: 500)
+          expect(fee.taxes_amount_cents).to eq(500) # 50% of 1000 cents
+        end
+      end
+
       context "with a legacy charge linked to the product" do
         let(:product) { create(:product, :metered, organization:, billable_metric:, charge:) }
 
@@ -1085,6 +1103,21 @@ RSpec.describe Fees::CreatePayInAdvanceService do
         expect(CachedAggregation.sole.timestamp.iso8601(3)).to eq(event.timestamp.iso8601(3))
       end
 
+      context "when the total has a fraction of a cent" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, billable_metric:, plan:, properties: {"amount" => "0.3325"}) }
+        let(:event_properties) { {"units" => "2"} }
+
+        it "derives the unit amount from the rounded total" do
+          expect(fee_service.call.fees.sole).to have_attributes(
+            units: 2,
+            amount_cents: 67, # 2 * 33.25 = 66.5, rounded half up
+            precise_amount_cents: BigDecimal("66.5"),
+            unit_amount_cents: 33, # 67 / 2 = 33.5, truncated by the integer column
+            precise_unit_amount: BigDecimal("0.335") # 0.67 / 2, not the 0.3325 of the charge
+          )
+        end
+      end
+
       context "with presentation_group_keys" do
         let(:charge) do
           create(:standard_charge, :pay_in_advance, billable_metric:, plan:,
@@ -1114,6 +1147,20 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           fee = result.fees.first
           expect(fee.presentation_breakdowns.map { |b| [b.presentation_by, b.units] }).to eq([[{"region" => "us-east-1"}, 5]])
           expect(fee.presentation_breakdowns).to all(have_attributes(organization_id: organization.id))
+        end
+      end
+
+      context "when the event value is not a number" do
+        let(:event_properties) { {"units" => "test_001"} }
+
+        it "creates no fee and no cached aggregation" do
+          result = nil
+
+          expect { result = fee_service.call }
+            .to not_change(Fee, :count)
+            .and not_change(CachedAggregation, :count)
+          expect(result).to be_success
+          expect(result.fees).to eq([])
         end
       end
     end

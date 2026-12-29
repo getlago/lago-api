@@ -172,8 +172,11 @@ module Customers
       current_usage_fees.select { |fee| fee.charge.pay_in_advance? }
     end
 
+    # With catalog_wallets on, contract wallets pay contract invoices at finalization, so v1 wallets leave contract drafts out.
     def draft_invoices_fees
-      customer.invoices.draft.where.not(total_amount_cents: 0).includes(fees: :charge).flat_map(&:fees)
+      drafts = customer.invoices.draft.where.not(total_amount_cents: 0)
+      drafts = drafts.where.not(invoice_type: :contract) if customer.organization.catalog_wallets_enabled?
+      drafts.includes(fees: :charge).flat_map(&:fees)
     end
 
     def progressive_billing_fees

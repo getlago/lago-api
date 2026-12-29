@@ -49,6 +49,56 @@ RSpec.describe SecurityLogsQuery, clickhouse: true do
       end
     end
 
+    context "when to_date is blank" do
+      let(:filters) { {to_date: ""} }
+
+      it "returns the value_is_mandatory validation failure" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(to_date: ["value_is_mandatory"])
+      end
+    end
+
+    context "when from_date is invalid" do
+      let(:filters) { {from_date: "nope", to_date: Time.current.iso8601} }
+
+      it "returns the invalid_date validation failure on from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
+    context "when from_date is an empty string" do
+      let(:filters) { {from_date: "", to_date: Time.current.iso8601} }
+
+      it "returns the invalid_date validation failure on from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
+    context "when to_date is invalid" do
+      let(:filters) { {to_date: "nope"} }
+
+      it "returns the invalid_date validation failure on to_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(to_date: ["invalid_date"])
+      end
+    end
+
+    context "when from_date and to_date are both invalid" do
+      let(:filters) { {from_date: "nope", to_date: "nope"} }
+
+      it "reports only from_date" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages).to eq(from_date: ["invalid_date"])
+      end
+    end
+
     context "with old security logs" do
       let(:old_security_log) do
         create(:clickhouse_security_log,

@@ -13,9 +13,14 @@ module Types
 
       field :privileges, [Types::Entitlement::PrivilegeObject], null: false
 
+      field :privileges_count, Integer, null: false, description: "Number of privileges attached to a feature"
       field :subscriptions_count, Integer, null: false
 
       field :created_at, GraphQL::Types::ISO8601DateTime, null: false
+
+      def privileges_count
+        dataloader.with(Sources::CountByForeignKey, ::Entitlement::Privilege, :entitlement_feature_id).load(object.id)
+      end
     end
   end
 end

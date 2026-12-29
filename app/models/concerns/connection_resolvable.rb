@@ -6,10 +6,7 @@
 #   * an override row (billing_object_connections) with behavior "specific" pins its connection
 #   * an override row with behavior "skip" resolves to nil (no connection for that category)
 #   * no override row means "inherit": fall back to fallback_record connection if defined,
-#     otherwise use the customer's default connection.
-#
-# For a single-connection customer with no overrides this returns that connection, so behaviour
-# is unchanged.
+#     otherwise use the customer's default connection (the one flagged is_default).
 module ConnectionResolvable
   extend ActiveSupport::Concern
 
@@ -53,6 +50,30 @@ module ConnectionResolvable
     end
   end
 
+  # The record's own overrides as `connections` params, to give a record created from this one (such
+  # as the wallet transactions of a recurring rule) the same overrides. Reads only the override rows:
+  # a category that inherits is left out, and so is a pinned connection that no longer exists.
+  def connection_params
+    billing_object_connections.each_with_object({}) do |override, params|
+      if override.skip?
+        params[override.category.to_sym] = {behavior: override.behavior}
+      elsif (code = pinned_connection(override)&.code)
+        params[override.category.to_sym] = {code:}
+      end
+    end
+  end
+
+  # The connection in effect for every category that has one: a skipped category, or one that
+  # resolves to no connection, is left out.
+  def connection_snapshot
+    CATEGORIES.values.each_with_object({}) do |category, snapshot|
+      override = billing_object_connection(category, cache: true)
+      connection = routing_connection(override, category)
+
+      snapshot[category] = connection if connection
+    end
+  end
+
   def effective_connection(category, cache: false)
     override = billing_object_connection(category, cache:)
 
@@ -89,28 +110,20 @@ module ConnectionResolvable
     end
   end
 
+  def pinned_connection(override)
+    if override.category == CATEGORIES[:payment]
+      override.payment_provider_customer
+    else
+      override.integration_customer
+    end
+  end
+
   def fallback_connection(category, cache:)
     if fallback_record
       fallback_record.effective_connection(category, cache:)
     else
-      customer_default_connection(category)
+      customer&.default_connection(category)
     end
-  end
-
-  def customer_default_connection(category)
-    return unless customer
-
-    if category == CATEGORIES[:payment]
-      default_among(customer.payment_provider_customers.to_a)
-    else
-      default_among(customer.integration_customers.select { it.category == category })
-    end
-  end
-
-  def default_among(connections)
-    return connections.first if connections.one?
-
-    connections.detect(&:is_default?)
   end
 
   def routing_behavior(override, category)

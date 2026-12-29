@@ -18,9 +18,9 @@ module PlanRateCards
     def call
       return result.not_found_failure!(resource: "plan") unless catalog_plan
 
-      # A plan with contracts is immutable: pricing changes go through a new
+      # A plan that contracts follow is immutable: pricing changes go through a new
       # plan and a contract migration.
-      if catalog_plan.attached_to_contracts?
+      if catalog_plan.synced_to_contracts?
         return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
       end
 
@@ -44,7 +44,8 @@ module PlanRateCards
         plan_rate_card = catalog_plan.applied_rate_cards.create!(
           organization:,
           rate_card:,
-          units: params[:units]
+          units: params[:units],
+          **params.slice(:billing_scope).compact
         )
 
         # Phases can be authored atomically with the entry: a provided sequence
@@ -83,12 +84,7 @@ module PlanRateCards
     end
 
     def slice_already_priced?(rate_card)
-      catalog_plan.applied_rate_cards.joins(:rate_card).exists?(
-        rate_cards: {
-          product_id: rate_card.product_id,
-          product_filter_id: rate_card.product_filter_id
-        }
-      )
+      catalog_plan.applied_rate_cards.for_slice(rate_card.product_id, rate_card.product_filter_id).exists?
     end
 
     def organization

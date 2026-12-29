@@ -33,6 +33,28 @@ RSpec.describe RateCardRates::ApplyRateChangeJob do
     expect(BillingOperations::ApplyRateChangeJob).to have_been_enqueued.with(other_customer.id, rate.id)
   end
 
+  context "with a contract terminated after the rate change" do
+    let(:late_customer) { create(:customer, organization:) }
+    let(:late_contract) do
+      create(:contract, :terminated, organization:, customer: late_customer, terminated_at: rate.updated_at + 1.minute)
+    end
+
+    before { create(:contract_rate_card, organization:, contract: late_contract, rate_card:) }
+
+    it "leaves it out" do
+      expect { perform_job }.to have_enqueued_job(BillingOperations::ApplyRateChangeJob).exactly(2).times
+    end
+
+    context "when catalog wallets are enabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+
+      it "fans out to its customer too" do
+        expect { perform_job }.to have_enqueued_job(BillingOperations::ApplyRateChangeJob).exactly(3).times
+        expect(BillingOperations::ApplyRateChangeJob).to have_been_enqueued.with(late_customer.id, rate.id)
+      end
+    end
+  end
+
   context "when the rate was deleted" do
     before { rate.discard! }
 

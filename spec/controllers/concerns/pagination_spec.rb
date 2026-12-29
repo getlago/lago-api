@@ -74,13 +74,31 @@ RSpec.describe Pagination do
     subject(:result) { instance.pagination_metadata(records, key:, organization_id:, params:) }
 
     let(:params) { {"per_page" => "10", "page" => "1", "status" => "active"}.with_indifferent_access }
-    let(:records) { double("records", current_page: 1, limit_value: 10) }
+    let(:records) { double("records", length: 10, current_page: 1, limit_value: 10) }
 
-    before { instance._count_total(key:, organization_id:, params:) { 99 } }
+    before do
+      travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
+      instance._count_total(key:, organization_id:, params:) { 99 }
+      travel(1.minute)
+    end
 
     it "uses cached count instead of records.total_count" do
       expect(result["total_count"]).to eq(99)
       expect(result["total_pages"]).to eq(10)
+      expect(result["total_count_cached_at"]).to eq("2026-12-15T10:00:00Z")
+    end
+
+    context "when the page is short" do
+      let(:records) { double("records", length: 3, total_count: 3, current_page: 1, limit_value: 10) }
+
+      before { travel(2.minutes) }
+
+      it "re-calculates from records" do
+        expect(result["total_count"]).to eq(3)
+        expect(result["total_pages"]).to eq(1)
+        expect(result["next_page"]).to be_nil
+        expect(result["total_count_cached_at"]).to eq("2026-12-15T10:03:00Z")
+      end
     end
   end
 
@@ -88,16 +106,25 @@ RSpec.describe Pagination do
     subject(:result) { instance.pagination_metadata(records, key:, organization_id:, params: query_params) }
 
     let(:query_params) { {"per_page" => "10", "page" => "10", "status" => "active"}.with_indifferent_access }
-    let(:records) { double("records", total_count: 105, current_page: 10, limit_value: 10) }
+    let(:records) { double("records", current_page: 10, limit_value: 10) }
 
     before do
+      travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
       instance._count_total(key: "invoices", organization_id:, params: query_params.merge("page" => "1")) { 99 }
       instance.params = ActionController::Parameters.new(query_params)
+      travel(1.minute)
+
+      # The count takes 3 seconds.
+      allow(records).to receive(:total_count) do
+        travel(3.seconds)
+        105
+      end
     end
 
-    it "re-calculates from records" do
+    it "re-calculates from records, stamped with the time the count started" do
       expect(result["total_count"]).to eq(105)
       expect(result["total_pages"]).to eq(11)
+      expect(result["total_count_cached_at"]).to eq("2026-12-15T10:01:00Z")
     end
   end
 
@@ -123,7 +150,7 @@ RSpec.describe Pagination do
       instance._count_total(key: "invoices", organization_id:, params: params_asc) { 77 }
 
       params_desc = {"metadata" => {"b" => "2", "a" => "1"}, "page" => "1", "per_page" => "10"}.with_indifferent_access
-      records = double("records", current_page: 1, limit_value: 10)
+      records = double("records", length: 10, current_page: 1, limit_value: 10)
       result = instance.pagination_metadata(records, key:, organization_id:, params: params_desc)
       expect(result["total_count"]).to eq(77)
     end
@@ -170,7 +197,7 @@ RSpec.describe Pagination do
     it "does not share cache across different queries" do
       params = {"per_page" => "10", "page" => "1", "status" => "active"}.with_indifferent_access
       instance._count_total(key: "invoices", organization_id:, params:) { 99 }
-      records = double("records", current_page: 1, limit_value: 10)
+      records = double("records", length: 10, current_page: 1, limit_value: 10)
       result = instance.pagination_metadata(records, key:, organization_id:, params:)
       expect(result["total_count"]).to eq(99)
 

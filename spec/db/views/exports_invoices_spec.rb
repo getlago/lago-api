@@ -12,6 +12,29 @@ RSpec.describe "exports_invoices view" do # rubocop:disable RSpec/DescribeClass
     ).to_a
   end
 
+  describe "wallet credits" do
+    it "keeps both wallet credits separate from legacy prepaid credit" do
+      invoice = create(:invoice, organization:, customer:, status: :finalized, invoice_type: :contract,
+        prepaid_credit_before_tax_amount_cents: 800, prepaid_credit_after_tax_amount_cents: 500)
+
+      expect(rows_for(invoice.id).sole).to include(
+        "prepaid_credit_amount_cents" => 0,
+        "wallet_credit_before_tax_amount_cents" => 800,
+        "wallet_credit_after_tax_amount_cents" => 500
+      )
+    end
+
+    it "keeps the original prepaid credit on subscription invoices" do
+      invoice = create(:invoice, organization:, customer:, status: :finalized, invoice_type: :subscription, prepaid_credit_amount_cents: 300)
+
+      expect(rows_for(invoice.id).sole).to include(
+        "prepaid_credit_amount_cents" => 300,
+        "wallet_credit_before_tax_amount_cents" => 0,
+        "wallet_credit_after_tax_amount_cents" => 0
+      )
+    end
+  end
+
   describe "deleted invoices" do
     # The Data Pipeline is upsert-only and cannot propagate a deletion. Filtering
     # deleted invoices out of the view dropped them from the feed entirely, so the

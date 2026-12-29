@@ -151,6 +151,28 @@ RSpec.describe PayInAdvanceArguments do
         expect(described_class.new(metered_item: segment_metered_item).billing_context.contract)
           .to eq(billing_segment.contract)
       end
+
+      context "when the segment card captured another timezone than its customer's" do
+        let(:customer) { build_stubbed(:customer, organization:, timezone: "America/New_York") }
+        let(:contract) { build_stubbed(:contract, organization:, customer:) }
+        let(:billing_timezone) { "Asia/Tokyo" }
+        let(:contract_rate_card) { build_stubbed(:contract_rate_card, organization:, contract:, billing_timezone:) }
+        let(:billing_segment) { build_stubbed(:billing_segment, organization:, customer:, contract:, contract_rate_card:) }
+
+        it "uses the card timezone" do
+          expect(described_class.new(metered_item: segment_metered_item).billing_context)
+            .to have_attributes(contract:, timezone: "Asia/Tokyo")
+        end
+
+        context "with a legacy card" do
+          let(:billing_timezone) { nil }
+
+          it "falls back to the customer timezone" do
+            expect(described_class.new(metered_item: segment_metered_item).billing_context.timezone)
+              .to eq("America/New_York")
+          end
+        end
+      end
     end
   end
 end

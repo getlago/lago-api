@@ -15,11 +15,12 @@ module V2
     expandable :contracts, serializer: ::V2::ContractSerializer, webhooks: true
     expandable :applied_invoice_custom_sections, serializer: ::V2::Invoices::AppliedInvoiceCustomSectionSerializer, webhooks: true
     expandable :error_details, serializer: ::V2::ErrorDetailSerializer, webhooks: true
+    expandable :applied_wallet_credits, serializer: ::V2::Invoices::AppliedWalletCreditSerializer
 
     def webhook_includes = model.credit_purchase? ? [:fees, *super] : super
 
     def serialize
-      {
+      payload = {
         lago_id: model.id,
         number: model.number,
         invoice_type:,
@@ -45,6 +46,11 @@ module V2
         pdf_url: model.file_url,
         xml_url: model.xml_url
       }
+      if model.contract?
+        payload[:wallet_credit_before_tax_amount_cents] = model.prepaid_credit_before_tax_amount_cents
+        payload[:wallet_credit_after_tax_amount_cents] = model.prepaid_credit_after_tax_amount_cents
+      end
+      payload
     end
 
     private
@@ -76,6 +82,10 @@ module V2
 
     def error_details
       model.error_details.order(:created_at, :id)
+    end
+
+    def applied_wallet_credits
+      InvoiceAppliedWalletCreditsQuery.call!(invoice: model).applied_wallet_credits
     end
   end
 end

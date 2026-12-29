@@ -32,8 +32,36 @@ RSpec.describe PaymentMethods::CreateFromProviderService do
         allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock)
       end
 
-      it "raises a lock acquisition failure" do
+      it "raises a lock acquisition failure and rolls back the payment method" do
         expect { create_service.call }.to raise_error(BaseService::LockAcquisitionFailure)
+        expect(customer.payment_methods.where(provider_method_id:)).to be_empty
+      end
+    end
+
+    context "when the customer already has a default payment method" do
+      let(:existing_default) { create(:payment_method, customer:, payment_provider_customer: nil, is_default: true) }
+
+      before { existing_default }
+
+      it "sets the payment method as the customer default" do
+        result = create_service.call
+
+        expect(result.payment_method.is_default).to be(true)
+        expect(existing_default.reload.is_default).to be(false)
+      end
+
+      context "with set_as_default: false" do
+        subject(:create_service) do
+          described_class.new(customer:, params:, provider_method_id:, payment_provider_id:, payment_provider_customer:, set_as_default: false)
+        end
+
+        it "does not change the customer default" do
+          result = create_service.call
+
+          expect(result.payment_method).to be_persisted
+          expect(result.payment_method.is_default).to be(false)
+          expect(existing_default.reload.is_default).to be(true)
+        end
       end
     end
 

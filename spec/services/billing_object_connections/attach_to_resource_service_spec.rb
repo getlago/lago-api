@@ -138,8 +138,28 @@ RSpec.describe BillingObjectConnections::AttachToResourceService do
 
       it "fails with connection_not_found" do
         expect(result).not_to be_success
+        expect(result.billing_object_connections).to be_nil
         expect(result.error.messages[:connections]).to include("connection_not_found")
       end
+
+      it "does not persist anything" do
+        expect { result }.not_to change(BillingObjectConnection, :count)
+      end
+    end
+
+    context "when the resource has no customer" do
+      let(:resource) { build(:wallet, customer: nil, organization:) }
+      let(:params) { {connections: {tax: {behavior: "skip"}}} }
+
+      it "fails with customer not found" do
+        expect { result }.not_to change(BillingObjectConnection, :count)
+        expect(result).not_to be_success
+        expect(result.error.error_code).to eq("customer_not_found")
+      end
+    end
+
+    context "when the behavior is unknown" do
+      let(:params) { {connections: {tax: {behavior: "whatever"}}} }
 
       it "does not persist anything" do
         expect { result }.not_to change(BillingObjectConnection, :count)

@@ -185,6 +185,245 @@ RSpec.describe "Independent charge and filter management", :premium do
       expect(charge.filters.count).to eq(1)
       expect(charge.filters.first.invoice_display_name).to eq("Updated Filter")
     end
+
+    context "when the plan has a subscription with a draft invoice" do
+      include_context "with webhook tracking"
+
+      # SendWebhookJob is only enqueued for an organization with a webhook endpoint.
+      let(:organization) { create(:organization, webhook_url:) }
+      let(:customer) { create(:customer, organization:, invoice_grace_period: 3) }
+      let(:other_customer) { create(:customer, organization:, invoice_grace_period: 3) }
+      let(:add_on) { create(:add_on, organization:) }
+      let(:webhook_url) { "https://webhooks.example.com/lago" }
+      let(:plan_params) do
+        {
+          name: "Notified Plan",
+          code: "notified_plan",
+          interval: "monthly",
+          amount_cents: 10_000,
+          amount_currency: "EUR",
+          pay_in_advance: false,
+          charges: []
+        }
+      end
+      let(:charge_params) do
+        {
+          billable_metric_id: billable_metric.id,
+          charge_model: "standard",
+          code: "notified_charge",
+          pay_in_advance: false,
+          properties: {amount: "10"}
+        }
+      end
+      let(:filter_params) { {invoice_display_name: "US", properties: {amount: "5"}, values: {region: ["us"]}} }
+      let(:fixed_charge_params) do
+        {add_on_id: add_on.id, code: "notified_fixed_charge", charge_model: "standard", units: 1, properties: {amount: "10"}}
+      end
+      let(:plan) { organization.plans.find_by!(code: "notified_plan") }
+      let(:draft_invoice) { customer.invoices.sole }
+      let(:other_draft_invoice) { other_customer.invoices.sole }
+
+      before do
+        travel_to(DateTime.new(2023, 1, 8, 8)) do
+          create_plan(plan_params)
+          create_plan(plan_params.merge(name: "Other Plan", code: "other_plan"))
+          create_subscription({external_customer_id: customer.external_id, external_id: "sub_notified", plan_code: "notified_plan"})
+          create_subscription({external_customer_id: other_customer.external_id, external_id: "sub_other", plan_code: "other_plan"})
+        end
+
+        travel_to(DateTime.new(2023, 2, 1, 6)) { perform_billing }
+        travel_to(DateTime.new(2023, 2, 2, 8))
+      end
+
+      # Each call must enqueue exactly one plan.updated, for this plan only, and flag only this plan's draft.
+      shared_examples "a single plan.updated for the plan" do
+        before do
+          draft_invoice.update!(ready_to_be_refreshed: false)
+          clear_enqueued_jobs
+        end
+
+        it "enqueues one plan.updated for the plan and flags only its draft invoice" do
+          expect(draft_invoice).to be_draft
+          expect(other_draft_invoice).to be_draft
+
+          expect { independent_call }
+            .to have_enqueued_job(SendWebhookJob).with("plan.updated", anything).exactly(:once)
+            .and have_enqueued_job(SendWebhookJob).with("plan.updated", plan).exactly(:once)
+
+          perform_enqueued_jobs(only: Plans::FlagDraftInvoicesForRefreshJob)
+
+          expect(draft_invoice.reload.ready_to_be_refreshed).to be(true)
+          expect(other_draft_invoice.reload.ready_to_be_refreshed).to be(false)
+        end
+      end
+
+      context "when a charge is created" do
+        subject(:independent_call) { create_plan_charge(plan, charge_params, perform_jobs: false) }
+
+        it_behaves_like "a single plan.updated for the plan"
+      end
+
+      context "with an existing charge" do
+        # The creation's jobs run and its webhooks are forgotten, so an example only sees the webhooks of its own call.
+        before do
+          create_plan_charge(plan, charge_params)
+          webhooks_sent.clear
+        end
+
+        context "when the charge is updated" do
+          subject(:independent_call) do
+            update_plan_charge(plan, "notified_charge", {charge_model: "standard", properties: {amount: "20"}}, perform_jobs: false)
+          end
+
+          it_behaves_like "a single plan.updated for the plan"
+
+          it "sends a plan.updated webhook rendering the updated charge" do
+            update_plan_charge(plan, "notified_charge", {charge_model: "standard", properties: {amount: "20"}})
+
+            charges = webhooks_sent.select { it[:webhook_type] == "plan.updated" }.sole.dig(:plan, :charges)
+            expect(charges.map { it.slice("code", "properties") }).to eq([{"code" => "notified_charge", "properties" => {"amount" => "20"}}])
+          end
+        end
+
+        context "when the charge is destroyed" do
+          subject(:independent_call) { delete_plan_charge(plan, "notified_charge", perform_jobs: false) }
+
+          it_behaves_like "a single plan.updated for the plan"
+
+          it "sends a plan.updated webhook rendering the plan without the charge" do
+            delete_plan_charge(plan, "notified_charge")
+
+            expect(webhooks_sent.select { it[:webhook_type] == "plan.updated" }.sole.dig(:plan, :charges)).to eq([])
+          end
+        end
+
+        context "when a filter is created" do
+          subject(:independent_call) { create_plan_charge_filter(plan, "notified_charge", filter_params, perform_jobs: false) }
+
+          it_behaves_like "a single plan.updated for the plan"
+        end
+
+        context "with an existing filter" do
+          let(:filter_id) { plan.charges.find_by!(code: "notified_charge").filters.sole.id }
+
+          before { create_plan_charge_filter(plan, "notified_charge", filter_params, perform_jobs: false) }
+
+          context "when the filter is updated" do
+            subject(:independent_call) do
+              update_plan_charge_filter(plan, "notified_charge", filter_id, {properties: {amount: "6"}}, perform_jobs: false)
+            end
+
+            it_behaves_like "a single plan.updated for the plan"
+          end
+
+          context "when the filter is destroyed" do
+            subject(:independent_call) { delete_plan_charge_filter(plan, "notified_charge", filter_id, perform_jobs: false) }
+
+            it_behaves_like "a single plan.updated for the plan"
+          end
+        end
+      end
+
+      context "when a fixed charge is created" do
+        subject(:independent_call) do
+          post_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges", {fixed_charge: fixed_charge_params})
+        end
+
+        it_behaves_like "a single plan.updated for the plan"
+      end
+
+      context "with an existing fixed charge" do
+        before do
+          post_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges", {fixed_charge: fixed_charge_params})
+        end
+
+        context "when the fixed charge is updated" do
+          subject(:independent_call) do
+            put_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges/notified_fixed_charge", {
+              fixed_charge: {units: 2, properties: {amount: "10"}}
+            })
+          end
+
+          it_behaves_like "a single plan.updated for the plan"
+        end
+
+        context "when the fixed charge is destroyed" do
+          subject(:independent_call) do
+            delete_with_token(organization, "/api/v1/plans/#{plan.code}/fixed_charges/notified_fixed_charge")
+          end
+
+          it_behaves_like "a single plan.updated for the plan"
+        end
+      end
+
+      # A full plan update runs the same charge services internally: they must not add a webhook of their own.
+      context "when the plan is updated with charges, filters and fixed charges" do
+        subject(:independent_call) do
+          update_plan(plan, {
+            charges: [charge_params.merge(filters: [filter_params])],
+            fixed_charges: [fixed_charge_params]
+          }, perform_jobs: false)
+        end
+
+        it_behaves_like "a single plan.updated for the plan"
+      end
+
+      # Plan creation runs the same charge services internally: it sends plan.created and no plan.updated.
+      context "when a plan is created with charges, filters and fixed charges" do
+        let(:created_plan) { organization.plans.find_by!(code: "created_plan") }
+
+        before { clear_enqueued_jobs }
+
+        it "enqueues no plan.updated until a charge of the new plan is updated independently" do
+          expect do
+            create_plan(plan_params.merge(
+              name: "Created Plan",
+              code: "created_plan",
+              charges: [charge_params.merge(filters: [filter_params])],
+              fixed_charges: [fixed_charge_params]
+            ), perform_jobs: false)
+          end.to have_enqueued_job(SendWebhookJob).with("plan.created", anything).exactly(:once)
+            .and not_have_enqueued_job(SendWebhookJob).with("plan.updated", anything)
+
+          expect(created_plan.charges.sole.filters.count).to eq(1)
+          expect(created_plan.fixed_charges.count).to eq(1)
+
+          expect do
+            update_plan_charge(created_plan, "notified_charge", {charge_model: "standard", properties: {amount: "20"}}, perform_jobs: false)
+          end.to have_enqueued_job(SendWebhookJob).with("plan.updated", anything).exactly(:once)
+            .and have_enqueued_job(SendWebhookJob).with("plan.updated", created_plan).exactly(:once)
+        end
+      end
+
+      # Subscription-level overrides run the plan-level filter services internally on the override plan: they stay silent.
+      context "when a subscription overrides a charge filter of the plan" do
+        let(:subscription) { organization.subscriptions.find_by!(external_id: "sub_notified") }
+        let(:filter_id) { plan.charges.find_by!(code: "notified_charge").filters.sole.id }
+        let(:eu_filter_params) { {invoice_display_name: "EU", properties: {amount: "8"}, values: {region: ["eu"]}} }
+
+        before do
+          create_plan_charge(plan, charge_params, perform_jobs: false)
+          create_plan_charge_filter(plan, "notified_charge", filter_params, perform_jobs: false)
+          clear_enqueued_jobs
+        end
+
+        it "notifies the plan-level filter write and none of the subscription-level ones" do
+          expect do
+            update_plan_charge_filter(plan, "notified_charge", filter_id, {properties: {amount: "6"}}, perform_jobs: false)
+          end.to have_enqueued_job(SendWebhookJob).with("plan.updated", plan).exactly(:once)
+
+          expect do
+            update_subscription_charge_filter(subscription, "notified_charge", filter_id, {properties: {amount: "7"}}, perform_jobs: false)
+            create_subscription_charge_filter(subscription, "notified_charge", eu_filter_params, perform_jobs: false)
+
+            override_filter = subscription.reload.plan.charges.find_by!(code: "notified_charge").filters.find_by!(invoice_display_name: "EU")
+            delete_subscription_charge_filter(subscription, "notified_charge", override_filter.id, perform_jobs: false)
+          end.not_to have_enqueued_job(SendWebhookJob).with("plan.updated", anything)
+
+          expect(subscription.reload.plan.parent_id).to eq(plan.id)
+        end
+      end
+    end
   end
 
   describe "Subscription level: updating charges and filters with overrides" do

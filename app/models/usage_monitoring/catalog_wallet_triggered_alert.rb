@@ -60,6 +60,7 @@ end
 # Indexes
 #
 #  idx_catalog_wallet_triggered_alerts_catalog_wallet_alert_id  (catalog_wallet_alert_id)
+#  idx_catalog_wallet_triggered_alerts_catalog_wallet_id        (catalog_wallet_id)
 #  idx_catalog_wallet_triggered_alerts_organization_id          (organization_id)
 #
 # Foreign Keys

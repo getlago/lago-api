@@ -21,5 +21,6 @@ RSpec.describe Types::Taxes::Object do
     expect(subject).to have_field(:customers_count).of_type("Int!")
     expect(subject).to have_field(:plans_count).of_type("Int!")
     expect(subject).to have_field(:auto_generated).of_type("Boolean!")
+    expect(subject).to have_field(:integration_mappings).of_type("[Mapping!]")
   end
 end

@@ -58,6 +58,7 @@ module Lago
         kafka_bootstrap_servers: ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"],
         kafka_raw_events_topic: ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"],
         kafka_product_raw_events_topic: ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"],
+        kafka_activity_logs_topic: ENV["LAGO_KAFKA_ACTIVITY_LOGS_TOPIC"],
         local: Rails.env.local?
       )
         unless accepted_value?(value)
@@ -82,7 +83,8 @@ module Lago
             clickhouse_enabled,
             "LAGO_KAFKA_BOOTSTRAP_SERVERS" => kafka_bootstrap_servers,
             "LAGO_KAFKA_RAW_EVENTS_TOPIC" => kafka_raw_events_topic,
-            "LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC" => kafka_product_raw_events_topic
+            "LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC" => kafka_product_raw_events_topic,
+            "LAGO_KAFKA_ACTIVITY_LOGS_TOPIC" => kafka_activity_logs_topic
           )
         end
       end
@@ -112,7 +114,9 @@ module Lago
 
       # Every self-serve organization uses the ClickHouse event store, which only Kafka feeds, and billing v2, whose
       # events go to the product topic: without them, the API accepts events and stores them nowhere, or where billing
-      # v2 does not read them. Development and test may run without them.
+      # v2 does not read them. Each organization's billing volume is billed from its invoice activity logs, which are
+      # published only with the activity logs topic: without it, that volume is never billed. Development and test may
+      # run without them.
       def validate_event_pipeline!(clickhouse_enabled, kafka_settings)
         # Only "true" passes: the event store reads any non-empty value as on, so a spelling that a boolean reads as
         # off ("false", "0") or a blank one would let the deploy boot with the two disagreeing.

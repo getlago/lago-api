@@ -28,6 +28,7 @@ module PlanWallets
         plan_wallet.credit_allocations.update_all(deleted_at:, updated_at: deleted_at) # rubocop:disable Rails/SkipsModelValidations
         UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(plan_wallets: plan_wallet)
         plan_wallet.discard!
+        CatalogWallets::Webhooks.enqueue_after_commit("plan_wallet.deleted", plan_wallet) if emit_events
       end
 
       result.plan_wallet = plan_wallet

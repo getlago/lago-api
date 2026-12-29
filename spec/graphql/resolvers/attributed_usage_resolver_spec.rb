@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: true} do
+RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: true do
   subject(:result) do
     execute_graphql(
       current_user: membership.user,
@@ -69,8 +69,8 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     ]
   end
 
-  def create_event(code:, value:, labels:, properties: {})
-    Clickhouse::EventsEnriched.create!(
+  def event_attributes(code:, value:, labels:, properties: {})
+    {
       organization_id: organization.id,
       external_subscription_id: subscription.external_id,
       code:,
@@ -80,7 +80,7 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
       attribution_labels: labels,
       value: value.to_s,
       decimal_value: value
-    )
+    }
   end
 
   def rows_summary
@@ -92,7 +92,8 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: {clean_before: tr
     create(:flat_usage_attribution_type, organization:, code: "model")
     tokens_charge
     requests_charge
-    events.each { create_event(**it) }
+    rows = events.map { event_attributes(**it) }
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   it_behaves_like "requires current user"

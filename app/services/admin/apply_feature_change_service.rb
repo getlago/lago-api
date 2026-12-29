@@ -47,7 +47,7 @@ module Admin
         audit_log.validate!
 
         update_feature!
-        sync = ::Organizations::SyncSandboxSettingsService.call!(organization:, actor:)
+        sync = ::Organizations::SyncSandboxSettingsService.call!(organization:)
         mirrored = mirrored_changes(sync.changes)
         # Shared with the rows of the sandbox copy, which the Slack message names: set from what the sync changed.
         audit_log.batch_id ||= SecureRandom.uuid if mirrored.any?

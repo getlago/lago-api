@@ -18,6 +18,8 @@ module Entitlement
 
     # Newest first, ties by id, as Feature#ordered_privileges.
     scope :newest_first, -> { order(created_at: :desc, id: :asc) }
+    # The join hides the entitlement of a discarded feature, so lookups by code answer it not found.
+    scope :for_feature_code, ->(code) { joins(:feature).where(entitlement_features: {code:}) }
 
     validates_with ParentPresenceValidator,
       parents: %i[plan catalog_plan subscription contract],
@@ -60,6 +62,7 @@ end
 #  idx_unique_feature_per_plan                               (entitlement_feature_id,plan_id) UNIQUE WHERE (deleted_at IS NULL)
 #  idx_unique_feature_per_subscription                       (entitlement_feature_id,subscription_id) UNIQUE WHERE (deleted_at IS NULL)
 #  index_entitlement_entitlements_on_catalog_plan_id         (catalog_plan_id)
+#  index_entitlement_entitlements_on_contract_id             (contract_id) WHERE (contract_id IS NOT NULL)
 #  index_entitlement_entitlements_on_entitlement_feature_id  (entitlement_feature_id)
 #  index_entitlement_entitlements_on_organization_id         (organization_id)
 #  index_entitlement_entitlements_on_plan_id                 (plan_id)

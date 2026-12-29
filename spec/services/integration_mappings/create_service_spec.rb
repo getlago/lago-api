@@ -105,6 +105,51 @@ RSpec.describe IntegrationMappings::CreateService do
           end
         end
       end
+
+      context "with a Tax" do
+        let(:integration) { create(:xero_integration, organization:) }
+        let(:tax) { create(:tax, organization:) }
+        let(:create_args) do
+          {
+            mappable_type: "Tax",
+            mappable_id: tax.id,
+            integration_id: integration.id,
+            external_id: "OUTPUT2"
+          }
+        end
+
+        it "creates the integration mapping" do
+          expect { service_call }.to change(IntegrationMappings::XeroMapping, :count).by(1)
+
+          expect(service_call.integration_mapping).to have_attributes(
+            organization:,
+            integration:,
+            mappable: tax,
+            external_id: "OUTPUT2"
+          )
+        end
+
+        context "when the Tax belongs to another organization" do
+          let(:other_organization) { create(:organization) }
+          let(:tax) { create(:tax, organization: other_organization) }
+
+          it "returns a not found error" do
+            expect(service_call).not_to be_success
+            expect(service_call.error).to be_a(BaseService::NotFoundFailure)
+            expect(service_call.error.message).to eq("tax_not_found")
+          end
+        end
+
+        context "when the integration is not Xero" do
+          let(:integration) { create(:netsuite_integration, organization:) }
+
+          it "returns a validation error" do
+            expect(service_call).not_to be_success
+            expect(service_call.error).to be_a(BaseService::ValidationFailure)
+            expect(service_call.error.messages[:mappable_type]).to eq(["value_is_invalid"])
+          end
+        end
+      end
     end
 
     context "when the integration belongs to another organization" do
@@ -132,6 +177,52 @@ RSpec.describe IntegrationMappings::CreateService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.message).to eq("integration_not_found")
+      end
+    end
+
+    context "with a Fonoa integration" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:tax_code) { create(:integration_item, integration:, item_type: :tax) }
+      let(:create_args) do
+        {
+          mappable_type: "AddOn",
+          mappable_id: add_on.id,
+          integration_id: integration.id,
+          external_id: tax_code.external_id
+        }
+      end
+
+      it "stores the tax code" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.integration_mapping).to be_a(IntegrationMappings::FonoaMapping)
+        expect(result.integration_mapping.reload.external_id).to eq(tax_code.external_id)
+      end
+
+      context "when the code is not a stored tax code" do
+        let(:create_args) do
+          {mappable_type: "AddOn", mappable_id: add_on.id, integration_id: integration.id, external_id: "unknown-code"}
+        end
+
+        it "returns a validation error and creates nothing" do
+          expect { service_call }.not_to change(IntegrationMappings::BaseMapping, :count)
+          expect(service_call.error.messages[:external_id]).to eq(["value_is_invalid"])
+        end
+      end
+    end
+
+    context "with an Anrok integration and a free text id" do
+      let(:integration) { create(:anrok_integration, organization:) }
+      let(:create_args) do
+        {mappable_type: "AddOn", mappable_id: add_on.id, integration_id: integration.id, external_id: "xx_123"}
+      end
+
+      it "saves the mapping" do
+        result = service_call
+
+        expect(result).to be_success
+        expect(result.integration_mapping.reload.external_id).to eq("xx_123")
       end
     end
   end

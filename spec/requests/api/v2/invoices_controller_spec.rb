@@ -31,7 +31,7 @@ RSpec.describe Api::V2::InvoicesController do
 
       expect(response).to have_http_status(:success)
       expect(json[:invoices].sole).to include(lago_id: contract_invoice.id, invoice_type: "contract", external_customer_id: customer.external_id)
-      expect(json[:invoices].sole).not_to have_key(:fees)
+      expect(json[:invoices].sole).not_to include(:fees, :applied_wallet_credits)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
@@ -188,8 +188,9 @@ RSpec.describe Api::V2::InvoicesController do
       subject
 
       expect(response).to have_http_status(:success)
-      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract")
-      expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts)
+      expect(json[:invoice]).to include(lago_id: contract_invoice.id, invoice_type: "contract",
+        wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 0)
+      expect(json[:invoice]).not_to include(:fees, :applied_taxes, :customer, :contracts, :applied_wallet_credits)
     end
 
     context "when the invoice is a credit purchase invoice" do
@@ -239,7 +240,8 @@ RSpec.describe Api::V2::InvoicesController do
     subject { get_with_token(organization, "/api/v2/invoices/#{invoice_id}", {expands: names}) }
 
     let(:invoice_id) { contract_invoice.id }
-    let(:names) { %w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details] }
+    let(:names) { allowed_expansion_names }
+    let(:allowed_expansion_names) { %w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details applied_wallet_credits] }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract: create(:contract, organization:, customer:)) }
     let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card: contract_rate_card.rate_card) }
     let(:fee_attributes) do
@@ -265,13 +267,159 @@ RSpec.describe Api::V2::InvoicesController do
       subject
 
       expect(response).to have_http_status(:ok)
-      expect(json[:invoice].keys.last(6)).to eq(names.map(&:to_sym))
+      expect(json[:invoice].keys.last(names.size)).to eq(names.map(&:to_sym))
       expect(json[:invoice][:fees].map { it[:lago_id] }).to eq([fee.id])
       expect(json[:invoice][:fees].sole).not_to have_key(:applied_taxes)
       expect(json[:invoice][:applied_taxes].map { it[:lago_id] }).to eq([applied_tax.id])
       expect(json[:invoice][:customer]).to include(lago_id: customer.id, external_id: customer.external_id)
       expect(json[:invoice][:contracts].map { it[:lago_id] }).to eq([contract_rate_card.contract_id])
-      expect(json[:invoice]).to include(applied_invoice_custom_sections: [], error_details: [])
+      expect(json[:invoice]).to include(applied_invoice_custom_sections: [], error_details: [], applied_wallet_credits: [])
+    end
+
+    context "with applied_wallet_credits requested" do
+      let(:names) { %w[applied_wallet_credits] }
+
+      it "returns an empty list when no wallet paid the invoice" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:invoice][:applied_wallet_credits]).to eq([])
+      end
+
+      context "when free and purchased credits from a wallet paid the invoice" do
+        let(:customer) { create(:customer, organization:, currency: "USD") }
+        let(:contract_invoice) do
+          create(:invoice, organization:, customer:, invoice_type: :contract, currency: customer.currency, fees_amount_cents: 5_000,
+            sub_total_excluding_taxes_amount_cents: 5_000, sub_total_including_taxes_amount_cents: 5_000,
+            prepaid_credit_after_tax_amount_cents: 3_275, total_amount_cents: 1_725)
+        end
+        let(:fee) do
+          create(:fee, **fee_attributes, amount_currency: customer.currency, amount_cents: 5_000, precise_amount_cents: 5_000,
+            taxes_amount_cents: 0, taxes_precise_amount_cents: 0, precise_wallet_coverage_after_tax_amount_cents: 3_275)
+        end
+        let(:wallet) do
+          create(:catalog_wallet, organization:, customer:, contract: contract_rate_card.contract, code: "api_credits",
+            tax_application: "tax_on_consumption")
+        end
+        let(:outbound) do
+          create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: wallet, invoice: contract_invoice,
+            credit_amount_cents: 3_275)
+        end
+        let(:free_credit) { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, remaining_credit_amount_cents: 8_750) }
+        let(:purchased_credit) do
+          create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, purchase_amount_cents: 8_000, remaining_credit_amount_cents: 7_975)
+        end
+        let(:serialized_wallet_credits) do
+          [{
+            lago_wallet_id: wallet.id,
+            wallet_code: "api_credits",
+            tax_application: "tax_on_consumption",
+            free_credit_amount: "12.50",
+            purchased_credit_amount: "20.25",
+            total_credit_amount: "32.75"
+          }]
+        end
+
+        before do
+          create(:catalog_wallet_consumption, organization:, inbound_transaction: free_credit, outbound_transaction: outbound, fee:,
+            credit_amount_cents: 1_250)
+          create(:catalog_wallet_consumption, organization:, inbound_transaction: purchased_credit, outbound_transaction: outbound, fee:,
+            credit_amount_cents: 2_025)
+        end
+
+        context "when fees are also requested" do
+          let(:names) { %w[fees applied_wallet_credits] }
+
+          it "embeds both expansions" do
+            subject
+
+            expect(response).to have_http_status(:ok)
+            expect(json[:invoice][:applied_wallet_credits]).to eq(serialized_wallet_credits)
+            expect(json[:invoice][:fees].map { it[:lago_id] }).to eq([fee.id])
+          end
+        end
+
+        context "when the organization has the api_permissions premium integration", :premium do
+          let(:api_key) { organization.api_keys.first }
+          let(:permissions) { {"invoice" => ["read"]} }
+
+          before do
+            organization.update!(premium_integrations: organization.premium_integrations.including("api_permissions"))
+            api_key.update!(permissions:)
+          end
+
+          it "refuses the expansion for a key that can only read invoices" do
+            subject
+
+            expect(response).to have_http_status(:forbidden)
+            expect(json).to eq(code: "read_action_not_allowed_for_contract_wallet", details: [])
+          end
+
+          context "without the expansion" do
+            subject { get_with_token(organization, "/api/v2/invoices/#{invoice_id}") }
+
+            it "returns the invoice to the invoice-only key" do
+              subject
+
+              expect(response).to have_http_status(:ok)
+              expect(json[:invoice][:lago_id]).to eq(contract_invoice.id)
+              expect(json[:invoice]).not_to have_key(:applied_wallet_credits)
+            end
+          end
+
+          context "when the key can also read contract wallets" do
+            let(:permissions) { {"invoice" => ["read"], "contract_wallet" => ["read"]} }
+
+            it "returns the wallet's credit split as decimal strings without including fees" do
+              subject
+
+              expect(response).to have_http_status(:ok)
+              expect(json[:invoice][:applied_wallet_credits]).to eq(serialized_wallet_credits)
+              expect(json[:invoice]).not_to have_key(:fees)
+            end
+          end
+        end
+      end
+    end
+
+    it "shows the same wallet deductions on the invoice and its fully paid fee" do
+      contract_invoice.update!(fees_amount_cents: 3_000, prepaid_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 1_000, sub_total_including_taxes_amount_cents: 1_000,
+        prepaid_credit_after_tax_amount_cents: 1_000, total_amount_cents: 0)
+      fee.update!(amount_cents: 3_000, precise_amount_cents: 3_000, taxes_amount_cents: 0,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
+
+      subject
+
+      deductions = {
+        wallet_credit_before_tax_amount_cents: 2_000,
+        sub_total_excluding_taxes_amount_cents: 3_000 - 2_000,
+        wallet_credit_after_tax_amount_cents: 1_000
+      }
+      expect(json[:invoice]).to include(deductions.merge(total_amount_cents: 3_000 - 2_000 - 1_000))
+      expect(json[:invoice][:fees].sole).to include(deductions.merge(total_amount_cents: 3_000, total_after_credits_amount_cents: 0))
+    end
+
+    context "when a card payment settles the invoice after wallet credit" do
+      let(:contract_invoice) do
+        create(:invoice, organization:, customer:, invoice_type: :contract, payment_status: :succeeded,
+          fees_amount_cents: 10_000, prepaid_credit_before_tax_amount_cents: 5_000,
+          sub_total_excluding_taxes_amount_cents: 5_000, taxes_amount_cents: 1_000,
+          sub_total_including_taxes_amount_cents: 6_000, total_amount_cents: 6_000, total_paid_amount_cents: 6_000)
+      end
+      let(:fee) do
+        create(:fee, **fee_attributes, amount_cents: 10_000, precise_amount_cents: 10_000,
+          precise_wallet_coverage_before_tax_amount_cents: 5_000, taxes_amount_cents: 1_000)
+      end
+
+      it "keeps the fee total after credits separate from the outstanding invoice balance" do
+        subject
+
+        expect(json[:invoice][:total_due_amount_cents]).to eq(0)
+        line = json[:invoice][:fees].sole
+        expect(line).to include(total_amount_cents: 10_000 + 1_000, total_after_credits_amount_cents: 10_000 - 5_000 + 1_000)
+        expect(line).not_to have_key(:total_due_amount_cents)
+      end
     end
 
     context "with more fees than an expansion holds" do
@@ -372,24 +520,26 @@ RSpec.describe Api::V2::InvoicesController do
         subject
 
         expect(response).to have_http_status(:bad_request)
-        expect(json[:code]).to eq("invalid_expand")
-        expect(json[:details].sole).to include(field: "expands", meta: include(invalid_values: %w[subscriptions]))
+        expect(json).to eq(
+          code: "invalid_expand",
+          details: [{code: "invalid_expand", field: "expands", meta: {invalid_values: %w[subscriptions], allowed_values: allowed_expansion_names}}]
+        )
       end
     end
 
     context "when listing invoices" do
-      subject { get_with_token(organization, "/api/v2/invoices", {expands: %w[fees], limit: 0}) }
+      subject { get_with_token(organization, "/api/v2/invoices", {expands: %w[fees applied_wallet_credits], limit: 0}) }
 
       it "refuses the expansion before reading the pagination" do
         subject
 
         expect(response).to have_http_status(:bad_request)
-        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[fees]}}])
+        expect(json[:details]).to eq([{code: "action_not_expandable", field: "expands", meta: {invalid_values: %w[fees applied_wallet_credits]}}])
       end
     end
 
     context "when voiding the invoice" do
-      subject { post_with_token(organization, "/api/v2/invoices/#{contract_invoice.id}/void?expands[]=fees") }
+      subject { post_with_token(organization, "/api/v2/invoices/#{contract_invoice.id}/void?expands[]=applied_wallet_credits") }
 
       it "refuses the expansion before voiding it" do
         subject
@@ -885,6 +1035,17 @@ RSpec.describe Api::V2::InvoicesController do
           details: [{code: "value_is_invalid", field: "payment_status", meta: {allowed_values: %w[pending succeeded failed]}}]
         )
         expect(invoice.reload).to be_payment_pending
+      end
+    end
+
+    context "when the invoice is a credit purchase hidden until its payment" do
+      let(:invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+
+      it "returns a not found error without settling it" do
+        expect { subject }.not_to change { invoice.reload.attributes }
+
+        expect(response).to be_v2_not_found_error("invoice")
+        expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
       end
     end
 

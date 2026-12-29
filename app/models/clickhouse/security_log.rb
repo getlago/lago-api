@@ -9,6 +9,7 @@ module Clickhouse
       integration
       organization
       role
+      scim_token
       user
       webhook_endpoint
     ].freeze
@@ -28,6 +29,8 @@ module Clickhouse
       role.created
       role.deleted
       role.updated
+      scim_token.created
+      scim_token.deleted
       user.added
       user.deleted
       user.new_device_logged_in

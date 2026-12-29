@@ -22,4 +22,14 @@ RSpec.describe DailyUsages::FillFromInvoiceJob do
         .with(invoice:, subscriptions: [subscription]).once
     end
   end
+
+  context "when the database raises an error" do
+    it "retries the job" do
+      allow(DailyUsages::FillFromInvoiceService).to receive(:call)
+        .and_raise(ActiveRecord::StatementInvalid.new("PG::ConnectionBad"))
+
+      expect { compute_job.perform_now(invoice:, subscriptions: [subscription]) }
+        .to have_enqueued_job(described_class).with(invoice:, subscriptions: [subscription])
+    end
+  end
 end

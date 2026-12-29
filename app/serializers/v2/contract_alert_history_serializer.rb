@@ -20,6 +20,7 @@ module V2
         current_value: model.current_value,
         previous_value: model.previous_value,
         scope: scope_of(alert),
+        window: {type: alert.window_type},
         **event_payload
       }
     end

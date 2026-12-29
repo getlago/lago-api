@@ -54,28 +54,50 @@ describe Contracts::MaterializeWalletsService do
     expect(capture_sql { result }).to include(a_string_matching(/FROM "plan_wallets".*FOR SHARE/m))
   end
 
+  context "with subscribers to wallet creation" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:tax) { create(:tax, organization:) }
+    let(:product) { create(:product, organization:) }
+
+    before do
+      contract
+      [plan_wallet, *create_list(:plan_wallet, 3, organization:, catalog_plan:)].each do |template|
+        create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet: template, selector_type: "product", fee_type: nil, product:)
+        create(:catalog_wallet_applied_tax, :plan_level, organization:, plan_wallet: template, tax:)
+      end
+    end
+
+    it "loads subscriptions and webhook associations in batches" do
+      sql = capture_sql { result }
+
+      expect(sql.grep(/FROM "webhook_endpoints".*ANY/).size).to eq(1)
+      expect(sql.grep(/FROM "products"/).size).to eq(1)
+      expect(sql.grep(/FROM "taxes"/).size).to be <= 2
+      expect(sql.grep(/FROM "item_metadata"/).size).to eq(2) # One for templates and one for the copies.
+      perform_enqueued_jobs(only: SendWebhookJob)
+      expect(organization.webhooks.pluck(:object_id)).to match_array(result.wallets.map(&:id))
+    end
+  end
+
   context "when the template has a scope" do
-    let(:product_category) { create(:product_category, organization:) }
     let(:product) { create(:product, organization:) }
     let(:product_filter) { create(:product_filter, organization:) }
 
     before do
       create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:)
-      create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_category", fee_type: nil, product_category:)
       create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product", fee_type: nil, product:, with_product_filters: true)
       create(:catalog_wallet_selector, :plan_level, organization:, plan_wallet:, selector_type: "product_filters", fee_type: nil, product_filter:)
     end
 
     it "copies each selector onto the contract's wallet" do
-      expect { result }.to change(CatalogWalletSelector, :count).by(4)
+      expect { result }.to change(CatalogWalletSelector, :count).by(3)
 
       selectors = result.wallets.sole.selectors
-      expect(selectors.map { [it.selector_type, it.fee_type, it.product_category, it.product, it.product_filter, it.with_product_filters] })
+      expect(selectors.map { [it.selector_type, it.fee_type, it.product, it.product_filter, it.with_product_filters] })
         .to contain_exactly(
-          ["fee_type", "metered", nil, nil, nil, false],
-          ["product_category", nil, product_category, nil, nil, false],
-          ["product", nil, nil, product, nil, true],
-          ["product_filters", nil, nil, nil, product_filter, false]
+          ["fee_type", "metered", nil, nil, false],
+          ["product", nil, product, nil, true],
+          ["product_filters", nil, nil, product_filter, false]
         )
       expect(selectors.map(&:organization)).to all(eq(organization))
       expect(selectors.map(&:plan_wallet_id)).to all(be_nil)
@@ -84,7 +106,7 @@ describe Contracts::MaterializeWalletsService do
     it "keeps the template's own selectors" do
       result
 
-      expect(plan_wallet.selectors.count).to eq(4)
+      expect(plan_wallet.selectors.count).to eq(3)
     end
   end
 

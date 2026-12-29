@@ -82,6 +82,19 @@ RSpec.describe Api::V1::PlansController do
       end
     end
 
+    [5, true, 1].each do |invalid_interval|
+      context "when interval is #{invalid_interval.inspect}" do
+        let(:interval) { invalid_interval }
+
+        it "returns a validation error and creates no plan" do
+          expect { subject }.not_to change(Plan, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        end
+      end
+    end
+
     context "when interval is present" do
       let(:interval) { "weekly" }
 
@@ -505,6 +518,63 @@ RSpec.describe Api::V1::PlansController do
           bill_charges_monthly: true,
           bill_fixed_charges_monthly: false
         )
+      end
+    end
+
+    context "when interval is null" do
+      let(:update_params) { {interval: nil} }
+
+      it "returns a validation error and keeps the interval" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        expect(plan.reload.interval).to eq("monthly")
+      end
+    end
+
+    [5, true].each do |invalid_interval|
+      context "when interval is #{invalid_interval.inspect}" do
+        let(:update_params) { {interval: invalid_interval} }
+
+        it "returns a validation error and keeps the interval" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+          expect(plan.reload.interval).to eq("monthly")
+        end
+      end
+    end
+
+    context "when interval is the index of an enum value" do
+      # 1 is the index of monthly in Plan::INTERVALS
+      let(:plan) { create(:plan, organization:, interval: :weekly) }
+      let(:update_params) { {interval: 1} }
+
+      it "returns a validation error and does not save it as monthly" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:error_details]).to eq({interval: %w[value_is_invalid]})
+        expect(plan.reload.interval).to eq("weekly")
+      end
+    end
+
+    context "when the plan is attached to a subscription" do
+      before { create(:subscription, plan:) }
+
+      [nil, 5].each do |ignored_interval|
+        context "when interval is #{ignored_interval.inspect}" do
+          let(:update_params) { {interval: ignored_interval} }
+
+          it "ignores the interval" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(plan.reload.interval).to eq("monthly")
+          end
+        end
       end
     end
 

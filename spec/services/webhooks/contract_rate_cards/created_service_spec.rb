@@ -41,6 +41,8 @@ RSpec.describe Webhooks::ContractRateCards::CreatedService do
           "product_code" => "api",
           "product_filter_code" => nil,
           "units" => "2.5",
+          "scheduled_units" => nil,
+          "scheduled_units_effective_at" => nil,
           "effective_date" => "2026-01-02",
           "billing_anchor_date" => "2026-01-03",
           "billing_scope" => "cycle",

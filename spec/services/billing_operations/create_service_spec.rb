@@ -45,7 +45,7 @@ RSpec.describe BillingOperations::CreateService do
     expect(result.operation).to have_attributes(
       organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
       reason: "rate_change", billing_at: started_at,
-      target_cycle_started_at: started_at, processed_at: nil
+      target_cycle_started_at: started_at, processed_at: nil, cycle_duration_in_days: 30
     )
   end
 
@@ -104,9 +104,78 @@ RSpec.describe BillingOperations::CreateService do
 
     it "stores only the first segment's half-open coverage" do
       expect(result.operation.reload).to have_attributes(
-        coverage_started_at: Time.utc(2026, 11, 1), coverage_ended_at: Time.utc(2026, 11, 15)
+        coverage_started_at: Time.utc(2026, 11, 1), coverage_ended_at: Time.utc(2026, 11, 15),
+        cycle_duration_in_days: 30
       )
       expect(result.operation.segments.sole.rate_card_rate_id).to eq(first_rate.id)
+    end
+  end
+
+  context "with recurring weighted usage" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
+    let(:product) { create(:product, organization:, billable_metric:) }
+    let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "arrears", proration: false) }
+    let(:duration_days) { 30 }
+
+    %w[cycle segment].each do |scope|
+      context "with #{scope} scope" do
+        let(:billing_scope) { scope }
+
+        it "saves the full cycle duration independently of proration and operation coverage" do
+          expect(result).to be_success
+          expect(result.operation.reload.cycle_duration_in_days).to eq(duration_days)
+          expect(result.operation.segments.map(&:proration_ratio)).to all(eq(1))
+        end
+
+        context "when the first rate starts after the cycle opens" do
+          let(:first_rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 11, 5),
+              billing_interval_count: 1, billing_interval_unit: "month")
+          end
+
+          it "includes unpriced days in the cycle duration" do
+            expect(result.operation.reload.cycle_duration_in_days).to eq(30)
+          end
+        end
+
+        context "when the contract ends during the cycle" do
+          let(:contract) { create(:contract, organization:, customer:, started_at:, ended_at: Time.utc(2026, 11, 21)) }
+          let(:duration_days) { 20 }
+
+          it "keeps the cycle's shortened duration in either billing scope" do
+            expect(result.operation.reload.cycle_duration_in_days).to eq(duration_days)
+          end
+        end
+
+        context "when the customer's cycle crosses daylight saving time" do
+          let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+          let(:started_at) { Time.find_zone!("America/New_York").local(2026, 11, 1) }
+
+          it "counts 30 local days rather than the elapsed hours" do
+            expect(result.operation.reload.cycle_duration_in_days).to eq(30)
+          end
+        end
+      end
+    end
+
+    context "when the metric is non-recurring" do
+      let(:billable_metric) { create(:weighted_sum_billable_metric, organization:) }
+
+      it "also saves the cycle duration for other metrics" do
+        expect(result.operation.reload.cycle_duration_in_days).to eq(30)
+      end
+    end
+  end
+
+  context "with invalid units on a reconciliation" do
+    let(:attributes) do
+      super().merge(action_type: "reconcile_advance_coverage", reason: "contract_units_change", units: -1)
+    end
+
+    it "returns the operation field in the validation error" do
+      expect(result).to be_failure
+      expect(result.error.messages.keys).to eq([:units])
+      expect(contract_rate_card.billing_operations).to be_empty
     end
   end
 
@@ -133,7 +202,7 @@ RSpec.describe BillingOperations::CreateService do
   end
 
   context "with an explicitly planned obligation" do
-    let(:started_at) { Time.utc(2026, 6, 6) }
+    let(:started_at) { Time.utc(2026, 6, 6, 0, 0, 0, 123456) }
     let(:cycle_started_at) { started_at - 5.days }
     let(:ended_at) { started_at + 15.days }
     let(:rate) { first_rate }
@@ -163,8 +232,18 @@ RSpec.describe BillingOperations::CreateService do
       )
       expect(result.operation.segments.sole).to have_attributes(
         organization:, position: 0, started_at:, ended_at:, rate_card_rate: rate, rate_override: override,
-        proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
+        units: 0, proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
       )
+    end
+
+    context "with a metered product" do
+      let(:product) { create(:product, organization:) }
+
+      it "saves the planned segment without a fixed quantity" do
+        expect(result.operation.reload.segments.sole).to have_attributes(
+          started_at:, ended_at:, rate_card_rate: rate, rate_override: override, units: nil
+        )
+      end
     end
 
     context "when the obligation spans a rate change" do
@@ -180,7 +259,7 @@ RSpec.describe BillingOperations::CreateService do
         expect(result.operation.segments).to match([
           have_attributes(
             organization:, position: 0, started_at:, ended_at:, rate_card_rate: rate, rate_override: override,
-            proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
+            units: 0, proration_ratio: BigDecimal("0.5") # 15 priced days out of 30 in June
           ),
           have_attributes(
             organization:, position: 1, started_at: ended_at, ended_at: next_ended_at, rate_card_rate: next_rate, rate_override: override,

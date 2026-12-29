@@ -12,6 +12,8 @@ module PaymentProviders
         payment_provider_type: "adyen"
       )
 
+      return result.not_found_failure!(resource: "adyen_provider") if unknown_update_id?(args, payment_provider_result)
+
       adyen_provider = if payment_provider_result.success?
         payment_provider_result.payment_provider
       else
@@ -21,7 +23,6 @@ module PaymentProviders
         )
       end
 
-      # api_key = adyen_provider.api_key
       old_code = adyen_provider.code
 
       adyen_provider.api_key = args[:api_key] if args.key?(:api_key) && !Types::ObfuscatedStringType.obfuscated?(args[:api_key])
@@ -29,7 +30,7 @@ module PaymentProviders
       adyen_provider.name = args[:name] if args.key?(:name)
       adyen_provider.merchant_account = args[:merchant_account] if args.key?(:merchant_account)
       adyen_provider.live_prefix = args[:live_prefix] if args.key?(:live_prefix)
-      adyen_provider.hmac_key = args[:hmac_key] if args.key?(:hmac_key) && !Types::ObfuscatedStringType.obfuscated?(args[:hmac_key])
+      adyen_provider.hmac_key = args[:hmac_key] if hmac_key_replaced?(adyen_provider, args)
       adyen_provider.success_redirect_url = args[:success_redirect_url] if args.key?(:success_redirect_url)
       ApplicationRecord.transaction do
         if live_credentials_in_sandbox?(adyen_provider)
@@ -47,6 +48,17 @@ module PaymentProviders
       end
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    end
+
+    private
+
+    # A masked key is the value the form displayed. A blank key on an existing provider would make every incoming
+    # webhook fail the signature check, so the update keeps the stored one.
+    def hmac_key_replaced?(adyen_provider, args)
+      return false unless args.key?(:hmac_key)
+      return false if Types::ObfuscatedStringType.obfuscated?(args[:hmac_key])
+
+      adyen_provider.new_record? || args[:hmac_key].present?
     end
   end
 end

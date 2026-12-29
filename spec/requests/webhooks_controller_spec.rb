@@ -267,6 +267,53 @@ RSpec.describe WebhooksController do
     end
   end
 
+  describe "POST /whop" do
+    let_it_be(:organization) { create_default(:organization) }
+
+    let(:whop_provider) { create(:whop_provider, organization:) }
+    let(:body) { File.read("spec/fixtures/whop/payment_succeeded_event.json") }
+    let(:result) { PaymentProviders::Whop::HandleIncomingWebhookService::Result.new }
+
+    before do
+      allow(PaymentProviders::Whop::HandleIncomingWebhookService).to receive(:call).and_return(result)
+    end
+
+    it "passes the raw body and the Standard Webhooks headers" do
+      post(
+        "/webhooks/whop/#{whop_provider.organization_id}?code=#{whop_provider.code}",
+        params: body,
+        headers: {
+          "Content-Type" => "application/json",
+          "webhook-id" => "msg_Lago1234567890",
+          "webhook-timestamp" => "1765368000",
+          "webhook-signature" => "v1,signature"
+        }
+      )
+
+      expect(response).to have_http_status(:success)
+      expect(PaymentProviders::Whop::HandleIncomingWebhookService).to have_received(:call).with(
+        organization_id: whop_provider.organization_id,
+        code: whop_provider.code,
+        body:,
+        webhook_id: "msg_Lago1234567890",
+        timestamp: "1765368000",
+        signature: "v1,signature"
+      )
+    end
+
+    context "when the webhook is refused" do
+      let(:result) do
+        PaymentProviders::Whop::HandleIncomingWebhookService::Result.new.service_failure!(code: "webhook_error", message: "Invalid webhook signature")
+      end
+
+      it "returns a bad request" do
+        post("/webhooks/whop/#{whop_provider.organization_id}", params: body, headers: {"Content-Type" => "application/json"})
+
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
+  end
+
   describe "POST /moneyhash" do
     let(:organization_id) { Faker::Internet.uuid }
     let(:code) { "moneyhash_1" }

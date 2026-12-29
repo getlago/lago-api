@@ -112,7 +112,7 @@ RSpec.describe CopyToProduction::Items::PlanRateCardItem do
       create(:rate_phase, organization: sandbox, plan_rate_card:, code: "default", position: 2)
       create(:rate_phase, organization: sandbox, plan_rate_card:, code: "intro", name: "Intro", position: 1,
         billing_interval_cycle_count: 3, rate_override: override)
-      plan_rate_card.update!(units: 5)
+      plan_rate_card.update!(units: 5, billing_scope: "segment")
     end
 
     context "with a tiered override" do
@@ -138,8 +138,10 @@ RSpec.describe CopyToProduction::Items::PlanRateCardItem do
       end
     end
 
-    it "creates it in the live plan with its phases and their overrides" do
-      expect(copy).to have_attributes(catalog_plan: live_plan, rate_card: live_rate_card, units: 5, organization_id: production.id)
+    it "creates it in the live plan with its billing scope, phases and overrides" do
+      expect(copy).to have_attributes(
+        catalog_plan: live_plan, rate_card: live_rate_card, units: 5, billing_scope: "segment", organization_id: production.id
+      )
       expect(copy.rate_phases.map { [it.code, it.name, it.position, it.billing_interval_cycle_count] })
         .to eq([["intro", "Intro", 1, 3], ["default", nil, 2, nil]])
       expect(copy.rate_phases.first.rate_override).to have_attributes(

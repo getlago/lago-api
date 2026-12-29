@@ -191,7 +191,9 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         let(:plan_rate_card) { create(:plan_rate_card, organization:) }
         let(:contract_rate_card) { create(:contract_rate_card, organization:) }
         let(:plan_wallet) { create(:plan_wallet, organization:) }
-        let(:contract_wallet) { create(:catalog_wallet, organization:) }
+        let(:contract_wallet) do
+          create(:catalog_wallet, organization:, balance_cents: 43_000, ongoing_balance_cents: 41_500, last_ongoing_balance_sync_at: Time.current)
+        end
 
         it "serializes a rate without assuming a customer association" do
           activity_log.produce(rate_card_rate, "rate_card_rate.created")
@@ -230,13 +232,13 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           end
         end
 
-        it "serializes a plan wallet template with its taxes and metadata, without a customer association" do
+        it "serializes a plan wallet template with its taxes, metadata and credit allocations, without a customer association" do
           activity_log.produce(plan_wallet, "plan_wallet.created")
 
           expect(karafka_producer).to have_received(:produce_async) do |args|
             payload = JSON.parse(args[:payload])
             expect(payload).to include("resource_type" => "PlanWallet", "external_customer_id" => nil)
-            expect(payload.fetch("activity_object")).to include("lago_id" => plan_wallet.id, "taxes" => [], "metadata" => nil)
+            expect(payload.fetch("activity_object")).to include("lago_id" => plan_wallet.id, "scope" => [], "taxes" => [], "metadata" => nil, "credit_allocations" => [])
           end
         end
 
@@ -276,14 +278,153 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           end
         end
 
-        it "serializes a contract wallet with its taxes and metadata, and its customer" do
+        it "serializes a contract wallet with its taxes, metadata and credit allocations, and its customer" do
           activity_log.produce(contract_wallet, "contract_wallet.created")
 
           expect(karafka_producer).to have_received(:produce_async) do |args|
             payload = JSON.parse(args[:payload])
             expect(payload).to include("resource_type" => "CatalogWallet", "external_customer_id" => contract_wallet.customer.external_id)
-            expect(payload.fetch("activity_object")).to include("lago_id" => contract_wallet.id, "balance_cents" => 0, "taxes" => [], "metadata" => nil)
+            expect(payload.fetch("activity_object")).to include(
+              "lago_id" => contract_wallet.id,
+              "balance_cents" => 43_000,
+              "ongoing_balance_cents" => 41_500,
+              "credits_balance" => "430.00",
+              "credits_ongoing_balance" => "415.00",
+              "scope" => [],
+              "taxes" => [],
+              "metadata" => nil,
+              "credit_allocations" => []
+            )
           end
+        end
+
+        context "with a contract credit allocation" do
+          let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet) }
+          let(:activity_type) { "contract_wallet_credit_allocation.created" }
+          let(:activity_object) { {"credit_amount" => "100.00", "granted_billing_cycles" => 0, "deleted_at" => nil} }
+
+          shared_examples "a credit allocation filed under its wallet customer" do
+            it "serializes it with its wallet customer" do
+              activity_log.produce(credit_allocation, activity_type)
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                payload = JSON.parse(args[:payload])
+                expect(payload).to include(
+                  "activity_type" => activity_type,
+                  "resource_type" => "CatalogWalletCreditAllocation",
+                  "resource_id" => credit_allocation.id,
+                  "external_customer_id" => contract_wallet.customer.external_id
+                )
+                expect(payload.fetch("activity_object")).to include("lago_id" => credit_allocation.id, **activity_object)
+              end
+            end
+          end
+
+          it_behaves_like "a credit allocation filed under its wallet customer"
+
+          context "when its wallet is logged" do
+            before do
+              credit_allocation
+              create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, code: "removed", deleted_at: Time.current)
+            end
+
+            it "lists the kept credit allocations in the wallet" do
+              activity_log.produce(contract_wallet, "contract_wallet.created")
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                credit_allocations = JSON.parse(args[:payload]).fetch("activity_object").fetch("credit_allocations")
+                expect(credit_allocations.map { it["lago_id"] }).to eq([credit_allocation.id])
+              end
+            end
+          end
+
+          context "when the credit allocation is deleted" do
+            let(:credit_allocation) do
+              create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet, deleted_at: Time.current)
+            end
+            let(:activity_type) { "contract_wallet_credit_allocation.deleted" }
+            let(:activity_object) { {"deleted_at" => be_present} }
+
+            it_behaves_like "a credit allocation filed under its wallet customer"
+          end
+        end
+
+        context "with a plan credit allocation" do
+          let(:credit_allocation) { create(:plan_wallet_credit_allocation, organization:, plan_wallet:) }
+          let(:activity_type) { "plan_wallet_credit_allocation.created" }
+          let(:activity_object) { {"credit_amount" => "100.00", "deleted_at" => nil} }
+
+          shared_examples "a credit allocation filed without a customer" do
+            it "serializes it in the plan shape, without a customer" do
+              activity_log.produce(credit_allocation, activity_type)
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                payload = JSON.parse(args[:payload])
+                expect(payload).to include(
+                  "activity_type" => activity_type,
+                  "resource_type" => "PlanWalletCreditAllocation",
+                  "resource_id" => credit_allocation.id,
+                  "external_customer_id" => nil
+                )
+                expect(payload.fetch("activity_object")).to include(
+                  "lago_id" => credit_allocation.id,
+                  "lago_wallet_id" => plan_wallet.id,
+                  "plan_code" => plan_wallet.catalog_plan.code,
+                  **activity_object
+                )
+                expect(payload.fetch("activity_object")).not_to have_key("granted_billing_cycles")
+              end
+            end
+          end
+
+          it_behaves_like "a credit allocation filed without a customer"
+
+          context "when its plan wallet is logged" do
+            before do
+              credit_allocation
+              create(:plan_wallet_credit_allocation, organization:, plan_wallet:, code: "removed", deleted_at: Time.current)
+            end
+
+            it "lists the kept credit allocations in the plan wallet" do
+              activity_log.produce(plan_wallet, "plan_wallet.created")
+
+              expect(karafka_producer).to have_received(:produce_async) do |args|
+                credit_allocations = JSON.parse(args[:payload]).fetch("activity_object").fetch("credit_allocations")
+                expect(credit_allocations.map { it["lago_id"] }).to eq([credit_allocation.id])
+              end
+            end
+          end
+
+          context "when the credit allocation is deleted" do
+            let(:credit_allocation) do
+              create(:plan_wallet_credit_allocation, organization:, plan_wallet:, deleted_at: Time.current)
+            end
+            let(:activity_type) { "plan_wallet_credit_allocation.deleted" }
+            let(:activity_object) { {"deleted_at" => be_present} }
+
+            it_behaves_like "a credit allocation filed without a customer"
+          end
+        end
+      end
+
+      # The charge-level endpoints log plan.updated around a fixed charge write: the diff must show it.
+      context "when a fixed charge of a plan is updated" do
+        let(:plan) { create(:plan, organization:) }
+        let(:fixed_charge) { create(:fixed_charge, plan:, units: 1) }
+        let(:produced_payload) { JSON.parse(kafka_messages.sole[:payload]) }
+
+        before { fixed_charge }
+
+        it "logs the fixed charges of the plan before and after the write" do
+          activity_log.produce(plan, "plan.updated") do
+            fixed_charge.update!(units: 5)
+            BaseService::Result.new
+          end
+
+          expect(produced_payload.fetch("activity_object").fetch("fixed_charges").map { it.slice("lago_id", "units") })
+            .to eq([{"lago_id" => fixed_charge.id, "units" => "5.0"}])
+          expect(produced_payload.fetch("activity_object_changes").transform_values { |change| change.map { |list| list.map { it.slice("lago_id", "units") } } })
+            .to eq("fixed_charges" => [[{"lago_id" => fixed_charge.id, "units" => "1.0"}], [{"lago_id" => fixed_charge.id, "units" => "5.0"}]])
         end
       end
 
@@ -667,9 +808,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             )
           end
 
-          before { create(:contract_rate_card, organization:, contract:) }
+          before do
+            create(:contract_rate_card, organization:, contract:)
+            create(:contract_applied_tax, organization:, contract:, tax: vat, created_at: 2.minutes.ago)
+          end
 
-          it "serializes the contract, without the count of its rate cards" do
+          it "serializes the contract with its taxes, without the count of its rate cards" do
             produce
 
             expect(produced_payload[:activity_object]).to eq(
@@ -680,6 +824,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               external_customer_id: "acme",
               name: "Acme 2023",
               plan_code: nil,
+              sync_from_plan: false,
+              currency: "EUR",
               status: "active",
               consolidate_invoice: true,
               purchase_order_number: "PO-42",
@@ -691,8 +837,27 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               canceled_at: nil,
               skip_invoice_custom_sections: false,
               created_at: timestamp,
-              updated_at: timestamp
+              updated_at: timestamp,
+              taxes: [vat_v2_payload]
             )
+          end
+
+          context "when its taxes change" do
+            subject(:produce) do
+              activity_log.produce(contract, "contract.updated") do
+                # Listed by their links, the latest first.
+                create(:contract_applied_tax, organization:, contract:, tax: gst, created_at: 1.minute.ago)
+                BaseService::Result.new
+              end
+            end
+
+            it "logs the taxes as the only change" do
+              produce
+
+              expect(produced_payload[:activity_object_changes]).to eq(
+                taxes: [[vat_v2_payload], [gst_v2_payload, vat_v2_payload]]
+              )
+            end
           end
         end
 
@@ -700,13 +865,43 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           let(:record) { create(:invoice, organization:, customer: create(:customer, organization:), invoice_type: :contract) }
           let(:activity_type) { "invoice.created" }
 
-          it "serializes the v2 body its webhooks send" do
+          it "serializes the v2 body its webhooks send, with its applied wallet credits" do
             produce
 
-            expected = V2::InvoiceSerializer.new(record, includes: V2::InvoiceSerializer.webhook_includes).serialize
+            webhook_body = V2::InvoiceSerializer.new(record, webhook: true).serialize
+            expect(webhook_body).not_to include(:applied_wallet_credits)
+            expected = webhook_body.merge(applied_wallet_credits: [])
             expect(produced_payload[:activity_object]).to eq(JSON.parse(expected.to_json, symbolize_names: true))
             expect(produced_payload[:activity_object]).to include(:contracts)
             expect(produced_payload[:activity_object]).not_to include(:subscriptions, :billing_periods, :fees)
+          end
+
+          context "when a contract wallet paid it" do
+            let(:wallet) do
+              create(:catalog_wallet, organization:, customer: record.customer, code: "api_credits", tax_application: :tax_on_consumption)
+            end
+            let(:debit) { create(:catalog_wallet_transaction, :invoice_application, organization:, invoice: record, catalog_wallet: wallet) }
+
+            before do
+              {0 => 1_250, 5_000 => 4_000}.each do |purchase_amount_cents, credit_amount_cents|
+                funding = create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, purchase_amount_cents:)
+                create(:catalog_wallet_consumption, organization:, inbound_transaction: funding, outbound_transaction: debit, fee: nil,
+                  credit_amount_cents:)
+              end
+            end
+
+            it "splits the applied credits between free and purchased" do
+              produce
+
+              expect(produced_payload[:activity_object][:applied_wallet_credits]).to eq([{
+                lago_wallet_id: wallet.id,
+                wallet_code: "api_credits",
+                tax_application: "tax_on_consumption",
+                free_credit_amount: "12.50",
+                purchased_credit_amount: "40.00",
+                total_credit_amount: "52.50"
+              }])
+            end
           end
         end
 
@@ -823,9 +1018,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
                   unit_amount_cents: 80,
                   precise_unit_amount_cents: "80.0",
                   amount_cents: 8_000,
+                  wallet_credit_before_tax_amount_cents: 0,
+                  wallet_credit_after_tax_amount_cents: 0,
                   sub_total_excluding_taxes_amount_cents: 8_000,
                   taxes_amount_cents: 0,
                   total_amount_cents: 8_000,
+                  total_after_credits_amount_cents: 8_000,
                   amount_details: {},
                   pricing_unit_details: nil,
                   payment_status: "pending",
@@ -881,6 +1079,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               product_code: "api",
               product_filter_code: nil,
               units: nil,
+              scheduled_units: nil,
+              scheduled_units_effective_at: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",
               billing_scope: "cycle",
@@ -1188,7 +1388,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       let(:object) { create(:subscription, organization:, plan:) }
       let(:serialized_object) do
         V1::SubscriptionSerializer.new(
-          object, root_name: :invoice, includes: [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}]
+          object, root_name: :invoice, includes: [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}]
         ).serialize
       end
 
@@ -1198,10 +1398,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGES", 2)
           create_list(:standard_charge, 3, plan:)
+          create(:fixed_charge, plan:, organization:)
         end
 
-        it "returns the serialized subscription with plan excluding charges" do
+        it "returns the serialized subscription with plan excluding charges and fixed charges" do
           expect(subject).to eq(serialized_object)
+          expect(subject[:plan]).not_to have_key(:fixed_charges)
         end
       end
 
@@ -1367,7 +1569,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       let_it_be(:plan, refind: true) { create(:plan, organization:) }
 
       context "when subscription's plan has more charges than the limit" do
-        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}] }
+        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}] }
 
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGES", 2)
@@ -1390,7 +1592,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
       end
 
       context "when subscription's plan has more charge filters than the limit" do
-        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}] }
+        let(:serializer_includes) { [{plan: Utils::ActivityLog::SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}] }
 
         before do
           stub_const("Utils::ActivityLog::MAX_SERIALIZED_CHARGE_FILTERS", 2)

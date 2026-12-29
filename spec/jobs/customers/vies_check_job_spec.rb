@@ -92,6 +92,47 @@ RSpec.describe Customers::ViesCheckJob do
             .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(gated_invoice)
         end
       end
+
+      context "when customer has a credit purchase waiting for the VIES check" do
+        let(:purchase_invoice) do
+          create(:invoice, :credit_purchase, :open, customer:, organization: customer.organization, tax_status: :pending)
+        end
+        let(:closed_purchase_invoice) do
+          create(:invoice, :credit_purchase, customer:, organization: customer.organization, status: :closed, tax_status: :failed)
+        end
+
+        before do
+          purchase_invoice
+          closed_purchase_invoice
+        end
+
+        it "enqueues FinalizePendingViesInvoiceJob for the waiting purchase only" do
+          expect { described_class.perform_now(customer) }
+            .to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(purchase_invoice)
+            .and not_have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob).with(closed_purchase_invoice)
+        end
+      end
+    end
+  end
+
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:customer) { create(:customer, organization:, tax_identification_number: "IE6388047V") }
+    let(:pending_vies_check) { create(:pending_vies_check, customer:) }
+
+    before do
+      pending_vies_check
+      create(:invoice, :pending, customer:, organization:, tax_status: :pending)
+    end
+
+    it "keeps the pending check and finalizes no invoice" do
+      expect { described_class.perform_now(customer) }
+        .not_to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob)
+
+      expect(Customers::ApplyTaxesService).not_to have_received(:call)
+      expect(customer.reload.pending_vies_check).to eq(pending_vies_check)
     end
   end
 

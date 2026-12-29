@@ -68,7 +68,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
       it "does not produce an activity log" do
         subject
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -233,6 +233,32 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
       it "creates entitlement without values" do
         expect { result }.to change { plan.entitlements.count }.by(1).and(not_change(Entitlement::EntitlementValue, :count))
+      end
+
+      context "when the plan already grants the feature with values" do
+        let(:entitlement) { create(:entitlement, organization:, plan:, feature:) }
+        let(:entitlement_value) { create(:entitlement_value, organization:, entitlement:, privilege:, value: 10) }
+
+        before { entitlement_value }
+
+        it "keeps its values" do
+          expect(result).to be_success
+          expect(entitlement.values.reload).to eq([entitlement_value])
+          expect(entitlement_value.reload.value).to eq("10")
+        end
+
+        context "with replace_values" do
+          subject(:result) do
+            described_class.call(organization:, plan:, entitlements_params:, partial: false, replace_values: true)
+          end
+
+          it "discards its values" do
+            expect(result).to be_success
+            expect(entitlement.values.reload).to be_empty
+            expect(Entitlement::EntitlementValue.with_discarded.find(entitlement_value.id)).to be_discarded
+            expect(plan.entitlements.reload).to eq([entitlement])
+          end
+        end
       end
     end
 
@@ -450,27 +476,11 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
       end
 
       before do
-        # The per-entitlement events of a catalog plan are behind the entitlement_events flag.
-        organization.enable_feature_flag!(:entitlement_events)
         string_privilege
         boolean_privilege
         select_privilege
         old_value
         other_value
-      end
-
-      context "without the entitlement_events flag" do
-        before { organization.disable_feature_flag!(:entitlement_events) }
-
-        it "logs nothing, sends no webhook and renders no entitlement" do
-          allow(::V2::PlanEntitlementSerializer).to receive(:new).and_call_original
-
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
-          expect(::V2::PlanEntitlementSerializer).not_to have_received(:new)
-        end
       end
 
       context "when activity logs cannot be sent" do
@@ -479,7 +489,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
         it "logs nothing and still sends the webhooks" do
           expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).twice
 
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
 
         context "when the organization has no webhook endpoint" do
@@ -500,9 +510,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
         before { old_entitlement.update_columns(updated_at: 1.day.ago) } # rubocop:disable Rails/SkipsModelValidations
 
-        it "touches it, with or without the entitlement_events flag" do
-          organization.disable_feature_flag!(:entitlement_events)
-
+        it "touches it" do
           freeze_time do
             result
             expect(old_entitlement.reload.updated_at).to eq(Time.current)
@@ -548,8 +556,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           {privilege_code: "max", value: 25}
         ]
         added = plan.entitlements.sole
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          added, "plan_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(added).after_commit.with_options(
           changes: {"values" => [nil, added_values]},
           activity_object: {
             lago_id: added.id,
@@ -562,8 +569,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           }
         )
         dropped = Entitlement::Entitlement.with_discarded.find(old_entitlement.id)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          old_entitlement, "plan_entitlement.deleted", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(old_entitlement).after_commit.with_options(
           changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]},
           activity_object: {
             lago_id: old_entitlement.id,
@@ -576,7 +582,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           }
         )
         expect(dropped.deleted_at).to be_present
-        expect(Utils::ActivityLog).to have_received(:produce).twice
+        expect(Utils::ActivityLog).to have_produced.twice
       end
 
       context "with an added, a changed, a dropped and an unchanged entitlement" do
@@ -600,22 +606,19 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           result
 
           added_entitlement = plan.entitlements.find_by!(feature: storage_feature)
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            added_entitlement, "plan_entitlement.created", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(added_entitlement).after_commit.with_options(
             changes: {"values" => [nil, [{privilege_code: "gb", value: 100}]]},
             activity_object: hash_including(lago_id: added_entitlement.id, values: [{privilege_code: "gb", value: 100}])
           )
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            changed_entitlement, "plan_entitlement.updated", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(changed_entitlement).after_commit.with_options(
             changes: {"values" => [[{privilege_code: "max", value: 10}], [{privilege_code: "max", value: 25}]]},
             activity_object: hash_including(lago_id: changed_entitlement.id, values: [{privilege_code: "max", value: 25}])
           )
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            old_entitlement, "plan_entitlement.deleted", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(old_entitlement).after_commit.with_options(
             changes: {"values" => [[{privilege_code: "provider", value: "okta"}], nil]},
             activity_object: hash_including(lago_id: old_entitlement.id, values: [{privilege_code: "provider", value: "okta"}])
           )
-          expect(Utils::ActivityLog).to have_received(:produce).exactly(3).times
+          expect(Utils::ActivityLog).to have_produced.exactly(3).times
         end
 
         it "sends one webhook of the matching type for each changed entitlement, in one bulk push" do
@@ -671,7 +674,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
 
           expect(result).to be_success
           expect(result.entitlements).to eq([old_entitlement])
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -751,7 +754,7 @@ RSpec.describe Entitlement::PlanEntitlementsUpdateService do
           expect(result).not_to be_success
           expect(result.error.error_code).to eq("plan_not_found")
           expect(old_entitlement.reload).not_to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(SendWebhookJob).not_to have_been_enqueued
         end
       end

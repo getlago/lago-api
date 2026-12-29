@@ -12,6 +12,7 @@ module V2
         product_code: model.rate_card.product.code,
         product_filter_code: model.rate_card.product_filter&.code,
         units: model.units,
+        billing_scope: model.billing_scope,
         **(include?(:rate_phases) ? {rate_phases: rate_phases} : {})
       }
     end

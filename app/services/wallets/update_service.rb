@@ -99,6 +99,8 @@ module Wallets
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_uniq_wallet_code_per_customer" => :code)
     rescue BaseService::FailedResult => e
       e.result
     end
@@ -160,7 +162,7 @@ module Wallets
     def valid_limitations?
       result.billable_metrics = billable_metrics
       result.billable_metric_identifiers = billable_metric_identifiers
-      Wallets::ValidateLimitationsService.new(result, **params).valid?
+      Wallets::ValidateLimitationsService.new(result, stored_fee_types: wallet.allowed_fee_types, **params).valid?
     end
 
     def valid_payment_method?

@@ -49,13 +49,28 @@ class Organization < ApplicationRecord
     sandbox: "sandbox"
   }.freeze
 
-  # A self-serve production organization can wait for a payment method before it opens; every other one is active.
-  # The API key cache keeps the organization's attributes, so a change of status calls
-  # `ApiKeys::CacheService.expire_all_cache(organization)` in an `after_commit` block, or REST reads the old one.
+  # The API key cache keeps the organization's attributes, so a change of status expires it in an `after_commit` block,
+  # or REST reads the old one.
   ACTIVATION_STATUSES = {
     pending_payment_method: "pending_payment_method",
-    active: "active"
+    active: "active",
+    deactivated: "deactivated"
   }.freeze
+
+  # Why CS deactivated a production organization. Never shown to the organization's members or in an API error.
+  DEACTIVATION_REASONS = {
+    payment_overdue: "payment_overdue",
+    fraud: "fraud",
+    terms_violation: "terms_violation",
+    compliance: "compliance",
+    customer_request: "customer_request",
+    other: "other"
+  }.freeze
+
+  # The reasons that lock the production organization's sandbox too.
+  SANDBOX_LOCKING_DEACTIVATION_REASONS = %w[fraud terms_violation compliance].freeze
+
+  DEACTIVATION_NOTE_MAX_LENGTH = 400
 
   EVENTS_STORES = {
     clickhouse: "clickhouse",
@@ -104,6 +119,8 @@ class Organization < ApplicationRecord
     order_forms
     revenue_recognition
     agent_storefront
+    scim
+    fonoa
   ].freeze
 
   SECURITY_LOGS_RETENTION_DAYS = 90
@@ -116,10 +133,12 @@ class Organization < ApplicationRecord
   # the validations read `self_serve` and `production_organization_id`, which do not exist yet either.
   attribute :environment, :string
   attribute :activation_status, :string
+  attribute :deactivation_reason, :string
 
   enum :document_numbering, DOCUMENT_NUMBERINGS, validate: true
   enum :environment, ENVIRONMENTS, validate: true
   enum :activation_status, ACTIVATION_STATUSES, prefix: true, validate: true
+  enum :deactivation_reason, DEACTIVATION_REASONS, prefix: :deactivated_for, validate: {allow_nil: true}
 
   normalizes :email, with: ->(email) { EmailSanitizer.call(email) }
 
@@ -208,6 +227,12 @@ class Organization < ApplicationRecord
   has_many :x402_settlements, class_name: "X402::Settlement"
   has_many :x402_sign_in_nonces, class_name: "X402::SignInNonce"
 
+  has_many :scim_tokens
+  has_many :scim_identities
+  has_many :scim_groups
+  has_many :scim_group_members
+  has_many :scim_group_roles
+
   has_many :subscription_activities, class_name: "UsageMonitoring::SubscriptionActivity"
   has_many :alerts, class_name: "UsageMonitoring::Alert"
   has_many :triggered_alerts, -> { triggered }, class_name: "UsageMonitoring::TriggeredAlert"
@@ -231,9 +256,11 @@ class Organization < ApplicationRecord
   has_one :default_billing_entity, -> { active.order(created_at: :asc) }, class_name: "BillingEntity"
 
   belongs_to :production_organization, class_name: "Organization", optional: true, inverse_of: :sandbox_organization
+  belongs_to :deactivated_by_user, class_name: "User", optional: true
   # No path deletes an organization today; a future one gets an error instead of the foreign key's exception.
   has_one :sandbox_organization, class_name: "Organization", foreign_key: :production_organization_id,
     inverse_of: :production_organization, dependent: :restrict_with_error
+  has_one :deletion_request, class_name: "OrganizationDeletionRequest", inverse_of: :organization
 
   has_many :invoice_custom_sections
   has_many :manual_invoice_custom_sections, -> { where(section_type: "manual") }, class_name: "InvoiceCustomSection"
@@ -241,6 +268,23 @@ class Organization < ApplicationRecord
 
   has_one_attached :logo
 
+  # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
+  # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
+  scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
+  # A production deactivated by CS, and its sandbox when the reason locks it: the billing clocks leave them out, so no
+  # invoice, start, end or finalization happens until reactivation. Empty with self-serve off, like `deactivated?`.
+  scope :billing_paused, -> {
+    if Lago::SelfServe.enabled?
+      deactivated = where(activation_status: ACTIVATION_STATUSES[:deactivated])
+      locking = deactivated.where(deactivation_reason: SANDBOX_LOCKING_DEACTIVATION_REASONS)
+      deactivated.or(where(production_organization_id: locking.select(:id)))
+    else
+      none
+    end
+  }
+  scope :without_paused_billing, -> { where.not(id: billing_paused.select(:id)) }
+  # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
+  scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -285,9 +329,15 @@ class Organization < ApplicationRecord
   validate :validate_environment_link,
     if: -> { will_save_change_to_production_organization_id? || will_save_change_to_environment? }
   validate :validate_activation_status, if: :activation_status_pending_payment_method?
+  validate :validate_deactivation
 
+  before_save :track_realtime_usage_ingestion, if: :will_save_change_to_feature_flags?
   before_create :set_hmac_key
   after_create :generate_document_number_prefix
+
+  def self.deactivation_locks_sandbox?(reason)
+    SANDBOX_LOCKING_DEACTIVATION_REASONS.include?(reason.to_s)
+  end
 
   # Shared with the billing entities. Spaces are left out ("ab Sandbox" gives "AB-4321", not "AB -4321"), and the cut
   # comes after the upcase, which can lengthen a name ("ßßß" gives "SSS", not "SSSSSS").
@@ -375,8 +425,9 @@ class Organization < ApplicationRecord
     webhook_endpoints.min_by(&:id)
   end
 
+  # What "Retry all" retries.
   def failed_tax_invoices_count
-    invoices.where(status: :failed).joins(:error_details).where(error_details: {error_code: "tax_error"}).count
+    invoices.retryable_in_batch.joins(:error_details).where(error_details: {error_code: "tax_error"}).count
   end
 
   # This field used to be on organization, but as we're migrating this data to the billing entity, it should be taken from the billing_entity
@@ -425,6 +476,41 @@ class Organization < ApplicationRecord
     effective_activation_status == ACTIVATION_STATUSES[:pending_payment_method]
   end
 
+  # Set on a production and its sandbox by the deletion request, so the REST gate reads it from the API key cache.
+  # The request itself is the organization's `deletion_request`, kept on the production only.
+  def pending_deletion?
+    deletion_requested_at.present?
+  end
+
+  # Deactivated by CS. A sandbox never is: it is locked through its production instead, see `sandbox_locked?`.
+  def deactivated?
+    effective_activation_status == ACTIVATION_STATUSES[:deactivated]
+  end
+
+  # The answer of `sandbox_locked?` kept in the API key cache. Set only by `ApiKeys::CacheService` on the copy it
+  # returns, so the REST gate does not read the production organization from the database on each request.
+  attr_accessor :cached_sandbox_lock
+
+  # A sandbox whose production was deactivated for a reason that locks the sandbox too.
+  def sandbox_locked?
+    return false unless Lago::SelfServe.enabled? && sandbox?
+    return cached_sandbox_lock unless cached_sandbox_lock.nil?
+
+    production = production_organization
+    production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
+  end
+
+  # Matches the `billing_paused` scope, for the services that bill one organization.
+  def billing_paused?
+    deactivated? || sandbox_locked?
+  end
+
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to
+  # answer a code for each; the other gates switch to it in a follow-up.
+  def open?
+    !awaiting_payment_method? && !deactivated? && !sandbox_locked?
+  end
+
   private
 
   # NOTE: After creating an organization, default document_number_prefix needs to be generated.
@@ -469,6 +555,32 @@ class Organization < ApplicationRecord
     errors.add(:activation_status, :invalid) unless self_serve? && production?
   end
 
+  # The pipeline reads the flag when it processes an event, so the buckets miss everything sent before it was added.
+  # Serving is opened separately: adding the flag back must not serve the gap. A serving date saved along with the flag
+  # is kept, as RealtimeUsage.covers? never serves before the ingestion is an hour old.
+  def track_realtime_usage_ingestion
+    was_ingesting, ingesting = feature_flags_change_to_be_saved.map { Array(it).include?("realtime_usage") }
+    return if was_ingesting == ingesting
+
+    self.realtime_usage_ingestion_started_at = ingesting ? Time.current : nil
+    self.realtime_usage_serving_starts_at = nil unless ingesting && will_save_change_to_realtime_usage_serving_starts_at?
+  end
+
+  # Mirrors check_organizations_on_activation_status and check_organizations_on_deactivation.
+  def validate_deactivation
+    if activation_status_deactivated?
+      errors.add(:activation_status, :invalid) unless production?
+      errors.add(:deactivation_reason, :blank) if deactivation_reason.nil?
+      errors.add(:deactivated_at, :blank) if deactivated_at.nil?
+      errors.add(:deactivation_note, :blank) if deactivated_for_other? && deactivation_note.blank?
+      if deactivation_note && deactivation_note.length > DEACTIVATION_NOTE_MAX_LENGTH
+        errors.add(:deactivation_note, :too_long, count: DEACTIVATION_NOTE_MAX_LENGTH)
+      end
+    elsif deactivation_reason || deactivation_note || deactivated_at || deactivated_by_user_id
+      errors.add(:activation_status, :invalid)
+    end
+  end
+
   def set_hmac_key
     loop do
       self.hmac_key = SecureRandom.uuid
@@ -489,60 +601,69 @@ end
 # Table name: organizations
 # Database name: primary
 #
-#  id                            :uuid             not null, primary key
-#  activation_status             :enum             default("active"), not null
-#  address_line1                 :string
-#  address_line2                 :string
-#  api_key                       :string
-#  audit_logs_period             :integer          default(30)
-#  authentication_methods        :string           default(["email_password", "google_oauth"]), not null, is an Array
-#  city                          :string
-#  clickhouse_events_store       :boolean          default(FALSE), not null
-#  country                       :string
-#  custom_aggregation            :boolean          default(FALSE)
-#  customer_portal_locked_fields :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
-#  default_currency              :string           default("USD"), not null
-#  document_locale               :string           default("en"), not null
-#  document_number_prefix        :string
-#  document_numbering            :integer          default("per_customer"), not null
-#  document_url_expiration_days  :integer          default(30), not null
-#  email                         :string
-#  email_settings                :string           default([]), not null, is an Array
-#  environment                   :enum             default("production"), not null
-#  eu_tax_management             :boolean          default(FALSE)
-#  feature_flags                 :string           default([]), not null, is an Array
-#  finalize_zero_amount_invoice  :boolean          default(TRUE), not null
-#  hmac_key                      :string           not null
-#  invoice_footer                :text
-#  invoice_grace_period          :integer          default(0), not null
-#  legal_name                    :string
-#  legal_number                  :string
-#  logo                          :string
-#  max_wallets                   :integer
-#  name                          :string           not null
-#  net_payment_term              :integer          default(0), not null
-#  pagination_max_page_size      :integer
-#  premium_integrations          :string           default([]), not null, is an Array
-#  self_serve                    :boolean          default(FALSE), not null
-#  slug                          :string           not null
-#  state                         :string
-#  tax_identification_number     :string
-#  timezone                      :string           default("UTC"), not null
-#  vat_rate                      :float            default(0.0), not null
-#  webhook_url                   :string
-#  zipcode                       :string
-#  created_at                    :datetime         not null
-#  updated_at                    :datetime         not null
-#  production_organization_id    :uuid
+#  id                                  :uuid             not null, primary key
+#  activation_status                   :enum             default("active"), not null
+#  address_line1                       :string
+#  address_line2                       :string
+#  api_key                             :string
+#  audit_logs_period                   :integer          default(30)
+#  authentication_methods              :string           default(["email_password", "google_oauth"]), not null, is an Array
+#  city                                :string
+#  clickhouse_events_store             :boolean          default(FALSE), not null
+#  country                             :string
+#  custom_aggregation                  :boolean          default(FALSE)
+#  customer_portal_locked_fields       :string           default(["country", "zipcode", "tax_identification_number"]), not null, is an Array
+#  deactivated_at                      :datetime
+#  deactivation_note                   :text
+#  deactivation_reason                 :enum
+#  default_currency                    :string           default("USD"), not null
+#  deletion_requested_at               :datetime
+#  document_locale                     :string           default("en"), not null
+#  document_number_prefix              :string
+#  document_numbering                  :integer          default("per_customer"), not null
+#  document_url_expiration_days        :integer          default(30), not null
+#  email                               :string
+#  email_settings                      :string           default([]), not null, is an Array
+#  environment                         :enum             default("production"), not null
+#  eu_tax_management                   :boolean          default(FALSE)
+#  feature_flags                       :string           default([]), not null, is an Array
+#  finalize_zero_amount_invoice        :boolean          default(TRUE), not null
+#  hmac_key                            :string           not null
+#  invoice_footer                      :text
+#  invoice_grace_period                :integer          default(0), not null
+#  legal_name                          :string
+#  legal_number                        :string
+#  logo                                :string
+#  max_wallets                         :integer
+#  name                                :string           not null
+#  net_payment_term                    :integer          default(0), not null
+#  pagination_max_page_size            :integer
+#  premium_integrations                :string           default([]), not null, is an Array
+#  realtime_usage_ingestion_started_at :datetime
+#  realtime_usage_serving_starts_at    :datetime
+#  self_serve                          :boolean          default(FALSE), not null
+#  slug                                :string           not null
+#  state                               :string
+#  tax_identification_number           :string
+#  timezone                            :string           default("UTC"), not null
+#  vat_rate                            :float            default(0.0), not null
+#  webhook_url                         :string
+#  zipcode                             :string
+#  created_at                          :datetime         not null
+#  updated_at                          :datetime         not null
+#  deactivated_by_user_id              :uuid
+#  production_organization_id          :uuid
 #
 # Indexes
 #
 #  index_organizations_on_api_key                     (api_key) UNIQUE
+#  index_organizations_on_deactivated_by_user_id      (deactivated_by_user_id)
 #  index_organizations_on_hmac_key                    (hmac_key) UNIQUE
 #  index_organizations_on_production_organization_id  (production_organization_id) UNIQUE
 #  index_organizations_on_slug                        (slug) UNIQUE
 #
 # Foreign Keys
 #
+#  fk_rails_...  (deactivated_by_user_id => users.id) ON DELETE => nullify
 #  fk_rails_...  (production_organization_id => organizations.id)
 #

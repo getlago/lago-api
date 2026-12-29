@@ -117,4 +117,37 @@ RSpec.describe Mutations::FixedCharges::Create, type: :graphql do
       expect(FixedCharge.count).to eq(0)
     end
   end
+
+  context "with a charge-level write" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables:
+      )
+    end
+
+    let(:variables) { {input: {planId: plan.id, addOnId: add_on.id, chargeModel: "standard", code: "notified_fixed_charge", units: "10", properties: {amount: "100"}}} }
+
+    it "notifies the plan update like a plan-level write" do
+      expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", plan)
+
+      expect(result["data"]["createFixedCharge"]["id"]).to be_present
+      expect(Utils::ActivityLog).to have_produced("plan.updated").after_commit.with(plan)
+      expect(Plans::FlagDraftInvoicesForRefreshJob).to have_been_enqueued.with(plan.id)
+    end
+
+    context "when the write fails" do
+      let(:variables) { {input: {planId: "unknown", addOnId: add_on.id, chargeModel: "standard", properties: {amount: "100"}}} }
+
+      it "notifies nothing" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect_not_found(result)
+        expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
+      end
+    end
+  end
 end

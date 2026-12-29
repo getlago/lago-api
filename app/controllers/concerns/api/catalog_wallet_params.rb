@@ -4,7 +4,7 @@ module Api
   module CatalogWalletParams
     include UnfilteredParams
 
-    UNFILTERED_PARAMS = %i[tax_codes applies_to metadata].freeze
+    UNFILTERED_PARAMS = %i[tax_codes scope metadata].freeze
 
     private
 
@@ -22,7 +22,6 @@ module Api
         :top_up_min_amount_cents,
         :top_up_max_amount_cents,
         tax_codes: [],
-        applies_to: {},
         metadata: {}
       ).to_h
 
@@ -33,6 +32,26 @@ module Api
       end
 
       permitted
+    end
+
+    # Strong params would drop a credit allocation of the wrong shape and save the others. The list goes
+    # through as sent, without unknown keys, so that the service refuses a malformed one.
+    def nested_credit_allocations_params(root)
+      allocations = params.require(root)[:credit_allocations]
+
+      if allocations.is_a?(Array)
+        {credit_allocations: allocations.map { nested_credit_allocation(it) }}
+      else
+        {credit_allocations: unfiltered(allocations)}
+      end
+    end
+
+    def nested_credit_allocation(allocation)
+      if allocation.is_a?(ActionController::Parameters)
+        allocation.to_unsafe_h.slice(*Api::CatalogWalletCreditAllocationParams::FIELDS)
+      else
+        unfiltered(allocation)
+      end
     end
   end
 end

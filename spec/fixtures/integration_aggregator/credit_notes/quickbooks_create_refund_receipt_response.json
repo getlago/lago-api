@@ -1,0 +1,22 @@
+{
+  "id": "2388",
+  "customerId": "324",
+  "txnDate": "2026-12-03",
+  "totalAmount": 15.13,
+  "depositToAccountId": "35",
+  "lineItems": [
+    {
+      "amount": 12.5,
+      "itemId": "1",
+      "id": "1",
+      "qty": 1,
+      "unitPrice": 12.5,
+      "taxCodeId": "TAX"
+    }
+  ],
+  "docNumber": "LAGO-0001-CN001",
+  "currency": "USD",
+  "taxCodeId": "5",
+  "totalTax": 2.63,
+  "privateNote": "Lago Credit Note Refund: 7f3c2a1e-9b8d-4c6e-a5f4-3e2d1c0b9a87"
+}

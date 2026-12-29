@@ -33,12 +33,13 @@ RSpec.describe Mutations::Contracts::Create do
     <<-GQL
       mutation($input: CreateContractInput!) {
         createContract(input: $input) {
-          id externalId code status
+          id externalId code status currency syncFromPlan
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
           appliedRateCards { id }
           appliedRateCardsCount
+          taxes { code }
         }
       }
     GQL
@@ -67,6 +68,27 @@ RSpec.describe Mutations::Contracts::Create do
     it "returns the existing concurrency error" do
       expect(execution["errors"].sole["extensions"]["code"]).to eq("lock_acquisition_failed")
       expect(organization.contracts).to be_empty
+    end
+  end
+
+  context "with tax codes" do
+    let(:tax) { create(:tax, organization:) }
+    let(:input) { super().merge(taxCodes: [tax.code]) }
+
+    it "gives the contract its taxes" do
+      result_data = execution["data"]["createContract"]
+
+      expect(result_data["taxes"]).to eq([{"code" => tax.code}])
+      expect(organization.contracts.sole.taxes).to eq([tax])
+    end
+
+    context "when a tax code is unknown" do
+      let(:input) { super().merge(taxCodes: ["unknown"]) }
+
+      it "creates nothing" do
+        expect { execution }.not_to change(Contract, :count)
+        expect(execution["errors"].sole["extensions"]).to include("code" => "not_found", "details" => {"tax" => ["not_found"]})
+      end
     end
   end
 
@@ -100,6 +122,51 @@ RSpec.describe Mutations::Contracts::Create do
         expect(result_data["plan"]).to be_nil
         expect(result_data["appliedRateCards"]).to be_empty
       end
+    end
+  end
+
+  context "with syncFromPlan" do
+    let(:input) { super().merge(syncFromPlan: false) }
+
+    it "creates a contract that shows its plan without following it" do
+      expect(execution["data"]["createContract"]).to include("plan" => {"id" => catalog_plan.id}, "syncFromPlan" => false)
+    end
+
+    context "when it is true without a plan" do
+      let(:input) { super().except(:planCode).merge(syncFromPlan: true) }
+
+      it "refuses it" do
+        expect { execution }.not_to change(Contract, :count)
+        expect_unprocessable_entity(execution, details: {syncFromPlan: ["value_is_invalid"]})
+      end
+    end
+  end
+
+  context "with a currency" do
+    let(:input) { super().merge(currency: "USD") }
+
+    it "refuses it when it differs from the plan's" do
+      expect { execution }.not_to change(Contract, :count)
+      expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
+    end
+
+    context "without a plan" do
+      let(:input) { super().except(:planCode).merge(startedAt: 1.month.from_now.iso8601) }
+
+      it "creates the contract in that currency" do
+        expect(execution["data"]["createContract"]["currency"]).to eq("USD")
+      end
+    end
+  end
+
+  context "without a currency nor a plan" do
+    let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
+    let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
+    let(:input) { super().except(:planCode).merge(startedAt: 1.month.from_now.iso8601) }
+
+    it "uses the billing entity's default currency, and gives it to the customer" do
+      expect(execution["data"]["createContract"]["currency"]).to eq("GBP")
+      expect(customer.reload.currency).to eq("GBP")
     end
   end
 

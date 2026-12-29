@@ -21,6 +21,9 @@ module Payments
 
       ActiveRecord::Base.transaction do
         invoices.each do |invoice|
+          # Providers can deliver the same dispute event twice; only the first loss notifies.
+          next if invoice.payment_dispute_lost_at?
+
           invoice.mark_as_dispute_lost!(payment_dispute_lost_at)
 
           after_commit do

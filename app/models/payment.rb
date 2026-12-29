@@ -81,6 +81,7 @@ class Payment < ApplicationRecord
   end
 
   def should_sync_payment?
+    return quickbooks_payment_request_syncable? if payable.is_a?(PaymentRequest)
     return false unless payable.is_a?(Invoice)
 
     payable.finalized? && succeeded? &&
@@ -90,6 +91,12 @@ class Payment < ApplicationRecord
 
   def payment_provider_type
     payment_provider&.payment_type
+  end
+
+  def provider_refused?(provider_status: status, payable_status: payable_payment_status)
+    return false unless payment_type_provider? && provider_payment_id.present? && payable_status.to_s == "failed"
+
+    payment_provider&.refused_status?(provider_status) == true
   end
 
   def gated_subscription_activation?
@@ -119,7 +126,7 @@ class Payment < ApplicationRecord
   private
 
   def validate_manual_payment_credit_invoice_amount_cents
-    return if !payable.is_a?(Invoice) || payment_type_provider? || !payable.credit?
+    return if !payable.is_a?(Invoice) || payment_type_provider? || !(payable.credit? || payable.credit_purchase?)
     return if amount_cents == payable.total_amount_cents
 
     errors.add(:amount_cents, :invalid_amount)
@@ -130,6 +137,15 @@ class Payment < ApplicationRecord
     return if amount_cents <= payable.total_due_amount_cents
 
     errors.add(:amount_cents, :greater_than)
+  end
+
+  # A payment request pays several invoices with one payment. Only QuickBooks books it, as one payment
+  # with a line per invoice.
+  def quickbooks_payment_request_syncable?
+    integration = customer.integration_customers.accounting_kind.first&.integration
+
+    succeeded? && integration.is_a?(Integrations::QuickbooksIntegration) && integration.sync_payments &&
+      payable.invoices.all? { |invoice| invoice.finalized? && !invoice.product_catalog? }
   end
 
   def validate_payment_request_succeeded

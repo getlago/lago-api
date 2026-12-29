@@ -33,7 +33,7 @@ module Api
           if result.success?
             render(
               json: ::CollectionSerializer.new(
-                result.alerts.includes(:thresholds, :billable_metric),
+                result.alerts.includes(:thresholds, :wallet, billable_metric: :filters),
                 ::V1::UsageMonitoring::AlertSerializer,
                 collection_name: "alerts",
                 meta: pagination_metadata(result.alerts),

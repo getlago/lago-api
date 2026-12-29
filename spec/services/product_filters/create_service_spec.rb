@@ -24,8 +24,6 @@ RSpec.describe ProductFilters::CreateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "creates a product filter with its values" do
     expect { result }.to change(ProductFilter, :count).by(1)
       .and change(ProductFilterValue, :count).by(2)
@@ -260,11 +258,7 @@ RSpec.describe ProductFilters::CreateService do
 
   it "produces an activity log" do
     filter = result.product_filter
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      filter,
-      "product_filter.created",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("product_filter.created").with(filter).after_commit
   end
 
   it "enqueues a product_filter.created webhook with the record" do
@@ -279,7 +273,7 @@ RSpec.describe ProductFilters::CreateService do
     it "creates and publishes the filter event" do
       expect { result }.to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, "product_filter.created", any_args)
+      expect(Utils::ActivityLog).to have_produced("product_filter.created").after_commit
     end
   end
 

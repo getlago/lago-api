@@ -37,6 +37,8 @@ RSpec.describe Types::Integrations::PremiumIntegrationTypeEnum do
       order_forms
       revenue_recognition
       agent_storefront
+      scim
+      fonoa
     ]
   end
 

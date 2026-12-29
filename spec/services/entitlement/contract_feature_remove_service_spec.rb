@@ -15,7 +15,7 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
 
     # The organization factory also creates a webhook endpoint.
     let(:organization) { create(:organization, feature_flags:) }
-    let(:feature_flags) { %w[entitlement_events] }
+    let(:feature_flags) { [] }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, customer:, catalog_plan:, external_id: "contract_123") }
     let(:max) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
@@ -52,9 +52,13 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
       let(:sso) { create(:privilege, organization:, feature:, code: "sso", value_type: "boolean") }
       let(:privilege_removal) { create(:subscription_feature_removal, :contract, organization:, contract:, privilege: sso) }
 
-      # sso is removed from the contract, so only max applies: 20 on the contract over 10 on the plan.
+      # max applies, 20 on the contract over 10 on the plan; sso, removed from the contract before, shows its plan
+      # value with a null value. sso is the newer privilege (created after max in the before block).
       let(:render) do
-        contract_entitlement_render(source: "plan", values: [{privilege_code: "max", value: 20, plan_value: 10, source: "contract"}])
+        contract_entitlement_render(source: "plan", values: [
+          {privilege_code: "sso", value: nil, plan_value: true, source: "contract"},
+          {privilege_code: "max", value: 20, plan_value: 10, source: "contract"}
+        ])
       end
 
       before do
@@ -83,13 +87,12 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
           .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
 
         expect(sent_webhooks).to eq([["contract_entitlement.deleted", contract, {contract_entitlement: render}]])
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.deleted", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.deleted").with(contract).after_commit.with_options(
           activity_object: render,
           changes: {"values" => [render[:values], nil]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "subscription.updated", any_args)
+        expect(Utils::ActivityLog).to have_produced.once
+        expect(Utils::ActivityLog).not_to have_produced("subscription.updated")
       end
 
       context "when the feature is already removed" do
@@ -102,7 +105,7 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
           expect(contract.entitlement_removals.reload.count).to eq(1)
           # The first removal only.
           expect(sent_webhooks.size).to eq(1)
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
 
@@ -113,23 +116,10 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).to have_received(:produce).with(
-            contract, "contract_entitlement.deleted", after_commit: true,
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.deleted").with(contract).after_commit.with_options(
             activity_object: render,
             changes: {"values" => [render[:values], nil]}
           ).once
-        end
-      end
-
-      context "without the entitlement_events feature flag" do
-        let(:feature_flags) { [] }
-
-        it "removes the feature, returns it and sends nothing" do
-          expect { result }.not_to have_enqueued_job(SendWebhookJob)
-
-          expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(render)
-          expect(contract_entitlement.reload).to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
         end
       end
 
@@ -140,9 +130,26 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
           expect { result }.to raise_error(ActiveRecord::StatementInvalid)
 
           expect(SendWebhookJob).not_to have_been_enqueued
-          expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(contract_entitlement.reload).not_to be_discarded
         end
+      end
+    end
+
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+      let(:contract_entitlement) { create(:entitlement, :contract, organization:, contract:, feature:) }
+
+      before do
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+        contract_entitlement
+      end
+
+      it "discards its copy and stores no removal, although the plan grants the feature" do
+        expect(result).to be_success
+        expect(contract_entitlement.reload).to be_discarded
+        expect(contract.entitlement_removals).to be_empty
+        expect(Entitlement::SubscriptionEntitlement.for_contract(contract)).to be_empty
       end
     end
 
@@ -171,7 +178,7 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
         expect(result.error).to be_a(BaseService::NotFoundFailure)
         expect(result.error.resource).to eq("feature")
         expect(contract.entitlement_removals).to be_empty
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -318,7 +325,7 @@ RSpec.describe Entitlement::ContractFeatureRemoveService do
         expect(results.reject(&:success?).map { it.error.resource }).to eq(["feature"])
         expect(Entitlement::SubscriptionFeatureRemoval.where(contract_id: contract.id, entitlement_feature_id: feature.id).count).to eq(1)
         expect(sent_webhooks.map(&:first)).to eq(["contract_entitlement.deleted"])
-        expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract_entitlement.deleted", any_args).once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.deleted").with(contract).after_commit.once
       end
     end
   end

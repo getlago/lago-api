@@ -383,5 +383,96 @@ RSpec.describe Coupons::CreateService do
           .to change(CouponTarget, :count).by(1)
       end
     end
+
+    context "with fee type limitations" do
+      let(:applies_to) { {fee_types: ["subscription"]} }
+      let(:create_args) do
+        {
+          name: "Super Coupon",
+          code: "free-beer",
+          organization_id: organization.id,
+          coupon_type: "fixed_amount",
+          frequency: "once",
+          amount_cents: 100,
+          amount_currency: "EUR",
+          expiration: "time_limit",
+          reusable: false,
+          expiration_at:,
+          applies_to:
+        }
+      end
+
+      it "creates a coupon with the allowed fee types" do
+        result = create_service.call
+
+        expect(result).to be_success
+        expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        expect(result.coupon.limited_fee_types?).to eq(true)
+      end
+
+      context "when combined with plan limitations in api context" do
+        let_it_be(:plan) { create(:plan, organization:) }
+        let(:applies_to) { {plan_codes: [plan.code], fee_types: ["subscription"]} }
+
+        before { CurrentContext.source = "api" }
+
+        it "returns an error and creates nothing" do
+          result = nil
+
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
+        end
+      end
+
+      context "with an invalid fee type" do
+        let(:applies_to) { {fee_types: ["add_on"]} }
+
+        it "returns a validation error" do
+          result = create_service.call
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages[:allowed_fee_types]).to eq(["invalid_fee_types"])
+        end
+      end
+
+      context "when combined with billable metric limitations in graphql context" do
+        let_it_be(:billable_metric) { create(:billable_metric, organization:) }
+        let(:applies_to) { {billable_metric_ids: [billable_metric.id], fee_types: ["charge", "subscription"]} }
+
+        before { CurrentContext.source = "graphql" }
+
+        it "returns an error and creates nothing" do
+          result = nil
+
+          expect { result = create_service.call }
+            .to not_change(Coupon, :count)
+            .and not_change(CouponTarget, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+          expect(result.error.code).to eq("only_one_limitation_type_per_coupon_allowed")
+        end
+      end
+
+      context "when combined with an empty plan list in api context" do
+        let(:applies_to) { {plan_codes: [], fee_types: ["subscription"]} }
+
+        before { CurrentContext.source = "api" }
+
+        it "creates a coupon limited to the fee types only" do
+          result = create_service.call
+
+          expect(result).to be_success
+          expect(result.coupon.limited_plans).to eq(false)
+          expect(result.coupon.allowed_fee_types).to eq(["subscription"])
+        end
+      end
+    end
   end
 end

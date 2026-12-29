@@ -49,8 +49,8 @@ module CopyToProduction
         product.filters.find_by(code: filter.code) || not_found!("product_filter")
       end
 
-      # Production starts at the sandbox's active rate, effective from now, followed by its pending rates. The
-      # superseded rates are history of the sandbox: a rate cannot be created in the past.
+      # Production restarts pricing at the copy instant from the sandbox's active rate, followed by its pending
+      # rates, rather than replaying the superseded history of the sandbox.
       def rates_params(source)
         now = Time.current
         rates = source.rates.sort_by(&:effective_from)

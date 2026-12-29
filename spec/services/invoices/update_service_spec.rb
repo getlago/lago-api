@@ -236,6 +236,58 @@ RSpec.describe Invoices::UpdateService do
           expect(result.error.messages[:metadata]).to include("invalid_count")
         end
       end
+
+      context "when the database refuses a key that a concurrent update has just added" do
+        let(:invoice) { create(:invoice, payment_status: :pending, total_paid_amount_cents: 0) }
+        let(:webhook_notification) { true }
+        let(:update_args) do
+          {
+            payment_status: "succeeded",
+            total_paid_amount_cents: 100,
+            ready_for_payment_processing: false,
+            metadata: [
+              {id: invoice_metadata.id, key: invoice_metadata.key, value: invoice_metadata.value},
+              {id: another_invoice_metadata.id, key: "test", value: "1"},
+              {key: "test", value: "2"}
+            ]
+          }
+        end
+
+        before do
+          # The concurrent request committed between the uniqueness check and the insert:
+          # only the unique index can refuse the key.
+          uniqueness_validator = Metadata::InvoiceMetadata.validators_on(:key)
+            .find { it.is_a?(ActiveRecord::Validations::UniquenessValidator) }
+          allow(uniqueness_validator).to receive(:validate_each)
+        end
+
+        it "answers value_already_exist on key and saves nothing" do
+          expect { result }.not_to have_enqueued_job
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ValidationFailure)
+          expect(result.error.messages).to eq(key: ["value_already_exist"])
+          expect(invoice.reload).to have_attributes(
+            payment_status: "pending",
+            total_paid_amount_cents: 0,
+            ready_for_payment_processing: true
+          )
+          expect(invoice.metadata.pluck(:key, :value))
+            .to match_array([[invoice_metadata.key, invoice_metadata.value], ["test", "1"]])
+        end
+      end
+
+      context "when another unique index refuses the update" do
+        let(:other_invoice) do
+          create(:invoice, organization: invoice.organization, customer: invoice.customer, x402_payment_token: "token")
+        end
+
+        before { invoice.x402_payment_token = other_invoice.x402_payment_token }
+
+        it "raises the violation" do
+          expect { result }.to raise_error(ActiveRecord::RecordNotUnique, /index_invoices_on_x402_payment_token/)
+        end
+      end
     end
 
     context "when invoice has hubspot integration" do
@@ -298,6 +350,184 @@ RSpec.describe Invoices::UpdateService do
         it "calls Invoices::PrepaidCreditJob with the correct arguments" do
           expect { result }.to have_enqueued_job_after_commit(Invoices::PrepaidCreditJob).with(invoice, :failed)
         end
+      end
+    end
+
+    context "when invoice type is credit_purchase" do
+      let(:invoice_status) { :open }
+      let(:invoice) { create(:invoice, :credit_purchase, status: invoice_status, payment_overdue: false) }
+
+      context "when payment_status is succeeded" do
+        let(:update_args) { {payment_status: "succeeded"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+        end
+
+        it "enqueues neither PrepaidCreditJob nor ResolveJob" do
+          expect { result }
+            .to not_have_enqueued_job(Invoices::PrepaidCreditJob)
+            .and not_have_enqueued_job(Subscriptions::ActivationRules::Payment::ResolveJob)
+        end
+      end
+
+      context "when payment_status is failed" do
+        let(:update_args) { {payment_status: "failed"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+        end
+      end
+
+      context "when payment_status is pending" do
+        let(:update_args) { {payment_status: "pending"} }
+
+        it "does not enqueue ResolveCreditPurchasePaymentJob" do
+          expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+        end
+      end
+
+      context "when the purchase is closed" do
+        let(:invoice_status) { :closed }
+        let(:update_args) { {payment_status: "succeeded"} }
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+        end
+      end
+
+      context "when the purchase is finalized" do
+        let(:invoice_status) { :finalized }
+        let(:update_args) { {payment_status: "failed"} }
+
+        it "preserves a refusal when a stale manual update repeats the failure" do
+          described_class.call!(invoice: Invoice.find(invoice.id), params: update_args, provider_update: true, payment_refused: true)
+
+          expect(result).to be_success
+          expect(invoice.reload).to be_credit_purchase_payment_refused
+        end
+
+        it "does not replace a manual failure with a stale provider refusal" do
+          described_class.call!(invoice: Invoice.find(invoice.id), params: update_args)
+
+          described_class.call!(invoice:, params: update_args, provider_update: true, payment_refused: true)
+
+          expect(invoice.reload).not_to be_credit_purchase_payment_refused
+        end
+
+        context "when another payment has already succeeded" do
+          before { described_class.call!(invoice: Invoice.find(invoice.id), params: {payment_status: :succeeded}) }
+
+          it "ignores a provider refusal" do
+            expect do
+              described_class.call!(invoice:, params: update_args, provider_update: true, payment_refused: true)
+            end.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+            expect(invoice.reload).to be_payment_succeeded
+            expect(invoice).not_to be_credit_purchase_payment_refused
+          end
+
+          it "ignores a pending provider update" do
+            expect do
+              described_class.call!(invoice:, params: {payment_status: :pending}, provider_update: true)
+            end.not_to have_enqueued_job
+            expect(invoice.reload).to be_payment_succeeded
+          end
+
+          it "still accepts a manual payment status change" do
+            expect { result }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+            expect(invoice.reload).to be_payment_failed
+            expect(invoice).not_to be_credit_purchase_payment_refused
+          end
+
+          it "still records the amount paid by a successful provider update" do
+            described_class.call!(invoice:, params: {payment_status: :succeeded, total_paid_amount_cents: 100}, provider_update: true)
+
+            expect(invoice.reload.total_paid_amount_cents).to eq(100)
+          end
+        end
+
+        it "enqueues ResolveCreditPurchasePaymentJob" do
+          expect { result }
+            .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+        end
+
+        it "keeps the invoice finalized with a failed payment" do
+          result
+
+          expect(invoice.reload).to have_attributes(status: "finalized", payment_status: "failed")
+        end
+
+        context "when payment_status is succeeded" do
+          let(:update_args) { {payment_status: "succeeded"} }
+
+          it "enqueues ResolveCreditPurchasePaymentJob" do
+            expect { result }
+              .to have_enqueued_job_after_commit(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :succeeded)
+          end
+        end
+      end
+
+      context "when the purchase failed on its taxes" do
+        let(:invoice_status) { :failed }
+
+        %w[succeeded failed].each do |payment_status|
+          context "when payment_status is #{payment_status}" do
+            let(:update_args) { {payment_status:} }
+
+            it "refuses the update" do
+              expect { result }
+                .to not_change { invoice.reload.payment_status }.from("pending")
+                .and not_have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+
+              expect(result).not_to be_success
+              expect(result.error).to be_a(BaseService::ForbiddenFailure)
+              expect(result.error.code).to eq("payment_status_update_on_failed_invoice")
+            end
+          end
+        end
+
+        context "when payment_status does not change" do
+          let(:update_args) { {payment_status: "pending"} }
+
+          it "accepts it" do
+            expect(result).to be_success
+          end
+        end
+      end
+
+      context "when the purchase is voided" do
+        let(:invoice_status) { :voided }
+
+        %w[succeeded failed].each do |payment_status|
+          context "when payment_status is #{payment_status}" do
+            let(:update_args) { {payment_status:} }
+
+            it "does not enqueue ResolveCreditPurchasePaymentJob" do
+              expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+            end
+          end
+        end
+      end
+    end
+
+    context "when a failed subscription invoice is marked as paid" do
+      let(:invoice) { create(:invoice, :subscription, status: :failed, payment_overdue: false) }
+
+      it "updates it as before" do
+        expect(result).to be_success
+        expect(invoice.reload.payment_status).to eq("succeeded")
+      end
+    end
+
+    context "when a subscription invoice payment fails" do
+      let(:invoice) { create(:invoice, status: :open, invoice_type: :subscription, payment_overdue: false) }
+      let(:update_args) { {payment_status: "failed"} }
+
+      it "does not enqueue ResolveCreditPurchasePaymentJob" do
+        expect { result }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
       end
     end
 

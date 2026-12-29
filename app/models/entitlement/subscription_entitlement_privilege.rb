@@ -13,7 +13,6 @@ module Entitlement
     attribute :plan_value, :string
     attribute :subscription_value, :string
     attribute :name, :string
-    attribute :value_type, :string
     attribute :config
     attribute :ordering_date, :datetime
     attribute :plan_entitlement_id, :string

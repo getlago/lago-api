@@ -49,9 +49,9 @@ module Integrations
     end
 
     def delete_nango_connection(integration)
-      if integration.is_a?(Integrations::QuickbooksIntegration)
-        Integrations::Aggregator::DeleteConnectionService.call(integration:)
-      end
+      return unless Integrations::Aggregator::BaseService::NANGO_INTEGRATION_TYPES.value?(integration.type)
+
+      Integrations::Aggregator::DeleteConnectionService.call(integration:)
     end
   end
 end

@@ -245,6 +245,164 @@ RSpec.describe BillableMetrics::UpdateService do
       end
     end
 
+    context "when billable metric is attached to a product" do
+      let(:product) { create(:product, organization:, billable_metric:) }
+
+      before { product }
+
+      context "when locked changes are rejected" do
+        subject(:result) { described_class.call(billable_metric:, params:, reject_locked_changes: true) }
+
+        it "refuses each changed locked field without updating the metric" do
+          expect { result }.not_to change { billable_metric.reload.attributes }
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq(
+            code: ["attached_to_product"],
+            aggregation_type: ["attached_to_product"],
+            field_name: ["attached_to_product"],
+            rounding_function: ["attached_to_product"],
+            rounding_precision: ["attached_to_product"],
+            expression: ["attached_to_product"]
+          )
+        end
+
+        {
+          code: "new_code",
+          aggregation_type: "sum_agg",
+          weighted_interval: "seconds",
+          field_name: "amount",
+          recurring: true,
+          rounding_function: "floor",
+          rounding_precision: 3,
+          expression: "event.properties.amount * 2"
+        }.each do |field, value|
+          context "when only #{field} changes, next to an editable field" do
+            let(:params) { {:name => "New Metric", field => value} }
+
+            it "refuses it without updating the metric" do
+              expect { result }.not_to change { billable_metric.reload.attributes }
+
+              expect(result.error.messages).to eq(field => ["attached_to_product"])
+            end
+          end
+        end
+
+        context "when the locked fields are sent back unchanged" do
+          let(:params) do
+            {
+              name: "New Metric",
+              description: "New description",
+              code: billable_metric.code,
+              aggregation_type: "count_agg",
+              weighted_interval: nil,
+              field_name: nil,
+              recurring: false,
+              rounding_function: nil,
+              rounding_precision: nil,
+              expression: ""
+            }
+          end
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", description: "New description")
+          end
+        end
+
+        context "when a blank field name or expression is sent against another blank value" do
+          let(:billable_metric) { create(:billable_metric, organization:, field_name: nil, expression: "") }
+          let(:params) { {name: "New Metric", field_name: "", expression: nil} }
+
+          it "updates the editable fields" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", field_name: nil, expression: "")
+          end
+        end
+
+        context "when the only product is discarded" do
+          before { product.discard! }
+
+          it "still refuses the locked fields" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages.values.uniq).to eq([["attached_to_product"]])
+          end
+        end
+
+        context "when the product is used by a plan and a contract" do
+          let(:rate_card) { create(:rate_card, organization:, product:) }
+
+          before do
+            create(:plan_rate_card, organization:, rate_card:)
+            create(:contract_rate_card, organization:, rate_card:)
+          end
+
+          it "refuses the locked fields" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages.values.uniq).to eq([["attached_to_product"]])
+          end
+        end
+
+        context "when the metric is also attached to a plan" do
+          let(:params) { {code: "new_code", aggregation_type: "sum_agg", field_name: "amount"} }
+
+          before { create(:standard_charge, billable_metric:, plan: create(:plan, organization:)) }
+
+          it "refuses each changed locked field as attached to the plan" do
+            expect { result }.not_to change { billable_metric.reload.attributes }
+
+            expect(result.error.messages).to eq(
+              code: ["attached_to_plan"],
+              aggregation_type: ["attached_to_plan"],
+              field_name: ["attached_to_plan"]
+            )
+          end
+        end
+      end
+
+      context "when locked changes are ignored" do
+        subject(:result) { described_class.call(billable_metric:, params:) }
+
+        let(:billable_metric) { create(:billable_metric, organization:, code: "requests") }
+        let(:params) { super().merge(weighted_interval: "seconds", recurring: true) }
+        let(:stored_locked_fields) do
+          {
+            code: "requests",
+            aggregation_type: "count_agg",
+            weighted_interval: nil,
+            field_name: nil,
+            recurring: false,
+            rounding_function: nil,
+            rounding_precision: nil,
+            expression: ""
+          }
+        end
+
+        before { allow(BillableMetrics::ExpressionCacheService).to receive(:expire_cache) }
+
+        it "keeps every locked field and updates the name and description" do
+          expect(result).to be_success
+          expect(billable_metric.reload).to have_attributes(
+            name: "New Metric",
+            description: "New metric description",
+            **stored_locked_fields
+          )
+          expect(BillableMetrics::ExpressionCacheService).not_to have_received(:expire_cache)
+        end
+
+        context "when the only product is discarded" do
+          before { product.discard! }
+
+          it "keeps every locked field" do
+            expect(result).to be_success
+            expect(billable_metric.reload).to have_attributes(name: "New Metric", **stored_locked_fields)
+          end
+        end
+      end
+    end
+
     context "with two threads racing on the same invoice", transaction: false do
       let(:params) { {filters: [{key: "region", values: %w[US]}]} }
 

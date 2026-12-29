@@ -7,8 +7,9 @@ RSpec.describe PaymentReceipts::CreateService do
   let(:billing_entity) { organization.default_billing_entity }
   let(:payment) { create(:payment, payable: invoice) }
 
-  let_it_be(:organization, refind: true) { create_default(:organization) }
-  let_it_be(:customer) { create_default(:customer, organization:) }
+  # let, not let_it_be: the lock example commits its rows and empties the tables.
+  let(:organization) { create(:organization) }
+  let(:customer) { create(:customer, organization:) }
 
   describe "#call" do
     context "when issuing receipts is not enabled" do
@@ -103,6 +104,98 @@ RSpec.describe PaymentReceipts::CreateService do
 
                 expect(Utils::ActivityLog).to have_produced("payment_receipt.created").with(payment_receipt)
               end
+            end
+          end
+
+          context "when the payment is for a credit purchase" do
+            let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, status: invoice_status) }
+            let(:payment) { create(:payment, payable: invoice, payable_payment_status: "succeeded") }
+
+            context "when the purchase is open" do
+              let(:invoice_status) { :open }
+
+              it "creates no receipt" do
+                result = nil
+
+                expect { result = described_class.call(payment:) }
+                  .to not_change(PaymentReceipt, :count)
+                  .and not_have_enqueued_job(SendWebhookJob)
+
+                expect(result).to be_success
+                expect(result.payment_receipt).to be_nil
+              end
+            end
+
+            context "when the purchase is finalized" do
+              let(:invoice_status) { :finalized }
+
+              it "creates the receipt" do
+                result = nil
+
+                expect { result = described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
+                expect(result.payment_receipt).to have_attributes(payment:, organization:)
+              end
+            end
+
+            context "when the purchase was finalized after the payment loaded it" do
+              let(:invoice_status) { :open }
+              let(:payment) do
+                create(:payment, payable: invoice, payable_payment_status: "succeeded").tap do
+                  Invoice.where(id: invoice.id).update_all(status: "finalized") # rubocop:disable Rails/SkipsModelValidations
+                end
+              end
+
+              it "creates the receipt" do
+                expect(payment.payable).to be_open
+                expect { described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
+              end
+            end
+
+            context "when the purchase is being finalized", transaction: false do
+              let(:invoice_status) { :open }
+              let(:release) { Queue.new }
+
+              # Frees the finalization left waiting by a failed expectation.
+              after { release << -> {} }
+
+              it "waits for the finalization, then creates the receipt" do
+                invoice_id = invoice.id
+                payment_id = payment.id
+                locked = Queue.new
+                finalization = release
+
+                finalizer = Thread.new do
+                  ActiveRecord::Base.connection_pool.with_connection do
+                    ActiveRecord::Base.transaction do
+                      Invoice.lock.find(invoice_id)
+                      locked << true
+                      finalization.pop.call
+                    end
+                  end
+                end
+                locked.pop
+
+                creator = Thread.new do
+                  ActiveRecord::Base.connection_pool.with_connection do
+                    described_class.call(payment: Payment.find(payment_id))
+                  end
+                end
+                expect(creator.join(0.5)).to be_nil
+
+                finalization << -> { Invoice.find(invoice_id).update!(status: :finalized) }
+                finalizer.join
+                expect(creator.value.payment_receipt).to have_attributes(payment_id:)
+              end
+            end
+          end
+
+          context "when the payment is for a payment request" do
+            let(:payment) do
+              create(:payment, payable: create(:payment_request, organization:, customer:), payable_payment_status: "succeeded")
+            end
+
+            it "creates the receipt" do
+              expect { described_class.call(payment:) }.to change(PaymentReceipt, :count).by(1)
             end
           end
         end

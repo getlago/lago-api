@@ -11,11 +11,12 @@ class BillingSegment
     organization_id customer_id contract_id contract_rate_card_id rate_card_rate_id
     rate_override_id pricing_unit_id
     rate_properties currency started_at ended_at cycle_started_at billing_at proration_ratio billable_metric_code
+    units prepaid_units
   ].freeze
 
   attr_accessor :organization, :customer, :contract, :contract_rate_card, :rate_card_rate,
     :rate_override, :pricing_unit, :rate_properties, :currency, :started_at, :ended_at,
-    :cycle_started_at, :billing_at, :billable_metric_code
+    :cycle_started_at, :billing_at, :billable_metric_code, :units, :prepaid_units
 
   attr_reader :proration_ratio
 
@@ -45,7 +46,8 @@ class BillingSegment
       instance_variable_set("@#{name}", values[name.to_sym]) if name.end_with?("_id")
     end
     %i[organization customer contract contract_rate_card rate_card_rate rate_override pricing_unit
-      rate_properties currency started_at ended_at cycle_started_at billing_at proration_ratio billable_metric_code].each do |attribute|
+      rate_properties currency started_at ended_at cycle_started_at billing_at proration_ratio billable_metric_code
+      units prepaid_units].each do |attribute|
       public_send("#{attribute}=", values[attribute]) if values.key?(attribute)
     end
   end
@@ -84,33 +86,54 @@ class BillingSegment
     ProductFilter.new(organization:, product: contract_rate_card.rate_card.product)
   end
 
+  # The product filters a card of the contract prices during the segment, each with the windows it
+  # prices them in (Contract#priced_product_filters). The segment's own card prices its filter over
+  # the whole segment.
+  def priced_product_filters
+    @priced_product_filters ||= begin
+      priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
+      own_filter_id = contract_rate_card.rate_card.product_filter_id
+      whole_segment = [[started_at, nil]].freeze
+
+      if own_filter_id.nil? || priced[own_filter_id] == whole_segment
+        priced
+      else
+        priced.merge(own_filter_id => whole_segment).freeze
+      end
+    end
+  end
+
+  # The filters priced at the segment's end, as recurring aggregations rank them.
   def priced_product_filter_ids
-    product = contract_rate_card.rate_card.product
-    timezone = customer.applicable_timezone
-    date_range = started_at.in_time_zone(timezone).to_date..ended_at.in_time_zone(timezone).to_date
-    cache_key = [product.id, date_range]
-    @priced_product_filter_ids_cache ||= {}
-    @priced_product_filter_ids_cache[cache_key] ||= contract.applied_rate_cards
-      .joins(:rate_card)
-      .where(effective_date: date_range)
-      .where(rate_cards: {product_id: product.id})
-      .where.not(rate_cards: {product_filter_id: nil})
-      .pluck("rate_cards.product_filter_id")
+    priced_product_filters.filter_map { |filter_id, windows| filter_id if windows.last.last.nil? }
+  end
+
+  def product_filter_pricing_changes?
+    contract.product_filter_pricing_changes?(product_id:, started_at:, ended_at:)
   end
 
   def duration_in_days
     exclusive_end = BillingSegment.exclusive_end(ended_at.floor(6))
-    Billing::Days.between(started_at, exclusive_end, timezone: customer.applicable_timezone)
+    Billing::Days.between(started_at, exclusive_end, timezone: billing_timezone)
   end
 
   def elapsed_period_ratio(at: Time.current)
-    timezone = customer.applicable_timezone
+    timezone = billing_timezone
     Billing::ElapsedPeriodRatio.calculate(
       from_date: started_at.in_time_zone(timezone).to_date,
       to_date: ended_at.in_time_zone(timezone).to_date,
       current_date: at.in_time_zone(timezone).to_date,
       duration_in_days:
     )
+  end
+
+  # The card's calendar, so proration agrees with the coverage its schedule built.
+  def billing_timezone
+    contract_rate_card.applicable_billing_timezone
+  end
+
+  def product_id
+    contract_rate_card.rate_card.product_id
   end
 
   def pricing_unit_conversion_rate

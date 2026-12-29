@@ -98,13 +98,13 @@ class RateCard < ApplicationRecord
     errors.add(:regroup_paid_fees, :not_allowed_with_display_on_invoice) if display_on_invoice?
   end
 
-  # The card bills someone once it belongs to a catalog plan that has contracts
+  # The card bills someone once it belongs to a catalog plan that contracts follow
   # or is attached directly to a contract, canceled ones aside. From that point the billed timeline
   # freezes — card fields, active and past rates — and price changes go
   # through appended rates.
   def attached_to_subscriptions?
     contract_applied_rate_cards.joins(:contract).merge(Contract.not_canceled).exists? ||
-      Contract.not_canceled.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
+      Contract.not_canceled.synced_from_plan.where(catalog_plan_id: plan_applied_rate_cards.select(:catalog_plan_id)).exists?
   end
 
   def ordered_rates
@@ -115,6 +115,14 @@ class RateCard < ApplicationRecord
   # earlier ones have been superseded (terminated).
   def active_rate
     rates.effective.order(effective_from: :desc).first
+  end
+
+  def in_product_scope?(product_id:, product_filter_id:, with_product_filters:)
+    if product_filter_id.present?
+      self.product_filter_id == product_filter_id && (product_id.nil? || self.product_id == product_id)
+    else
+      self.product_id == product_id && (with_product_filters || self.product_filter_id.nil?)
+    end
   end
 end
 

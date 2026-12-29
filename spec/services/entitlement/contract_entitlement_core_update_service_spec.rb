@@ -34,12 +34,14 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
         sub_entitlement: contract_entitlement,
         privilege_params:,
         path:,
-        partial:
+        partial:,
+        pinned:
       )
     end
 
     let(:path) { nil }
     let(:partial) { true }
+    let(:pinned) { false }
     let(:catalog_plan) { create(:catalog_plan, organization:) }
     let(:contract) { create(:contract, organization:, catalog_plan:) }
     let(:catalog_plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: seats) }
@@ -95,6 +97,18 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
             expect(Entitlement::SubscriptionFeatureRemoval.with_discarded.find(removal.id).updated_at).to eq(Time.current)
           end
         end
+
+        context "with pinned: true" do
+          let(:pinned) { true }
+
+          it "keeps the override with the plan value and drops the removal of the privilege sent only" do
+            expect(result).to be_success
+            expect(contract.entitlements.reload).to eq([override])
+            expect(override.values.reload.map { [it.id, it.value] }).to eq([[override_value.id, "10"]])
+            expect(contract.entitlement_removals.reload).to eq([removal])
+            expect(contract_values).to eq("max" => 10)
+          end
+        end
       end
 
       context "with the value of the catalog plan and no override on the contract" do
@@ -107,6 +121,40 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
           expect(Entitlement::Entitlement.with_discarded.where(contract:)).to be_empty
           expect(contract.entitlement_removals.reload).to be_empty
           expect(contract_values).to eq("max" => 10)
+        end
+
+        context "with pinned: true" do
+          let(:pinned) { true }
+
+          before { create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats) }
+
+          it "writes a contract row with the plan value, which a later plan change does not move" do
+            expect(result).to be_success
+
+            contract_entitlement = contract.entitlements.reload.sole
+            expect(contract_entitlement.values.map { [it.privilege.code, it.value] }).to eq([["max", "10"]])
+            expect(contract.entitlement_removals.reload.map(&:entitlement_privilege_id)).to eq([seats_reset.id])
+
+            catalog_plan_entitlement.values.sole.update!(value: 20)
+            max = Entitlement::SubscriptionEntitlement.for_contract(contract).sole.privileges.sole
+            expect([max.subscription_value, max.plan_value]).to eq(%w[10 20])
+            expect(contract_values).to eq("max" => 10)
+          end
+        end
+      end
+
+      context "with the value of the catalog plan already pinned on the contract" do
+        let(:privilege_params) { {seats_max.code => 10} }
+        let(:pinned) { true }
+        let(:pin) { create(:entitlement, :contract, organization:, contract:, feature: seats) }
+        let(:pin_value) { create(:entitlement_value, entitlement: pin, privilege: seats_max, value: 10, updated_at: 1.day.ago) }
+
+        before { pin_value }
+
+        it "writes nothing" do
+          expect(result).to be_success
+          expect(Entitlement::EntitlementValue.with_discarded.where(entitlement: pin).map { [it.id, it.updated_at] })
+            .to eq([[pin_value.id, pin_value.updated_at]])
         end
       end
     end
@@ -294,6 +342,20 @@ RSpec.describe Entitlement::ContractEntitlementCoreUpdateService do
           it "keeps the other override" do
             expect(result).to be_success
             expect(contract_values).to eq("max" => 10, "reset" => true)
+          end
+        end
+
+        context "with pinned: true" do
+          let(:pinned) { true }
+
+          before { create(:subscription_feature_removal, :contract, organization:, contract:, feature: seats) }
+
+          it "replaces the overrides with the plan value pinned instead of restoring the plan default" do
+            expect(result).to be_success
+            expect(contract.entitlements.reload).to eq([override])
+            expect(override.values.reload.map { [it.privilege.code, it.value] }).to eq([["max", "10"]])
+            expect(removal_rows).to be_empty
+            expect(contract_values).to eq("max" => 10)
           end
         end
       end

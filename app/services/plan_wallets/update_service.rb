@@ -7,11 +7,6 @@ module PlanWallets
 
     Result = BaseResult[:plan_wallet]
 
-    activity_loggable(
-      action: "plan_wallet.updated",
-      record: -> { plan_wallet }
-    )
-
     def initialize(plan_wallet:, params:)
       @plan_wallet = plan_wallet
       @params = params.to_h.with_indifferent_access
@@ -27,7 +22,8 @@ module PlanWallets
 
       return unknown_tax_application_failure if params.key?(:tax_application) && !known_tax_application?
 
-      plan_wallet.with_lock do
+      ActiveRecord::Base.transaction do
+        lock_wallet_for_update!(plan_wallet)
         return result.not_found_failure!(resource: "plan_wallet") if plan_wallet.discarded?
 
         # Each contract copies the template with its code. Freezing it with the first contract keeps one
@@ -36,16 +32,16 @@ module PlanWallets
           return result.single_validation_failure!(field: :code, error_code: "plan_locked")
         end
 
-        plan_wallet.assign_attributes(params.slice(*ATTRIBUTES))
-        # Taxes, scope and metadata are part of the template's body, so their edit dates it too.
-        plan_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
-        plan_wallet.save!
+        # Opened under the lock: a change another request saved before it stays out of this log.
+        Utils::ActivityLog.produce_after_commit(plan_wallet, "plan_wallet.updated") do
+          changes = update_settings!(plan_wallet)
+          CatalogWallets::Webhooks.enqueue_after_commit("plan_wallet.updated", plan_wallet) if changes.any?
 
-        replace_metadata!(plan_wallet, params[:metadata]) if params.key?(:metadata)
-        replace_taxes_and_scope!(plan_wallet)
+          result.plan_wallet = plan_wallet
+          result
+        end
       end
 
-      result.plan_wallet = plan_wallet
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)

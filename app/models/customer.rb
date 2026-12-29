@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Customer < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Sequenced
   include Currencies
@@ -45,7 +46,7 @@ class Customer < ApplicationRecord
     email
   ].freeze
 
-  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash].freeze
+  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash whop].freeze
 
   BILLING_ADDRESS_FIELDS = %i[
     address_line1 address_line2 city zipcode state country
@@ -146,9 +147,11 @@ class Customer < ApplicationRecord
   has_one :cashfree_customer, class_name: "PaymentProviderCustomers::CashfreeCustomer"
   has_one :adyen_customer, class_name: "PaymentProviderCustomers::AdyenCustomer"
   has_one :flutterwave_customer, class_name: "PaymentProviderCustomers::FlutterwaveCustomer"
+  has_one :whop_customer, class_name: "PaymentProviderCustomers::WhopCustomer"
   has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
+  has_one :fonoa_customer, class_name: "IntegrationCustomers::FonoaCustomer"
   has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
   has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
@@ -173,9 +176,9 @@ class Customer < ApplicationRecord
   }
   scope :with_active_wallets, -> { joins(:wallets).where(wallets: {status: :active}) }
 
-  scope :with_due_periodic_operations, ->(timestamp) {
+  scope :with_due_billing_operations, ->(timestamp, operations: BillingOperation.processable) {
     joins(contracts: {applied_rate_cards: :billing_operations})
-      .merge(BillingOperation.due_for_processing(timestamp).where(action_type: BillingOperation::PERIODIC_ACTIONS.keys))
+      .merge(operations.due_for_processing(timestamp))
       .merge(Contract.eligible_for_billing(timestamp))
       .where("contracts.organization_id = customers.organization_id AND contract_rate_cards.organization_id = customers.organization_id")
       .where("billing_operations.organization_id = customers.organization_id AND billing_operations.customer_id = customers.id")
@@ -275,7 +278,7 @@ class Customer < ApplicationRecord
     subscription_invoice_issuing_date_anchor || billing_entity.subscription_invoice_issuing_date_anchor
   end
 
-  def applicable_subscription_invoice_issuing_date_adjustment
+  def applicable_subscription_invoice_issuing_date_adjustment(billing_entity: self.billing_entity)
     subscription_invoice_issuing_date_adjustment || billing_entity.subscription_invoice_issuing_date_adjustment
   end
 
@@ -337,6 +340,8 @@ class Customer < ApplicationRecord
       adyen_customer
     when :moneyhash
       moneyhash_customer
+    when :whop
+      whop_customer
     end
   end
 
@@ -418,7 +423,7 @@ class Customer < ApplicationRecord
   end
 
   def tax_customer
-    anrok_customer || avalara_customer
+    anrok_customer || avalara_customer || fonoa_customer
   end
 
   def payment_connection(code = nil)
@@ -427,9 +432,12 @@ class Customer < ApplicationRecord
     payment_provider_customers.find_by(is_default: true)
   end
 
-  # The customer's default integration connection for a category (tax / accounting / crm).
-  def integration_connection(category)
-    integration_customers.where(category:).find_by(is_default: true)
+  def integration_connection(category, code = nil)
+    if code.present?
+      integration_customers.find_by(category:, code:)
+    else
+      integration_customers.find_by(category:, is_default: true)
+    end
   end
 
   def payment_connection_status
@@ -441,6 +449,25 @@ class Customer < ApplicationRecord
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:manual]
     else
       PaymentProviderCustomers::BaseCustomer::CONNECTION_STATUSES[:connected]
+    end
+  end
+
+  def default_connection(category)
+    connections_for(category).detect(&:is_default?)
+  end
+
+  def connections_for(category)
+    if category.to_s == BillingObjectConnection::CATEGORIES[:payment]
+      payment_provider_customers.to_a
+    else
+      integration_customers.select { it.category == category.to_s }
+    end
+  end
+
+  def connection_snapshot
+    BillingObjectConnection::CATEGORIES.values.each_with_object({}) do |category, snapshot|
+      connection = default_connection(category)
+      snapshot[category] = connection if connection
     end
   end
 

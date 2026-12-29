@@ -118,6 +118,8 @@ module Wallets
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    rescue ActiveRecord::RecordNotUnique => e
+      unique_index_failure!(e, "index_uniq_wallet_code_per_customer" => :code)
     rescue BaseService::FailedResult => e
       e.result
     end

@@ -37,6 +37,30 @@ RSpec.describe Entitlement::Entitlement do
         expect(described_class.where(organization:).newest_first).to eq([recent, same_time_lower_id, same_time_higher_id])
       end
     end
+
+    describe ".for_feature_code" do
+      let(:organization) { create(:organization) }
+      let(:feature) { create(:feature, organization:, code: "seats") }
+      let(:discarded_feature) { create(:feature, organization:, code: "sso") }
+      let(:entitlement) { create(:entitlement, organization:, feature:) }
+      let(:other_entitlement) { create(:entitlement, organization:, feature: create(:feature, organization:, code: "api")) }
+      let(:discarded_feature_entitlement) { create(:entitlement, organization:, feature: discarded_feature) }
+
+      before do
+        entitlement
+        other_entitlement
+        discarded_feature_entitlement
+        discarded_feature.discard!
+      end
+
+      it "returns the entitlements of the feature with that code" do
+        expect(described_class.where(organization:).for_feature_code("seats")).to eq([entitlement])
+      end
+
+      it "leaves out the entitlements of a discarded feature" do
+        expect(described_class.where(organization:).for_feature_code("sso")).to be_empty
+      end
+    end
   end
 
   describe "#owner_plan" do

@@ -88,6 +88,30 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
           it "returns the payload body" do
             expect(subject).to eq payload_body
           end
+
+          context "when address line 2 is too long" do
+            let(:customer) { create(:customer, :with_shipping_address, email:, phone:, address_line2: "a" * 150 + "b" * 45) }
+
+            it "cuts the billing address line 2 to 150 characters" do
+              expect(subject["lines"].first["lineItems"][0]["subObject"]["addr2"]).to eq("a" * 150)
+            end
+          end
+
+          context "when address line 2 is exactly 150 characters" do
+            let(:customer) { create(:customer, :with_shipping_address, email:, phone:, address_line2: "a" * 150) }
+
+            it "sends the billing address line 2 unchanged" do
+              expect(subject["lines"].first["lineItems"][0]["subObject"]["addr2"]).to eq("a" * 150)
+            end
+          end
+
+          context "when shipping address line 2 is too long" do
+            let(:customer) { create(:customer, :with_shipping_address, email:, phone:, shipping_address_line2: "a" * 150 + "b" * 45) }
+
+            it "cuts the shipping address line 2 to 150 characters" do
+              expect(subject["lines"].first["lineItems"][1]["subObject"]["addr2"]).to eq("a" * 150)
+            end
+          end
         end
 
         context "when shipping address is the same as billing address" do
@@ -118,6 +142,15 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
 
           it "returns the payload body" do
             expect(subject).to eq payload_body
+          end
+
+          context "when address line 2 is too long" do
+            let(:customer) { create(:customer, :with_same_billing_and_shipping_address, email:, phone:, address_line2: "a" * 150 + "b" * 45) }
+
+            it "cuts the shared address line 2 to 150 characters" do
+              expect(subject["lines"].first["lineItems"].size).to eq(1)
+              expect(subject["lines"].first["lineItems"].first["subObject"]["addr2"]).to eq("a" * 150)
+            end
           end
         end
       end
@@ -158,6 +191,22 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
 
             it "returns the payload body with truncated city name" do
               expect(subject["lines"].first["lineItems"].first["subObject"]["city"]).to eq("Lorem ipsum dolor sit amet, consectetur adipiscing")
+            end
+          end
+
+          context "when company name is too long" do
+            let(:customer) { create(:customer, email:, phone:, state: nil, customer_type: "company", name: "a" * 83 + "b" * 19) }
+
+            it "returns the payload body with the company name cut to 83 characters" do
+              expect(subject["columns"]["companyname"]).to eq("a" * 83)
+            end
+          end
+
+          context "when name is exactly 83 characters" do
+            let(:customer) { create(:customer, email:, phone:, state: nil, customer_type: "company", name: "a" * 83) }
+
+            it "sends the company name unchanged" do
+              expect(subject["columns"]["companyname"]).to eq("a" * 83)
             end
           end
         end
@@ -371,6 +420,14 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
       it "returns the payload body" do
         expect(subject).to eq payload_body
       end
+
+      context "when name is too long" do
+        let(:customer) { create(:customer, customer_type:, name: "a" * 83 + "b" * 19) }
+
+        it "cuts the company name to 83 characters" do
+          expect(subject["columns"]["companyname"]).to eq("a" * 83)
+        end
+      end
     end
   end
 
@@ -427,6 +484,22 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
       it "returns the result hash" do
         expect(subject).to eq(names)
       end
+
+      context "when name is too long" do
+        let(:name) { "a" * 83 + "b" * 19 }
+
+        it "cuts the company name to 83 characters" do
+          expect(subject["companyname"]).to eq("a" * 83)
+        end
+      end
+
+      context "when name is nil" do
+        let(:name) { nil }
+
+        it "returns a nil company name" do
+          expect(subject).to eq({"companyname" => nil})
+        end
+      end
     end
 
     context "when customer type is company" do
@@ -452,6 +525,14 @@ RSpec.describe Integrations::Aggregator::Contacts::Payloads::Netsuite do
 
         it "returns the result hash" do
           expect(subject).to eq(names)
+        end
+
+        context "when name is too long" do
+          let(:name) { "a" * 83 + "b" * 19 }
+
+          it "cuts the company name to 83 characters" do
+            expect(subject["companyname"]).to eq("a" * 83)
+          end
         end
       end
 

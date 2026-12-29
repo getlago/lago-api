@@ -3,7 +3,7 @@
 module Utils
   class ActivityLog
     IGNORED_FIELDS = %i[updated_at].freeze
-    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet].freeze
+    IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES = %w[BillableMetric Coupon Plan CatalogPlan BillingEntity Entitlement::Feature Entitlement::Entitlement ProductCategory Product ProductFilter RateCard RateCardRate PlanRateCard PlanWallet PlanWalletCreditAllocation].freeze
     MAX_SERIALIZED_FEES = 25
     MAX_SERIALIZED_CHARGES = 50
     MAX_SERIALIZED_CHARGE_FILTERS = 100
@@ -11,16 +11,17 @@ module Utils
     SERIALIZED_INCLUDED_OBJECTS = {
       billing_entity: %i[taxes],
       catalog_plan: %i[taxes metadata],
-      catalog_wallet: %i[taxes metadata],
+      catalog_wallet: %i[taxes metadata credit_allocations],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
+      contract: %i[taxes],
       contract_rate_card: %i[rate_phases],
       credit_note: %i[items applied_taxes error_details],
       customer: %i[taxes integration_customers applicable_invoice_custom_sections],
       invoice: %i[customer integration_customers billing_periods subscriptions fees credits metadata applied_taxes error_details applied_invoice_custom_sections],
-      plan: %i[charges usage_thresholds taxes minimum_commitment],
+      plan: %i[charges fixed_charges usage_thresholds taxes minimum_commitment],
       plan_rate_card: %i[rate_phases],
-      plan_wallet: %i[taxes metadata],
+      plan_wallet: %i[taxes metadata credit_allocations],
       quote: %i[owners],
       # content is an unbounded rich-text document and produce serializes the record three times
       # per log, so only the billing state is auditable here.
@@ -157,7 +158,8 @@ module Utils
       when ::Entitlement::Entitlement then V2::PlanEntitlementSerializer
       when ContractRateCard then V2::ContractAppliedRateCardSerializer
       when CatalogWallet then V2::ContractWalletSerializer
-      # A catalog invoice logs the body its webhooks send.
+      when PlanWalletCreditAllocation then V2::CatalogWalletCreditAllocationSerializer
+      # A catalog invoice logs the body its webhooks send, plus the wallet credits of a contract invoice.
       when Invoice then object.product_catalog? ? V2::InvoiceSerializer : V1::InvoiceSerializer
       else
         # V1-first keeps legacy records' existing shapes.
@@ -178,7 +180,7 @@ module Utils
         end
       when :invoice
         if object.product_catalog?
-          V2::InvoiceSerializer.new(object).webhook_includes
+          catalog_invoice_includes
         elsif object.fees.count > MAX_SERIALIZED_FEES
           SERIALIZED_INCLUDED_OBJECTS[:invoice] - [:fees]
         else
@@ -192,13 +194,19 @@ module Utils
         end
       when :subscription
         if has_many_charges_or_filters?(object.plan)
-          [{plan: SERIALIZED_INCLUDED_OBJECTS[:plan] - [:charges]}]
+          [{plan: SERIALIZED_INCLUDED_OBJECTS[:plan] - %i[charges fixed_charges]}]
         else
           SERIALIZED_INCLUDED_OBJECTS[:subscription]
         end
       else
         SERIALIZED_INCLUDED_OBJECTS[root_name] || []
       end
+    end
+
+    # The webhooks leave out which credits were free and which were purchased: only the log tells them apart.
+    def catalog_invoice_includes
+      includes = V2::InvoiceSerializer.new(object).webhook_includes
+      object.contract? ? [*includes, :applied_wallet_credits] : includes
     end
 
     def object_changes(changes)
@@ -241,6 +249,7 @@ module Utils
       return nil if IGNORED_EXTERNAL_CUSTOMER_ID_CLASSES.include?(object.class.name)
       return object.external_id if object.is_a?(Customer)
       return object.contract.customer&.external_id if object.is_a?(ContractRateCard)
+      return object.catalog_wallet.customer.external_id if object.is_a?(CatalogWalletCreditAllocation)
 
       object.customer&.external_id
     end

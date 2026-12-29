@@ -19,5 +19,16 @@ FactoryBot.define do
     trait :with_filter do
       product_filter { association(:product_filter, organization:, product:) }
     end
+
+    # A card only prices once it has a rate (Billing::RateCards::Schedule).
+    trait :with_rate do
+      transient do
+        rate_effective_from { Time.utc(2026, 1, 1) }
+      end
+
+      after(:create) do |rate_card, evaluator|
+        create(:rate_card_rate, organization: rate_card.organization, rate_card:, effective_from: evaluator.rate_effective_from)
+      end
+    end
   end
 end

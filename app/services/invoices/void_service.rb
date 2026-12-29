@@ -63,6 +63,7 @@ module Invoices
       SendWebhookJob.perform_later("invoice.voided", result.invoice)
       Invoices::ProviderTaxes::VoidJob.perform_later(invoice:)
       Integrations::Aggregator::Invoices::Hubspot::UpdateJob.perform_later(invoice:) if invoice.should_update_hubspot_invoice?
+      Integrations::Aggregator::Invoices::VoidJob.perform_later(invoice:) if void_quickbooks_invoice?
 
       result
     rescue AASM::InvalidTransition => _e
@@ -78,6 +79,12 @@ module Invoices
     def generate_credit_note_allowed?
       return true unless generate_credit_note
       License.premium?
+    end
+
+    # Integrations::Aggregator::Invoices::VoidService decides whether the QuickBooks invoice is voided.
+    def void_quickbooks_invoice?
+      invoice.integration_resources.joins(:integration)
+        .exists?(resource_type: :invoice, integrations: {type: "Integrations::QuickbooksIntegration"})
     end
 
     def flag_lifetime_usage_for_refresh
@@ -112,7 +119,7 @@ module Invoices
         payment_intent.update!(status: :expired, expires_at: Time.current)
       end
       nil
-    rescue ::Stripe::StripeError => e
+    rescue ::Stripe::StripeError, LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout => e
       e.message
     end
 
@@ -158,6 +165,7 @@ module Invoices
     def create_requested_credit_note!
       CreditNotes::CreateService.call!(
         invoice:,
+        prorate_remaining: true,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: credit_amount,
@@ -172,6 +180,7 @@ module Invoices
 
       credit_note_to_void = CreditNotes::CreateService.call!(
         invoice:,
+        prorate_remaining: true,
         reason: :other,
         description: "Credit note created due to voided invoice #{invoice.id}",
         credit_amount_cents: estimated_credit_note.credit_amount_cents,
@@ -208,7 +217,7 @@ module Invoices
     end
 
     def estimate_credit_note(invoice:, items:)
-      CreditNotes::EstimateService.call!(invoice:, items:).credit_note
+      CreditNotes::EstimateService.call!(invoice:, items:, prorate_remaining: true).credit_note
     end
 
     def credit_note_items_attributes(credit_note)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Invoice < ApplicationRecord
+  include BillingPausable
   include PreloadableAggregations
 
   include AASM
@@ -74,6 +75,8 @@ class Invoice < ApplicationRecord
   monetize :coupons_amount_cents,
     :credit_notes_amount_cents,
     :fees_amount_cents,
+    :prepaid_credit_before_tax_amount_cents,
+    :prepaid_credit_after_tax_amount_cents,
     :prepaid_credit_amount_cents,
     :progressive_billing_credit_amount_cents,
     :sub_total_excluding_taxes_amount_cents,
@@ -112,6 +115,10 @@ class Invoice < ApplicationRecord
   has_many :catalog_fees, -> { where(fee_type: %i[product credit_purchase]) }, class_name: "Fee"
   has_many :credits
   has_many :wallet_transactions
+  has_one :purchased_catalog_wallet_transaction,
+    -> { inbound.where(purchase_amount_cents: 1..) },
+    class_name: "CatalogWalletTransaction",
+    inverse_of: :invoice
   has_many :invoice_subscriptions
   has_many :billing_operations
   has_many :contracts, -> { distinct }, through: :contract_fees
@@ -157,6 +164,8 @@ class Invoice < ApplicationRecord
   scope :invisible, -> { where(status: INVISIBLE_STATUS.keys) }
   scope :with_generated_number, -> { where(status: %w[finalized voided]) }
   scope :ready_to_be_refreshed, -> { draft.where(ready_to_be_refreshed: true) }
+  # A failed credit purchase is retried by hand only.
+  scope :retryable_in_batch, -> { failed.where.not(invoice_type: :credit_purchase) }
   scope :ready_to_be_finalized, -> { draft.where("COALESCE(expected_finalization_date, issuing_date) <= ?", Time.current.to_date) }
 
   scope :created_before,
@@ -232,6 +241,14 @@ class Invoice < ApplicationRecord
     %w[customer]
   end
 
+  # A catch-up renewal is periodic too, but its billing day predates processing.
+  def self.recurring_contract?(operations, at:, timezone:)
+    operations.any? do |operation|
+      operation.periodic_continuation? &&
+        (operation.processed_at || at).in_time_zone(timezone).all_day.cover?(operation.billing_at)
+    end
+  end
+
   def payment_invoices
     Invoice.where(id: id)
   end
@@ -272,6 +289,17 @@ class Invoice < ApplicationRecord
 
   def provider_taxes?
     applied_taxes.any?(&:provider_tax?)
+  end
+
+  def preload_contract_fee_taxes
+    customer.taxes.load
+    ActiveRecord::Associations::Preloader.new(
+      records: fees.to_a,
+      associations: [
+        :applied_taxes, :contract_rate_card,
+        {rate_card_rate: {rate_card: :taxes}, contract: [:taxes, {catalog_plan: :taxes}], billing_entity: :taxes}
+      ]
+    ).call
   end
 
   def booked_tax_by_fee
@@ -440,6 +468,9 @@ class Invoice < ApplicationRecord
   def available_to_credit_amount_cents
     if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
       0
+    elsif prepaid_credit_before_tax_amount_cents.positive?
+      # Wallet credits round each fee cumulatively. Prorating the remaining fees again loses cents.
+      remaining_invoice_amount_cents
     else
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
     end
@@ -513,6 +544,40 @@ class Invoice < ApplicationRecord
     contract_fees.exists?
   end
 
+  def recurring?
+    if contract?
+      self.class.recurring_contract?(billing_operations, at: created_at, timezone:)
+    else
+      invoice_subscriptions.first&.recurring? || false
+    end
+  end
+
+  def issuing_date_billing_entity
+    (contract? && billing_entity) || customer.billing_entity
+  end
+
+  def contract_processing_date
+    # All operations in a batch share one timestamp. Older links can lack it.
+    processed_at = billing_operations.find(&:processed_at)&.processed_at
+    (processed_at || created_at).in_time_zone(timezone).to_date
+  end
+
+  def issuing_date_on_finalization
+    today = Time.current.in_time_zone(customer.applicable_timezone).to_date
+    # Immediate billing already applied the period-end adjustment unless finalization was delayed.
+    return issuing_date if contract? && generating? && today <= expected_finalization_date
+
+    adjustment = customer.applicable_subscription_invoice_issuing_date_adjustment(billing_entity: issuing_date_billing_entity)
+    return today unless adjustment == "keep_anchor" && recurring?
+    return issuing_date unless contract?
+
+    # A billing entity settings job may not have updated the draft yet.
+    settings = Invoices::IssuingDateService.new(
+      customer_settings: customer, billing_entity_settings: issuing_date_billing_entity, recurring: true
+    )
+    contract_processing_date + settings.issuing_date_adjustment
+  end
+
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.
   def regenerated_advance_charges?
     advance_charges? && voided_invoice_id.present?
@@ -527,8 +592,32 @@ class Invoice < ApplicationRecord
     open? && subscriptions.any?(&:gated?)
   end
 
+  # Kept open until it is paid: a gated subscription invoice or a credit purchase. A purchase that finalizes
+  # before its payment stays open only until Invoices::FinalizeCreditPurchaseJob runs.
+  def gated?
+    (open? && credit_purchase?) || subscription_gated?
+  end
+
+  # One-offs and credit purchases are paid in full, so no credit note or wallet credit reduces them.
+  def applies_customer_credits?
+    !one_off? && !credit_purchase?
+  end
+
   def subscription_payment_gated?
     open? && subscriptions.any?(&:payment_gated?)
+  end
+
+  def credit_purchase_awaiting_taxes?
+    credit_purchase? && open? && tax_pending?
+  end
+
+  # The finalization step creates a purchase's receipt once the real number exists.
+  def receipt_awaits_finalization?
+    credit_purchase? && !finalized?
+  end
+
+  def credit_purchase_finalizes_before_payment?
+    credit_purchase? && purchased_catalog_wallet_transaction&.finalizes_before_payment? == true
   end
 
   def voidable?
@@ -882,6 +971,7 @@ class Invoice < ApplicationRecord
     status_changed?(from: "draft", to: "finalized") ||
       status_changed?(from: "generating", to: "finalized") ||
       status_changed?(from: "open", to: "finalized") ||
+      (credit_purchase? && status_changed?(from: "closed", to: "finalized")) ||
       status_changed?(from: "failed", to: "finalized") ||
       status_changed?(from: "pending", to: "finalized")
   end
@@ -915,6 +1005,7 @@ end
 #  applied_grace_period                    :integer
 #  coupons_amount_cents                    :bigint           default(0), not null
 #  credit_notes_amount_cents               :bigint           default(0), not null
+#  credit_purchase_payment_refused         :boolean          default(FALSE), not null
 #  currency                                :string
 #  expected_finalization_date              :date
 #  fees_amount_cents                       :bigint           default(0), not null

@@ -101,7 +101,9 @@ RSpec.describe Integrations::Aggregator::Contacts::UpdateService do
               "zip" => customer.zipcode,
               "country" => customer.country,
               "state" => customer.state,
-              "phone" => customer.phone
+              "phone" => customer.phone,
+              "address_line_1" => customer.address_line1,
+              "address_line_2" => customer.address_line2
             }
           ]
         end

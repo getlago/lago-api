@@ -13,7 +13,7 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
     )
   end
 
-  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog contract_alerts]) }
+  let_it_be(:organization, refind: true) { create(:organization, feature_flags: %w[product_catalog]) }
   let_it_be(:membership) { create(:membership, organization:) }
   let_it_be(:customer) { create(:customer, organization:) }
   let_it_be(:product) { create(:product, organization:) }
@@ -42,6 +42,7 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
         createContractAlert(input: $input) {
           id alertType code name contractExternalId
           scope { type product { id } productFilters { id } withProductFilters }
+          window { type }
           thresholds { code value recurring notifyOn }
         }
       }
@@ -78,6 +79,7 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
       "scope" => [
         {"type" => "contract", "product" => {"id" => product.id}, "productFilters" => [{"id" => product_filter.id}], "withProductFilters" => nil}
       ],
+      "window" => {"type" => "contract_interval"},
       "thresholds" => [
         {"code" => "warn", "value" => "1000000.0", "recurring" => false, "notifyOn" => ["triggered"]},
         {"code" => "high", "value" => "2000000.0", "recurring" => false, "notifyOn" => %w[triggered resolved]},
@@ -102,6 +104,26 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
     it "creates the alert on the whole contract" do
       expect(execution["data"]["createContractAlert"]["scope"]).to eq([])
       expect(organization.contract_alerts.sole).to have_attributes(product: nil, product_filter: nil)
+    end
+  end
+
+  context "with a lifetime window" do
+    let(:input) { super().merge(window: {type: "lifetime"}) }
+
+    before { organization.update!(feature_flags: %w[product_catalog contract_lifetime_alerts]) }
+
+    it "creates a lifetime alert" do
+      expect(execution["data"]["createContractAlert"]["window"]).to eq("type" => "lifetime")
+      expect(organization.contract_alerts.sole).to be_window_lifetime
+    end
+  end
+
+  context "with a lifetime window while the rollout flag is off" do
+    let(:input) { super().merge(window: {type: "lifetime"}) }
+
+    it "returns a feature unavailable error and creates nothing" do
+      expect_forbidden_code("feature_unavailable")
+      expect(organization.contract_alerts).to be_empty
     end
   end
 
@@ -132,14 +154,6 @@ RSpec.describe Mutations::Contracts::Alerts::Create, :premium do
   end
 
   context "without a premium license", premium: false do
-    it "returns a feature unavailable error" do
-      expect_forbidden_code("feature_unavailable")
-    end
-  end
-
-  context "without the contract_alerts flag" do
-    before { organization.update!(feature_flags: %w[product_catalog]) }
-
     it "returns a feature unavailable error" do
       expect_forbidden_code("feature_unavailable")
     end

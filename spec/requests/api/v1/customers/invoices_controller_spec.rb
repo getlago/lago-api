@@ -9,6 +9,22 @@ RSpec.describe Api::V1::Customers::InvoicesController do
 
       let(:listed_customers) { [customer] }
 
+      context "when the organization's count is cached", cache: :memory do
+        let(:params) { {page: 1, per_page: 1} }
+
+        before do
+          create_list(:invoice, 2, customer: create(:customer, organization:), organization:)
+          create(:invoice, customer:, organization:)
+          get_with_token(organization, "/api/v1/invoices", params)
+        end
+
+        it "counts the customer's invoices apart" do
+          subject
+
+          expect(json[:meta][:total_count]).to eq(1)
+        end
+      end
+
       context "with invalid customer id" do
         subject { get_with_token(organization, "/api/v1/customers/foo/invoices", {}) }
 

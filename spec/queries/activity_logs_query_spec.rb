@@ -108,6 +108,39 @@ RSpec.describe ActivityLogsQuery, clickhouse: true do
     end
   end
 
+  context "with an invalid from_date" do
+    let(:filters) { {from_date: "nope", to_date: activity_log.logged_at.iso8601} }
+
+    it "returns a validation failure instead of raising" do
+      expect { result }.not_to raise_error
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(from_date: ["invalid_date"])
+    end
+  end
+
+  context "with an empty from_date" do
+    let(:filters) { {from_date: "", to_date: activity_log.logged_at.iso8601} }
+
+    it "returns a validation failure instead of raising" do
+      expect { result }.not_to raise_error
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(from_date: ["invalid_date"])
+    end
+  end
+
+  context "with an invalid to_date" do
+    let(:filters) { {from_date: activity_log.logged_at.iso8601, to_date: "nope"} }
+
+    it "returns a validation failure instead of raising" do
+      expect { result }.not_to raise_error
+      expect(result).not_to be_success
+      expect(result.error).to be_a(BaseService::ValidationFailure)
+      expect(result.error.messages).to eq(to_date: ["invalid_date"])
+    end
+  end
+
   context "with api_key_ids filter" do
     it "returns expected activity logs" do
       filters = {api_key_ids: [activity_log.api_key_id]}

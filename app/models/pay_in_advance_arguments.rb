@@ -34,7 +34,7 @@ class PayInAdvanceArguments
   end
 
   def billing_context
-    return Billing::Context.from(contract: metered_item.contract) if metered_item.billing_segment
+    return Billing::Context.for_contract_rate_card(metered_item.contract_rate_card) if metered_item.billing_segment
 
     subscription = metered_item.event.subscription
     Billing::Context.from(subscription:) if subscription

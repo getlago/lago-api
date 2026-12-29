@@ -35,6 +35,13 @@ RSpec.describe BillingOperations::ProcessService do
     operation
   end
 
+  it "reads due operations once when there are no units adjustments" do
+    queries = capture_sql { result }
+
+    expect(queries.grep(/DISTINCT ON \(billing_operations.contract_rate_card_id\)/).size).to eq(1)
+    expect(result.invoices.sole.total_amount_cents).to eq(3100)
+  end
+
   context "with a persisted segment window" do
     let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
     let(:operation) do
@@ -52,12 +59,20 @@ RSpec.describe BillingOperations::ProcessService do
         rate_properties: {"amount" => "62"})
     end
 
+    it "bills a pending segment created before units were saved" do
+      operation.segments.sole.update!(units: nil)
+
+      expect(result).to be_success
+      expect(result.invoices.sole.fees.sole).to have_attributes(units: 3, amount_cents: 30_000)
+      expect(operation.reload.processed_at).to eq(timestamp)
+    end
+
     it "bills and refreshes the original plan without changing its coverage or billing again" do
       invoice = result.invoices.sole
 
       expect(result).to be_success
       expect(invoice).to be_draft
-      expect(invoice.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -67,7 +82,7 @@ RSpec.describe BillingOperations::ProcessService do
         coverage_started_at: Time.utc(2026, 1, 1), coverage_ended_at: Time.utc(2026, 2, 1)
       )
       expect(Invoices::RefreshDraftService.call(invoice:)).to be_success
-      expect(invoice.reload.total_amount_cents).to eq(30_000) # Three current units at $100 on the saved rate.
+      expect(invoice.reload.total_amount_cents).to eq(10_000) # One saved unit at the updated price.
       expect(invoice.fees.sole.rate_card_rate_id).to eq(rate.id)
       expect(invoice.fees.sole.properties).to include(
         "from_datetime" => Time.utc(2026, 1, 1).iso8601(6),
@@ -77,6 +92,68 @@ RSpec.describe BillingOperations::ProcessService do
       expect(operation.reload).to have_attributes(
         coverage_started_at: Time.utc(2026, 1, 1), coverage_ended_at: Time.utc(2026, 2, 1)
       )
+    end
+  end
+
+  context "when the invoice bills a contract with a catalog wallet" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3) }
+    let(:wallet_attributes) { {} }
+
+    before { create(:catalog_wallet, organization:, customer:, contract:, **wallet_attributes) }
+
+    it "flags the contract of the created draft for the clock without enqueueing a refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(result.invoices.sole).to be_draft
+      expect(result.invoices.sole.contracts).to eq([contract])
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      expect(customer.reload.awaiting_wallet_refresh).to be(false)
+    end
+
+    context "when catalog wallets are disabled" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the contract only has a terminated wallet" do
+      let(:wallet_attributes) { {terminated_at: Time.current} }
+
+      it "does not flag the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_draft
+        expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has no grace period" do
+      let(:customer) { create(:customer, organization:, timezone: "UTC") }
+
+      it "finalizes the invoice and flags only the contract" do
+        expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+        expect(result.invoices.sole).to be_finalized
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        expect(customer.reload.awaiting_wallet_refresh).to be(false)
+      end
+    end
+
+    context "when the customer has an active v1 wallet" do
+      before { create(:wallet, organization:, customer:) }
+
+      it "flags both the customer and the contract" do
+        result
+
+        expect(customer.reload.awaiting_wallet_refresh).to be(true)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+      end
     end
   end
 
@@ -133,6 +210,21 @@ RSpec.describe BillingOperations::ProcessService do
     expect(contract_rate_card.fees.count).to eq(1)
   end
 
+  context "with an earlier units reconciliation" do
+    let(:change) do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+        reason: :contract_units_change, billing_at: cursor - 1.day, target_cycle_started_at:, units: 2)
+    end
+
+    before { change }
+
+    it "leaves reconciliation and the later periodic operation for coordinated processing" do
+      expect(result.invoices).to be_empty
+      expect(change.reload.processed_at).to be_nil
+      expect(operation.reload.processed_at).to be_nil
+    end
+  end
+
   context "with a persisted periodic continuation operation" do
     let(:periodic_operation) { operation }
 
@@ -143,6 +235,65 @@ RSpec.describe BillingOperations::ProcessService do
       expect(invoice.billing_operations.sole.id).to eq(periodic_operation.id)
       expect(periodic_operation.reload.processed_at).to eq(timestamp)
       expect(contract_rate_card.billing_operations.count).to eq(1)
+    end
+  end
+
+  context "with connections" do
+    let(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+    let(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+    before do
+      gocardless
+      xero
+    end
+
+    context "when the multi_connection flag is enabled" do
+      before { organization.enable_feature_flag!(:multi_connection) }
+
+      it "snapshots the customer default connections on the contract invoice" do
+        invoice = result.invoices.sole
+
+        expect(invoice).to be_contract
+        expect(invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+        ])
+      end
+
+      context "when the contract overrides the customer default connections" do
+        let(:moneyhash) { create(:moneyhash_customer, customer:, organization:) }
+
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: moneyhash)
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots the pinned connection and leaves out the skipped category" do
+          expect(result.invoices.sole.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: moneyhash.id, integration_customer_id: nil)
+          ])
+        end
+      end
+    end
+
+    context "when the multi_connection flag is disabled" do
+      it "snapshots no connection" do
+        expect(result.invoices.sole.invoice_connections).to be_empty
+      end
+
+      context "when the contract overrides the customer default connections" do
+        before do
+          create(:billing_object_connection, owner: contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: create(:moneyhash_customer, customer:, organization:))
+          create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+        end
+
+        it "snapshots no connection" do
+          expect(result).to be_success
+          expect(result.invoices.sole.invoice_connections).to be_empty
+        end
+      end
     end
   end
 
@@ -693,8 +844,8 @@ RSpec.describe BillingOperations::ProcessService do
 
   context "when billing produces no fees" do
     before do
-      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |billing_segments:, **|
-        double(outputs: billing_segments.index_with { [] })
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!) do |segments_by_operation:, **|
+        double(outputs: segments_by_operation.values.flatten(1).index_with { [] })
       end
     end
 
@@ -719,6 +870,36 @@ RSpec.describe BillingOperations::ProcessService do
 
   context "when finalization fails after billing commits" do
     before { allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_raise("finalization failed") }
+
+    context "when a delayed activation is retried alongside a period-end renewal" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_anchor: "current_period_end",
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:activation_contract) { create(:contract, organization:, customer:, started_at: contract.started_at) }
+      let(:activation_card) do
+        create(:contract_rate_card, organization:, contract: activation_contract, rate_card:, units: 1, next_billing_at: Time.utc(2026, 1, 25),
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: activation_card,
+          action_type: "close_fixed_arrears", reason: :contract_activation, billing_at: activation_card.next_billing_at, target_cycle_started_at:)
+      end
+
+      it "numbers invoices in order of their final issuing dates" do
+        travel_to(Time.utc(2026, 1, 30, 12))
+        expect { described_class.call!(customer:, timestamp: Time.current) }.to raise_error("finalization failed")
+        allow(Invoices::FinalizeContractInvoiceService).to receive(:call!).and_call_original
+
+        travel_to(Time.utc(2026, 2, 1, 12))
+        described_class.call!(customer:, timestamp: Time.current)
+
+        expect(customer.invoices.finalized.order(:sequential_id).pluck(:issuing_date)).to eq(
+          [Date.new(2026, 1, 31), Date.new(2026, 2, 1)]
+        )
+      end
+    end
 
     it "finalizes the existing invoice on retry without repeating billing" do
       expect { result }.to raise_error("finalization failed")
@@ -799,6 +980,33 @@ RSpec.describe BillingOperations::ProcessService do
       expect(result.invoices.map(&:total_amount_cents)).to eq([3100, 3100])
     end
 
+    context "when the second batch is computed" do
+      let(:computed_invoices) { [] }
+      let(:computed_operations) { [] }
+      let(:previous_fees_loaded) { [] }
+      let(:previous_operation_records_loaded) { [] }
+
+      before do
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+          if computed_invoices.any?
+            previous_fees_loaded << computed_invoices.last.association(:fees).loaded?
+            previous_operation_records_loaded.concat(computed_operations.last.map do |previous|
+              previous.association(:segments).loaded? || previous.association(:contract_rate_card).loaded?
+            end)
+          end
+          computed_invoices << args[:invoice]
+          computed_operations << args[:segments_by_operation].keys
+          original.call(**args)
+        end
+      end
+
+      it "no longer holds the fees or the loaded records of the first batch" do
+        expect(result.invoices.size).to eq(2)
+        expect(previous_fees_loaded).to eq([false])
+        expect(previous_operation_records_loaded).to eq([false])
+      end
+    end
+
     context "with consolidation" do
       let(:consolidate_invoice) { true }
 
@@ -807,6 +1015,14 @@ RSpec.describe BillingOperations::ProcessService do
         expect(invoice.total_amount_cents).to eq(6200) # Two $31 cards.
         expect(invoice.billing_operations.pluck(:contract_rate_card_id)).to match_array([contract_rate_card.id, other_card.id])
         expect(other_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
+      end
+
+      it "validates the completed operations against the customer it bills instead of loading it again" do
+        queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+        expect(result.invoices.sole.billing_operations.count).to eq(2)
+        # Finalizing the invoice reads its customer once; completing each operation reads none.
+        expect(queries.grep(/FROM "customers" WHERE "customers"."id" = \$1 LIMIT/).size).to eq(1)
       end
 
       shared_examples "separate invoice groups" do
@@ -897,6 +1113,48 @@ RSpec.describe BillingOperations::ProcessService do
         it_behaves_like "separate invoice groups"
       end
 
+      context "when the connections differ" do
+        let(:stripe) { create(:stripe_customer, customer:, organization:, is_default: true) }
+        let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+        let(:pinned_connection) { gocardless }
+
+        before do
+          stripe
+          create(:billing_object_connection, owner: other_contract, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: pinned_connection)
+        end
+
+        context "when the multi_connection flag is enabled" do
+          before { organization.enable_feature_flag!(:multi_connection) }
+
+          it_behaves_like "separate invoice groups"
+
+          it "snapshots each contract's connection on its own invoice" do
+            result
+
+            expect(operation.reload.invoice.invoice_connections.sole.payment_provider_customer_id).to eq(stripe.id)
+            expect(other_operation.reload.invoice.invoice_connections.sole.payment_provider_customer_id).to eq(gocardless.id)
+          end
+
+          context "when the other contract pins the customer default" do
+            let(:pinned_connection) { stripe }
+
+            it "consolidates the operations" do
+              expect(result.invoices.sole.billing_operations.pluck(:id)).to match_array([operation.id, other_operation.id])
+            end
+          end
+        end
+
+        context "when the multi_connection flag is disabled" do
+          it "consolidates the operations without snapshotting connections" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations.pluck(:id)).to match_array([operation.id, other_operation.id])
+            expect(invoice.invoice_connections).to be_empty
+          end
+        end
+      end
+
       context "when both contracts select custom sections" do
         let(:first_section) { create(:invoice_custom_section, organization:) }
         let(:second_section) { create(:invoice_custom_section, organization:) }
@@ -915,6 +1173,65 @@ RSpec.describe BillingOperations::ProcessService do
         rate_queries = capture_sql { result }.grep(/FROM "rate_card_rates" WHERE.*"rate_card_id"/)
 
         expect(rate_queries.size).to eq(1)
+      end
+
+      context "when each card has its own rate card" do
+        let(:other_rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "USD", proration: true) }
+        let(:other_rate) do
+          create(:rate_card_rate, organization:, rate_card: other_rate_card,
+            effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "40"})
+        end
+        let(:other_operation) {
+          other_rate
+          super()
+        }
+
+        it "bills and taxes each segment from the rates its own card loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([3100, 4000])
+          # Once to group the due operations, once for the locked batch: the segments' taxes read none.
+          expect(queries.grep(/FROM "rate_cards" WHERE/).size).to eq(2)
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/)).to be_empty
+        end
+      end
+
+      context "when a phase overrides the first card's rate" do
+        let(:override) { create(:rate_override, organization:, rate_properties: {"amount" => "17"}) }
+        let(:operation) {
+          create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override: override)
+          super()
+        }
+
+        it "bills the override its card's phases loaded" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100]) # $17 override, $31 rate.
+          expect(queries.grep(/FROM "rate_overrides" WHERE/).size).to eq(1)
+        end
+
+        context "when the override has since been discarded" do
+          before { override.discard! }
+
+          it "bills the saved override, which the phase no longer lists" do
+            expect(result.invoices.sole.fees.map(&:amount_cents)).to match_array([1700, 3100])
+          end
+        end
+      end
+
+      context "when a saved segment's rate has since been discarded" do
+        before do
+          operation
+          other_operation
+          rate.discard!
+        end
+
+        it "bills the saved rate, which the card no longer lists, loaded once for both segments" do
+          queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+          expect(result.invoices.sole.total_amount_cents).to eq(6200) # Two $31 cards, at the saved rate.
+          expect(queries.grep(/FROM "rate_card_rates" WHERE "rate_card_rates"."id"/).size).to eq(1)
+        end
       end
 
       it "loads terms once for the batch and bills both fixed cards" do
@@ -972,6 +1289,64 @@ RSpec.describe BillingOperations::ProcessService do
 
           expect(result).to be_success
           expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+        end
+
+        context "when the rate card prices a filter" do
+          let(:rate_card) do
+            create(:rate_card, organization:, product:, product_filter:, billing_timing:, currency: "USD", proration: true)
+          end
+          let(:segments) { [] }
+
+          before do
+            allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_wrap_original do |original, **args|
+              segments.concat(args[:segments_by_operation].values.flatten)
+              original.call(**args)
+            end
+          end
+
+          it "gives each card the filter its product loaded" do
+            queries = capture_sql { result }
+
+            expect(result).to be_success
+            expect(segments.size).to eq(2)
+            expect(segments).to all(satisfy { |segment|
+              card = segment.contract_rate_card
+              card.rate_card.product_filter.equal?(card.product.filters.sole)
+            })
+            expect(queries.grep(/FROM "product_filters"/).size).to eq(1)
+          end
+
+          context "when the filters both rate cards price have since been discarded" do
+            let(:other_product_filter) { create(:product_filter, organization:, product:) }
+            let(:other_rate_card) do
+              create(:rate_card, organization:, product:, product_filter: other_product_filter, billing_timing:,
+                currency: "USD", proration: true)
+            end
+            let(:other_rate) do
+              create(:rate_card_rate, organization:, rate_card: other_rate_card,
+                effective_from: Time.utc(2026, 1, 1), rate_properties: {"amount" => "31"})
+            end
+            let(:other_operation) {
+              other_rate
+              super()
+            }
+
+            before do
+              create(:product_filter_value, organization:, product_filter: other_product_filter, billable_metric_filter: filter_key, value: "us")
+              operation
+              other_operation
+              [product_filter, other_product_filter].each(&:discard!)
+            end
+
+            it "loads both filters and their values once, which their product no longer lists" do
+              queries = ActiveRecord::Base.uncached { capture_sql { result } }
+
+              expect(result).to be_success
+              expect(segments.map { it.contract_rate_card.rate_card.product_filter }).to match_array([product_filter, other_product_filter])
+              expect(queries.grep(/FROM "product_filters" WHERE "product_filters"."id"/).size).to eq(1)
+              expect(queries.grep(/FROM "product_filter_values" WHERE/).size).to eq(1)
+            end
+          end
         end
       end
     end
@@ -1210,6 +1585,40 @@ RSpec.describe BillingOperations::ProcessService do
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.drafted", invoice)
       expect(SendWebhookJob).to have_been_enqueued.with("invoice.ready_to_finalize", invoice)
     end
+
+    context "when the customer keeps the subscription anchor" do
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", invoice_grace_period: 3,
+          subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:operation) do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 15),
+          rate_properties: {"amount" => "62"})
+        super()
+      end
+
+      it "keeps the billing day for an on-time renewal spanning two rates" do
+        invoice = result.invoices.sole
+
+        expect(operation.segments.size).to eq(2)
+        expect(invoice).to be_recurring
+        expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+        expect(invoice.expected_finalization_date).to eq(Date.new(2026, 2, 4)) # Feb 1 + 3 days
+        expect(invoice.payment_due_date).to eq(invoice.issuing_date)
+      end
+
+      context "when catching up a missed renewal" do
+        let(:timestamp) { cursor + 1.day }
+
+        it "projects the issue date from the processing day" do
+          invoice = result.invoices.sole
+
+          expect(operation.segments.size).to eq(2)
+          expect(invoice).not_to be_recurring
+          expect(invoice.issuing_date).to eq(Date.new(2026, 2, 5)) # Feb 2 + 3 days
+        end
+      end
+    end
   end
 
   context "when the contract billing entity has a grace period" do
@@ -1340,13 +1749,33 @@ RSpec.describe BillingOperations::ProcessService do
       end
 
       context "without a grace period" do
-        let(:customer) { create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0) }
+        let(:customer) do
+          create(:customer, organization:, timezone: "UTC", invoice_grace_period: 0,
+            subscription_invoice_issuing_date_anchor: "current_period_end", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+        end
 
-        it "links only the operation that produced a fee" do
+        it "links only the operation that produced a fee and keeps its renewal anchor" do
           invoice = result.invoices.sole
           expect(invoice).to be_finalized
+          expect(invoice.issuing_date).to eq(Date.new(2026, 1, 31))
           expect(invoice.billing_operations.pluck(:id)).to eq([fixed_operation.id])
           expect(operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
+        end
+
+        context "when only a termination produces a fee" do
+          let(:fixed_operation) do
+            create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: fixed_card,
+              action_type: "close_fixed_arrears", reason: :contract_termination, billing_at: cursor, target_cycle_started_at:)
+          end
+
+          it "does not anchor the invoice to the empty renewal" do
+            invoice = result.invoices.sole
+
+            expect(invoice.billing_operations).to eq([fixed_operation])
+            expect(invoice).not_to be_recurring
+            expect(invoice.issuing_date).to eq(Date.new(2026, 2, 1))
+            expect(invoice.payment_due_date).to eq(Date.new(2026, 2, 1))
+          end
         end
       end
 
@@ -1374,6 +1803,52 @@ RSpec.describe BillingOperations::ProcessService do
           expect(obsolete_operation.reload).to have_attributes(invoice_id: nil, processed_at: timestamp)
           expect(ended_card.reload.next_billing_at).to be_nil
         end
+      end
+    end
+  end
+
+  context "with a prorated metered segment of a card captured in another timezone" do
+    let(:customer) { create(:customer, organization:, timezone: "UTC") }
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
+    let(:metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "quantity") }
+    let(:product) { create(:product, :metered, organization:, billable_metric: metric) }
+    let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", proration: true) }
+    let(:rate) do
+      create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 1), rate_model: "standard",
+        rate_properties: {"amount" => "1"})
+    end
+    let(:cursor) { Time.utc(2026, 3, 1) }
+    let(:billing_timezone) { "UTC" }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, next_billing_at: cursor,
+        billing_timezone:, effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
+    end
+    let(:operation) do
+      create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:,
+        action_type: "close_metered_arrears", billing_at: cursor, target_cycle_started_at: Time.utc(2026, 2, 1))
+    end
+
+    before do
+      # Feb 10 10:00Z is still Feb 10 in UTC, but Feb 10 19:00 in Tokyo
+      create(:event, organization:, customer:, external_subscription_id: contract.external_id, code: metric.code,
+        timestamp: Time.utc(2026, 2, 10, 10), properties: {quantity: 28})
+      # The February coverage was planned in UTC, then the customer moved east
+      customer.update!(timezone: "Asia/Tokyo")
+    end
+
+    it "prorates the usage on the card's days" do
+      # 28 units over the 19 UTC days Feb 10..Feb 28 of the 28-day February coverage, at 100 cents
+      expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 19 / 28 * 100)
+      # The saved half-open coverage keeps the UTC month
+      expect(operation.reload.segments.sole).to have_attributes(started_at: Time.utc(2026, 2, 1), ended_at: Time.utc(2026, 3, 1))
+    end
+
+    context "with a legacy card" do
+      let(:billing_timezone) { nil }
+
+      it "prorates on the customer's current days" do
+        # 28 units over the 20 Tokyo days Feb 10..Mar 1 (the coverage ends Mar 1 09:00 in Tokyo) out of 28
+        expect(result.invoices.sole.fees.sole.amount_cents).to eq(28 * 20 / 28 * 100)
       end
     end
   end
@@ -1537,7 +2012,9 @@ RSpec.describe BillingOperations::ProcessService do
       let(:other_contract_snapshot) { create(:contract_recurring_aggregation_snapshot, organization:, contract: other_contract, product:) }
 
       before do
-        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:, to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)))
+        # The January close, which the February one starts from
+        create(:contract_recurring_aggregation_snapshot, organization:, contract:, product:,
+          to_datetime: BillingSegment.inclusive_end(Time.utc(2026, 2, 1)), units: 3, events_count: 1)
         other_contract_snapshot
       end
 
@@ -1600,7 +2077,9 @@ RSpec.describe BillingOperations::ProcessService do
           expect(invoice).to be_draft
           expect(snapshots.count).to eq(1) # the earlier one: the final close writes none
 
-          Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          perform_enqueued_jobs(only: RecurringAggregationSnapshots::DeleteInvoiceTerminatedContractsJob) do
+            Invoices::RefreshDraftAndFinalizeService.call!(invoice:)
+          end
 
           expect(invoice.reload).to be_finalized
           expect(ContractRecurringAggregationSnapshot.all).to eq([other_contract_snapshot])
@@ -1650,6 +2129,200 @@ RSpec.describe BillingOperations::ProcessService do
       expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
     end
 
+    context "with a persisted late-payment recovery" do
+      let(:payment_at) { Time.utc(2026, 2, 2, 0, 0, 0, 123_456) }
+      let(:timestamp) { payment_at + 1.hour }
+      let(:shortened_end) { target_cycle_started_at + 2.weeks }
+      let(:original_entity) { create(:billing_entity, organization:) }
+      let(:recovery_attributes) do
+        {organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees", reason: :late_payment,
+         billing_at: payment_at, target_cycle_started_at:, coverage_ended_at: shortened_end}
+      end
+      let(:operation) { create(:billing_operation, **recovery_attributes) }
+      let(:fee_attributes) do
+        {organization:, billing_entity: original_entity, contract:, contract_rate_card:, rate_card_rate: rate,
+         invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, amount_currency: "USD",
+         succeeded_at: payment_at, properties: {
+           "charges_from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)
+         }}
+      end
+      let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes) }
+      let(:regular_fee) do
+        create(:product_fee, :succeeded, **fee_attributes, succeeded_at: target_cycle_started_at + 1.day,
+          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_to_datetime" => BillingSegment.inclusive_end(shortened_end).iso8601(6)})
+      end
+      let(:other_window_fee) do
+        create(:product_fee, :succeeded, **fee_attributes,
+          properties: fee_attributes[:properties].merge("charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)))
+      end
+
+      before do
+        create(:billing_operation_segment, billing_operation: operation, rate_card_rate: rate)
+        regular_fee
+        other_window_fee
+      end
+
+      it "recovers only the exact payment from its original issuer without moving the periodic clock" do
+        invoice = result.invoices.sole
+        expect(invoice).to have_attributes(billing_entity: original_entity, issuing_date: Date.new(2026, 2, 2),
+          invoice_type: "advance_charges", payment_status: "succeeded", status: "finalized")
+        expect(invoice.fees).to eq([paid_fee])
+        expect(regular_fee.reload.invoice_id).to be_nil
+        expect(other_window_fee.reload.invoice_id).to be_nil
+        expect(operation.reload).to have_attributes(invoice_id: invoice.id, processed_at: timestamp)
+        expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+        expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+        expect(customer.invoices).to eq([invoice])
+      end
+
+      context "when another recovery already invoiced the matching fee" do
+        let(:invoice) do
+          create(:invoice, organization:, customer:, billing_entity: original_entity, currency: "USD",
+            invoice_type: :advance_charges, status: :finalized, payment_status: :succeeded)
+        end
+        let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes, invoice:) }
+
+        it "completes without an invoice or a change to the periodic clock" do
+          expect(result.invoices).to be_empty
+          expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: nil)
+          expect(contract_rate_card.reload.next_billing_at).to eq(cursor)
+          expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
+          expect(customer.invoices).to eq([invoice])
+          expect(paid_fee.reload.invoice_id).to eq(invoice.id)
+        end
+      end
+
+      context "with a periodic regroup in the same consolidation group" do
+        let(:consolidate_invoice) { true }
+        let(:periodic_contract) { create(:contract, organization:, customer:, started_at: contract.started_at, consolidate_invoice:) }
+        let(:periodic_card) do
+          create(:contract_rate_card, organization:, contract: periodic_contract, rate_card:, next_billing_at: payment_at,
+            effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+        end
+        let(:periodic_operation) do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card: periodic_card,
+            action_type: "regroup_paid_fees", reason: :periodic_continuation, billing_at: payment_at, target_cycle_started_at:)
+        end
+        let(:periodic_fee) do
+          create(:product_fee, :succeeded, **fee_attributes, contract: periodic_contract, contract_rate_card: periodic_card,
+            billing_entity: customer.billing_entity, succeeded_at: regular_fee.succeeded_at,
+            properties: fee_attributes[:properties].merge("charges_from_datetime" => target_cycle_started_at.iso8601(6)))
+        end
+
+        before do
+          periodic_operation
+          periodic_fee
+        end
+
+        it "invoices the recovery and periodic regroup separately" do
+          expect(result.invoices.map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [periodic_fee]]])
+          expect(operation.reload.invoice_id).not_to eq(periodic_operation.reload.invoice_id)
+        end
+      end
+
+      context "with simultaneous payments from different issuers" do
+        let(:second_operation) { create(:billing_operation, **recovery_attributes) }
+        let(:other_issuer_fee) { create(:product_fee, :succeeded, **fee_attributes, billing_entity: customer.billing_entity) }
+
+        before do
+          create(:billing_operation_segment, billing_operation: second_operation, rate_card_rate: rate)
+          other_issuer_fee
+          contract.update!(purchase_order_number: "PO-2")
+        end
+
+        it "uses each fee's original issuer and the contract's current purchase order" do
+          first_invoice = result.invoices.sole
+          expect(result.has_more_operations).to be(true)
+          second_invoice = described_class.call!(customer:, timestamp:).invoices.sole
+
+          expect([first_invoice, second_invoice].map { [it.billing_entity, it.fees.to_a] })
+            .to match_array([[original_entity, [paid_fee]], [customer.billing_entity, [other_issuer_fee]]])
+          expect([first_invoice, second_invoice]).to all(have_attributes(purchase_order_number: "PO-2"))
+          expect([operation.reload.invoice_id, second_operation.reload.invoice_id]).to match_array([first_invoice.id, second_invoice.id])
+        end
+      end
+    end
+
+    context "when the card captured another timezone than the customer's current one" do
+      let(:contract_rate_card) do
+        create(:contract_rate_card, organization:, contract:, rate_card:, billing_scope:, units: 1, next_billing_at: cursor,
+          billing_timezone: "UTC", effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+
+      before do
+        customer.update!(timezone: "Asia/Tokyo")
+        allow(Fees::AdvanceChargesService).to receive(:call!).and_call_original
+      end
+
+      it "regroups the paid fee with a context on the card timezone" do
+        expect(result.invoices.sole.fees).to eq([paid_fee])
+        expect(Fees::AdvanceChargesService).to have_received(:call!)
+          .with(hash_including(billing_contexts: [have_attributes(contract:, timezone: "UTC")]))
+      end
+    end
+
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+      let(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        gocardless
+        xero
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the customer default connections on the advance charges invoice" do
+          invoice = result.invoices.sole
+
+          expect(invoice).to be_advance_charges
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+
+        context "when the contract overrides the customer default connections" do
+          let(:moneyhash) { create(:moneyhash_customer, customer:, organization:) }
+
+          before do
+            create(:billing_object_connection, owner: contract, organization:, category: :payment,
+              behavior: :specific, payment_provider_customer: moneyhash)
+            create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+          end
+
+          it "snapshots the pinned connection and leaves out the skipped category" do
+            expect(result.invoices.sole.invoice_connections).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: moneyhash.id, integration_customer_id: nil)
+            ])
+          end
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          expect(result.invoices.sole.invoice_connections).to be_empty
+        end
+
+        context "when the contract overrides the customer default connections" do
+          before do
+            create(:billing_object_connection, owner: contract, organization:, category: :payment,
+              behavior: :specific, payment_provider_customer: create(:moneyhash_customer, customer:, organization:))
+            create(:billing_object_connection, owner: contract, organization:, category: :accounting, behavior: :skip)
+          end
+
+          it "snapshots no connection" do
+            expect(result).to be_success
+            expect(result.invoices.sole.invoice_connections).to be_empty
+          end
+        end
+      end
+    end
+
     context "when cycle billing spans two rates" do
       let(:second_rate) do
         create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 15),
@@ -1690,6 +2363,230 @@ RSpec.describe BillingOperations::ProcessService do
         expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 3, 1))
         expect(described_class.call!(customer:, timestamp:).invoices).to be_empty
         expect(invoice.reload.fees).to match_array(paid_fees)
+      end
+    end
+  end
+
+  context "with a due contract wallet credit allocation" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+    let(:next_grant_at) { Time.utc(2026, 2, 1) }
+    let(:credit_allocation) do
+      create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product:, credit_amount_cents: 10_000,
+        next_grant_at:)
+    end
+
+    before do
+      credit_allocation
+      allow(CatalogWallets::SettleDueGrantsService).to receive(:call).and_call_original
+      allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_call_original
+    end
+
+    it "settles the due grant before the first invoice batch" do
+      expect(result).to be_success
+      expect(CatalogWallets::SettleDueGrantsService).to have_received(:call).with(catalog_wallet:, timestamp:).ordered
+      expect(BillingOperations::ComputeInvoiceService).to have_received(:call!).ordered
+      expect(CatalogWalletTransaction.where(catalog_wallet:).sole).to have_attributes(
+        allocation_type: "billing_cycle",
+        status: "settled",
+        credit_allocation:,
+        source_cycle_started_at: Time.utc(2026, 2, 1),
+        credit_amount_cents: 10_000
+      )
+      expect(catalog_wallet.reload.balance_cents).to eq(10_000)
+      expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 3, 1))
+      expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+      expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: result.invoices.sole.id)
+    end
+
+    context "with a discarded wallet" do
+      let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:, deleted_at: 1.day.ago) }
+
+      it "grants nothing" do
+        expect(result).to be_success
+        expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
+        expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+      end
+    end
+
+    context "with a credit allocation due one second after the run" do
+      let(:next_grant_at) { Time.utc(2026, 2, 1, 0, 0, 1) }
+
+      it "grants nothing" do
+        expect(result).to be_success
+        expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1, 0, 0, 1))
+        expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+      end
+    end
+
+    context "with another customer's wallet" do
+      let(:other_customer) { create(:customer, organization:, timezone: "UTC") }
+      let(:other_contract) { create(:contract, organization:, customer: other_customer, started_at: Time.utc(2026, 1, 1)) }
+      let(:other_contract_rate_card) do
+        create(:contract_rate_card, organization:, contract: other_contract, rate_card:, units: 1,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1))
+      end
+      let(:other_catalog_wallet) do
+        create(:catalog_wallet, organization:, customer: other_customer, contract: other_contract)
+      end
+      let(:other_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet: other_catalog_wallet, organization:, product:,
+          credit_amount_cents: 10_000, next_grant_at: Time.utc(2026, 2, 1))
+      end
+
+      before do
+        other_contract_rate_card
+        other_credit_allocation
+      end
+
+      it "grants only the processed customer's wallet" do
+        expect(result).to be_success
+        expect(CatalogWalletTransaction.where(catalog_wallet: other_catalog_wallet)).to be_empty
+        expect(other_credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
+        expect(CatalogWalletTransaction.where(catalog_wallet:).sole.source_cycle_started_at).to eq(Time.utc(2026, 2, 1))
+      end
+    end
+
+    context "with two due wallets of the customer, the first one failing" do
+      let(:catalog_wallet) do
+        create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000001", organization:, customer:, contract:)
+      end
+      let(:second_wallet) do
+        create(:catalog_wallet, id: "00000000-0000-0000-0000-000000000002", organization:, customer:, contract:)
+      end
+      let(:second_credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet: second_wallet, organization:, product:,
+          credit_amount_cents: 5_000, next_grant_at: Time.utc(2026, 2, 1))
+      end
+      let(:first_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "first wallet locked") }
+
+      before do
+        second_credit_allocation
+        allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+          .with(catalog_wallet:, timestamp:).and_return(first_failure)
+      end
+
+      it "settles the second wallet, bills, then fails with the first error" do
+        expect(result).not_to be_success
+        expect(result.error).to be(first_failure.error)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(CatalogWalletTransaction.where(catalog_wallet: second_wallet).sole).to have_attributes(
+          allocation_type: "billing_cycle", status: "settled", credit_amount_cents: 5_000,
+          source_cycle_started_at: Time.utc(2026, 2, 1)
+        )
+        expect(customer.invoices.sole.total_amount_cents).to eq(3_100)
+        expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: customer.invoices.sole.id)
+      end
+
+      context "with the second one failing too" do
+        let(:second_failure) do
+          BaseService::Result.new.single_validation_failure!(field: :base, error_code: "second_wallet_invalid")
+        end
+
+        before do
+          allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+            .with(catalog_wallet: second_wallet, timestamp:).and_return(second_failure)
+        end
+
+        it "bills then fails with the first error" do
+          expect(result).not_to be_success
+          expect(result.error).to be(first_failure.error)
+          expect(CatalogWallets::SettleDueGrantsService).to have_received(:call)
+            .with(catalog_wallet: second_wallet, timestamp:)
+          expect(customer.invoices.sole.total_amount_cents).to eq(3_100)
+          expect(operation.reload).to have_attributes(processed_at: timestamp, invoice_id: customer.invoices.sole.id)
+        end
+      end
+    end
+
+    context "when the settle and an invoice batch both fail" do
+      let(:settle_failure) { BaseService::Result.new.lock_acquisition_failure!(message: "wallet locked") }
+      let(:batch_failure) { BaseService::Result.new.single_validation_failure!(field: :base, error_code: "cannot_bill") }
+      let(:batch_error) { BaseService::FailedResult.new(batch_failure, "cannot bill") }
+
+      before do
+        allow(CatalogWallets::SettleDueGrantsService).to receive(:call)
+          .with(catalog_wallet:, timestamp:).and_return(settle_failure)
+        allow(BillingOperations::ComputeInvoiceService).to receive(:call!).and_raise(batch_error)
+      end
+
+      it "fails with the batch error" do
+        expect(result).not_to be_success
+        expect(result.error).to be(batch_error)
+      end
+    end
+
+    context "with the rate change job of the grant's card still queued" do
+      let(:next_grant_at) { Time.utc(2026, 3, 1) }
+      let(:timestamp) { Time.utc(2026, 2, 1, 0, 3) }
+      let(:grant_product) { create(:product, :fixed, organization:) }
+      let(:grant_rate_card) { create(:rate_card, organization:, product: grant_product, billing_timing:, currency: "USD") }
+      let(:grant_rate) do
+        create(:rate_card_rate, organization:, rate_card: grant_rate_card, effective_from: Time.utc(2026, 3, 1))
+      end
+      let(:credit_allocation) do
+        create(:catalog_wallet_credit_allocation, catalog_wallet:, organization:, product: grant_product,
+          credit_amount_cents: 10_000, next_grant_at:)
+      end
+
+      before do
+        create(:contract_rate_card, organization:, contract:, rate_card: grant_rate_card, units: 1,
+          effective_date: Date.new(2026, 1, 1), billing_anchor_date: Date.new(2026, 1, 1), next_billing_at: Time.utc(2026, 3, 1))
+        travel_to(Time.utc(2026, 1, 31, 23, 59)) do
+          RateCardRates::UpdateService.call!(rate_card_rate: grant_rate, params: {effective_from: Time.utc(2026, 2, 1)})
+        end
+      end
+
+      it "bills without the grant, which the next settle after the job grants once" do
+        travel_to(timestamp) { expect(result).to be_success }
+
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+
+        travel_to(Time.utc(2026, 2, 1, 0, 5)) do
+          perform_enqueued_jobs(only: RateCardRates::ApplyRateChangeJob)
+          perform_enqueued_jobs(only: BillingOperations::ApplyRateChangeJob)
+        end
+        2.times do
+          travel_to(Time.utc(2026, 2, 1, 0, 12)) { CatalogWallets::SettleDueGrantsService.call!(catalog_wallet:) }
+        end
+
+        expect(CatalogWalletTransaction.where(catalog_wallet:).pluck(:source_cycle_started_at)).to eq([Time.utc(2026, 2, 1)])
+      end
+    end
+
+    context "when the customer's wallet lock is held" do
+      before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }
+
+      around do |test|
+        with_advisory_lock("customer-#{customer.id}-catalog_wallet", lock_released_after: 2.seconds) do
+          test.run
+        end
+      end
+
+      it "raises the lock error of the invoice payment without billing" do
+        expect { result }.to raise_error(BaseLockService::FailedToAcquireLock)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
+        expect(customer.invoices).to be_empty
+        expect(operation.reload).to have_attributes(processed_at: nil, invoice_id: nil)
+      end
+    end
+
+    context "without the catalog_wallets flag" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+
+      it "bills without granting" do
+        expect(result).to be_success
+        expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call)
+        expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+        expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 2, 1))
+        expect(result.invoices.sole.total_amount_cents).to eq(3_100)
+        expect(operation.reload.processed_at).to eq(timestamp)
       end
     end
   end

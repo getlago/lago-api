@@ -29,7 +29,10 @@ RSpec.describe Mutations::Integrations::Destroy do
   let_it_be(:user) { create_default(:user) }
   let_it_be(:membership) { create_default(:membership) }
 
-  before { integration }
+  before do
+    stub_request(:delete, %r{\Ahttps://api\.nango\.dev/connection/}).to_return(status: 204)
+    integration
+  end
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"
@@ -90,6 +93,24 @@ RSpec.describe Mutations::Integrations::Destroy do
     it "does not delete the integration" do
       expect { result }.not_to change(::Integrations::BaseIntegration, :count)
       expect_forbidden_error(result)
+    end
+  end
+
+  context "with a Fonoa integration" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+
+    before do
+      create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item)
+      create(:fonoa_mapping, integration:)
+    end
+
+    it "deletes the integration with its tax codes and mappings, without calling Nango" do
+      expect { result }.to change(::Integrations::FonoaIntegration, :count).by(-1)
+      expect(result["data"]["destroyIntegration"]["id"]).to eq(integration.id)
+      expect(IntegrationItem.where(integration_id: integration.id)).to be_empty
+      expect(IntegrationCollectionMappings::BaseCollectionMapping.where(integration_id: integration.id)).to be_empty
+      expect(IntegrationMappings::BaseMapping.where(integration_id: integration.id)).to be_empty
+      expect(a_request(:delete, /api\.nango\.dev/)).not_to have_been_made
     end
   end
 

@@ -62,10 +62,10 @@ RSpec.describe Roles::UpdateService do
 
       before { create(:role, organization: production.sandbox_organization, code: "old_role", name: "Old Name", permissions: %w[customers:view]) }
 
-      it "updates the sandbox copy" do
+      it "keeps the sandbox's role of the same code" do
         expect(result).to be_success
-        expect(production.sandbox_organization.roles.sole).to have_attributes(name: "New Name",
-          description: "New description", permissions: %w[customers:view plans:view])
+        expect(production.sandbox_organization.roles.sole).to have_attributes(name: "Old Name",
+          permissions: %w[customers:view])
       end
     end
 
@@ -102,9 +102,9 @@ RSpec.describe Roles::UpdateService do
       let(:acting_membership) { create(:membership, organization: sandbox, roles: %i[admin]) }
       let(:role) { create(:role, organization: sandbox, name: "Old Name") }
 
-      it "refuses it" do
-        expect(result.error.code).to eq("sandbox_managed_by_production")
-        expect(role.reload.name).to eq("Old Name")
+      it "updates it" do
+        expect(result).to be_success
+        expect(role.reload.name).to eq("New Name")
       end
     end
 

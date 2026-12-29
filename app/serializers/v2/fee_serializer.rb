@@ -69,9 +69,12 @@ module V2
         # fee, is fractional, and unit_amount_cents rounds it.
         precise_unit_amount_cents: model.precise_unit_amount * model.amount.currency.subunit_to_unit,
         amount_cents: model.amount_cents,
+        wallet_credit_before_tax_amount_cents: model.wallet_credit_before_tax_amount_cents,
         sub_total_excluding_taxes_amount_cents: model.sub_total_excluding_taxes_amount_cents.round,
         taxes_amount_cents: model.taxes_amount_cents,
+        wallet_credit_after_tax_amount_cents: model.wallet_credit_after_tax_amount_cents,
         total_amount_cents: model.total_amount_cents,
+        total_after_credits_amount_cents: model.total_after_credits_amount_cents,
         amount_details: ::RateProperties.present(model.amount_details),
         pricing_unit_details:,
         payment_status: model.payment_status

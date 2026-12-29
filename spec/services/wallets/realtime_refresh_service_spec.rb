@@ -7,7 +7,7 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
     described_class.call(organization_id: organization.id, customer_id: customer.id, wallet_codes:)
   end
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, :serving_realtime_usage) }
   let(:customer) { create(:customer, organization:) }
   let(:wallet_codes) { [] }
 
@@ -45,6 +45,71 @@ RSpec.describe Wallets::RealtimeRefreshService, clickhouse: {clean_before: true}
 
       it "still refreshes (the cascade covers every wallet)" do
         expect(service_result).to be_success
+        expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
+      end
+    end
+  end
+
+  context "when a subscription's window opened before the buckets cover it" do
+    subject(:service_result) do
+      described_class.call(
+        organization_id: organization.id,
+        customer_id: customer.id,
+        expected_ingested_at: {monthly_subscription.id => (Time.current.to_f * 1000).to_i}
+      )
+    end
+
+    let(:monthly_subscription) do
+      create(:subscription, organization:, customer:, plan: create(:plan, organization:, interval: "monthly"), started_at: 1.year.ago)
+    end
+    let(:yearly_subscription) do
+      create(:subscription, organization:, customer:, plan: create(:plan, organization:, interval: "yearly"), started_at: 1.year.ago)
+    end
+    let(:other_customer_subscription) do
+      create(:subscription, organization:, plan: create(:plan, organization:, interval: "yearly"), started_at: 1.year.ago)
+    end
+
+    before do
+      travel_to(Time.utc(2026, 12, 17))
+      [monthly_subscription, other_customer_subscription].each { create(:standard_charge, organization: it.organization, plan: it.plan) }
+      organization.update!(realtime_usage_serving_starts_at: Time.utc(2026, 12, 1))
+      create(:wallet, customer:, organization:)
+      allow(RealtimeUsage::WaitForBucketsService).to receive(:call).and_return(RealtimeUsage::WaitForBucketsService::Result.new)
+    end
+
+    it "refreshes a customer whose own subscriptions are all covered" do
+      expect(service_result.reason).to be_nil
+      expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
+    end
+
+    context "when the customer also has a subscription that is not covered" do
+      before { create(:standard_charge, organization:, plan: yearly_subscription.plan) }
+
+      it "leaves the customer to the sweep, without waiting for the buckets" do
+        expect(service_result).to be_success
+        expect(service_result.reason).to eq(:not_covered)
+        expect(Customers::RefreshWalletsService).not_to have_received(:call)
+        expect(RealtimeUsage::WaitForBucketsService).not_to have_received(:call)
+      end
+    end
+
+    context "when the subscription that is not covered has no charge" do
+      before { yearly_subscription }
+
+      it "refreshes, as no usage is read for it" do
+        expect(service_result.reason).to be_nil
+        expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
+      end
+    end
+
+    context "when the subscription that is not covered is terminated" do
+      before do
+        create(:standard_charge, organization:, plan: yearly_subscription.plan)
+        yearly_subscription.mark_as_terminated!
+      end
+
+      it "refreshes" do
+        expect(service_result.reason).to be_nil
         expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
       end
     end

@@ -21,6 +21,7 @@ module Wallets
       customer = Customer.find_by(id: customer_id, organization_id:)
       return result if customer.nil?
       return result unless customer.wallets.active.exists?
+      return skipped(:not_covered) unless covered?(customer)
 
       # Without a watermark nothing says which buckets to expect, so a consistent read would buy nothing.
       if expected_ingested_at.empty?
@@ -33,6 +34,15 @@ module Wallets
     private
 
     attr_reader :organization_id, :customer_id, :wallet_codes, :expected_ingested_at
+
+    # The refresh reads the usage of every active subscription with charges, and the events store can lag behind the
+    # trigger: one of them served from it would write a stale balance and clear the flag the sweep selects on.
+    def covered?(customer)
+      customer.active_subscriptions
+        .where(plan_id: Charge.where(organization_id:).select(:plan_id))
+        .includes(:plan, :organization, customer: :billing_entity)
+        .all? { RealtimeUsage.covers_current_window?(it) }
+    end
 
     def refresh(customer)
       # Refreshing on buckets that have not caught up writes a stale balance and clears

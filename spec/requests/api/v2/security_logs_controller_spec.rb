@@ -85,6 +85,61 @@ RSpec.describe Api::V2::SecurityLogsController, :premium, clickhouse: true do
       end
     end
 
+    context "when from_date is invalid" do
+      let(:params) { {from_date: "nope", to_date:} }
+
+      it "returns the invalid_date validation error on from_date" do
+        request
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "invalid_date", field: "from_date", meta: {}}]
+        )
+      end
+    end
+
+    context "when from_date is an empty string" do
+      let(:params) { {from_date: "", to_date:} }
+
+      it "returns the invalid_date validation error on from_date" do
+        request
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "invalid_date", field: "from_date", meta: {}}]
+        )
+      end
+    end
+
+    context "when to_date is invalid" do
+      let(:params) { {to_date: "nope"} }
+
+      it "returns the invalid_date validation error on to_date" do
+        request
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "invalid_date", field: "to_date", meta: {}}]
+        )
+      end
+    end
+
+    context "with a valid date range" do
+      let(:params) { {from_date: 2.hours.ago.iso8601, to_date:} }
+
+      before { create_security_log(logged_at: 1.hour.ago) }
+
+      it "returns the logs in the range" do
+        request
+
+        expect(response).to have_http_status(:success)
+        expect(returned_ids).to eq(["security-log-1"])
+      end
+    end
+
     context "with stored security logs" do
       before do
         create_security_log(

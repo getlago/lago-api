@@ -43,7 +43,7 @@ module Api
 
         private(define_method(:serialization) { serialization })
         private(define_method(:"render_#{serialization.root}") { |record| render_resource(record) })
-        private(define_method(:"render_#{serialization.collection}") { |records| render_collection(records) })
+        private(define_method(:"render_#{serialization.collection}") { |records, &block| render_collection(records, &block) })
       end
     end
 
@@ -59,13 +59,15 @@ module Api
       ))
     end
 
-    # One page and its cursors on a cursor-paginated index, the whole list anywhere else.
+    # One page and its cursors on a cursor-paginated index, the whole list anywhere else. A block maps the
+    # loaded records to the ones rendered, for a list paginated on other rows than it renders.
     def render_collection(records)
       if cursor_paginated_index?
         page = ::CursorPagination::Page.new(records:, cursor:)
         records = page.records
         meta = page.meta
       end
+      records = yield(records) if block_given?
 
       render(json: ::CollectionSerializer.new(
         records, serialization.serializer, **serialization.serializer_options, collection_name: serialization.collection, meta:, includes: TIMESTAMP_INCLUDES

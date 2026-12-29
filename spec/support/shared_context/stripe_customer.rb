@@ -31,7 +31,7 @@ RSpec.shared_context "with Stripe configured for customer" do
       .and_return(status: 200, body: stripe_payment_method_response)
 
     WebMock.after_request do |request_signature, response|
-      if request_signature.uri.path.match?(%r{/v1/payment_intents})
+      if request_signature.method == :post && request_signature.uri.path == "/v1/payment_intents"
         request_body_hash = if request_signature.url_encoded?
           Rack::Utils.parse_nested_query(request_signature.body)
         elsif request_signature.body.json_encoded?

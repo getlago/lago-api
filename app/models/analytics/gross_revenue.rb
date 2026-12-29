@@ -35,6 +35,20 @@ module Analytics
           select_currency_sql = "cd.currency"
         end
 
+        # An organization bills either subscription fees or contract fees, never both.
+        # Joining customers by equality on one side lets a customer filter drive the plan.
+        instant_charges_join_sql = if Organization.find(organization_id).product_catalog_enabled?
+          <<~SQL.squish
+            LEFT JOIN contracts ct ON f.contract_id = ct.id
+            LEFT JOIN customers c ON c.id = ct.customer_id
+          SQL
+        else
+          <<~SQL.squish
+            LEFT JOIN subscriptions s ON f.subscription_id = s.id
+            LEFT JOIN customers c ON c.id = s.customer_id
+          SQL
+        end
+
         sql = <<~SQL.squish
           WITH organization_creation_date AS (
             SELECT
@@ -81,9 +95,7 @@ module Analytics
               0 AS invoices_count,
               0 AS total_refund_amount_cents
             FROM fees f
-            LEFT JOIN subscriptions s ON f.subscription_id = s.id
-            LEFT JOIN contracts ct ON f.contract_id = ct.id
-            LEFT JOIN customers c ON c.id = COALESCE(s.customer_id, ct.customer_id)
+            #{instant_charges_join_sql}
             WHERE f.organization_id = :organization_id
             AND f.invoice_id IS NULL
             AND f.pay_in_advance IS TRUE

@@ -3,6 +3,8 @@
 module Fees
   class CreateTrueUpService < BaseService
     Result = BaseResult[:true_up_fee]
+    # Records a true-up shares with its parent fee. `dup` copies their ids but drops the loaded records.
+    SHARED_RECORDS = %i[organization billing_entity invoice subscription charge contract contract_rate_card rate_card_rate].freeze
 
     def initialize(fee:, used_amount_cents:, used_precise_amount_cents:, billing_segment: nil)
       @fee = fee
@@ -40,6 +42,14 @@ module Fees
         properties: fee.properties.except("product_filter_values"),
         true_up_parent_fee: fee
       )
+      SHARED_RECORDS.each do |name|
+        parent = fee.association(name)
+        record = parent.target if parent.loaded?
+        # A loaded record can be a built one the parent does not point to.
+        next unless record&.persisted? && record.id == true_up_fee[parent.reflection.foreign_key]
+
+        true_up_fee.association(name).target = record
+      end
 
       result.true_up_fee = true_up_fee
       result

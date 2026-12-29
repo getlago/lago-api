@@ -25,6 +25,33 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     create(:credit, invoice:, amount_cents: 100)
   end
 
+  context "with coupons and wallet coverage" do
+    let(:invoice) { create(:invoice, organization:, customer:, prepaid_credit_before_tax_amount_cents: 151 + 100) }
+    let(:fee1) do
+      create(:fee, invoice:, amount_cents: 151, precise_amount_cents: "150.8", precise_wallet_coverage_before_tax_amount_cents: 151)
+    end
+    let(:fee2) do
+      create(:fee, invoice:, amount_cents: 379, precise_amount_cents: 379, precise_coupons_amount_cents: 100,
+        precise_wallet_coverage_before_tax_amount_cents: 100, precise_wallet_coverage_after_tax_amount_cents: 50)
+    end
+
+    it "taxes the uncovered subtotal and leaves the after-tax payment to the caller" do
+      expect(compute_amounts.call).to be_success
+      expect(fee1.reload).to have_attributes(taxes_amount_cents: 0, taxes_precise_amount_cents: 0)
+      expect(fee2.reload).to have_attributes(
+        sub_total_excluding_taxes_amount_cents: 379 - 100 - 100, # fee less coupon and before-tax wallet credit
+        taxes_amount_cents: 54 # 179 * (10% + 20%) = 53.7, rounded
+      )
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 151 + 379,
+        coupons_amount_cents: 100,
+        sub_total_excluding_taxes_amount_cents: 530 - 100 - (151 + 100), # fees less coupon and both wallet payments
+        taxes_amount_cents: 54,
+        total_amount_cents: 179 + 54
+      )
+    end
+  end
+
   it "applied taxes to the fees" do
     compute_amounts.call
 
@@ -256,6 +283,25 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
 
   it "sets total_amount_cents" do
     expect { compute_amounts.call }.to change(invoice, :total_amount_cents).from(0).to(559)
+  end
+
+  context "when a fee already has its applied taxes" do
+    let(:fee1) { create(:fee, invoice:, amount_cents: 151, taxes_amount_cents: 15, taxes_rate: 10) }
+
+    before do
+      create(:fee_applied_tax, fee: fee1, tax: tax1, amount_cents: 15)
+      invoice.fees.each { allow(it).to receive(:save!).and_call_original }
+    end
+
+    it "saves only the fees whose taxes it applies" do
+      compute_amounts.call
+
+      fees = invoice.fees.index_by(&:id)
+      expect(fees[fee1.id]).not_to have_received(:save!)
+      expect(fees[fee2.id]).to have_received(:save!).once
+      expect(fee1.reload).to have_attributes(taxes_rate: 10, taxes_amount_cents: 15)
+      expect(fee2.reload).to have_attributes(taxes_rate: 30, taxes_amount_cents: 84) # (379 - 100) * (10 + 20) / 100
+    end
   end
 
   context "when invoice is not persisted and has no persisted fees" do

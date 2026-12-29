@@ -56,15 +56,15 @@ module Api
       end
 
       def index_filters
-        {
-          from_date: params[:from_date],
-          to_date: params[:to_date],
-          http_methods: params[:http_methods],
-          http_statuses: params[:http_statuses],
-          api_version: params[:api_version],
-          request_paths: params[:request_paths],
-          clients: params[:clients]
-        }
+        params.permit(
+          :from_date,
+          :to_date,
+          :api_version,
+          http_methods: [],
+          http_statuses: [],
+          request_paths: [],
+          clients: []
+        )
       end
     end
   end

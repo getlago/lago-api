@@ -415,6 +415,140 @@ RSpec.describe Fees::ApplyTaxesService do
             expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
           end
         end
+
+        context "when the fee belongs to a contract" do
+          let(:catalog_plan) { create(:catalog_plan, organization:) }
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+          let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
+          let(:fee) do
+            create(
+              :product_fee,
+              invoice:,
+              subscription: nil,
+              contract:,
+              contract_rate_card:,
+              rate_card_rate:,
+              amount_cents: 1000,
+              precise_amount_cents: 1000.0
+            )
+          end
+
+          before { create(:customer_applied_tax, customer:, tax: tax1) }
+
+          it "uses the customer taxes when the contract plan has none" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+          end
+
+          context "when the contract plan has taxes" do
+            before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) }
+
+            context "when the contract doesn't follow its plan" do
+              let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+              it "uses the customer taxes" do
+                result = apply_service.call
+
+                expect(result).to be_success
+                expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+              end
+            end
+
+            it "uses the contract plan taxes before the customer taxes" do
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([tax2.code])
+              expect(fee).to have_attributes(taxes_amount_cents: 120, taxes_rate: 12) # 12% of 1000 cents
+            end
+
+            it "uses the rate card taxes before the contract plan taxes" do
+              create(:rate_card_applied_tax, rate_card:, tax: rate_card_tax, organization:)
+
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([rate_card_tax.code])
+            end
+
+            it "uses the taxes of a passed plan before the contract plan's" do
+              passed_plan = create(:catalog_plan, organization:)
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan: passed_plan, tax: tax3)
+
+              result = described_class.call(fee:, plan: passed_plan)
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([tax3.code])
+            end
+          end
+
+          context "when the contract has taxes" do
+            let(:contract_tax) { create(:tax, organization:, rate: 20) }
+
+            before do
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) if catalog_plan
+              create(:contract_applied_tax, contract:, tax: contract_tax)
+            end
+
+            it "uses the contract taxes before the contract plan and customer taxes" do
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              expect(fee).to have_attributes(taxes_amount_cents: 200, taxes_rate: 20) # 20% of 1000 cents
+            end
+
+            it "uses the rate card taxes before the contract taxes" do
+              create(:rate_card_applied_tax, rate_card:, tax: rate_card_tax, organization:)
+
+              result = apply_service.call
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([rate_card_tax.code])
+            end
+
+            it "uses the contract taxes before the taxes of a passed plan" do
+              passed_plan = create(:catalog_plan, organization:)
+              create(:plan_applied_tax, organization:, plan: nil, catalog_plan: passed_plan, tax: tax3)
+
+              result = described_class.call(fee:, plan: passed_plan)
+
+              expect(result).to be_success
+              expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+            end
+
+            it "reads the contract taxes in one query" do
+              passed_contract = Contract.find(contract.id)
+
+              queries = ActiveRecord::Base.uncached { capture_sql { described_class.call!(fee:, contract: passed_contract) } }
+
+              expect(queries.grep(/"contracts_taxes"/).size).to eq(1)
+            end
+
+            it "reads the taxes the passed contract has loaded" do
+              passed_contract = Contract.find(contract.id)
+              passed_contract.taxes.load
+
+              queries = ActiveRecord::Base.uncached { capture_sql { described_class.call!(fee:, contract: passed_contract) } }
+
+              expect(fee.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              expect(queries.grep(/"contracts_taxes"/)).to be_empty
+            end
+
+            context "without a plan" do
+              let(:catalog_plan) { nil }
+
+              it "uses the contract taxes before the customer taxes" do
+                result = apply_service.call
+
+                expect(result).to be_success
+                expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+              end
+            end
+          end
+        end
       end
 
       context "when the subscription uses another billing entity" do
@@ -679,6 +813,46 @@ RSpec.describe Fees::ApplyTaxesService do
         end
       end
 
+      context "when the contract has taxes" do
+        let(:contract_tax) { create(:tax, organization:, rate: 20) }
+
+        before do
+          create(:plan_applied_tax, :catalog_plan, catalog_plan:, tax: tax2) if catalog_plan
+          create(:customer_applied_tax, customer:, tax: tax1)
+          create(:contract_applied_tax, contract:, tax: contract_tax)
+        end
+
+        it "applies the contract taxes, not the plan's or the customer's" do
+          result = apply_service.call
+
+          expect(result).to be_success
+          expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+          expect(fee).to have_attributes(taxes_amount_cents: 1600, taxes_rate: 20) # 8000 * 20 / 100
+        end
+
+        context "when the wallet has taxes" do
+          before { create(:catalog_wallet_applied_tax, organization:, catalog_wallet: wallet, tax: tax3) }
+
+          it "applies the wallet taxes, not the contract's" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax3.code])
+          end
+        end
+
+        context "when the contract has no plan" do
+          let(:catalog_plan) { nil }
+
+          it "applies the contract taxes, not the customer's" do
+            result = apply_service.call
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([contract_tax.code])
+          end
+        end
+      end
+
       context "when the contract has no plan" do
         let(:catalog_plan) { nil }
 
@@ -849,6 +1023,51 @@ RSpec.describe Fees::ApplyTaxesService do
           expect(result).to be_success
           expect(result.applied_taxes.map(&:tax_code)).to contain_exactly(tax2.code)
         end
+      end
+    end
+
+    context "with two taxes that each leave half a cent" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 250, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+      let(:tax_b) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before do
+        create(:customer_applied_tax, customer:, tax: tax_a)
+        create(:customer_applied_tax, customer:, tax: tax_b)
+      end
+
+      it "rounds each row alone and the fee total once" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13, 13]) # 250 * 5 / 100 = 12.5, rounded per row
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.5, 12.5]) # 250 * 5 / 100, not rounded
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 25, # 12.5 + 12.5, rounded once
+          taxes_precise_amount_cents: 25.0, # 12.5 + 12.5
+          taxes_rate: 10 # 5 + 5
+        )
+        expect(result.applied_taxes.sum(&:amount_cents)).to eq(26) # the rows exceed the fee total by one cent
+      end
+    end
+
+    context "with one tax and a precise amount below the rounded one" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 249.6, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before { create(:customer_applied_tax, customer:, tax: tax_a) }
+
+      it "rounds half up from the rounded amount and keeps the precise one apart" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13]) # 250 * 5 / 100 = 12.5, rounded half up
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.48]) # 249.6 * 5 / 100
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 13, # 12.5 rounded half up
+          taxes_precise_amount_cents: 12.48, # 249.6 * 5 / 100
+          taxes_rate: 5
+        )
       end
     end
   end

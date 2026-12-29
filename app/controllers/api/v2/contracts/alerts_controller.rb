@@ -92,6 +92,7 @@ module Api
           input = alert.permit(:alert_type, :code, :name).to_h
           sent = alert.to_unsafe_h
           input[:scope] = sent[:scope] if alert.key?(:scope)
+          input[:window] = sent[:window] if alert.key?(:window)
           # A null list leaves the thresholds as they are, as strong params did
           input[:thresholds] = sent_thresholds(sent[:thresholds]) unless sent[:thresholds].nil?
           input

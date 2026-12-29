@@ -20,6 +20,7 @@ RSpec.describe V2::PlanRateCardSerializer do
       product_code: "api",
       product_filter_code: nil,
       units: nil,
+      billing_scope: "cycle",
       created_at: plan_rate_card.created_at.iso8601,
       updated_at: plan_rate_card.updated_at.iso8601,
       deleted_at: nil

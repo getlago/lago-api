@@ -5,7 +5,10 @@
 # plan-less shape is native (plan_id is nullable). Legacy billing keeps its
 # own `subscriptions` table; the two engines never share rows.
 class Contract < ApplicationRecord
+  include BillingPausable
   include BillingPeriodDateDiff
+  include ConnectionResolvable
+  include Currencies
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
   include Terminatable
@@ -28,6 +31,9 @@ class Contract < ApplicationRecord
   # coverage remain discoverable separately through their billing cursors.
   BILLABLE_STATUSES = %w[active].freeze
 
+  # A terminated contract's wallets still owe its last usage and drafts until they are billed.
+  WALLET_REFRESH_STATUSES = %w[active terminated].freeze
+
   self.ignored_columns += %w[billing_time]
 
   enum :status, STATUSES, validate: true
@@ -43,6 +49,7 @@ class Contract < ApplicationRecord
   belongs_to :payment_method, optional: true
 
   has_many :applied_rate_cards, class_name: "ContractRateCard"
+  has_many :billing_object_connections, as: :owner, dependent: :destroy
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees
@@ -55,6 +62,8 @@ class Contract < ApplicationRecord
   has_many :selected_invoice_custom_sections,
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
+  has_many :applied_taxes, class_name: "Contract::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
   has_many :contract_alerts,
     ->(contract) { where(organization_id: contract.organization_id) },
     class_name: "UsageMonitoring::ContractAlert",
@@ -74,6 +83,10 @@ class Contract < ApplicationRecord
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }
 
+  # The contracts that follow their plan, as #sync_from_plan? reads it, and the others.
+  scope :synced_from_plan, -> { where.not(catalog_plan_id: nil).where(sync_from_plan: [true, nil]) }
+  scope :not_synced_from_plan, -> { where(catalog_plan_id: nil).or(where(sync_from_plan: false)) }
+
   # Pending activation candidates whose start has arrived. A date starts at the
   # customer's local midnight. No timezone expression, so the bound stays on
   # index_contracts_on_started_at_pending.
@@ -82,9 +95,16 @@ class Contract < ApplicationRecord
   # Active contracts whose planned end has arrived, compared as an instant like the start.
   scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
 
+  scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
+
+  scope :due_for_wallet_refresh, -> {
+    awaiting_wallet_refresh.where(status: WALLET_REFRESH_STATUSES).joins(:customer).merge(Customer.without_tax_errors)
+  }
+
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
   validates :code, uniqueness: {scope: [:organization_id, :external_id]}, allow_nil: true, if: :will_save_change_to_code?
+  validates :currency, inclusion: {in: currency_list}, if: :will_save_change_to_currency?
 
   validate :validate_started_before_ended
   validate :validate_code_unchanged, on: :update
@@ -98,18 +118,26 @@ class Contract < ApplicationRecord
       .first
   end
 
-  # The anchor every attached rate card inherits by default: the explicit
-  # anchor when one was signed, otherwise the day the contract starts — in
-  # the customer's timezone, since the engine interprets dates as
-  # customer-local days. A UTC truncation would shift the day around the
-  # customer's midnight.
-  def effective_billing_anchor_date
-    billing_anchor_date || started_at&.in_time_zone(customer.applicable_timezone)&.to_date
+  # A signed anchor applies in every timezone. Without one, the contract
+  # reports its customer-local start day, while a card supplies its own timezone.
+  def effective_billing_anchor_date(timezone: nil)
+    billing_anchor_date || started_at&.in_time_zone(timezone || customer.applicable_timezone)&.to_date
   end
 
   # Billing stops at the planned end or the termination, whichever comes first.
   def billing_ends_at
     [ended_at, terminated_at].compact.min
+  end
+
+  def billing_cycle_credit_allocations
+    CatalogWalletCreditAllocation.billing_cycle
+      .joins(:catalog_wallet).merge(CatalogWallet.kept)
+      .where(organization_id:, catalog_wallets: {contract_id: id})
+  end
+
+  # The clock terminates an ended contract every few minutes: its end date counts before that.
+  def open_for_wallet_credit?
+    BILLABLE_STATUSES.include?(status) && (billing_ends_at.nil? || billing_ends_at > Time.current)
   end
 
   # Terminated, with every obligation processed and no invoice left whose fees can be computed again
@@ -120,8 +148,7 @@ class Contract < ApplicationRecord
     return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
 
     operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
-    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
-    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+    operations.pending.processable.none? &&
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
@@ -137,10 +164,43 @@ class Contract < ApplicationRecord
     pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
-  # The currency fees bill in: the plan's when there is one, otherwise the
-  # customer's (a plan-less contract), falling back to the organization default.
+  # Whether the contract follows its plan. Null reads as following it: a contract without a plan stores
+  # none, nor does one written by a version older than the column.
+  def sync_from_plan?
+    catalog_plan_id.present? && sync_from_plan != false
+  end
+
+  # The plan the contract follows. Billing reads it rather than catalog_plan, which is only the plan the
+  # contract came from when it isn't synced.
+  def synced_plan
+    catalog_plan if sync_from_plan?
+  end
+
+  def synced_plan_id
+    catalog_plan_id if sync_from_plan?
+  end
+
+  # The currency fees bill in, stored at creation so that a later change of the customer's leaves it.
+  # Only a contract created by a version older than the column has none: it reads its plan's, else
+  # its customer's, else the organization default.
   def currency
-    catalog_plan&.currency || customer.currency || organization.default_currency
+    super || catalog_plan&.currency || customer.currency || organization.default_currency
+  end
+
+  # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
+  def update_awaiting_wallet_refresh!(value)
+    update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  def flag_wallets_for_refresh(only_when_unflagged: false)
+    return false if only_when_unflagged && awaiting_wallet_refresh?
+    return false unless wallets.not_terminated.exists?
+
+    scope = Contract.where(id:)
+    scope = scope.where(awaiting_wallet_refresh: false) if only_when_unflagged
+    # A refresh flag the job clears with the real change, so updated_at and the PaperTrail history stay.
+    changed = scope.update_all(awaiting_wallet_refresh: true) # rubocop:disable Rails/SkipsModelValidations, Lago/UpdateAllUpdatedAt
+    changed.positive?
   end
 
   def applicable_billing_entity
@@ -151,18 +211,101 @@ class Contract < ApplicationRecord
     billing_entity_id || customer&.billing_entity_id
   end
 
-  # The billing lifecycle a rate card inherits when attached: it starts on the
-  # contract's start day (customer-local) and shares its anchor and clock. An
-  # explicit anchor overrides the default.
-  def default_rate_card_lifecycle(billing_anchor_date: nil)
+  # Capture the timezone and derive lifecycle dates from that same snapshot on creation.
+  def rate_card_creation_attributes(billing_anchor_date: nil)
+    timezone = customer.applicable_timezone
+    default_rate_card_lifecycle(billing_anchor_date:, timezone:).merge(billing_timezone: timezone)
+  end
+
+  # The billing lifecycle a rate card inherits: it starts on the contract's start
+  # day in the card's timezone (the customer's when the card is created) and
+  # shares its anchor and clock. An explicit anchor overrides the default.
+  def default_rate_card_lifecycle(billing_anchor_date: nil, timezone: customer.applicable_timezone)
+    start_day = started_at.in_time_zone(timezone).to_date
     {
-      effective_date: started_at.in_time_zone(customer.applicable_timezone).to_date,
-      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date,
+      effective_date: start_day,
+      billing_anchor_date: billing_anchor_date || effective_billing_anchor_date(timezone:),
       next_billing_at: started_at
     }
   end
 
+  # The product filters a card of the contract prices during the window, each with the windows it
+  # prices them in: [from, to) pairs clipped to the window, `to` nil when the card prices the filter
+  # through the window's end. A product priced per filter has one billing segment per filter, all
+  # asking for the same window.
+  def priced_product_filters(product_id:, started_at:, ended_at:)
+    @priced_product_filters ||= {}
+    @priced_product_filters[[product_id, started_at, ended_at]] ||= product_filter_pricing_windows(product_id:)
+      .each_with_object({}) do |(filter_id, windows), priced|
+        clipped = windows.filter_map do |from, to|
+          next if from > ended_at || (to && to <= started_at)
+
+          [[from, started_at].max, (to if to && to <= ended_at)]
+        end
+        priced[filter_id] = clipped.freeze if clipped.any?
+      end
+      .freeze
+  end
+
+  def product_filter_pricing_changes?(product_id:, started_at:, ended_at:)
+    @product_filter_pricing_changes ||= {}
+    @product_filter_pricing_changes.fetch([product_id, started_at, ended_at]) do |key|
+      @product_filter_pricing_changes[key] = priced_product_filters(product_id:, started_at:, ended_at:)
+        .each_value.any? { it != [[started_at, nil]] }
+    end
+  end
+
   private
+
+  # A filter is priced by the version of its card in effect (ContractRateCards::SelectEffectiveService):
+  # the latest effective instant in each card's own calendar, with creation order breaking ties.
+  # A version prices from that instant, or from its first rate when that starts later, until the
+  # next version takes over, and not at all without a rate (Billing::RateCards::Schedule).
+  def product_filter_pricing_windows(product_id:)
+    @product_filter_pricing_windows ||= {}
+    @product_filter_pricing_windows[product_id] ||= begin
+      customer_timezone = customer.applicable_timezone
+      cards = applied_rate_cards
+        .joins(:rate_card)
+        .where(rate_cards: {product_id:})
+        .where.not(rate_cards: {product_filter_id: nil})
+      first_rate_at = RateCardRate.where(organization_id:, rate_card_id: cards.reorder(nil).select(:rate_card_id))
+        .reorder(nil)
+        .group(:rate_card_id)
+        .minimum(:effective_from)
+
+      cards
+        .reorder("contract_rate_cards.created_at", "contract_rate_cards.id")
+        .pluck("rate_cards.product_filter_id", :rate_card_id, :effective_date, :billing_timezone)
+        .map do |filter_id, rate_card_id, effective_date, billing_timezone|
+          [filter_id, rate_card_id, effective_date.in_time_zone(billing_timezone || customer_timezone)]
+        end
+        .group_by(&:first)
+        .transform_values { |versions| pricing_windows(versions, first_rate_at) }
+        .reject { |_, windows| windows.empty? }
+    end
+  end
+
+  def pricing_windows(versions, first_rate_at)
+    in_effect = versions.index_by(&:last).values.sort_by(&:last)
+
+    windows = in_effect.each_with_index.filter_map do |(_, rate_card_id, starts_at), index|
+      next unless first_rate_at.key?(rate_card_id)
+
+      from = [starts_at, first_rate_at[rate_card_id]].max
+      to = in_effect[index + 1]&.last
+      [from, to] if to.nil? || from < to
+    end
+
+    # Versions pricing back to back form one window.
+    windows.each_with_object([]) do |(from, to), merged|
+      if merged.last && merged.last.last == from
+        merged.last[1] = to
+      else
+        merged << [from, to]
+      end
+    end
+  end
 
   def validate_code_unchanged
     if will_save_change_to_code?
@@ -184,10 +327,12 @@ end
 # Database name: primary
 #
 #  id                           :uuid             not null, primary key
+#  awaiting_wallet_refresh      :boolean          default(FALSE), not null
 #  billing_anchor_date          :date
 #  canceled_at                  :datetime
 #  code                         :string
 #  consolidate_invoice          :boolean          default(TRUE), not null
+#  currency                     :string
 #  ended_at                     :datetime
 #  name                         :string
 #  payment_method_type          :enum             default("provider"), not null
@@ -195,6 +340,7 @@ end
 #  skip_invoice_custom_sections :boolean          default(FALSE), not null
 #  started_at                   :datetime
 #  status                       :enum             default("pending"), not null
+#  sync_from_plan               :boolean
 #  terminated_at                :datetime
 #  created_at                   :datetime         not null
 #  updated_at                   :datetime         not null
@@ -209,6 +355,7 @@ end
 #
 #  index_contracts_by_cursor                                    (organization_id,created_at DESC,id DESC)
 #  index_contracts_by_status_cursor                             (organization_id,status,created_at DESC,id DESC)
+#  index_contracts_on_awaiting_wallet_refresh                   (id) WHERE (awaiting_wallet_refresh = true)
 #  index_contracts_on_billing_entity_id                         (billing_entity_id)
 #  index_contracts_on_catalog_plan_id                           (catalog_plan_id)
 #  index_contracts_on_customer_id                               (customer_id)

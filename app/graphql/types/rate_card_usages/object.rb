@@ -57,13 +57,15 @@ module Types
 
       delegate :rate_source, to: :object
 
-      def units = object.units.to_f
+      def units = quantity_totals.fetch(:units).to_f
 
-      delegate :events_count, to: :object
+      def events_count = quantity_totals.fetch(:events_count)
 
       delegate :amount_cents, to: :object
 
       private
+
+      def quantity_totals = @quantity_totals ||= object.quantity_totals
 
       def rate_card = object.contract_rate_card.rate_card
 

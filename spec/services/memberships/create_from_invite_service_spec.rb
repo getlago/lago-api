@@ -22,25 +22,21 @@ RSpec.describe Memberships::CreateFromInviteService do
 
     context "when the organization has a sandbox" do
       let(:organization) { create(:organization, :with_sandbox) }
-      let(:admin_role) { create(:role, :admin) }
 
-      before { admin_role }
-
-      it "adds the user to the sandbox with the same roles" do
-        create_service.call
-
-        expect(organization.sandbox_organization.memberships.active.sole).to have_attributes(user:, roles: [admin_role])
+      it "does not add the user to the sandbox" do
+        expect(create_service.call).to be_success
+        expect(organization.sandbox_organization.memberships).to be_empty
       end
     end
 
     context "when the organization is a sandbox" do
       let(:organization) { create(:organization, :sandbox) }
 
-      it "refuses the acceptance" do
-        expect { create_service.call }.to raise_error(BaseService::ForbiddenFailure) do |error|
-          expect(error.code).to eq("sandbox_managed_by_production")
-        end
-        expect(Membership.where(organization:)).to be_empty
+      it "adds the user to the sandbox only" do
+        result = create_service.call
+
+        expect(result.membership).to have_attributes(user:, organization:)
+        expect(Membership.where(organization: organization.production_organization)).to be_empty
       end
     end
 

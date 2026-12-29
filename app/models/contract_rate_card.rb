@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class ContractRateCard < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Discard::Model
 
@@ -27,6 +28,8 @@ class ContractRateCard < ApplicationRecord
 
   enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
 
+  attr_readonly :billing_timezone
+
   belongs_to :organization
   belongs_to :contract
   belongs_to :rate_card, -> { with_discarded }
@@ -42,6 +45,7 @@ class ContractRateCard < ApplicationRecord
   has_many :rate_phases, -> { order(:position) }
   has_many :terms, -> { order(:effective_date, :created_at, :id) }, class_name: "ContractRateCardTerm", inverse_of: :contract_rate_card
   has_many :billing_operations, inverse_of: :contract_rate_card
+  has_many :units_changes, -> { units_changes.order(:billing_at) }, class_name: "BillingOperation"
   has_many :daily_usages
   has_many :fees
 
@@ -50,20 +54,18 @@ class ContractRateCard < ApplicationRecord
   # Only a priced card owes anything: a period with no price is not one to be paid for.
   scope :priced, -> { where(rate_card_id: RateCardRate.select(:rate_card_id)) }
 
-  # The cards that bill each event as it arrives.
-  scope :metered_in_advance, -> {
-    where(rate_card_id: RateCard.where(billing_timing: :advance, product_id: Product.metered.select(:id)).select(:id))
-  }
-
   # Only a card that starts before its contract ends has a period to owe anything in. Bringing
   # the end forward, planned or by a termination, can leave one starting after it.
   scope :starting_before_contract_end, -> {
     joins(contract: {customer: :billing_entity}).where(
       "LEAST(contracts.ended_at, contracts.terminated_at) IS NULL OR " \
       "LEAST(contracts.ended_at, contracts.terminated_at) AT TIME ZONE 'UTC' > " \
-      "(contract_rate_cards.effective_date::timestamp AT TIME ZONE " \
-      "COALESCE(customers.timezone, billing_entities.timezone, 'UTC'))"
+      "(contract_rate_cards.effective_date::timestamp AT TIME ZONE #{Utils::Timezone.billing_timezone_sql})"
     )
+  }
+
+  scope :for_slice, ->(product_id, product_filter_id) {
+    joins(:rate_card).where(rate_cards: {product_id:, product_filter_id:})
   }
 
   scope :due_for_billing, ->(timestamp) {
@@ -78,18 +80,54 @@ class ContractRateCard < ApplicationRecord
   # Only on create: nil means the schedule is exhausted, not that the card was made wrong.
   validates :next_billing_at, presence: true, on: :create
   validates :effective_date, presence: true
+  validates :billing_timezone, timezone: true, allow_nil: true, on: :create
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
     if: :validate_rate_card_uniqueness?
 
-  def effective_date_in_customer_timezone
-    effective_date.in_time_zone(contract.customer.applicable_timezone)
+  # The fallback to the customer is transitional: it serves legacy cards saved before the timezone was captured.
+  def applicable_billing_timezone
+    billing_timezone || contract.customer.applicable_timezone
   end
 
-  # A card seeded from its contract carries the contract's explicit anchor, or
-  # its own start day when the contract set none: an anchor matching what it
-  # would have inherited follows the contract, any other was set on the card.
-  def inherited_billing_anchor?(contract_billing_anchor_date)
-    billing_anchor_date == (contract_billing_anchor_date || effective_date)
+  def initial_term
+    terms.find(&:current_billing_cycle?)
+  end
+
+  def initial_units
+    initial_term&.units || 0.to_d
+  end
+
+  def effective_date_in_billing_timezone
+    effective_date.in_time_zone(applicable_billing_timezone)
+  end
+
+  # A contract can activate before the card's first local midnight. Show its starting units until then.
+  def units_display_time
+    starts_at = effective_date_in_billing_timezone
+    contract.editable? ? starts_at : [starts_at, Time.current].max
+  end
+
+  # The saved effective date identifies a rounded start without consulting the customer's current timezone.
+  def starts_on_next_billing_day?(started_at)
+    return false unless billing_timezone && started_at
+
+    local_start = started_at.in_time_zone(billing_timezone)
+    local_start != local_start.beginning_of_day && effective_date == local_start.to_date.next_day
+  end
+
+  def cycle_closing_units?
+    return false unless billing_scope_cycle?
+    return false unless rate_card.arrears? && rate_card.product.metered?
+
+    metric = rate_card.product.billable_metric
+    metric.max_agg? || metric.latest_agg?
+  end
+
+  # Without an explicit contract anchor, the card inherits the local start day before rounding.
+  def inherited_billing_anchor?(contract_billing_anchor_date, contract_started_at: nil)
+    default_anchor = contract_billing_anchor_date ||
+      (starts_on_next_billing_day?(contract_started_at) ? effective_date.prev_day : effective_date)
+    billing_anchor_date == default_anchor
   end
 
   # NOTE: Metered advance billing has no periodic action unless it renews displayed recurring usage
@@ -125,7 +163,7 @@ class ContractRateCard < ApplicationRecord
   def requires_termination_billing?(timestamp:)
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
-      effective_date_in_customer_timezone < [contract.billing_ends_at, timestamp].compact.min
+      effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
   def edit_error_code
@@ -148,6 +186,7 @@ end
 #  id                  :uuid             not null, primary key
 #  billing_anchor_date :date             not null
 #  billing_scope       :enum             default("cycle"), not null
+#  billing_timezone    :string
 #  deleted_at          :datetime
 #  effective_date      :date             not null
 #  next_billing_at     :datetime

@@ -6,55 +6,148 @@ RSpec.describe PaymentIntents::ExpireService do
 
     before_all do
       create_default(:organization)
-      create_default(:customer)
     end
 
-    let(:invoice) { create(:invoice) }
-    let(:payment_provider_service) { class_double(Invoices::Payments::StripeService) }
+    let(:payment_provider) { "stripe" }
+    let(:customer) { create(:customer, payment_provider:) }
+    let(:invoice) { create(:invoice, customer:) }
 
-    before do
-      allow(Invoices::Payments::PaymentProviders::Factory)
-        .to receive(:for)
-        .with(invoice)
-        .and_return(payment_provider_service)
+    context "when the customer is on Stripe" do
+      let(:payment_provider_service) { Invoices::Payments::StripeService }
 
-      allow(payment_provider_service)
-        .to receive(:call!)
-        .and_return(Invoices::Payments::StripeService::RESULTS.fetch(:expire_payment_url).new)
+      before do
+        allow(payment_provider_service)
+          .to receive(:call!)
+          .and_return(Invoices::Payments::StripeService::RESULTS.fetch(:expire_payment_url).new)
+
+        allow(Rails.logger).to receive(:warn)
+      end
+
+      context "when an active payment intent has a provider session id" do
+        let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+
+        it "expires the provider checkout session and the payment intent" do
+          expect { result }.to change { payment_intent.reload.status }.from("active").to("expired")
+          expect(payment_provider_service).to have_received(:call!).with(:expire_payment_url, invoice, payment_intent)
+        end
+
+        it "retires the payment intent from the reuse window" do
+          result
+
+          expect(PaymentIntent.non_expired.where(invoice:)).to be_empty
+        end
+
+        it "does not log a skip" do
+          result
+
+          expect(Rails.logger).not_to have_received(:warn)
+        end
+
+        context "when Stripe cannot be reached" do
+          before do
+            allow(payment_provider_service).to receive(:call!).and_raise(::Stripe::APIConnectionError.new("boom"))
+          end
+
+          it "raises the error and keeps the payment intent active" do
+            expect { result }.to raise_error(::Stripe::APIConnectionError)
+
+            expect(payment_intent.reload).to be_active
+          end
+        end
+
+        context "when the provider call fails for another reason" do
+          before do
+            allow(payment_provider_service).to receive(:call!).and_raise(ArgumentError, "bug")
+          end
+
+          it "raises the error and keeps the payment intent active" do
+            expect { result }.to raise_error(ArgumentError, "bug")
+
+            expect(payment_intent.reload).to be_active
+          end
+        end
+      end
+
+      context "when an active payment intent has no provider session id" do
+        let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: nil) }
+
+        it "expires the payment intent without calling the provider" do
+          expect { result }.to change { payment_intent.reload.status }.from("active").to("expired")
+          expect(payment_provider_service).not_to have_received(:call!)
+        end
+      end
+
+      context "when there is no active payment intent" do
+        let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123") }
+
+        it "does nothing" do
+          result
+
+          expect(expired_intent.reload.status).to eq("expired")
+          expect(payment_provider_service).not_to have_received(:call!)
+        end
+      end
     end
 
-    context "when an active payment intent has a provider session id" do
+    context "when the customer has no payment provider" do
+      let(:payment_provider) { nil }
+
+      before do
+        allow(Invoices::Payments::PaymentProviders::Factory).to receive(:for).and_call_original
+        allow(Invoices::Payments::PaymentProviders::Factory).to receive(:service_class).and_call_original
+        allow(Rails.logger).to receive(:warn)
+      end
+
+      context "when an active payment intent has a provider session id" do
+        let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+
+        it "expires the payment intent in Lago only and logs the skip" do
+          freeze_time do
+            expect(result).to be_success
+
+            expect(payment_intent.reload).to be_expired
+            expect(payment_intent.expires_at).to be <= Time.current
+          end
+
+          expect(Invoices::Payments::PaymentProviders::Factory).not_to have_received(:for)
+          expect(Invoices::Payments::PaymentProviders::Factory).not_to have_received(:service_class)
+          expect(Rails.logger).to have_received(:warn).with(a_string_including(invoice.id, payment_intent.id))
+        end
+      end
+
+      context "when an active payment intent has no provider session id" do
+        let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: nil) }
+
+        it "expires the payment intent without logging a skip" do
+          expect { result }.to change { payment_intent.reload.status }.from("active").to("expired")
+
+          expect(Rails.logger).not_to have_received(:warn)
+        end
+      end
+    end
+
+    context "when the customer's provider cannot expire payment links" do
+      let(:payment_provider) { "gocardless" }
+
       let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
 
-      it "expires the provider checkout session and the payment intent" do
-        expect { result }.to change { payment_intent.reload.status }.from("active").to("expired")
-        expect(payment_provider_service).to have_received(:call!).with(:expire_payment_url, invoice, payment_intent)
+      before do
+        allow(Invoices::Payments::PaymentProviders::Factory).to receive(:for).and_call_original
+        allow(Invoices::Payments::GocardlessService).to receive(:call!).and_call_original
+        allow(Rails.logger).to receive(:warn)
       end
 
-      it "retires the payment intent from the reuse window" do
-        result
+      it "expires the payment intent in Lago only and logs the skip" do
+        freeze_time do
+          expect(result).to be_success
 
-        expect(PaymentIntent.non_expired.where(invoice:)).to be_empty
-      end
-    end
+          expect(payment_intent.reload).to be_expired
+          expect(payment_intent.expires_at).to be <= Time.current
+        end
 
-    context "when an active payment intent has no provider session id" do
-      let!(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: nil) }
-
-      it "expires the payment intent without calling the provider" do
-        expect { result }.to change { payment_intent.reload.status }.from("active").to("expired")
-        expect(payment_provider_service).not_to have_received(:call!)
-      end
-    end
-
-    context "when there is no active payment intent" do
-      let!(:expired_intent) { create(:payment_intent, :expired, invoice:, provider_session_id: "cs_123") }
-
-      it "does nothing" do
-        result
-
-        expect(expired_intent.reload.status).to eq("expired")
-        expect(payment_provider_service).not_to have_received(:call!)
+        expect(Invoices::Payments::PaymentProviders::Factory).not_to have_received(:for)
+        expect(Invoices::Payments::GocardlessService).not_to have_received(:call!)
+        expect(Rails.logger).to have_received(:warn).with(a_string_including(invoice.id, payment_intent.id))
       end
     end
   end

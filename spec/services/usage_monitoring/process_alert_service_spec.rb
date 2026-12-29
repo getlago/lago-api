@@ -865,6 +865,40 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
         end
       end
 
+      context "when the customer timezone changes inside the card window" do
+        let(:contract) { create(:contract, organization:, customer: create(:customer, organization:, timezone: "UTC")) }
+        let(:utc_card) do
+          rate_card = build_stubbed(:rate_card, organization:, product: llm_tokens, product_filter: opus)
+          build_stubbed(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "UTC")
+        end
+
+        before { travel_to(Time.zone.parse("2026-11-15T12:00:00Z")) }
+
+        it "keeps the window, its baseline and its announced threshold" do
+          evaluate(card_usage(utc_card, "2026-11-01", 1_200_000))
+          contract.customer.update!(timezone: "Asia/Tokyo")
+          evaluate(card_usage(utc_card, "2026-11-01", 1_300_000))
+
+          triggered = alert.all_triggered_alerts.sole
+          expect(triggered).to have_attributes(previous_value: 0, current_value: 1_200_000)
+          expect(SendWebhookJob).to have_been_enqueued.once.with("alert.triggered", triggered)
+          expect(alert.reload).to have_attributes(
+            previous_value: 1_300_000,
+            previous_windows: {opus_slice => window("2026-11-01", 1_300_000)}
+          )
+        end
+      end
+
+      context "when the card has no billing timezone and the customer timezone is unchanged" do
+        let(:contract) { create(:contract, organization:, customer: create(:customer, organization:, timezone: "Asia/Tokyo")) }
+        let(:rate_card_usages) { [card_usage(opus_card, "2026-10-31T15:00:00Z", 500_000)] }
+
+        it "stores the window start in the customer's local time, as before" do
+          expect(result).to be_success
+          expect(alert.reload.previous_windows).to eq(opus_slice => {"started_at" => "2026-11-01T00:00:00.000000", "value" => "500000.0"})
+        end
+      end
+
       context "when the card starts a new window" do
         let(:previous_value) { 1_200_000 }
         let(:previous_windows) { {opus_slice => window("2026-11-01", 1_200_000)} }

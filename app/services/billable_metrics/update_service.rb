@@ -4,10 +4,11 @@ module BillableMetrics
   class UpdateService < BaseService
     Result = BaseResult[:billable_metric]
 
-    # Fields that stop being editable once the metric is attached to a plan.
+    # Fields that stop being editable once a plan or a product, kept or discarded, uses the metric.
     LOCKED_FIELDS = %i[
       code aggregation_type weighted_interval field_name recurring rounding_function rounding_precision expression
     ].freeze
+    BLANK_AS_NIL_FIELDS = %i[field_name expression].freeze
 
     # v1 and GraphQL ignore changes to the locked fields; native v2 refuses them with
     # `reject_locked_changes: true`.
@@ -34,10 +35,14 @@ module BillableMetrics
       end
 
       billable_metric.with_lock do
-        attached_to_plan = billable_metric.attached_to_plan?
+        lock_code = if billable_metric.attached_to_plan?
+          "attached_to_plan"
+        elsif billable_metric.attached_to_product?
+          "attached_to_product"
+        end
 
-        if attached_to_plan && reject_locked_changes && locked_changes.any?
-          return result.validation_failure!(errors: locked_changes.index_with { ["attached_to_plan"] })
+        if lock_code && reject_locked_changes && locked_changes.any?
+          return result.validation_failure!(errors: locked_changes.index_with { [lock_code] })
         end
 
         billable_metric.name = params[:name] if params.key?(:name)
@@ -50,9 +55,7 @@ module BillableMetrics
           ).raise_if_error!
         end
 
-        # NOTE: Only name and description are editable if billable metric
-        #       is attached to a plan
-        unless attached_to_plan
+        unless lock_code
           billable_metric.code = params[:code] if params.key?(:code)
           billable_metric.aggregation_type = params[:aggregation_type]&.to_sym if params.key?(:aggregation_type)
           billable_metric.weighted_interval = params[:weighted_interval]&.to_sym if params.key?(:weighted_interval)
@@ -60,7 +63,6 @@ module BillableMetrics
           billable_metric.recurring = params[:recurring] if params.key?(:recurring)
           billable_metric.rounding_function = params[:rounding_function] if params.key?(:rounding_function)
           billable_metric.rounding_precision = params[:rounding_precision] if params.key?(:rounding_precision)
-          billable_metric.weighted_interval = params[:weighted_interval]&.to_sym if params.key?(:weighted_interval)
           billable_metric.expression = params[:expression] if params.key?(:expression)
 
           if params.key?(:expression) || params.key?(:field_name)
@@ -90,9 +92,16 @@ module BillableMetrics
     delegate :organization, to: :billable_metric
 
     # Cast as the column would, so that a client sending back the current values is not refused.
+    # A blank property or expression is stored as either nil or "", so the two compare equal.
     def locked_changes
       @locked_changes ||= LOCKED_FIELDS.select do |field|
-        params.key?(field) && BillableMetric.type_for_attribute(field).cast(params[field]) != billable_metric.public_send(field)
+        next false unless params.key?(field)
+
+        sent = BillableMetric.type_for_attribute(field).cast(params[field])
+        stored = billable_metric.public_send(field)
+        sent, stored = sent.presence, stored.presence if BLANK_AS_NIL_FIELDS.include?(field)
+
+        sent != stored
       end
     end
   end

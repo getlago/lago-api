@@ -49,6 +49,15 @@ RSpec.describe Mutations::Entitlement::RemoveContractEntitlement do
 
   context "when the catalog plan grants the feature" do
     let(:plan_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:) }
+    # The entitlement as it applied before the removal: the plan value only.
+    let(:render) do
+      {
+        lago_contract_id: contract.id,
+        feature_code: "sso",
+        source: "plan",
+        values: [{privilege_code: "max", value: 10, plan_value: 10, source: "plan"}]
+      }
+    end
 
     before { create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10") }
 
@@ -60,25 +69,11 @@ RSpec.describe Mutations::Entitlement::RemoveContractEntitlement do
       expect(contract.entitlement_removals.reload.map { [it.entitlement_feature_id, it.entitlement_privilege_id] }).to eq([[feature.id, nil]])
     end
 
-    context "with the entitlement_events flag" do
-      let(:feature_flags) { %w[product_catalog entitlement_events] }
+    it "sends one contract_entitlement.deleted webhook after commit" do
+      expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
+        .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
 
-      # The entitlement as it applied before the removal: the plan value only.
-      let(:render) do
-        {
-          lago_contract_id: contract.id,
-          feature_code: "sso",
-          source: "plan",
-          values: [{privilege_code: "max", value: 10, plan_value: 10, source: "plan"}]
-        }
-      end
-
-      it "sends one contract_entitlement.deleted webhook after commit" do
-        expect { execution }.to have_enqueued_job_after_commit(SendWebhookJob)
-          .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
-
-        expect(sent_webhooks).to eq(["contract_entitlement.deleted"])
-      end
+      expect(sent_webhooks).to eq(["contract_entitlement.deleted"])
     end
   end
 

@@ -21,7 +21,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
 
     ENV["LAGO_REALTIME_USAGE_ENABLED"] = realtime_usage_enabled
     allow(Events::Stores::StoreFactory).to receive(:supports_clickhouse?).and_return(true)
-    stub_stdin(organization.id, "y")
+    stub_stdin(organization.id, "y", "")
   end
 
   after { ENV["LAGO_REALTIME_USAGE_ENABLED"] = nil }
@@ -52,6 +52,35 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
 
     it "reports the organization as a candidate" do
       expect { invoke }.to output(%r{Candidate: 1/1 charges, 1 fully served subscription}).to_stdout
+    end
+  end
+
+  context "when the organization has more subscriptions than the sample" do
+    before do
+      create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
+      create_list(:subscription, 3, customer:, plan:, organization:)
+      stub_stdin(organization.id, "y", "2")
+    end
+
+    it "reports on the sample only" do
+      expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
+    end
+
+    {
+      "before every id" => "00000000-0000-0000-0000-000000000000",
+      "after every id" => "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    }.each do |position, pivot|
+      it "samples as many subscriptions when the random id falls #{position}" do
+        allow(SecureRandom).to receive(:uuid).and_return(pivot)
+
+        expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
+      end
+    end
+
+    it "wraps around without exceeding the sample when the random id is the last one" do
+      allow(SecureRandom).to receive(:uuid).and_return(organization.subscriptions.order(:id).last.id)
+
+      expect { invoke }.to output(/Coverage over a sample of 2 active subscription/).to_stdout
     end
   end
 
@@ -112,7 +141,7 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
   end
 
   context "when the kill switch is on and the flag is already enabled" do
-    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
 
     before do
       create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
@@ -120,12 +149,12 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
     end
 
     it "does not recommend enabling a flag that is already on" do
-      expect { invoke }.to output(/Already serving: both switches are on/).to_stdout
+      expect { invoke }.to output(/Already serving the windows opened since the serving date/).to_stdout
     end
   end
 
   context "when the flag is enabled but the kill switch is off" do
-    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+    let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
     let(:realtime_usage_enabled) { "false" }
 
     before do
@@ -146,8 +175,21 @@ RSpec.describe "recipes:realtime_usage:check_eligibility", :premium do # rubocop
       create(:subscription, customer:, plan:, organization:)
     end
 
-    it "asks for both switches" do
-      expect { invoke }.to output(/enable LAGO_REALTIME_USAGE_ENABLED and the realtime_usage flag/).to_stdout
+    it "asks for the flag first, as parity needs the ingestion" do
+      expect { invoke }.to output(/enable the realtime_usage flag, which only starts the ingestion/).to_stdout
+    end
+  end
+
+  context "when the flag is enabled but serving is not opened" do
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+
+    before do
+      create(:standard_charge, plan:, billable_metric: create(:sum_billable_metric, organization:))
+      create(:subscription, customer:, plan:, organization:)
+    end
+
+    it "does not report the organization as serving" do
+      expect { invoke }.to output(/the organization only ingests/).to_stdout
     end
   end
 

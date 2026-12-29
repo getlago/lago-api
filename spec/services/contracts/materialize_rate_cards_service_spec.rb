@@ -11,16 +11,17 @@ RSpec.describe Contracts::MaterializeRateCardsService do
   let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-01")) }
 
   let(:rate_card) { create(:rate_card, organization:) }
+  let(:plan_rate_card_attributes) { {} }
 
   before do
-    create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5)
+    create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 5, **plan_rate_card_attributes)
   end
 
   it "materializes one contract rate card per plan rate card" do
     expect { result }.to change(ContractRateCard, :count).by(1)
 
     card = contract.reload.applied_rate_cards.sole
-    expect(card).to have_attributes(rate_card:)
+    expect(card).to have_attributes(rate_card:, billing_scope: "cycle")
     expect(card.terms.sole).to have_attributes(units: 5, effective_date: card.effective_date)
     expect(card.effective_date).to eq(Date.new(2026, 10, 1))
     expect(card.billing_anchor_date).to eq(Date.new(2026, 10, 1))
@@ -58,6 +59,38 @@ RSpec.describe Contracts::MaterializeRateCardsService do
       card = contract.reload.applied_rate_cards.sole
       expect(card.effective_date).to eq(Date.new(2026, 9, 30))
       expect(card.billing_anchor_date).to eq(Date.new(2026, 9, 30))
+    end
+  end
+
+  describe "billing timezone" do
+    let(:billing_entity) { create(:billing_entity, organization:, timezone: "Asia/Tokyo") }
+    let(:customer) { create(:customer, organization:, billing_entity:, timezone: "Europe/Paris") }
+    let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at:) }
+    let(:started_at) { Time.utc(2026, 10, 1, 22, 30) }
+
+    it "derives the new card's dates in the captured customer timezone" do
+      expect(result).to be_success
+
+      expect(contract.reload.applied_rate_cards.sole).to have_attributes(
+        billing_timezone: "Europe/Paris",
+        effective_date: Date.new(2026, 10, 2),
+        billing_anchor_date: Date.new(2026, 10, 2)
+      )
+    end
+
+    context "when the customer has no timezone" do
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: nil) }
+      let(:started_at) { Time.utc(2026, 10, 1, 18) }
+
+      it "derives the new card's dates in the captured billing entity timezone" do
+        expect(result).to be_success
+
+        expect(contract.reload.applied_rate_cards.sole).to have_attributes(
+          billing_timezone: "Asia/Tokyo",
+          effective_date: Date.new(2026, 10, 2),
+          billing_anchor_date: Date.new(2026, 10, 2)
+        )
+      end
     end
   end
 
@@ -227,6 +260,27 @@ RSpec.describe Contracts::MaterializeRateCardsService do
 
     it "waits for the first period to close in arrears" do
       expect(next_billing_at).to eq(Time.utc(2026, 2, 1))
+    end
+
+    context "when the rate changes before the first cycle ends" do
+      before do
+        create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2026, 1, 23), rate_properties: {"amount" => "20"})
+      end
+
+      it "still starts the cycle-scoped clock at the cycle close" do
+        expect(next_billing_at).to eq(Time.utc(2026, 2, 1))
+      end
+
+      context "when the plan bills by segment" do
+        let(:plan_rate_card_attributes) { {billing_scope: "segment"} }
+
+        it "stores the copied scope and starts the clock at the first segment close" do
+          expect(result.contract_rate_cards.sole.reload).to have_attributes(
+            billing_scope: "segment",
+            next_billing_at: Time.utc(2026, 1, 23)
+          )
+        end
+      end
     end
 
     context "when leaving clock calculation to activation" do
