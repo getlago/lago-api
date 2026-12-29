@@ -271,7 +271,7 @@ module Invoices
       invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents
 
       taxes_result = begin
-        Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: taxable_fees, reuse_tax_rates:)
+        TaxProviders.for_customer(customer).draft(invoice:, fees: taxable_fees, reuse_tax_rates:)
       # The jobs retry on these transient errors, which a request cannot wait for: only a caller
       # answering a request (rescue_tax_provider_errors) turns them into a failure.
       rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => error

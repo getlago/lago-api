@@ -131,7 +131,7 @@ module Invoices
           # Saved with these taxes: once finalized, the purchase is sent to the provider with its issuing date.
           @purchase_issuing_date = invoice.issuing_date_on_finalization if invoice.credit_purchase?
           invoice.with(issuing_date: @purchase_issuing_date || invoice.issuing_date) do
-            Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+            TaxProviders.for_customer(customer).draft(invoice:, fees: invoice.fees)
           end
         else
           # Keep the projection on failure, and save the date sent to the provider on success.

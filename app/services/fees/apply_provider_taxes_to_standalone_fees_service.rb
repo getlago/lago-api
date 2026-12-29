@@ -41,7 +41,7 @@ module Fees
     end
 
     def draft_taxes
-      Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
+      TaxProviders.for_customer(customer).draft(
         invoice: fake_invoice, fees:, reuse_tax_rates: false
       )
     end
