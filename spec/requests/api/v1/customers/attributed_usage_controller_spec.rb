@@ -556,6 +556,21 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: true d
           end
         end
 
+        context "with a window between the two subscriptions" do
+          let(:new_subscription) do
+            create(:subscription, :calendar, customer:, plan: new_plan, external_id: subscription.external_id,
+              started_at: subscription.terminated_at + 3.days, subscription_at: subscription.terminated_at + 3.days)
+          end
+          let(:params) { super().merge(from_datetime: "2026-09-13T00:00:00Z", to_datetime: "2026-09-14T00:00:00Z") }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(to_datetime: ["invalid_date_range"])
+          end
+        end
+
         context "with a window before both subscriptions" do
           let(:params) { super().merge(from_datetime: "2026-07-01T00:00:00Z", to_datetime: "2026-07-10T00:00:00Z") }
 

@@ -51,25 +51,16 @@ module Api
           @customer ||= current_organization.customers.find_by(external_id: params[:customer_external_id])
         end
 
-        def subscription
-          @subscription ||= subscriptions_in_window.first || subscriptions.first
-        end
-
         # A plan change terminates the subscription and starts another one with the same external id.
-        def subscriptions
-          customer.subscriptions
-            .where(external_id: params[:external_subscription_id], status: [:active, :terminated])
-            .order(Arel.sql("subscriptions.terminated_at DESC NULLS FIRST, subscriptions.started_at DESC, subscriptions.id"))
-        end
+        def subscription
+          @subscription ||= begin
+            subscriptions = customer.subscriptions
+              .where(external_id: params[:external_subscription_id], status: [:active, :terminated])
+              .order(Arel.sql("subscriptions.terminated_at DESC NULLS FIRST, subscriptions.started_at DESC, subscriptions.id"))
+            to_datetime = parsed_datetime(:to_datetime)
 
-        def subscriptions_in_window
-          from_datetime = parsed_datetime(:from_datetime)
-          to_datetime = parsed_datetime(:to_datetime)
-          return subscriptions.none unless from_datetime && to_datetime
-
-          subscriptions
-            .where("subscriptions.started_at < ?", to_datetime)
-            .where("subscriptions.terminated_at IS NULL OR subscriptions.terminated_at > ?", from_datetime)
+            (to_datetime && subscriptions.where(started_at: ...to_datetime).first) || subscriptions.first
+          end
         end
 
         def params_errors
