@@ -3,10 +3,10 @@
 module PaymentProviders
   module Stripe
     # NOTE: Runs after the secret key of an existing provider changed. A key of the same Stripe account still
-    #       sees the stored endpoint, whose signing secret does not depend on the key, so it is kept and only its
-    #       URL is refreshed (the code may have changed in the same save). A key of another account or mode
-    #       cannot see it, so a new endpoint is registered. Registering in both cases would leave the stored
-    #       endpoint sending events signed with a secret Lago no longer holds.
+    #       sees the stored endpoint, whose signing secret does not depend on the key, so it is kept and its URL and
+    #       events are refreshed (the code or the invoice in Stripe option may have changed in the same save). A key
+    #       of another account or mode cannot see it, so a new endpoint is registered. Registering in both cases
+    #       would leave the stored endpoint sending events signed with a secret Lago no longer holds.
     class RotateKeyWebhookService < BaseService
       Result = BaseResult
 

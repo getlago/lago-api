@@ -327,6 +327,66 @@ RSpec.describe PaymentProviders::StripeService do
       end
     end
 
+    it "stores invoice in Stripe on create and leaves the webhook endpoint to the register job" do
+      result = stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:, invoice_in_stripe: "true")
+
+      expect(result.stripe_provider.invoice_in_stripe).to be(true)
+      expect(PaymentProviders::Stripe::RegisterWebhookJob).to have_been_enqueued.with(result.stripe_provider)
+      expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+    end
+
+    context "when invoice in Stripe changes on an existing provider" do
+      let(:stripe_provider) do
+        create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old")
+      end
+
+      before { stripe_provider }
+
+      def update(**args)
+        stripe_service.create_or_update(id: stripe_provider.id, organization_id: organization.id, **args)
+      end
+
+      it "stores the option with the same casting as on create" do
+        expect(update(invoice_in_stripe: "true")).to be_success
+        expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+
+        expect(update(invoice_in_stripe: false)).to be_success
+        expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+      end
+
+      it "refreshes the webhook endpoint once the change is committed" do
+        expect { update(invoice_in_stripe: true) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+      end
+
+      it "does not refresh the webhook endpoint when the value is unchanged" do
+        expect(update(invoice_in_stripe: false)).to be_success
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+      end
+
+      it "does not refresh the webhook endpoint when the option is not sent" do
+        expect(update(name: "Renamed")).to be_success
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+      end
+
+      it "leaves the webhook endpoint to the key rotation job when the key changes too" do
+        expect { update(invoice_in_stripe: true, secret_key: "sk_test_new") }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(stripe_provider)
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+        expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+      end
+
+      it "refreshes the webhook endpoint once when the code changes too" do
+        expect { update(invoice_in_stripe: true, code: "code_2") }
+          .to have_enqueued_job(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider).exactly(:once)
+
+        expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: true, code: "code_2")
+      end
+    end
+
     context "with validation error" do
       it "returns an error result" do
         result = stripe_service.create_or_update(

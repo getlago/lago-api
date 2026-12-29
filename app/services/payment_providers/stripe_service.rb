@@ -27,6 +27,7 @@ module PaymentProviders
       is_new = stripe_provider.new_record?
       old_code = stripe_provider.code
       consent_before = stripe_provider.require_terms_of_service_consent
+      invoice_in_stripe_before = stripe_provider.invoice_in_stripe
 
       # A masked key is the value the form displayed, so it is never stored. A blank key reaches the presence validation.
       # Only the update path, which sends an id, rotates the key of an existing provider: a create reusing a code keeps it.
@@ -42,6 +43,7 @@ module PaymentProviders
       stripe_provider.supports_3ds = args[:supports_3ds] if args.key?(:supports_3ds)
       stripe_provider.require_terms_of_service_consent = args[:require_terms_of_service_consent] if args.key?(:require_terms_of_service_consent)
       stripe_provider.seller_profile = args[:seller_profile].presence if args.key?(:seller_profile)
+      stripe_provider.invoice_in_stripe = ActiveModel::Type::Boolean.new.cast(args[:invoice_in_stripe]) if args.key?(:invoice_in_stripe)
       ApplicationRecord.transaction do
         if live_credentials_in_sandbox?(stripe_provider)
           # Test credentials pass only where this call can replace the stored key.
@@ -62,13 +64,19 @@ module PaymentProviders
             PaymentProviders::Stripe::ExpirePaymentIntentsJob.perform_after_commit(stripe_provider)
           end
 
-          if payment_provider_code_changed?(stripe_provider, old_code, args)
+          code_changed = payment_provider_code_changed?(stripe_provider, old_code, args)
+          if code_changed
             stripe_provider.customers.update_all(payment_provider_code: args[:code], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
             stripe_provider.organization.agent_storefront_integrations.with_payment_provider_code(old_code)
               .update_all(["settings = jsonb_set(settings, '{payment_provider_code}', to_jsonb(?::text)), updated_at = ?", args[:code], Time.current]) # rubocop:disable Rails/SkipsModelValidations
-            # Until this job is processed, the webhook endpoint will return 400 error.
-            # A new key goes through RotateKeyWebhookJob, which also sets the URL built from the new code.
-            PaymentProviders::Stripe::RefreshWebhookJob.perform_after_commit(stripe_provider) unless secret_key_changed
+          end
+
+          invoice_in_stripe_changed = stripe_provider.invoice_in_stripe != invoice_in_stripe_before
+          if (code_changed || invoice_in_stripe_changed) && !secret_key_changed
+            # Until this job is processed, the webhook endpoint returns a 400 error after a code change, and keeps
+            # its previous events after an invoice in Stripe change.
+            # A new key goes through RotateKeyWebhookJob, which also sets the URL built from the new code and the events.
+            PaymentProviders::Stripe::RefreshWebhookJob.perform_after_commit(stripe_provider)
           end
 
           result.stripe_provider = stripe_provider
