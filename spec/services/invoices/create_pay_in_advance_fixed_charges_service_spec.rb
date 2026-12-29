@@ -185,6 +185,10 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last do
+      let(:publish_call) { invoice_service.call }
+    end
+
     it "enqueues a SendWebhookJob for each fee" do
       expect do
         invoice_service.call
@@ -406,6 +410,41 @@ RSpec.describe Invoices::CreatePayInAdvanceFixedChargesService do
         expect(result.invoice.coupons_amount_cents).to eq(500)
         expect(result.invoice.sub_total_excluding_taxes_amount_cents).to eq(9500) # 10000 - 500 coupon
         expect(result.invoice.total_amount_cents).to eq(11400)
+      end
+    end
+
+    context "with a coupon, a credit note and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 503, amount_currency: "EUR") }
+      let(:credit_note) do
+        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), total_amount_cents: 5_000, credit_amount_cents: 5_000, balance_amount_cents: 5_000)
+      end
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 20_000, credits_balance: 200) }
+
+      before do
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies the coupon before taxes, then the credit note, then the prepaid credits" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.reload).to have_attributes(
+          fees_amount_cents: 10_000,
+          coupons_amount_cents: 503,
+          sub_total_excluding_taxes_amount_cents: 9_497, # 10_000 - 503
+          taxes_amount_cents: 1_899, # 20 % of 9_497 = 1_899.4, rounded
+          sub_total_including_taxes_amount_cents: 11_396, # 9_497 + 1_899
+          credit_notes_amount_cents: 5_000,
+          prepaid_credit_amount_cents: 6_396, # 11_396 - 5_000, what the credit note leaves
+          total_amount_cents: 0, # 11_396 - 5_000 - 6_396
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(credit_note.reload.balance_amount_cents).to eq(0) # 5_000 - 5_000
+        expect(wallet.reload.balance_cents).to eq(13_604) # 20_000 - 6_396
       end
     end
 

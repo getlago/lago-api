@@ -97,11 +97,7 @@ module Invoices
       fill_daily_usage
 
       if tax_error?(fee_result)
-        if grace_period?
-          SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
-          Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
-          notify_ready_to_finalize unless invoice.tax_pending?
-        end
+        notify_drafted if grace_period?
 
         return result
       end
@@ -109,9 +105,7 @@ module Invoices
       if subscription_gated?
         Invoices::Payments::CreateService.call_async(invoice:)
       elsif grace_period?
-        SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
-        Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
-        notify_ready_to_finalize unless invoice.tax_pending?
+        notify_drafted
       else
         unless invoice.closed? # we dont need to send the webhooks if the invoice was closed ( skip 0 invoice setting )
           SendWebhookJob.perform_after_commit("invoice.created", invoice)
@@ -303,6 +297,12 @@ module Invoices
       after_commit do
         DailyUsages::FillFromInvoiceJob.perform_later(invoice:, subscriptions:)
       end
+    end
+
+    def notify_drafted
+      SendWebhookJob.perform_after_commit("invoice.drafted", invoice)
+      Utils::ActivityLog.produce_after_commit(invoice, "invoice.drafted")
+      notify_ready_to_finalize unless invoice.tax_pending?
     end
 
     def notify_ready_to_finalize

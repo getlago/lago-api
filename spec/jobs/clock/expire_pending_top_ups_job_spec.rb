@@ -23,6 +23,16 @@ RSpec.describe Clock::ExpirePendingTopUpsJob, job: true do
       .to have_enqueued_job(WalletTransactions::ExpirePendingJob).with(stale)
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:wallet) { create(:wallet, customer: create(:customer, organization: create(:organization, :deactivated))) }
+
+    it "leaves the top-up pending" do
+      expect { job.perform_now }.not_to have_enqueued_job(WalletTransactions::ExpirePendingJob)
+    end
+  end
+
   context "when the top-up was created minutes ago" do
     let(:fresh) { build_top_up({created_at: 10.minutes.ago}) }
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Invoice < ApplicationRecord
+  include BillingPausable
   include PreloadableAggregations
 
   include AASM
@@ -615,6 +616,12 @@ class Invoice < ApplicationRecord
     credit_purchase? && open? && tax_pending?
   end
 
+  # Statuses of an invoice whose taxes are not known yet. Assigned only: the calling service saves.
+  def assign_pending_tax_statuses(finalizing:)
+    self.status = (subscription_gated? ? :open : :pending) if finalizing
+    self.tax_status = :pending
+  end
+
   # The finalization step creates a purchase's receipt once the real number exists.
   def receipt_awaits_finalization?
     credit_purchase? && !finalized?
@@ -644,13 +651,13 @@ class Invoice < ApplicationRecord
   def all_fixed_charges_have_fees?
     return true unless subscription?
 
-    !FixedCharge.exists?(
-      FixedCharge.joins(plan: :subscriptions)
+    matching_fees = fees.fixed_charge
+      .where("fees.fixed_charge_id = fixed_charges.id AND fees.subscription_id = subscriptions.id")
+
+    FixedCharge.joins(plan: :subscriptions)
       .where(subscriptions: {id: subscriptions.select(:id)})
-      .where.not(
-        id: fees.fixed_charge.select(:fixed_charge_id)
-      )
-    )
+      .where.not(matching_fees.select(1).arel.exists)
+      .none?
   end
 
   def has_different_boundaries_for_subscription_and_charges?(subscription)

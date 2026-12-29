@@ -26,7 +26,7 @@ RSpec.describe Mutations::Contracts::Update do
     <<-GQL
       mutation($input: UpdateContractInput!) {
         updateContract(input: $input) {
-          id externalId name currency
+          id externalId name currency syncFromPlan
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
@@ -88,6 +88,23 @@ RSpec.describe Mutations::Contracts::Update do
           expect { execution }.not_to change { contract.reload.attributes }
           expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
         end
+      end
+    end
+  end
+
+  context "with syncFromPlan" do
+    let(:input) { super().merge(syncFromPlan: false) }
+
+    it "refuses another value without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {syncFromPlan: ["value_is_invalid"]})
+    end
+
+    context "when it is the current one" do
+      let(:input) { super().merge(syncFromPlan: true) }
+
+      it "updates the contract" do
+        expect(execution["data"]["updateContract"]).to include("name" => "Renamed", "syncFromPlan" => true)
       end
     end
   end

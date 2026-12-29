@@ -12,6 +12,7 @@ module Clock
 
       Customer
         .where(organization_id: org_ids)
+        .without_paused_billing
         .with_active_wallets
         .awaiting_wallet_refresh
         .without_tax_errors

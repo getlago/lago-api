@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class WalletTransaction < ApplicationRecord
+  include BillingPausable
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
   include ConnectionResolvable

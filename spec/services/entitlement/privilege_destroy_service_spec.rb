@@ -117,6 +117,38 @@ RSpec.describe Entitlement::PrivilegeDestroyService do
         expect { subject }.to change(Entitlement::EntitlementValue, :count).by(-1)
       end
 
+      context "when several plans set a value for the privilege" do
+        let(:values) { create_list(:entitlement, 3, feature:).map { create(:entitlement_value, entitlement: it, privilege:, value: "10") } }
+        let(:discarded_at) { 2.days.ago.beginning_of_day }
+        let(:discarded_value) do
+          create(:entitlement_value, entitlement:, privilege:, value: "5", deleted_at: discarded_at, updated_at: discarded_at)
+        end
+        let(:other_privilege_value) do
+          create(:entitlement_value, entitlement:, privilege: create(:privilege, feature:, code: "has_root"), value: "1")
+        end
+
+        before do
+          values
+          discarded_value
+          other_privilege_value
+        end
+
+        it "discards the kept values of the privilege only" do
+          travel_to(1.hour.from_now.beginning_of_hour) do
+            subject
+
+            expect([entitlement_value, *values].map { it.reload.attributes.values_at("deleted_at", "updated_at") })
+              .to all(eq([Time.current, Time.current]))
+            expect(discarded_value.reload).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
+            expect(other_privilege_value.reload.deleted_at).to be_nil
+          end
+        end
+
+        it "sends one UPDATE for the values" do
+          expect(capture_sql { subject }.grep(/UPDATE "entitlement_entitlement_values"/).size).to eq(1)
+        end
+      end
+
       it "sends `plan.updated` webhook" do
         expect { subject }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan.updated", entitlement.plan)
       end

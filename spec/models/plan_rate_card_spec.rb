@@ -137,5 +137,12 @@ RSpec.describe PlanRateCard do
 
       expect(card.edit_error_code).to eq("plan_locked")
     end
+
+    it "is nil when the plan's contracts don't follow it" do
+      card = create(:plan_rate_card)
+      create(:contract, organization: card.organization, catalog_plan: card.catalog_plan, sync_from_plan: false)
+
+      expect(card.edit_error_code).to be_nil
+    end
   end
 end

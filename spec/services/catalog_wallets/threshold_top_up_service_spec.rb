@@ -50,6 +50,16 @@ describe CatalogWallets::ThresholdTopUpService do
     expect { result }.not_to change(CatalogWalletTransaction, :count)
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    it "enqueues nothing" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)
+    end
+  end
+
   shared_examples "no top-up job" do
     it "enqueues nothing" do
       expect { result }.not_to have_enqueued_job(CatalogWallets::ThresholdTopUp::CreateJob)

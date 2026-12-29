@@ -11,6 +11,9 @@ module Events
 
     def call
       return result unless billable_metric
+      # The REST gate refuses the events of a deactivated organization, but those already queued or sent straight to
+      # Kafka still get here. They are not billed after its reactivation either.
+      return result if event.organization.billing_paused?
       return result unless can_create_fee?
       return result if all_already_processed?
 

@@ -40,6 +40,21 @@ describe Clock::TerminateWalletsJob, job: true do
     expect(to_keep_active_wallet.reload.status).to eq("active")
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:to_expire_wallet) do
+      customer = create(:customer, organization: create(:organization, :deactivated))
+      create(:wallet, customer:, status: "active", expiration_at: 40.days.ago)
+    end
+
+    it "keeps the expired wallet active" do
+      described_class.perform_now
+
+      expect(to_expire_wallet.reload).to be_active
+    end
+  end
+
   context "when the wallet stopped invoicing its usage on expiration after its expiration was invoiced" do
     before { create(:applied_wallet_expiration, wallet: to_expire_wallet) }
 

@@ -35,10 +35,15 @@ class CatalogPlan < ApplicationRecord
     %w[name code]
   end
 
-  # A catalog plan is subscribed through contracts; any contract but a canceled one
-  # freezes its pricing (its rate cards can no longer be edited).
+  # Any contract but a canceled one freezes the plan's code, which it reads through the plan even when it
+  # doesn't follow it.
   def attached_to_contracts?
     contracts.not_canceled.exists?
+  end
+
+  # Only a contract that follows the plan freezes its rate cards and keeps it from being deleted.
+  def synced_to_contracts?
+    contracts.not_canceled.synced_from_plan.exists?
   end
 end
 
