@@ -446,6 +446,8 @@ describe CatalogWallets::RefreshJob do
             error_class.new("bad gateway", "https://api.nango.dev/action/trigger")
           elsif error_class == Integrations::Aggregator::RequestLimitError
             error_class.new(LagoHttpClient::HttpError.new(429, "limit", "https://api.nango.dev/action/trigger"))
+          elsif error_class == Integrations::Fonoa::TransientError
+            error_class.new("Fonoa answered 503", http_status: 503)
           else
             error_class.new
           end
