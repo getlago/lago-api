@@ -15014,6 +15014,7 @@ type Query {
     contractWalletId: ID!
     limit: Int
     page: Int
+    searchTerm: String
   ): WalletCreditAllocationCollection!
 
   """
@@ -15697,6 +15698,7 @@ type Query {
     Unique ID of the wallet template
     """
     planWalletId: ID!
+    searchTerm: String
   ): WalletCreditAllocationCollection!
 
   """
