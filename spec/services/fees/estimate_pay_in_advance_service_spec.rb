@@ -133,6 +133,30 @@ RSpec.describe Fees::EstimatePayInAdvanceService do
           .not_to have_been_made
       end
 
+      context "when a terminated subscription of another customer has the same external id" do
+        let(:subscription) { create(:subscription, customer:, plan:, started_at: 1.year.ago, external_id: "sub_shared") }
+
+        before do
+          create(
+            :subscription,
+            :terminated,
+            customer: create(:customer, organization:),
+            plan:,
+            external_id: "sub_shared",
+            started_at: 2.years.ago,
+            terminated_at: 1.year.ago - 1.day
+          )
+          subscription
+        end
+
+        it "applies the taxes of the priced subscription's customer" do
+          result = estimate_service.call
+
+          expect(result).to be_success
+          expect(result.fees.sole).to have_attributes(taxes_amount_cents: 990, taxes_rate: 10.0)
+        end
+      end
+
       context "when the charge is not invoiceable" do
         let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: false, properties: {amount: "100"}) }
 

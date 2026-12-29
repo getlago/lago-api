@@ -68,14 +68,10 @@ module Fees
       @event
     end
 
+    # The customer of the priced subscription: a terminated subscription of another
+    # customer can share its external id.
     def customer
-      return @customer if @customer
-
-      @customer = if event_params[:external_subscription_id]
-        organization.subscriptions.find_by(external_id: event_params[:external_subscription_id])&.customer
-      else
-        Customer.find_by(external_id: event_params[:external_customer_id], organization_id: organization.id)
-      end
+      @customer ||= subscriptions.first&.customer
     end
 
     def subscriptions
