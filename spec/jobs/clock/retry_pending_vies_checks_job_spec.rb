@@ -75,6 +75,18 @@ describe Clock::RetryPendingViesChecksJob, job: true do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "does not enqueue a VIES check" do
+        retry_job.perform_now
+
+        expect(Customers::ViesCheckJob).not_to have_been_enqueued
+      end
+    end
+
     context "when the customer is deleted" do
       let(:deleted_at) { 1.day.ago }
 

@@ -17,6 +17,7 @@ module Invoices
 
       def call
         return result.not_found_failure!(resource: "invoice") if invoice.blank?
+        return result.forbidden_failure!(code: "organization_deactivated") if invoice.organization.billing_paused?
         return result.single_validation_failure!(field: :payment_method, error_code: "invalid_payment_method") if shared_payment_token_chosen?
         return result if validate_payment_method && !valid_payment_method?
 

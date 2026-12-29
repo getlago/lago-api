@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class CatalogWalletCreditAllocation < ApplicationRecord
+  include BillingPausable
   include CreditAllocationRule
 
   # The grant clock moves on every recompute: versioned, it would push edits out of PaperTrail's version limit.

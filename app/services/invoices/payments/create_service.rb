@@ -34,6 +34,10 @@ module Invoices
           return result
         end
 
+        # No new charge until the reactivation, even for a job queued before the deactivation. The payments already
+        # made are still recorded, by the webhooks of the provider.
+        return result if invoice.organization.billing_paused?
+
         invoice.update!(payment_attempts: invoice.payment_attempts + 1)
 
         payment = Payment.find_or_initialize_by(payable: invoice, payable_payment_status: "pending")

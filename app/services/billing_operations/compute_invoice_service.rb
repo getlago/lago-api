@@ -54,7 +54,7 @@ module BillingOperations
 
       # Metered fees fall back to the taxes of their contract's billing entity instance, not the invoice's.
       entities = [invoice.billing_entity] + contracts.map(&:applicable_billing_entity)
-      sources = (rates.map(&:rate_card) + contracts + contracts.map(&:catalog_plan) + [invoice.customer] + entities).compact
+      sources = (rates.map(&:rate_card) + contracts + contracts.map(&:synced_plan) + [invoice.customer] + entities).compact
       sources = sources.uniq(&:object_id)
       # Draft refresh can reuse the invoice after its tax rates or links have changed.
       sources.each do |source|
