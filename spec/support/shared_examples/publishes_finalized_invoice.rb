@@ -114,7 +114,8 @@ end
 # payment request. Every job of `recorded_jobs` is recorded, so one that is missing from `steps` fails the example.
 # `in_transaction` lists the steps that run before the commit of the service.
 # `before_commit` adds an example that calls the service inside a transaction of the caller. It lists the steps that run
-# before the commit of that transaction: `[]` for a service that defers every step.
+# before the commit of that transaction: `[]` for a service that defers every step. The other steps must run after the
+# commit.
 RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_transaction: [], before_commit: nil|
   let(:publish_steps) { [] }
   let(:transactions_at_steps) { [] }
@@ -169,6 +170,10 @@ RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_t
     ActiveSupport::Notifications.subscribed(recorder, "enqueue.active_job", &)
   end
 
+  def logged_record_ids
+    ActivityLogRecorder.logs.select { it.activity_type == publish_webhook }.map { it.object.id }
+  end
+
   it "publishes each step in order, inside or outside the transaction as expected" do
     open_transactions = ApplicationRecord.connection.open_transactions
     record_publish_steps { publish_call }
@@ -176,23 +181,24 @@ RSpec.shared_examples "publishes an invoice in order" do |webhook:, steps:, in_t
 
     expect(publish_steps).to eq(steps)
     expect(steps_in_transaction).to eq(in_transaction)
-
-    logs = ActivityLogRecorder.logs.select { it.activity_type == webhook }
-    expect(logs.map { it.object.id }).to eq([published_invoice.id])
+    expect(logged_record_ids).to eq([published_invoice.id])
   end
 
   if before_commit
-    it "runs only the expected steps before the commit of the caller" do
-      result = nil
+    it "runs only the expected steps before the commit of the caller, and the others after it" do
       steps_before_commit = nil
 
-      ApplicationRecord.transaction do
-        result = record_publish_steps { publish_call }
-        steps_before_commit = publish_steps.dup
+      result = record_publish_steps do
+        ApplicationRecord.transaction do
+          publish_call.tap { steps_before_commit = publish_steps.dup }
+        end
       end
 
       expect(result).to be_success
       expect(steps_before_commit).to eq(before_commit)
+      # The steps run before the commit can come from the end of the list.
+      expect(publish_steps).to match_array(steps)
+      expect(logged_record_ids).to eq([published_invoice.id])
     end
   end
 end
