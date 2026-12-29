@@ -24,6 +24,7 @@ module Clock
     # paid by hand) never expire. Payments still moving are picked again every hour until they settle.
     def candidates
       WalletTransaction
+        .without_paused_billing
         .inbound
         .pending
         .where(invoice_requires_successful_payment: true)

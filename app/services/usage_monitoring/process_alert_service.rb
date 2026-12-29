@@ -14,6 +14,9 @@ module UsageMonitoring
     end
 
     def call
+      # Every alert goes through here. Its state stays as it was, so the first run after the reactivation compares with it.
+      return result if alertable.organization.billing_paused?
+
       now = Time.current
 
       alert.with_lock do

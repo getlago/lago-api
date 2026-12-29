@@ -20,6 +20,8 @@ module PaymentRequests
         return result.not_found_failure!(resource: "payment_provider") unless provider
 
         result.payable = payable
+        # Before the provider lookup, which emails the customer when it fails.
+        return result if organization.billing_paused?
         return result unless should_process_payment?
 
         unless payable.total_amount_cents.positive?
