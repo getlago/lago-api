@@ -1734,6 +1734,90 @@ RSpec.describe Api::V1::InvoicesController do
       )
     end
 
+    context "with a Fonoa customer" do
+      let(:integration) { create(:fonoa_integration, organization:, code: "fonoa") }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+      # The plan fee is 1 EUR, taxed at 10 %.
+      let(:calculation) do
+        {
+          data: {
+            result: {
+              total_net: "1.0",
+              total_taxes: [{type: "indirect", tax_type: "VAT", amount: "0.1"}],
+              items: [{id: "1", indirect_tax_amount: "0.1", tax_breakdown: [{name: "VAT", rate: "0.1", amount: "0.1", type: "vat"}]}]
+            }
+          }
+        }
+      end
+
+      before do
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        stub_request(:post, calculations_url)
+          .to_return(status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"})
+      end
+
+      context "when the customer is new" do
+        before do
+          preview_params[:customer].merge!(
+            country: "FR",
+            integration_customers: [{integration_type: "fonoa", integration_code: integration.code}]
+          )
+        end
+
+        it "previews the invoice with the Fonoa taxes" do
+          expect { subject }.not_to change(IntegrationCustomers::BaseCustomer, :count)
+
+          expect(response).to have_http_status(:success)
+          expect(json[:invoice]).to include(fees_amount_cents: 100, taxes_amount_cents: 10, total_amount_cents: 110)
+          expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+            transaction = JSON.parse(request.body)["transaction"]
+            !transaction.key?("id") && transaction["description"] == "lago_draft"
+          }.once
+        end
+      end
+
+      context "when the customer exists" do
+        let(:customer) { create(:customer, organization:, currency: "EUR", country: "FR") }
+
+        before do
+          create(:fonoa_customer, integration:, customer:)
+          preview_params[:customer] = {external_id: customer.external_id}
+        end
+
+        it "previews the invoice with the Fonoa taxes" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:invoice]).to include(fees_amount_cents: 100, taxes_amount_cents: 10, total_amount_cents: 110)
+        end
+
+        context "when Fonoa is down" do
+          before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+          it "previews the invoice without taxes" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:invoice]).to include(fees_amount_cents: 100, taxes_amount_cents: 0, total_amount_cents: 100)
+          end
+        end
+
+        context "when Fonoa refuses the taxes" do
+          before do
+            stub_request(:post, calculations_url)
+              .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+          end
+
+          it "previews the invoice without taxes" do
+            subject
+
+            expect(response).to have_http_status(:success)
+            expect(json[:invoice]).to include(taxes_amount_cents: 0, total_amount_cents: 100)
+          end
+        end
+      end
+    end
+
     context "with a payment_term for the new subscription" do
       before { preview_params[:payment_term] = {term_type: "net_end_of_month", days: 2} }
 
