@@ -33,6 +33,21 @@ RSpec.describe Emails::ResendService do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+      let(:resource) { create(:invoice, organization:, customer:, status: :finalized, fees_amount_cents: 1000) }
+
+      it "refuses to send the email" do
+        result = nil
+
+        expect { result = service.call }.not_to have_enqueued_mail(InvoiceMailer, :created)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_deactivated")
+      end
+    end
+
     context "with an invoice" do
       let(:resource) { create(:invoice, organization:, customer:, status:, fees_amount_cents: 1000) }
 

@@ -9,6 +9,7 @@ module Clock
 
       Contract
         .where(organization_id: Utils::DedicatedWorkerConfig.organization_ids)
+        .without_paused_billing
         .due_for_wallet_refresh
         .find_each do |contract|
           CatalogWallets::RefreshJob.perform_later(contract)

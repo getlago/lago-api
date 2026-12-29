@@ -12,6 +12,7 @@ module Webhooks
 
     def call
       return result.not_found_failure!(resource: "webhook") unless webhook
+      return result.forbidden_failure!(code: "organization_deactivated") if webhook.organization.billing_paused?
       return result.not_allowed_failure!(code: "is_succeeded") if webhook.succeeded?
 
       SendHttpWebhookJob.perform_later(webhook)

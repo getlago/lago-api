@@ -40,7 +40,7 @@ module Subscriptions
           after_commit do
             SendWebhookJob.perform_later("invoice.created", invoice)
             Utils::ActivityLog.produce(invoice, "invoice.created")
-            Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+            Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
             Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
             Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
             Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_later(invoice:) if invoice.customer.tax_customer
@@ -89,11 +89,6 @@ module Subscriptions
             .where(payable_payment_status: :succeeded)
             .order(created_at: :desc)
             .first
-        end
-
-        def should_deliver_email?
-          License.premium? &&
-            invoice.billing_entity.email_settings.include?("invoice.finalized")
         end
       end
     end

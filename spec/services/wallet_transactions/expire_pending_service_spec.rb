@@ -49,6 +49,14 @@ RSpec.describe WalletTransactions::ExpirePendingService do
     end
   end
 
+  context "when the organization was deactivated after the job was queued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    it_behaves_like "leaves the top-up pending"
+  end
+
   context "when no payment was ever attempted" do
     it_behaves_like "fails the top-up"
 

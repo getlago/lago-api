@@ -54,7 +54,7 @@ module Invoices
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")
-          GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+          GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           Invoices::Payments::CreateService.call_async(invoice:)
@@ -229,11 +229,6 @@ module Invoices
           status: :satisfied
         )
         Subscriptions::ActivationRules::ResolveSubscriptionStatusService.call!(subscription: gated)
-      end
-
-      def should_deliver_email?
-        License.premium? &&
-          invoice.billing_entity.email_settings.include?("invoice.finalized")
       end
 
       def should_create_credit_note_credit?

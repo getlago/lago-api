@@ -105,9 +105,18 @@ RSpec.describe Mutations::Contracts::Update do
   context "with syncFromPlan" do
     let(:input) { super().merge(syncFromPlan: false) }
 
-    it "refuses another value without updating the contract" do
-      expect { execution }.not_to change { contract.reload.attributes }
-      expect_unprocessable_entity(execution, details: {syncFromPlan: ["value_is_invalid"]})
+    it "stops following the plan" do
+      expect(execution["data"]["updateContract"]).to include("syncFromPlan" => false, "plan" => {"id" => catalog_plan.id})
+      expect(contract.reload.sync_from_plan).to be(false)
+    end
+
+    context "when the contract is active" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+
+      it "refuses it without updating the contract" do
+        expect { execution }.not_to change { contract.reload.attributes }
+        expect_unprocessable_entity(execution, details: {contract: ["contract_locked"]})
+      end
     end
 
     context "when it is the current one" do

@@ -43,6 +43,22 @@ RSpec.describe Webhooks::SendHttpService do
     end
   end
 
+  context "when the organization was deactivated after the webhook was created" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:webhook_endpoint) { create(:webhook_endpoint, organization:, webhook_url: "https://wh.test.com") }
+    let(:webhook) { create(:webhook, :retrying, organization:, webhook_endpoint:) }
+
+    it "marks the webhook as failed without sending it nor retrying" do
+      expect { service.call }.not_to have_enqueued_job(SendHttpWebhookJob)
+
+      expect(WebMock).not_to have_requested(:post, "https://wh.test.com")
+      expect(webhook.reload).to be_failed
+      expect(webhook.response).to eq("Organization is deactivated")
+    end
+  end
+
   context "with a standard_webhooks endpoint" do
     let(:webhook_endpoint) { create(:webhook_endpoint, webhook_url: "https://wh.test.com", signature_algo: :standard_webhooks) }
     let(:webhook) do
