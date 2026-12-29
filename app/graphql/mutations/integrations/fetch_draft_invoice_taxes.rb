@@ -41,12 +41,16 @@ module Mutations
       # stand-ins exposing only the subset of the Invoice / Fee interface used by tax reporting.
       # They fail loudly if tax reporting starts reading an attribute we did not anticipate.
       DraftInvoice = Data.define(:issuing_date, :currency, :customer) do
+        def id = nil
+
+        delegate :billing_entity, to: :customer
+
         def voided? = false
 
         def credit_purchase? = false
       end
 
-      DraftFee = Data.define(:add_on_id, :item_id, :sub_total_excluding_taxes_amount_cents) do
+      DraftFee = Data.define(:add_on_id, :item_id, :invoice_name, :sub_total_excluding_taxes_amount_cents) do
         def id = nil
 
         def created_at = nil
@@ -81,6 +85,8 @@ module Mutations
       end
 
       def fees(args)
+        add_ons = current_organization.add_ons.where(id: args[:fees].pluck(:add_on_id)).index_by(&:id)
+
         args[:fees].map do |fee|
           unit_amount_cents = fee[:unit_amount_cents]
           units = fee[:units]&.to_f || 1
@@ -88,6 +94,7 @@ module Mutations
           DraftFee.new(
             add_on_id: fee[:add_on_id],
             item_id: fee[:add_on_id],
+            invoice_name: fee[:invoice_display_name].presence || add_ons[fee[:add_on_id]]&.invoice_name,
             sub_total_excluding_taxes_amount_cents: (unit_amount_cents * units).round
           )
         end
