@@ -563,6 +563,15 @@ RSpec.describe Contracts::UpdateService do
             expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [old_tax])
             expect(contract.entitlements.map(&:feature)).to match_array([old_entitlement.feature, new_feature])
           end
+
+          context "when the contract has no taxes of its own" do
+            before { contract.applied_taxes.destroy_all }
+
+            it "copies the new plan's taxes" do
+              expect(result).to be_success
+              expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+            end
+          end
         end
       end
 
@@ -657,6 +666,15 @@ RSpec.describe Contracts::UpdateService do
             expect(result).to be_success
             expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [old_tax])
             expect(contract.entitlements.map(&:feature)).to match_array([old_entitlement.feature, new_feature])
+          end
+
+          context "when the contract has no taxes of its own" do
+            before { contract.applied_taxes.destroy_all }
+
+            it "copies the new plan's taxes" do
+              expect(result).to be_success
+              expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+            end
           end
         end
       end
