@@ -1397,6 +1397,19 @@ RSpec.describe Fees::CreatePayInAdvanceService do
             ["Reverse charge", 0.0, 0]
           ])
         end
+
+        context "when estimating" do
+          let(:estimate) { true }
+
+          it "leaves the provider taxes to the estimate" do
+            result = fee_service.call
+
+            expect(result).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+            expect(result.fees.sole).to have_attributes(taxes_amount_cents: 0, taxes_rate: 0)
+            expect(result.fees.sole.applied_taxes).to be_empty
+          end
+        end
       end
     end
   end
