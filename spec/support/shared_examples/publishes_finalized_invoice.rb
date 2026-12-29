@@ -7,7 +7,8 @@
 # `:log_last` when the activity log comes after the payment, or `:no_payment` for a service that requests no payment.
 # `payment: false` only leaves out the "requests a payment" example, so it can go with `order: :payment_last`.
 # `before_commit`, used with `order`, adds an example that calls the service inside a transaction of the caller. It lists
-# the steps that run before the commit of that transaction: `[]` for a service that defers every step.
+# the steps that run before the commit of that transaction: `[]` for a service that defers every step. The other steps
+# must run after the commit.
 # Progressive billing leaves it out: `Idempotency.transaction` refuses to run inside another transaction.
 RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit: false, payment: true, log_after_commit: after_commit, order: nil, before_commit: nil|
   def enqueue_matcher(job, after_commit)
@@ -142,40 +143,52 @@ RSpec.shared_examples "publishes a finalized invoice" do |webhook:, after_commit
           result
         end
 
-        it "publishes outside the transaction of the service, in order" do
-          open_transactions = ApplicationRecord.connection.open_transactions
-          result = record_publish_steps(webhook) { publish_call }
+        def expected_publish_steps(order)
           jobs = [
             Invoices::GenerateDocumentsJob,
             Integrations::Aggregator::Invoices::CreateJob,
             Integrations::Aggregator::Invoices::Hubspot::CreateJob
           ]
-          expected_steps = {
+
+          {
             payment_last: [SendWebhookJob, Utils::ActivityLog, *jobs, Invoices::Payments::CreateService],
             log_last: [SendWebhookJob, *jobs, Invoices::Payments::CreateService, Utils::ActivityLog],
             no_payment: [SendWebhookJob, Utils::ActivityLog, *jobs]
           }.fetch(order)
+        end
+
+        def logged_record_ids(webhook)
+          ActivityLogRecorder.logs.select { it.activity_type == webhook }.map { it.object.id }
+        end
+
+        it "publishes outside the transaction of the service, in order" do
+          open_transactions = ApplicationRecord.connection.open_transactions
+          result = record_publish_steps(webhook) { publish_call }
 
           # A log sent inside the transaction comes before the webhook.
-          expect(publish_steps).to eq(expected_steps)
+          expect(publish_steps).to eq(expected_publish_steps(order))
           expect(transactions_at_steps).to all(eq(open_transactions))
-
-          logs = ActivityLogRecorder.logs.select { it.activity_type == webhook }
-          expect(logs.map { it.object.id }).to eq([result.invoice.id])
+          expect(logged_record_ids(webhook)).to eq([result.invoice.id])
         end
 
         if before_commit
-          it "runs only the expected steps before the commit of the caller" do
-            result = nil
+          it "runs only the expected steps before the commit of the caller, and the others after it" do
             steps_before_commit = nil
 
-            ApplicationRecord.transaction do
-              result = record_publish_steps(webhook) { publish_call }
-              steps_before_commit = publish_steps.dup
+            result = record_publish_steps(webhook) do
+              ApplicationRecord.transaction do
+                publish_call.tap do
+                  record_publish_logs(webhook)
+                  steps_before_commit = publish_steps.dup
+                end
+              end
             end
 
             expect(result).to be_success
             expect(steps_before_commit).to eq(before_commit)
+            # The steps run before the commit can come from the end of the list.
+            expect(publish_steps).to match_array(expected_publish_steps(order))
+            expect(logged_record_ids(webhook)).to eq([result.invoice.id])
           end
         end
       end
