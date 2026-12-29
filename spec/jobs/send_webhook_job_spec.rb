@@ -33,6 +33,17 @@ RSpec.describe SendWebhookJob do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:invoice) { create(:invoice, organization: create(:organization, :deactivated)) }
+
+      it "does not enqueue a job" do
+        expect(invoice.organization.webhook_endpoints).to be_any
+        expect { described_class.perform_later("invoice.created", invoice) }.not_to have_enqueued_job(described_class)
+      end
+    end
+
     context "when webhook_id is present" do
       let(:webhook) { create(:webhook, webhook_endpoint: organization.webhook_endpoints.first) }
 

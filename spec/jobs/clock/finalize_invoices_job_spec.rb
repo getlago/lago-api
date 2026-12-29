@@ -60,5 +60,32 @@ describe Clock::FinalizeInvoicesJob, job: true do
         end
       end
     end
+
+    context "with a draft invoice of a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_invoice) do
+        create(
+          :invoice,
+          status: :draft,
+          issuing_date: DateTime.parse("23 Jun 2022").to_date,
+          expected_finalization_date: DateTime.parse("23 Jun 2022").to_date,
+          customer: create(:customer, organization: paused_organization),
+          organization: paused_organization
+        )
+      end
+
+      before { paused_invoice }
+
+      it "finalizes the drafts of the other organizations only" do
+        travel_to(DateTime.parse("24 Jun 2022")) do
+          described_class.perform_now
+
+          expect(Invoices::FinalizeJob).to have_been_enqueued.with(draft_invoice)
+          expect(Invoices::FinalizeJob).not_to have_been_enqueued.with(paused_invoice)
+        end
+      end
+    end
   end
 end

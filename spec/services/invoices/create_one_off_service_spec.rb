@@ -321,8 +321,30 @@ RSpec.describe Invoices::CreateOneOffService do
       end.to have_enqueued_job_after_commit(SendWebhookJob)
     end
 
-    it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true do
+    # Current behaviour: the payment is requested before the commit of the caller, unlike the other steps.
+    # `call_async` only reads before that commit, so moving the request after it has no effect outside the process:
+    # a failure here is a choice to make, not a regression.
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, order: :log_last, before_commit: [Invoices::Payments::CreateService] do
       let(:publish_call) { described_class.call(**args) }
+    end
+
+    context "when the caller holds a transaction" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_provider: "stripe") }
+
+      before { allow(Invoices::Payments::CreateService).to receive(:call_async).and_call_original }
+
+      it "sends the payment job only after the commit" do
+        result = nil
+
+        ApplicationRecord.transaction do
+          result = described_class.call(**args)
+
+          expect(Invoices::Payments::CreateJob).not_to have_been_enqueued
+        end
+
+        expect(Invoices::Payments::CreateJob).to have_been_enqueued
+          .with(invoice: result.invoice, payment_provider: :stripe, payment_method_params: nil).once
+      end
     end
 
     context "with a valid payment method" do

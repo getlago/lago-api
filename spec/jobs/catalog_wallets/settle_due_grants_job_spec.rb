@@ -21,6 +21,22 @@ describe CatalogWallets::SettleDueGrantsJob do
     end
   end
 
+  context "when the organization was deactivated after the job was queued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract: create(:contract, organization:, customer:)) }
+
+    before { allow(CatalogWallets::SettleDueGrantsService).to receive(:call!) }
+
+    it "grants nothing" do
+      settle_job.perform_now(catalog_wallet.id)
+
+      expect(CatalogWallets::SettleDueGrantsService).not_to have_received(:call!)
+    end
+  end
+
   context "with a due billing cycle credit allocation" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, timezone: "UTC") }

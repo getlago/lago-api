@@ -24,7 +24,7 @@ module Contracts
         end
       else
         preload_local_taxes
-        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:, contract:, plan: contract.catalog_plan) }
+        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:, contract:, plan: contract.synced_plan) }
         result
       end
     end
@@ -42,7 +42,7 @@ module Contracts
     def preload_local_taxes
       ActiveRecord::Associations::Preloader.new(records: fees, associations: {rate_card_rate: {rate_card: :taxes}}).call
       contract.taxes.load
-      contract.catalog_plan&.taxes&.load
+      contract.synced_plan&.taxes&.load
       customer.taxes.load
 
       billing_entity = contract.applicable_billing_entity

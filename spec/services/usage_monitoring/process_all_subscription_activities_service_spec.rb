@@ -43,4 +43,19 @@ RSpec.describe UsageMonitoring::ProcessAllSubscriptionActivitiesService do
       end
     end
   end
+
+  context "when an organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:deactivated_organization) { create(:organization, :deactivated) }
+
+    before { create(:subscription_activity, organization: deactivated_organization) }
+
+    it "keeps its activities for the reactivation" do
+      described_class.call
+
+      expect(UsageMonitoring::ProcessOrganizationSubscriptionActivitiesJob).not_to have_been_enqueued
+      expect(deactivated_organization.subscription_activities.where(enqueued: false).count).to eq(1)
+    end
+  end
 end

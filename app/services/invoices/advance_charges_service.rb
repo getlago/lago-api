@@ -14,6 +14,8 @@ module Invoices
     end
 
     def call
+      # Its paid fees stay without an invoice: the next run after its reactivation picks them up.
+      return result if customer&.organization&.billing_paused?
       return result if pending_billing_contexts_with_fees.empty?
       return result unless Fees::RegroupingChargeService.call!(
         billing_contexts: pending_billing_contexts_with_fees

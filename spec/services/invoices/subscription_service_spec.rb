@@ -48,6 +48,18 @@ RSpec.describe Invoices::SubscriptionService do
       allow(Invoices::TransitionToFinalStatusService).to receive(:call).and_call_original
     end
 
+    def sent_invoice_webhooks
+      enqueued_jobs(only: [SendWebhookJob])
+        .map { |job| ActiveJob::Arguments.deserialize(job[:args]) }
+        .select { |webhook_type, _| webhook_type.start_with?("invoice.") }
+    end
+
+    def sent_invoice_logs
+      ActivityLogRecorder.logs
+        .select { |log| log.activity_type.start_with?("invoice.") }
+        .map { |log| [log.activity_type, log.object, log.options[:after_commit]] }
+    end
+
     context "when no payment term is given and the subscription has its own term" do
       before { subscription.update!(payment_term: {term_type: "net", days: 60}) }
 
@@ -571,6 +583,30 @@ RSpec.describe Invoices::SubscriptionService do
       end.to have_enqueued_job_after_commit(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, order: :payment_last do
+      let(:publish_call) { invoice_service.call }
+    end
+
+    context "when the activation of a subscription is billed" do
+      let(:invoicing_reason) { :subscription_starting }
+      let(:pay_in_advance) { true }
+
+      # Current behaviour: the payment is requested inside the transaction that holds the subscription lock, so
+      # before the other steps. Only its job waits for the commit.
+      it_behaves_like "publishes an invoice in order", webhook: "invoice.created", in_transaction: [Invoices::Payments::CreateService], steps: [
+        Invoices::Payments::CreateService,
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob
+      ] do
+        let(:publish_call) do
+          described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:, skip_charges: true)
+        end
+      end
+    end
+
     it "produces an activity log" do
       invoice = described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:).invoice
 
@@ -640,6 +676,16 @@ RSpec.describe Invoices::SubscriptionService do
 
         expect(result.invoice.version_number).to eq(4)
         expect(result.invoice).to be_pending
+      end
+
+      it "announces nothing while the taxes are pending" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_pending
+        expect(result.invoice).to be_tax_pending
+        expect(sent_invoice_webhooks).to eq([])
+        expect(sent_invoice_logs).to eq([])
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
       end
     end
 
@@ -780,6 +826,13 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Utils::ActivityLog).to have_produced("invoice.ready_to_finalize").after_commit.with(invoice)
       end
 
+      it "announces the draft, then that it is ready to finalize" do
+        invoice = invoice_service.call.invoice
+
+        expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice], ["invoice.ready_to_finalize", invoice]])
+        expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true], ["invoice.ready_to_finalize", invoice, true]])
+      end
+
       it "does not flag lifetime usage for refresh" do
         invoice_service.call
 
@@ -832,6 +885,13 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(Utils::ActivityLog).not_to have_produced("invoice.ready_to_finalize")
+        end
+
+        it "announces the draft only" do
+          invoice = invoice_service.call.invoice
+
+          expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice]])
+          expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true]])
         end
       end
     end
@@ -1321,6 +1381,14 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Invoices::Payments::CreateService).to have_received(:call_async)
       end
 
+      it "keeps the subscription gated when there is an amount to pay" do
+        result = invoice_service.call
+
+        expect(result.invoice.total_amount_cents).to eq(120) # 100 + 20 % of 100
+        expect(subscription.activation_rules.payment.sole).to be_pending
+        expect(subscription.reload).to be_incomplete
+      end
+
       context "when invoice total is zero" do
         let(:plan) { create(:plan, interval: "monthly", pay_in_advance: true, amount_cents: 0) }
         let(:rule) { subscription.activation_rules.payment.sole }
@@ -1335,6 +1403,91 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(subscription.reload).to be_active
+        end
+
+        it "finalizes the invoice and publishes it as a regular invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            payment_status: "succeeded",
+            total_amount_cents: 0
+          )
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+        end
+
+        context "when the customer has a grace period" do
+          let(:customer) { create(:customer, organization:, billing_entity:, invoice_grace_period: 3) }
+
+          # Current behaviour: the grace period is skipped only while the subscription is gated.
+          it "activates the subscription and leaves the invoice in draft" do
+            result = invoice_service.call
+
+            expect(result.invoice.reload).to be_draft
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the gated subscription is not the first one" do
+          let(:active_subscription) do
+            create(:subscription, plan:, customer:, organization: customer.organization,
+              subscription_at: started_at.to_date, started_at:, created_at: started_at)
+          end
+          let(:subscriptions) { [active_subscription, subscription] }
+
+          it "activates the gated subscription" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the invoice is billed by the activation" do
+          subject(:invoice_service) do
+            described_class.new(
+              subscriptions:,
+              timestamp: timestamp.to_i,
+              invoicing_reason: :subscription_starting,
+              skip_charges: true
+            )
+          end
+
+          it "activates the subscription and finalizes the invoice" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.reload).to have_attributes(
+              status: "finalized",
+              payment_status: "succeeded",
+              total_amount_cents: 0
+            )
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the activation fails" do
+          before { allow(Subscriptions::ActivateService).to receive(:call!).and_raise(StandardError, "boom") }
+
+          it "returns the error and keeps the rule pending" do
+            result = invoice_service.call
+
+            expect(result).to be_failure
+            expect(result.error.message).to eq("boom")
+            expect(rule.reload).to be_pending
+            expect(subscription.reload).to be_incomplete
+          end
+
+          # Current behaviour: the invoice is created before the savepoint, so it is kept.
+          # The fixed charges service rolls its invoice back in the same case.
+          it "keeps the invoice in generating status" do
+            invoice_service.call
+
+            expect(customer.invoices.sole.status).to eq("generating")
+          end
         end
       end
 

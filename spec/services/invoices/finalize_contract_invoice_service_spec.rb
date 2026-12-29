@@ -76,6 +76,39 @@ RSpec.describe Invoices::FinalizeContractInvoiceService do
     end
   end
 
+  # Current behaviour: the payment is requested before the HubSpot job, and not last as in most other services.
+  # A contract invoice is not synced to accounting, even when the customer has an accounting integration.
+  it_behaves_like "publishes an invoice in order", webhook: "invoice.created", steps: [
+    SendWebhookJob,
+    Utils::ActivityLog,
+    Invoices::GenerateDocumentsJob,
+    Invoices::Payments::CreateService,
+    Integrations::Aggregator::Invoices::Hubspot::CreateJob
+  ] do
+    let(:publish_call) { described_class.call(invoice:) }
+  end
+
+  context "when the caller holds a transaction" do
+    before do
+      integration = create(:hubspot_integration, organization:, sync_invoices: true)
+      create(:hubspot_customer, integration:, customer:)
+    end
+
+    it "enqueues the publish jobs only after the commit of the caller" do
+      ApplicationRecord.transaction do
+        result
+
+        expect(SendWebhookJob).not_to have_been_enqueued
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).not_to have_been_enqueued
+      end
+
+      expect(SendWebhookJob).to have_been_enqueued.once.with("invoice.created", invoice)
+      expect(Invoices::GenerateDocumentsJob).to have_been_enqueued.once.with(invoice:, notify: false)
+      expect(Integrations::Aggregator::Invoices::Hubspot::CreateJob).to have_been_enqueued.once.with(invoice:)
+    end
+  end
+
   context "with a premium license", :premium do
     it "notifies the customer" do
       result

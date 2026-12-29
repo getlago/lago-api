@@ -38,6 +38,20 @@ describe Clock::RefreshWalletsOngoingBalanceJob, job: true do
         expect(Customers::RefreshWalletJob).to have_been_enqueued.with(customer)
       end
 
+      context "when the organization is deactivated" do
+        include_context "with self-serve enabled"
+
+        let(:paused_customer) { create(:customer, organization: create(:organization, :deactivated), awaiting_wallet_refresh: true) }
+
+        before { create(:wallet, customer: paused_customer) }
+
+        it "leaves its customers awaiting" do
+          subject
+          expect(Customers::RefreshWalletJob).not_to have_been_enqueued.with(paused_customer)
+          expect(Customers::RefreshWalletJob).to have_been_enqueued.with(customer)
+        end
+      end
+
       it "does not schedule refresh job for customers with terminated wallet or not awaiting for refresh" do
         subject
         expect(Customers::RefreshWalletJob).not_to have_been_enqueued.with(customer_without_wallet)
