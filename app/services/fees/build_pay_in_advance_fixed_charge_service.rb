@@ -129,26 +129,13 @@ module Fees
       precise_unit_amount = delta_units.positive? ? (amount_result[:amount] / delta_units) : BigDecimal("0")
 
       Fee.new(
-        organization:,
-        billing_entity_id: subscription.applicable_billing_entity_id,
-        subscription:,
-        fixed_charge:,
+        **base_attributes(boundaries),
         amount_cents:,
         precise_amount_cents:,
-        amount_currency: currency,
-        fee_type: :fixed_charge,
-        invoiceable_type: "FixedCharge",
-        invoiceable: fixed_charge,
         units: delta_units,
         total_aggregated_units: delta_units,
-        properties: boundaries.to_h,
-        payment_status: :pending,
-        taxes_amount_cents: 0,
-        taxes_precise_amount_cents: BigDecimal("0"),
         unit_amount_cents:,
-        precise_unit_amount:,
-        amount_details: {},
-        pay_in_advance: true
+        precise_unit_amount:
       )
     end
 
@@ -171,27 +158,33 @@ module Fees
 
     def build_zero_amount_fee(boundaries)
       Fee.new(
+        **base_attributes(boundaries),
+        amount_cents: 0,
+        precise_amount_cents: BigDecimal("0"),
+        units: 0,
+        total_aggregated_units: 0,
+        unit_amount_cents: 0,
+        precise_unit_amount: BigDecimal("0")
+      )
+    end
+
+    def base_attributes(boundaries)
+      {
         organization:,
         billing_entity_id: subscription.applicable_billing_entity_id,
         subscription:,
         fixed_charge:,
-        amount_cents: 0,
-        precise_amount_cents: BigDecimal("0"),
         amount_currency: currency,
         fee_type: :fixed_charge,
         invoiceable_type: "FixedCharge",
         invoiceable: fixed_charge,
-        units: 0,
-        total_aggregated_units: 0,
         properties: boundaries.to_h,
         payment_status: :pending,
         taxes_amount_cents: 0,
         taxes_precise_amount_cents: BigDecimal("0"),
-        unit_amount_cents: 0,
-        precise_unit_amount: BigDecimal("0"),
         amount_details: {},
         pay_in_advance: true
-      )
+      }
     end
   end
 end

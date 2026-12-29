@@ -115,6 +115,27 @@ RSpec.describe Customers::ViesCheckJob do
     end
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:customer) { create(:customer, organization:, tax_identification_number: "IE6388047V") }
+    let(:pending_vies_check) { create(:pending_vies_check, customer:) }
+
+    before do
+      pending_vies_check
+      create(:invoice, :pending, customer:, organization:, tax_status: :pending)
+    end
+
+    it "keeps the pending check and finalizes no invoice" do
+      expect { described_class.perform_now(customer) }
+        .not_to have_enqueued_job(Invoices::FinalizePendingViesInvoiceJob)
+
+      expect(Customers::ApplyTaxesService).not_to have_received(:call)
+      expect(customer.reload.pending_vies_check).to eq(pending_vies_check)
+    end
+  end
+
   context "when a customer outside the EU with a tax identification number has a custom tax" do
     let(:customer) { create(:customer, country: "GB", tax_identification_number: "GB123456789") }
     let(:vies_response) { false }

@@ -3,11 +3,31 @@
 module Contracts
   # Shared resolution, validation and assignment of a contract's billing entity,
   # invoicing and payment settings for the create and update services. Expects
-  # the host to expose `organization`, `customer`, `params` and `result`.
+  # the host to expose `organization`, `customer`, `catalog_plan`, `params` and `result`.
   module SettingsResolvable
     extend ActiveSupport::Concern
 
+    BOOLEANS = {true => true, "true" => true, false => false, "false" => false}.freeze
+
     private
+
+    # Nil when it is omitted, null or not a boolean.
+    def requested_sync_from_plan
+      BOOLEANS[params[:sync_from_plan]]
+    end
+
+    # Waits for a deletion of the plan, which locks it FOR UPDATE. A change of its code or currency waits
+    # for this contract. Other contracts and plan edits do not, unless the contract copies the plan's
+    # entitlements and taxes, which must not change in the middle of the copy.
+    def lock_plan_for_contract!(synced:)
+      lock_plan!(catalog_plan, lock: synced ? "FOR KEY SHARE" : "FOR SHARE")
+    end
+
+    # The taxes that a contract which doesn't follow its plan takes a copy of, unless the request has its own.
+    # None without a plan.
+    def plan_tax_codes
+      @plan_tax_codes ||= catalog_plan ? catalog_plan.taxes.pluck(:code) : []
+    end
 
     # Explicit billing-entity override; nil (no id) inherits the customer's.
     def billing_entity

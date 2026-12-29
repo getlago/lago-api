@@ -18,6 +18,7 @@ module DunningCampaigns
 
     def eligible_customers
       Customer
+        .without_paused_billing
         .joins(:organization)
         .where(exclude_from_dunning_campaign: false)
         .where("organizations.premium_integrations @> ARRAY[?]::varchar[]", ["auto_dunning"])

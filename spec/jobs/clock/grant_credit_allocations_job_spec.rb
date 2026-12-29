@@ -27,6 +27,16 @@ describe Clock::GrantCreditAllocationsJob, job: true do
     expect { perform_job }.to have_enqueued_job(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id).exactly(1).times
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, feature_flags:) }
+
+    it "grants nothing" do
+      expect { perform_job }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
+    end
+  end
+
   context "with several due credit allocations" do
     before do
       create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, next_grant_at: 1.day.ago)

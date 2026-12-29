@@ -271,6 +271,20 @@ class Organization < ApplicationRecord
   # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
   # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
   scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
+  # A production deactivated by CS, and its sandbox when the reason locks it: the billing clocks leave them out, so no
+  # invoice, start, end or finalization happens until reactivation. Empty with self-serve off, like `deactivated?`.
+  scope :billing_paused, -> {
+    if Lago::SelfServe.enabled?
+      deactivated = where(activation_status: ACTIVATION_STATUSES[:deactivated])
+      locking = deactivated.where(deactivation_reason: SANDBOX_LOCKING_DEACTIVATION_REASONS)
+      deactivated.or(where(production_organization_id: locking.select(:id)))
+    else
+      none
+    end
+  }
+  scope :without_paused_billing, -> { where.not(id: billing_paused.select(:id)) }
+  # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
+  scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -484,6 +498,11 @@ class Organization < ApplicationRecord
 
     production = production_organization
     production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
+  end
+
+  # Matches the `billing_paused` scope, for the services that bill one organization.
+  def billing_paused?
+    deactivated? || sandbox_locked?
   end
 
   # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to
