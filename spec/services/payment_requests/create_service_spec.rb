@@ -44,6 +44,21 @@ RSpec.describe PaymentRequests::CreateService, :premium do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+      let(:customer) { create(:customer, organization:) }
+
+      it "refuses the payment request" do
+        result = nil
+
+        expect { result = create_service.call }.not_to change(PaymentRequest, :count)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_deactivated")
+      end
+    end
+
     context "when customer does not exist" do
       before { params[:external_customer_id] = "non-existing-id" }
 

@@ -160,6 +160,41 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with sync_from_plan" do
+      let(:create_params) { super().merge(sync_from_plan: false) }
+
+      it "creates a contract that shows its plan without following it" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract]).to include(plan_code: catalog_plan.code, sync_from_plan: false)
+      end
+
+      [["true"], {value: true}, "maybe"].each do |sync_from_plan|
+        context "with #{sync_from_plan.inspect}" do
+          let(:create_params) { super().merge(sync_from_plan:) }
+
+          it "refuses it rather than following the plan" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+          end
+        end
+      end
+
+      context "when it is true without a plan" do
+        let(:create_params) { super().except(:plan_code).merge(sync_from_plan: true) }
+
+        it "refuses it" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+        end
+      end
+    end
+
     context "with a currency on a plan-less contract" do
       let(:create_params) { super().except(:plan_code).merge(currency: "USD") }
 
@@ -1062,6 +1097,33 @@ RSpec.describe Api::V2::ContractsController do
             expect(response).to have_http_status(:unprocessable_content)
             expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
           end
+        end
+      end
+    end
+
+    context "with sync_from_plan" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+      [true, nil, [false]].each do |sync_from_plan|
+        context "with #{sync_from_plan.inspect}" do
+          let(:update_params) { super().merge(sync_from_plan:) }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+          end
+        end
+      end
+
+      context "when the client resends what it read" do
+        it "updates the contract" do
+          get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
+          put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].merge(name: "Renamed")})
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(name: "Renamed", plan_code: catalog_plan.code, sync_from_plan: false)
         end
       end
     end

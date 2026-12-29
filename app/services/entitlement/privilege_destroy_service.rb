@@ -26,7 +26,8 @@ module Entitlement
         feature = Feature.unscoped.lock.find_by(id: privilege.entitlement_feature_id)
         return result.not_found_failure!(resource: "privilege") if feature.nil? || feature.discarded? || privilege.reload.discarded?
 
-        privilege.values.discard_all!
+        now = Time.current
+        privilege.values.update_all(deleted_at: now, updated_at: now) # rubocop:disable Rails/SkipsModelValidations
         discard_privilege_removals(privilege.organization_id, privilege.id)
         privilege.discard!
       end

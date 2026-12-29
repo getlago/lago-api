@@ -69,4 +69,21 @@ RSpec.describe Clock::RefreshDedicatedOrgWalletsOngoingBalanceJob, job: true do
       end
     end
   end
+
+  context "when a dedicated organization is deactivated", :premium do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    before do
+      stub_const("Utils::DedicatedWorkerConfig::ORGANIZATION_IDS", [organization.id])
+      create(:wallet, customer: create(:customer, organization:, awaiting_wallet_refresh: true))
+    end
+
+    it "enqueues nothing" do
+      described_class.perform_now
+
+      expect(Customers::RefreshWalletJob).not_to have_been_enqueued
+    end
+  end
 end

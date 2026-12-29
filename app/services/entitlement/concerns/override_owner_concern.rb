@@ -13,9 +13,9 @@ module Entitlement
         ::Entitlement::Entitlement.where(plan_id: subscription.plan.parent_id || subscription.plan.id)
       end
 
-      # The catalog plan entitlements a contract overrides. A contract without a catalog plan has none.
+      # The catalog plan entitlements a contract overrides. A contract that doesn't follow a catalog plan has none.
       def contract_plan_entitlements(contract)
-        if contract.catalog_plan_id
+        if contract.sync_from_plan?
           ::Entitlement::Entitlement.where(catalog_plan_id: contract.catalog_plan_id)
         else
           ::Entitlement::Entitlement.none

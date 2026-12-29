@@ -30,8 +30,7 @@ module Invoices
           invoice.preload_contract_fee_taxes
           Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
         end
-        invoice.issuing_date = invoice.issuing_date_on_finalization
-        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+        invoice.assign_finalization_dates
 
         Invoices::ComputeAmountsFromFees.call!(invoice:)
         # The purchase builder applied the contract's sections; this service only adds more.
@@ -63,7 +62,7 @@ module Invoices
         after_commit do
           SendWebhookJob.perform_later(webhook_type, invoice)
           Utils::ActivityLog.produce(invoice, webhook_type)
-          GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+          GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           create_payment
@@ -111,11 +110,6 @@ module Invoices
     def create_applied_prepaid_credit
       prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
       invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
-    end
-
-    def should_deliver_email?
-      License.premium? &&
-        invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def webhook_type
