@@ -23,7 +23,8 @@ module PaymentProviders
       return failure("url_is_invalid") unless LagoApi::Application.http_url?(success_redirect_url)
       return failure("url_not_allowed") unless allowed_origin?
 
-      # Lago cannot close a replaced payment link at most other providers, so a new URL would leave two payable ones.
+      # Stripe only, on both endpoints: Lago cannot close a replaced payment link at most other providers,
+      # and only the Stripe service passes a success URL to its checkout session.
       return failure("not_supported_by_payment_provider") unless provider_customer.is_a?(PaymentProviderCustomers::StripeCustomer)
 
       result

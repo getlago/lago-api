@@ -98,6 +98,27 @@ RSpec.describe PaymentIntents::FetchService do
         end
       end
 
+      context "when the active payment intent has no success URL" do
+        let(:success_redirect_url) { "https://app.eu.getlago.com" }
+        let(:session) { ::Stripe::Checkout::Session.construct_from(status: "open") }
+        let!(:payment_intent) { create(:payment_intent, invoice:, payment_url: "https://example.com/previous", provider_session_id: "cs_123") }
+
+        before do
+          stripe_provider = create(:stripe_provider, organization: invoice.organization)
+          invoice.customer.update!(payment_provider: "stripe", payment_provider_code: stripe_provider.code)
+          allow(::Stripe::Checkout::Session).to receive(:retrieve).and_return(session)
+          allow(::Stripe::Checkout::Session).to receive(:expire)
+        end
+
+        it "expires it with its Stripe session and returns a new one" do
+          expect(result).to be_success
+          expect(result.payment_intent).not_to eq(payment_intent)
+          expect(result.payment_intent).to have_attributes(payment_url:, success_redirect_url:)
+          expect(payment_intent.reload).to be_expired
+          expect(::Stripe::Checkout::Session).to have_received(:expire).with("cs_123", {}, anything)
+        end
+      end
+
       context "when payment intent exists but has no payment URL" do
         let!(:payment_intent) { create(:payment_intent, invoice:, payment_url: nil) }
 
