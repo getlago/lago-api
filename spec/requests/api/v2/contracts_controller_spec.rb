@@ -963,6 +963,18 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "when moving the start of a contract without a plan nor a rate card to a passed date" do
+      let(:catalog_plan) { nil }
+      let(:update_params) { {started_at: 1.month.ago.iso8601} }
+
+      it "refuses it, as an active contract takes no rate card" do
+        expect { subject }.not_to change { contract.reload.attributes }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_mandatory", field: "applied_rate_cards", meta: {}}])
+      end
+    end
+
     context "with tax codes on an active contract" do
       let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
       let(:tax) { create(:tax, organization:) }
@@ -1331,6 +1343,17 @@ RSpec.describe Api::V2::ContractsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:contract][:status]).to eq("active")
+      end
+
+      context "without a plan nor a rate card" do
+        let(:catalog_plan) { nil }
+
+        it "refuses it, as an active contract takes no rate card" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_mandatory", field: "applied_rate_cards", meta: {}}])
+        end
       end
     end
 

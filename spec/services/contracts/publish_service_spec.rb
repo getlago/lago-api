@@ -121,13 +121,24 @@ RSpec.describe Contracts::PublishService do
   end
 
   context "when a pending contract's start has passed since it was published" do
-    let(:contract) { create(:contract, :pending, organization:, customer:, started_at: 1.day.ago) }
+    let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: 1.day.ago) }
 
     it "activates it, as the first publication would have, without publishing it again" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
 
       expect(contract.reload).to be_active
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.published", anything)
+    end
+
+    context "without a plan nor a rate card" do
+      let(:catalog_plan) { nil }
+
+      it "leaves it pending, so rate cards can still be added" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
     end
   end
 

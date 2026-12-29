@@ -1462,6 +1462,24 @@ RSpec.describe Contracts::UpdateService do
       end
     end
 
+    context "when the contract is a draft" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
+
+      it "moves the start and keeps it a draft, which can still get rate cards" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "draft", started_at: Time.zone.parse("2026-09-29"))
+      end
+    end
+
+    context "when moving it to another future date" do
+      let(:params) { {started_at: "2026-10-20T00:00:00"} }
+
+      it "moves the start and keeps it pending" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-20"))
+      end
+    end
+
     context "when the plan is removed at the same time" do
       let(:catalog_plan) { create(:catalog_plan, organization:) }
       let(:params) { super().merge(plan_code: nil) }

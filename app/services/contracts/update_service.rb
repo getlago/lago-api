@@ -155,9 +155,9 @@ module Contracts
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
 
-      # An active contract takes no card, so a plan-less one activated empty could never be priced.
-      if start_moved && contract.activation_due?(at: Time.current) && contract.catalog_plan.nil? &&
-          (plan_changed || contract.applied_rate_cards.none?)
+      # ActivateService would leave it pending past its start. Removing the plan also removes its cards.
+      if start_moved && contract.activation_due?(at: Time.current) &&
+          (contract.awaiting_first_rate_card? || (plan_changed && contract.catalog_plan.nil?))
         return result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory")
       end
 

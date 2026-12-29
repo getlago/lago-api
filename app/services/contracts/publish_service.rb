@@ -48,8 +48,8 @@ module Contracts
             result.single_validation_failure!(field: :customer, error_code: "customer_deleted").raise_if_error!
           end
 
-          # An active contract takes no card, so a plan-less one activated empty could never be priced.
-          if contract.started_at <= Time.current && contract.catalog_plan.nil? && contract.applied_rate_cards.none?
+          # ActivateService would leave it pending past its start.
+          if contract.started_at <= Time.current && contract.awaiting_first_rate_card?
             result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory").raise_if_error!
           end
 
