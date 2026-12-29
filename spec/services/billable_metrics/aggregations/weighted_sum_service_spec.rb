@@ -577,6 +577,56 @@ RSpec.describe BillableMetrics::Aggregations::WeightedSumService, transaction: f
       end
     end
 
+    context "when the previous periods were skipped while the organization was deactivated" do
+      let(:paused_until) { Time.zone.parse("2023-07-10 14:00:00") }
+      let(:level_saved_at) { Time.zone.parse("2023-05-31 23:59:59.999") }
+      let(:events_values) do
+        [
+          {timestamp: Time.zone.parse("2023-05-10 00:00:00"), value: 1000, region: "eu"},
+          {timestamp: Time.zone.parse("2023-06-10 00:00:00"), value: 200, region: "eu"},
+          {timestamp: Time.zone.parse("2023-07-20 00:00:00"), value: 30, region: "us"}
+        ]
+      end
+      let(:cached_aggregation) do
+        create(:cached_aggregation, charge:, organization:, external_subscription_id: subscription.external_id,
+          timestamp: level_saved_at, current_aggregation: 1000)
+      end
+
+      before do
+        create(:organization_billing_pause, :caught_up, organization:, started_at: Time.zone.parse("2023-06-15"), ended_at: paused_until)
+      end
+
+      it "starts from the units of the skipped periods too" do
+        expect(aggregator.aggregate).to have_attributes(aggregation: 1230, total_aggregated_units: 1230, variation: 0)
+      end
+
+      context "without a level saved before the pause" do
+        let(:cached_aggregation) {}
+
+        it "starts from the units of the skipped periods" do
+          expect(aggregator.aggregate).to have_attributes(aggregation: 1230, total_aggregated_units: 1230)
+        end
+      end
+
+      context "with a grouped_by" do
+        let(:grouped_by) { ["region"] }
+        let(:cached_aggregation) {}
+
+        it "starts each group from its units" do
+          expect(aggregator.aggregate.aggregations.map { [it.grouped_by, it.aggregation] })
+            .to match_array([[{"region" => "eu"}, 1200], [{"region" => "us"}, 30]])
+        end
+      end
+
+      context "with a level saved after the pause" do
+        let(:level_saved_at) { from_datetime - 1.day }
+
+        it "uses the saved level" do
+          expect(aggregator.aggregate).to have_attributes(aggregation: 1000, total_aggregated_units: 1000)
+        end
+      end
+    end
+
     context "when using presentation_by with no current events and zero initial value" do
       let(:presentation_by) { ["region"] }
       let(:events_values) { [] }

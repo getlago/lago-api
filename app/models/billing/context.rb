@@ -158,6 +158,14 @@ module Billing
       end
     end
 
+    # End of the latest deactivation of the organization that started before the time given. Loaded once per time.
+    def last_billing_pause_end(before:)
+      @last_billing_pause_end ||= {}
+      return @last_billing_pause_end[before] if @last_billing_pause_end.key?(before)
+
+      @last_billing_pause_end[before] = OrganizationBillingPause.where(organization_id:, started_at: ...before).maximum(:ended_at)
+    end
+
     private
 
     attr_reader :record
