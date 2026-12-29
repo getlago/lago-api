@@ -662,6 +662,81 @@ RSpec.describe Contracts::ActivateService do
     end
   end
 
+  context "when the external id was billed past the start" do
+    let(:timestamp) { Time.zone.parse("2026-10-20T15:00:00Z") }
+    let(:ended_at) { Time.zone.parse("2026-10-20T14:00:00.1234Z") }
+    let(:previous_attributes) { {organization:, customer:, external_id: contract.external_id, started_at: started_at - 1.month} }
+    let(:previous_contract) { create(:contract, :terminated, **previous_attributes, terminated_at: ended_at) }
+    let(:contract_rate_card) do
+      create(:contract_rate_card, organization:, contract:, effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
+    end
+
+    def delete_final_invoice
+      create(
+        :billing_operation, organization:, customer:, invoice: create(:invoice, organization:, customer:, status: :deleted),
+        contract_rate_card: create(:contract_rate_card, organization:, contract: previous_contract),
+        coverage_started_at: started_at, coverage_ended_at: ended_at
+      )
+    end
+
+    it "starts the contract when the previous one ended and keeps its billing anchor" do
+      previous_contract
+      contract_rate_card
+
+      expect(result).to be_success
+      expect(contract.reload).to have_attributes(
+        started_at: Time.zone.parse("2026-10-20T14:00:00.124Z"), billing_anchor_date: Date.new(2026, 9, 30)
+      )
+      expect(contract_rate_card.reload).to have_attributes(
+        effective_date: Date.new(2026, 10, 20), billing_anchor_date: Date.new(2026, 9, 30)
+      )
+    end
+
+    it "starts the contract at the planned end of the previous one when it was terminated later" do
+      previous_contract.update!(ended_at: Time.zone.parse("2026-10-20T13:00:00Z"))
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T13:00:00Z"))
+    end
+
+    it "keeps the start when the final invoice of the previous contract was deleted" do
+      delete_final_invoice
+
+      result
+
+      expect(contract.reload).to have_attributes(started_at:, billing_anchor_date: nil)
+    end
+
+    it "ignores the contracts of another external id or organization" do
+      create(:contract, :terminated, **previous_attributes, external_id: "other", terminated_at: ended_at)
+      create(:contract, :terminated, external_id: contract.external_id, terminated_at: ended_at)
+
+      result
+
+      expect(contract.reload.started_at).to eq(started_at)
+    end
+
+    it "starts the contract when the previous subscription ended" do
+      create(:subscription, :terminated, organization:, customer:, external_id: contract.external_id, terminated_at: ended_at)
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+    end
+
+    it "keeps the start when the previous subscription ended without an invoice" do
+      create(
+        :subscription, :terminated, organization:, customer:, external_id: contract.external_id,
+        terminated_at: ended_at, on_termination_invoice: :skip
+      )
+
+      result
+
+      expect(contract.reload.started_at).to eq(started_at)
+    end
+  end
+
   context "when the start has not arrived yet" do
     let(:timestamp) { started_at - 1.second }
 

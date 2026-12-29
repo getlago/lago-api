@@ -13,12 +13,13 @@ describe "A contract replaced during the day bills each usage event once", :prem
   let(:billing_timing) { "arrears" }
   let(:rate) { {rate_model: "standard", rate_properties: {amount: "1"}} }
   let(:next_rates) { [] }
+  let(:invoice_grace_period) { 0 }
 
-  def create_contract(code:, at:)
+  def create_contract(code:, at:, **params)
     travel_to(at) do
       api_call do
         post_with_token(organization, "/api/v2/contracts", {contract: {
-          external_id: "replaced-contract", code:, external_customer_id: "replaced-customer", plan_code: "usage-plan"
+          external_id: "replaced-contract", code:, external_customer_id: "replaced-customer", plan_code: "usage-plan", **params
         }})
       end
     end
@@ -65,7 +66,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
 
   before do
     stub_pdf_generation
-    create_or_update_customer({external_id: "replaced-customer", timezone: zone.tzinfo.name, currency: "USD"})
+    create_or_update_customer({external_id: "replaced-customer", timezone: zone.tzinfo.name, currency: "USD", billing_configuration: {invoice_grace_period:}})
     create_metric({name: "API calls", code: "api-calls", aggregation_type: "sum_agg", field_name: "quantity"})
 
     api_call do
@@ -98,7 +99,6 @@ describe "A contract replaced during the day bills each usage event once", :prem
       send_usage(at: zone.parse("2026-12-27 10:00:00"), quantity: 100)
       send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
       terminate_contract(at: replaced_at)
-      second_contract
     end
 
     it "bills the usage before the replacement on the first contract and the rest on the second" do
@@ -116,6 +116,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
     end
 
     it "records only the usage of the second contract in its daily usage" do
+      second_contract
       send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
 
       daily_usages = travel_to(zone.parse("2026-12-29 00:30:00")) do
@@ -125,6 +126,37 @@ describe "A contract replaced during the day bills each usage event once", :prem
       expect(daily_usages.map { it.usage["amount_cents"] }).to eq([500])
     end
 
+    context "when the second contract starts before the end of the first" do
+      let(:second_contract) { create_contract(code: "second", at: replaced_at + 1.minute, started_at: backdated_to) }
+      let(:backdated_to) { "2026-12-28T00:00:00Z" }
+
+      it "bills the usage the first contract already billed once" do
+        send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+
+        expect(usage_at(second_contract, replaced_at + 3.hours)).to eq(500)
+        expect(second_contract.started_at).to be_within(1.second).of(first_contract.reload.terminated_at)
+
+        bill_first_cycle(second_contract)
+
+        expect(first_contract.fees.sum(:amount_cents)).to eq(11_000)
+        expect(second_contract.fees.sum(:amount_cents)).to eq(500)
+      end
+
+      context "when the final draft invoice of the first contract was deleted" do
+        let(:backdated_to) { started_at.iso8601 }
+
+        let(:invoice_grace_period) { 3 }
+
+        it "takes over the usage of the first contract" do
+          travel_to(replaced_at + 30.seconds) do
+            api_call { delete_with_token(organization, "/api/v2/invoices/#{first_contract.invoices.draft.sole.id}") }
+          end
+
+          expect(usage_at(second_contract, replaced_at + 3.hours)).to eq(11_000)
+        end
+      end
+    end
+
     context "when the price changes between the local midnight and the replacement" do
       let(:zone) { Time.find_zone("Asia/Tokyo") }
       let(:next_rates) do
@@ -132,6 +164,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
       end
 
       it "prices the usage of each contract with the rate of its instant" do
+        second_contract
         send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
 
         expect(usage_at(second_contract, replaced_at + 3.hours)).to eq(1_000)
@@ -147,6 +180,7 @@ describe "A contract replaced during the day bills each usage event once", :prem
       let(:replaced_at) { zone.parse("2026-12-29 00:00:00") }
 
       it "splits the usage at midnight" do
+        second_contract
         send_usage(at: replaced_at, quantity: 5)
         bill_first_cycle(second_contract)
 
@@ -229,6 +263,15 @@ describe "A contract replaced during the day bills each usage event once", :prem
 
     it "bills the usage before the replacement on the subscription only" do
       contract = create_contract(code: "second", at: replaced_at)
+      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+      bill_first_cycle(contract)
+
+      expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
+      expect(contract.fees.sum(:amount_cents)).to eq(500)
+    end
+
+    it "bills it once when the contract starts before the end of the subscription" do
+      contract = create_contract(code: "second", at: replaced_at + 1.minute, started_at: "2026-12-28T00:00:00Z")
       send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
       bill_first_cycle(contract)
 

@@ -31,6 +31,7 @@ module Contracts
           # cards makes an edit in flight finish first, and a later one see the activation.
           contract.applied_rate_cards.lock.pluck(:id)
 
+          move_start_past_billed_usage
           contract.update!(status: :active)
           schedule_initial_billing
           grant_credit_allocations if contract.organization.catalog_wallets_enabled?
@@ -57,6 +58,38 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp
+
+    # As for subscriptions, a backdated start does not reopen what was already billed under the
+    # same external id. The billing cycles keep the day the caller asked for.
+    def move_start_past_billed_usage
+      billed_until = [last_billed_contract_end, last_billed_subscription_end].compact.max
+      return if billed_until.nil? || billed_until <= contract.started_at
+
+      billing_anchor_date = contract.effective_billing_anchor_date
+      # Events are dated to the millisecond: one in the last billed millisecond is already billed.
+      contract.started_at = billed_until.ceil(3)
+      contract.billing_anchor_date = billing_anchor_date if billing_anchor_date != contract.effective_billing_anchor_date
+    end
+
+    # Deleting the final draft invoice leaves its usage unbilled, for the replacing contract to take over.
+    def last_billed_contract_end
+      contract.organization.contracts.terminated
+        .where(external_id: contract.external_id, terminated_at: contract.started_at..)
+        .reject { final_invoice_deleted?(it) }
+        .filter_map(&:billing_ends_at).max
+    end
+
+    def final_invoice_deleted?(previous_contract)
+      BillingOperation.joins(:invoice).merge(Invoice.deleted)
+        .where(organization_id: previous_contract.organization_id, contract_rate_card_id: previous_contract.applied_rate_cards.select(:id))
+        .exists?(coverage_ended_at: previous_contract.billing_ends_at..)
+    end
+
+    def last_billed_subscription_end
+      contract.organization.subscriptions.terminated
+        .where(external_id: contract.external_id, on_termination_invoice: :generate)
+        .maximum(:terminated_at)
+    end
 
     # Cards seeded before a pending contract's start moved still start on the old
     # day, from which billing would invoice periods before the contract started.
