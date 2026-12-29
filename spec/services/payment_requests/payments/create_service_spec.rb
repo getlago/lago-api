@@ -99,6 +99,7 @@ RSpec.describe PaymentRequests::Payments::CreateService do
 
     context "when an invoice is paid by hand while the provider answers", :premium do
       let(:payable_payment_status) { "failed" }
+      let(:initial_payment_status) { "pending" }
       let(:service_result) do
         provider_class::Result.new.tap do |r|
           r.payment = instance_double(Payment, payable_payment_status:)
@@ -118,7 +119,16 @@ RSpec.describe PaymentRequests::Payments::CreateService do
       {"v1" => :subscription, "v2" => :contract}.each do |version, invoice_type|
         context "with #{version} invoices" do
           let(:invoice_1) do
-            create(:invoice, organization:, customer:, invoice_type:, total_amount_cents: 200, currency: "USD", ready_for_payment_processing: true)
+            create(
+              :invoice,
+              organization:,
+              customer:,
+              invoice_type:,
+              payment_status: initial_payment_status,
+              total_amount_cents: 200,
+              currency: "USD",
+              ready_for_payment_processing: true
+            )
           end
 
           it "keeps the paid invoice paid and fails the other one" do
@@ -128,14 +138,15 @@ RSpec.describe PaymentRequests::Payments::CreateService do
             expect(invoice_2.reload).to have_attributes(payment_status: "failed", total_paid_amount_cents: 0)
           end
 
-          context "when the provider is still processing the charge" do
-            let(:payable_payment_status) { "pending" }
+          context "when the provider is still processing the charge of an invoice refused before" do
+            let(:payable_payment_status) { "processing" }
+            let(:initial_payment_status) { "failed" }
 
             it "keeps the paid invoice paid and leaves the other one pending" do
               create_service.call
 
               expect(invoice_1.reload).to have_attributes(payment_status: "succeeded", total_paid_amount_cents: 200)
-              expect(invoice_2.reload).to have_attributes(payment_status: "pending", total_paid_amount_cents: 0)
+              expect(invoice_2.reload).to have_attributes(payment_status: "pending", ready_for_payment_processing: false)
             end
           end
         end

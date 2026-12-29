@@ -645,6 +645,24 @@ RSpec.describe Invoices::UpdateService do
       end
     end
 
+    context "when a provider reports a failure on a top-up invoice voided meanwhile" do
+      subject(:result) { described_class.call(invoice:, params: update_args, provider_update: true) }
+
+      let(:invoice) { create(:invoice, :credit, ready_for_payment_processing: false) }
+      let(:update_args) { {payment_status: "failed", ready_for_payment_processing: true} }
+
+      before do
+        invoice
+        Invoice.find(invoice.id).voided!
+      end
+
+      it "fails the top-up and keeps the invoice out of payment processing" do
+        expect { result }.to have_enqueued_job(Invoices::PrepaidCreditJob).with(invoice, :failed)
+
+        expect(invoice.reload).to have_attributes(status: "voided", payment_status: "failed", ready_for_payment_processing: false)
+      end
+    end
+
     context "when a manual payment commits while a provider failure is being saved", :premium, transaction: false do
       let(:organization) { create(:organization) }
       let(:invoice) { create(:invoice, organization:, invoice_type:, total_amount_cents: 100) }
