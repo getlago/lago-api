@@ -15,6 +15,9 @@ module Scim
       urn:ietf:params:scim:schemas:[\w.:]+
     )\z/x
 
+    # Any other header may be personal: a proxy can copy the raw URL into one, such as X-Original-URI.
+    SENTRY_HEADERS = %w[Accept Content-Length Content-Type Host User-Agent X-Request-Id].freeze
+
     # Extends the request of one call. The Rails instrumentation, so the log line, reads these two methods.
     module FilteredRequest
       # Without the query string, whose bare keys Rails does not filter.
@@ -59,7 +62,7 @@ module Scim
       Sentry.configure_scope do |scope|
         scope.send(:event_processors=, scope.event_processors.dup)
         scope.add_event_processor do |event, hint|
-          event.request.url = "#{request.base_url}#{request.filtered_path}" if event.request
+          scrub_sentry_request(event.request) if event.request
           # Until an action names it, a transaction has the raw path as its name.
           event.transaction = request.filtered_path if event.transaction_info&.dig(:source) == :url
           event.try(:exception)&.values&.each { it.value = safe_error_message(hint[:exception]) }
@@ -67,6 +70,11 @@ module Scim
           event
         end
       end
+    end
+
+    def scrub_sentry_request(sentry_request)
+      sentry_request.url = "#{request.base_url}#{request.filtered_path}"
+      sentry_request.headers = sentry_request.headers.slice(*SENTRY_HEADERS)
     end
 
     # Without prepared statements, as in production, the SQL holds the values.

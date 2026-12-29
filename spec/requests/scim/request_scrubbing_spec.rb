@@ -287,7 +287,12 @@ RSpec.describe Scim::RequestScrubbing, :premium, type: :request do
       post(
         "/scim/v2/Users/#{address}/?filter=#{CGI.escape(address)}&#{address}",
         params: {userName: address}.to_json,
-        headers: headers.merge("Content-Type" => "application/scim+json")
+        headers: headers.merge(
+          "Content-Type" => "application/scim+json",
+          "User-Agent" => "foo",
+          "Referer" => "http://www.example.com/#{address}",
+          "X-Original-URI" => "/scim/v2/Users/#{address}"
+        )
       )
     end
 
@@ -299,6 +304,8 @@ RSpec.describe Scim::RequestScrubbing, :premium, type: :request do
 
         event = sent_event
         expect(event["request"]).to include("method" => "POST", "url" => "http://www.example.com/scim/v2/Users/[FILTERED]")
+        expect(event.dig("request", "headers")).to include("Content-Type" => "application/scim+json", "User-Agent" => "foo")
+        expect(event.dig("request", "headers").keys).not_to include("Referer", "X-Original-Uri")
         expect(event["transaction"]).to eq("/scim/v2/Users/[FILTERED]")
         exception = event.dig("exception", "values").sole
         expect(exception).to include("type" => "ArgumentError", "value" => "[FILTERED]")
