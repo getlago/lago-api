@@ -149,6 +149,16 @@ RSpec.describe AmountSnapshot do
       expect(row["fees"].sole["pricing_unit_usages"].sole).to include("amount_cents" => 15)
     end
 
+    it "nests the items and taxes of a credit note under it" do
+      credit_note = create(:credit_note, invoice: fee.invoice)
+      create(:credit_note_item, credit_note:, fee:, amount_cents: 16)
+      create(:credit_note_applied_tax, credit_note:, amount_cents: 17)
+      row = described_class.rows(CreditNote).sole
+
+      expect(row["items"].sole).to include("amount_cents" => 16)
+      expect(row["applied_taxes"].sole).to include("amount_cents" => 17)
+    end
+
     it "nests wallet transactions and their consumptions under each wallet" do
       inbound = create(:wallet_transaction, wallet:, transaction_type: :inbound, remaining_amount_cents: 100)
       outbound = create(:wallet_transaction, wallet:, transaction_type: :outbound)
