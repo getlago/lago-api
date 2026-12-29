@@ -30,9 +30,9 @@ RSpec.describe Integrations::Fonoa::Taxes::DraftTaxesCacheService do
   end
 
   describe "#cache_key" do
-    it "is scoped to the integration and its settings" do
+    it "is scoped to the integration and its last update" do
       expect(cache_service.cache_key).to match(
-        %r{\Afonoa-draft-taxes/1/#{integration.id}/#{Regexp.escape(integration.updated_at.utc.iso8601(6))}/\h{64}/\h{64}\z}
+        %r{\Afonoa-draft-taxes/1/#{integration.id}/#{Regexp.escape(integration.updated_at.utc.iso8601(6))}/\h{64}\z}
       )
     end
 
@@ -42,16 +42,9 @@ RSpec.describe Integrations::Fonoa::Taxes::DraftTaxesCacheService do
       expect(cache_service.cache_key).not_to eq(described_class.new(integration:, payload: other_payload).cache_key)
     end
 
-    it "changes with the environment" do
+    it "changes when a new environment is saved" do
       key = cache_service.cache_key
-      integration.environment = "production"
-
-      expect(described_class.new(integration:, payload:).cache_key).not_to eq(key)
-    end
-
-    it "changes with the lookup setting" do
-      key = cache_service.cache_key
-      integration.lookup_enabled = !integration.lookup_enabled
+      travel(1.second) { integration.update!(environment: "production") }
 
       expect(described_class.new(integration:, payload:).cache_key).not_to eq(key)
     end
