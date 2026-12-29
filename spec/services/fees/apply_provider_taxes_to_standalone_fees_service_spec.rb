@@ -230,12 +230,8 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
             .and_raise(LagoHttpClient::HttpError.new(500, "error", "http://test"))
         end
 
-        it "returns success without applying taxes" do
-          result = service.call
-
-          expect(result).to be_success
-          expect(fee1.applied_taxes).to be_empty
-          expect(fee2.applied_taxes).to be_empty
+        it "raises the server error" do
+          expect { service.call }.to raise_error(Integrations::Aggregator::ServerError)
         end
       end
     end

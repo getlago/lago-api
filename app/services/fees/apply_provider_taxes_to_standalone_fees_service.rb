@@ -20,7 +20,7 @@ module Fees
       else
         Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice: fake_invoice, fees:)
       end
-      return result unless taxes_result&.success?
+      return result unless taxes_result.success?
 
       fees.each do |fee|
         Fees::ApplyProviderTaxesService.call!(fee:, fee_taxes: fee_taxes(fee, taxes_result.fees))
@@ -40,14 +40,10 @@ module Fees
       end
     end
 
-    # NOTE: The draft call raises on a provider server error, where the finalized call fails its
-    #       result. An estimate answers without provider taxes rather than with a server error.
     def draft_taxes
       Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
         invoice: fake_invoice, fees:, reuse_tax_rates: false
       )
-    rescue Integrations::Aggregator::ServerError
-      nil
     end
 
     # NOTE: Fees of a charge split by filters share one item_id when they are not persisted,
