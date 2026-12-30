@@ -555,6 +555,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
         # Everything set up before the segments opened on Feb 1, but B's filter, created now.
         opened_before = Time.zone.parse("2027-01-15")
         [billable_metric, other_metric, metered_product, other_product].each { it.update_columns(updated_at: opened_before) } # rubocop:disable Rails/SkipsModelValidations
+        contract.update_columns(created_at: opened_before) # rubocop:disable Rails/SkipsModelValidations
         contract.applied_rate_cards.update_all(created_at: opened_before) # rubocop:disable Rails/SkipsModelValidations
         create(:product_filter, :with_values, organization:, product: other_product)
 

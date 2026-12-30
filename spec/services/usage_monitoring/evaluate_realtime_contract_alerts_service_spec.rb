@@ -11,7 +11,9 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage realtime_usage_alerts])
   end
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
-  let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
+  let(:contract) do
+    create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01"), created_at: Time.zone.parse("2027-01-15"))
+  end
   let(:billable_metric) { create(:billable_metric, organization:, code: "api_calls", aggregation_type: :count_agg) }
   let(:product) { create(:product, :metered, organization:, billable_metric:) }
 
@@ -24,7 +26,7 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeContractAlertsService, clickhous
     create(:contract_usage_units_alert, organization:, contract_external_id: contract.external_id, product:, thresholds: [5])
   end
 
-  # A monthly card at 2 EUR per event from Jan 1, set up before the February segment so the buckets can serve it
+  # A monthly card at 2 EUR per event from Jan 1, set up with its contract before the February segment so the buckets can serve it
   def add_card(product, **card_attributes)
     rate_card = create(:rate_card, organization:, product:, currency: "EUR", **card_attributes)
     create(:rate_card_rate, organization:, rate_card:, effective_from: Time.zone.parse("2027-01-01"), rate_properties: {"amount" => "2"})

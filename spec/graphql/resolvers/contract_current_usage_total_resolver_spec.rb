@@ -270,6 +270,7 @@ RSpec.describe Resolvers::ContractCurrentUsageTotalResolver do
         rate_properties: {"amount" => "2"})
       # Set up before the segment opened on Feb 1, so nothing sends it back to the events.
       [billable_metric, product].each { it.update_columns(updated_at: Time.zone.parse("2027-01-15")) } # rubocop:disable Rails/SkipsModelValidations
+      contract.update_columns(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
       contract.applied_rate_cards.update_all(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
       # A bucket and no event: the answer can only come from the buckets.
       create(:clickhouse_product_usage_bucket, contract:, product:, aggregation_type: "count",
