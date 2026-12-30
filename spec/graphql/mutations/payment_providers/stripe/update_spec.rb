@@ -70,14 +70,26 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Update do
       )
     end
 
-    it "turns the option on and refreshes the webhook endpoint once committed" do
-      result = nil
+    context "with the product catalog" do
+      let(:membership) { create(:membership, organization: create(:organization, feature_flags: ["product_catalog"])) }
 
-      expect { result = update(true) }
-        .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+      it "turns the option on and refreshes the webhook endpoint once committed" do
+        result = nil
 
-      expect(result["data"]["updateStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
-      expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+        expect { result = update(true) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+        expect(result["data"]["updateStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
+        expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+      end
+    end
+
+    it "refuses to turn the option on without the product catalog" do
+      result = update(true)
+
+      expect(result["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")
+      expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+      expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
     end
 
     context "when the option is on" do

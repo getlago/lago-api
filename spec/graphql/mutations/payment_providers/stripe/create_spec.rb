@@ -67,17 +67,32 @@ RSpec.describe Mutations::PaymentProviders::Stripe::Create do
     expect(result_data["invoiceInStripe"]).to eq(false)
   end
 
-  it "stores invoice in Stripe when it is sent" do
-    result = execute_graphql(
-      current_user: membership.user,
-      current_organization: membership.organization,
-      permissions: required_permission,
-      query: mutation,
-      variables: {input: {secretKey: secret_key, code:, name:, invoiceInStripe: true}}
-    )
+  context "when invoice in Stripe is sent" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: membership.organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {secretKey: secret_key, code:, name:, invoiceInStripe: true}}
+      )
+    end
 
-    expect(result["data"]["addStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
-    expect(membership.organization.stripe_payment_providers.sole.invoice_in_stripe).to be(true)
+    context "with the product catalog" do
+      let(:membership) { create(:membership, organization: create(:organization, feature_flags: ["product_catalog"])) }
+
+      it "stores the option" do
+        expect(result["data"]["addStripePaymentProvider"]["invoiceInStripe"]).to eq(true)
+        expect(membership.organization.stripe_payment_providers.sole.invoice_in_stripe).to be(true)
+      end
+    end
+
+    context "without the product catalog" do
+      it "refuses the option and creates no provider" do
+        expect(result["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")
+        expect(membership.organization.stripe_payment_providers).to be_empty
+      end
+    end
   end
 
   context "with a sandbox organization" do
