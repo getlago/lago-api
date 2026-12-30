@@ -57,7 +57,7 @@ RSpec.describe Subscriptions::CreateService do
 
     it "records when started_at was written" do
       freeze_time do
-        expect(create_service.call.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        expect(create_service.call.subscription.start_recorded_at).to eq(Time.current)
       end
     end
 
@@ -69,7 +69,7 @@ RSpec.describe Subscriptions::CreateService do
           subscription = create_service.call.subscription
 
           expect(subscription.started_at).to eq(subscription_at)
-          expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+          expect(subscription.start_recorded_at).to eq(Time.current)
         end
       end
     end
@@ -77,8 +77,8 @@ RSpec.describe Subscriptions::CreateService do
     context "when the subscription starts in the future" do
       let(:subscription_at) { 5.days.from_now }
 
-      it "leaves usage_dimensions_changed_at empty" do
-        expect(create_service.call.subscription.usage_dimensions_changed_at).to be_nil
+      it "leaves start_recorded_at empty" do
+        expect(create_service.call.subscription.start_recorded_at).to be_nil
       end
     end
 

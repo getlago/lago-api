@@ -412,7 +412,7 @@ RSpec.describe Subscription do
         subscription.mark_as_incomplete!(1.hour.ago)
 
         expect(subscription.started_at).to eq(1.hour.ago)
-        expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+        expect(subscription.start_recorded_at).to eq(Time.current)
       end
     end
   end
@@ -1070,23 +1070,23 @@ RSpec.describe Subscription do
         subscription.mark_as_active!(1.hour.ago)
 
         expect(subscription.started_at).to eq(1.hour.ago)
-        expect(subscription.usage_dimensions_changed_at).to eq(Time.current)
+        expect(subscription.start_recorded_at).to eq(Time.current)
       end
     end
 
     context "when subscription was incomplete (already has started_at)" do
-      subject(:subscription) { create(:subscription, :incomplete, usage_dimensions_changed_at: 1.day.ago) }
+      subject(:subscription) { create(:subscription, :incomplete, start_recorded_at: 1.day.ago) }
 
-      it "preserves started_at and usage_dimensions_changed_at and sets activated_at" do
+      it "preserves started_at and start_recorded_at and sets activated_at" do
         original_started_at = subscription.started_at
-        original_changed_at = subscription.usage_dimensions_changed_at
+        original_recorded_at = subscription.start_recorded_at
 
         freeze_time do
           expect { subscription.mark_as_active! }
             .to change(subscription, :status).from("incomplete").to("active")
 
           expect(subscription.started_at).to eq(original_started_at)
-          expect(subscription.usage_dimensions_changed_at).to eq(original_changed_at)
+          expect(subscription.start_recorded_at).to eq(original_recorded_at)
           expect(subscription.activated_at).to eq(Time.current)
         end
       end

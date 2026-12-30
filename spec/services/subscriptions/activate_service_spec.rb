@@ -26,7 +26,7 @@ RSpec.describe Subscriptions::ActivateService do
       it "records when started_at was written, not the start" do
         freeze_time do
           expect(result.subscription.started_at).to eq(timestamp)
-          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+          expect(result.subscription.start_recorded_at).to eq(Time.current)
         end
       end
     end
@@ -188,7 +188,7 @@ RSpec.describe Subscriptions::ActivateService do
       freeze_time do
         expect(result.subscription).to be_incomplete
         expect(result.subscription.started_at).to be_present
-        expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+        expect(result.subscription.start_recorded_at).to eq(Time.current)
         expect(subscription.activation_rules.sole).to be_pending
       end
     end
@@ -646,7 +646,7 @@ RSpec.describe Subscriptions::ActivateService do
       it "records when started_at was written, not the upgrade date" do
         freeze_time do
           expect(result.subscription.started_at).to eq(timestamp)
-          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+          expect(result.subscription.start_recorded_at).to eq(Time.current)
         end
       end
     end
@@ -936,7 +936,7 @@ RSpec.describe Subscriptions::ActivateService do
       it "records when started_at was written, not the downgrade date" do
         freeze_time do
           expect(result.subscription.started_at).to eq(timestamp)
-          expect(result.subscription.usage_dimensions_changed_at).to eq(Time.current)
+          expect(result.subscription.start_recorded_at).to eq(Time.current)
         end
       end
     end

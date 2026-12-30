@@ -337,7 +337,7 @@ class Subscription < ApplicationRecord
     return if started_at
 
     self.started_at = timestamp
-    self.usage_dimensions_changed_at = Time.current
+    self.start_recorded_at = Time.current
   end
 end
 
@@ -364,12 +364,12 @@ end
 #  purchase_order_number        :string
 #  skip_daily_usage             :boolean          default(FALSE), not null
 #  skip_invoice_custom_sections :boolean          default(FALSE), not null
+#  start_recorded_at            :datetime
 #  started_at                   :datetime
 #  status                       :integer          not null
 #  subscription_at              :datetime
 #  terminated_at                :datetime
 #  trial_ended_at               :datetime
-#  usage_dimensions_changed_at  :datetime
 #  created_at                   :datetime         not null
 #  updated_at                   :datetime         not null
 #  billing_entity_id            :uuid
