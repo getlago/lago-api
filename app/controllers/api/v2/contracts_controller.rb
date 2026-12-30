@@ -101,6 +101,8 @@ module Api
           :code,
           :name,
           :plan_code,
+          :sync_from_plan,
+          :currency,
           :status,
           :billing_anchor_date,
           :started_at,
@@ -110,7 +112,7 @@ module Api
           invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
         )
 
-        keep_tax_codes(keep_status(permitted))
+        keep_tax_codes(keep_scalars(permitted))
       end
 
       # external_customer_id and external_id are set at creation and address the
@@ -120,6 +122,8 @@ module Api
         permitted = params.require(:contract).permit(
           :name,
           :plan_code,
+          :sync_from_plan,
+          :currency,
           :status,
           :billing_anchor_date,
           :started_at,
@@ -129,15 +133,17 @@ module Api
           invoice_custom_section: [:skip_invoice_custom_sections, {invoice_custom_section_codes: []}]
         )
 
-        keep_tax_codes(keep_status(permitted))
+        keep_tax_codes(keep_scalars(permitted))
       end
 
-      # permit drops a non-scalar status, which the services would then read as
-      # omitted (a contract that bills instead of a draft, an ignored update):
-      # keep it so they refuse it.
-      def keep_status(permitted)
-        if params[:contract].key?(:status) && !permitted.key?(:status)
-          permitted[:status] = params[:contract][:status].to_s
+      # permit drops a non-scalar status, currency or sync_from_plan, which the services would then read as
+      # omitted (a contract that bills instead of a draft, in the customer's currency, or that follows its
+      # plan, an ignored update): keep them so they are refused.
+      def keep_scalars(permitted)
+        %i[status currency sync_from_plan].each do |field|
+          next if !params[:contract].key?(field) || permitted.key?(field)
+
+          permitted[field] = params[:contract][field].to_s
         end
 
         permitted

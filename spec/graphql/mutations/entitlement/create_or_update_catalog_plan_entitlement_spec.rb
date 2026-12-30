@@ -53,7 +53,6 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
 
   before do
     other_value
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   it_behaves_like "requires current user"
@@ -84,12 +83,11 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
       expect(sent_webhooks).to eq(["plan_entitlement.created"])
       expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
       values = [{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}]
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        entitlement, "plan_entitlement.created", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(entitlement).after_commit.with_options(
         changes: {"values" => [nil, values]},
         activity_object: hash_including(lago_id: entitlement.id, feature_code: "seats", values:)
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
   end
 
@@ -131,7 +129,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
           {"code" => "max", "value" => "50", "valueType" => "integer"}
         ])
         expect(catalog_plan.entitlements.where(feature:)).to eq([entitlement])
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 

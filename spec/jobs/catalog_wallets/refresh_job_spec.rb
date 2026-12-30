@@ -38,6 +38,22 @@ describe CatalogWallets::RefreshJob do
     end
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:awaiting_wallet_refresh) { false }
+
+    before { allow(CatalogWallets::OngoingBalance::RefreshService).to receive(:call!) }
+
+    it "refreshes nothing and leaves the contract to the clock" do
+      described_class.perform_now(contract, wallet_ids: ["wallet"])
+
+      expect(CatalogWallets::OngoingBalance::RefreshService).not_to have_received(:call!)
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
   describe "uniqueness" do
     around do |example|
       ActiveJob::Uniqueness.reset_manager!

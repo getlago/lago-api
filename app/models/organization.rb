@@ -271,6 +271,20 @@ class Organization < ApplicationRecord
   # The clocks that start new billing (orders, pending activations) skip an organization pending deletion. What is still
   # live bills until `Organizations::TerminateBillingJob` ends it, so no closed period goes unbilled.
   scope :pending_deletion, -> { where.not(deletion_requested_at: nil) }
+  # A production deactivated by CS, and its sandbox when the reason locks it: the billing clocks leave them out, so no
+  # invoice, start, end or finalization happens until reactivation. Empty with self-serve off, like `deactivated?`.
+  scope :billing_paused, -> {
+    if Lago::SelfServe.enabled?
+      deactivated = where(activation_status: ACTIVATION_STATUSES[:deactivated])
+      locking = deactivated.where(deactivation_reason: SANDBOX_LOCKING_DEACTIVATION_REASONS)
+      deactivated.or(where(production_organization_id: locking.select(:id)))
+    else
+      none
+    end
+  }
+  scope :without_paused_billing, -> { where.not(id: billing_paused.select(:id)) }
+  # Nothing new starts for them: no order is executed, no pending subscription or contract is activated.
+  scope :closed_to_new_billing, -> { pending_deletion.or(billing_paused) }
   scope :with_any_premium_integrations, ->(names) { where("premium_integrations && ARRAY[?]::varchar[]", Array.wrap(names)) }
 
   PREMIUM_INTEGRATIONS.each do |premium_integration|
@@ -411,8 +425,9 @@ class Organization < ApplicationRecord
     webhook_endpoints.min_by(&:id)
   end
 
+  # What "Retry all" retries.
   def failed_tax_invoices_count
-    invoices.where(status: :failed).joins(:error_details).where(error_details: {error_code: "tax_error"}).count
+    invoices.retryable_in_batch.joins(:error_details).where(error_details: {error_code: "tax_error"}).count
   end
 
   # This field used to be on organization, but as we're migrating this data to the billing entity, it should be taken from the billing_entity
@@ -472,15 +487,26 @@ class Organization < ApplicationRecord
     effective_activation_status == ACTIVATION_STATUSES[:deactivated]
   end
 
+  # The answer of `sandbox_locked?` kept in the API key cache. Set only by `ApiKeys::CacheService` on the copy it
+  # returns, so the REST gate does not read the production organization from the database on each request.
+  attr_accessor :cached_sandbox_lock
+
   # A sandbox whose production was deactivated for a reason that locks the sandbox too.
   def sandbox_locked?
     return false unless Lago::SelfServe.enabled? && sandbox?
+    return cached_sandbox_lock unless cached_sandbox_lock.nil?
 
     production = production_organization
     production.present? && production.deactivated? && self.class.deactivation_locks_sandbox?(production.deactivation_reason)
   end
 
-  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The gates switch to it in a follow-up.
+  # Matches the `billing_paused` scope, for the services that bill one organization.
+  def billing_paused?
+    deactivated? || sandbox_locked?
+  end
+
+  # Not waiting for a payment method, not deactivated, and not a locked sandbox. The REST gate reads the three apart to
+  # answer a code for each; the other gates switch to it in a follow-up.
   def open?
     !awaiting_payment_method? && !deactivated? && !sandbox_locked?
   end

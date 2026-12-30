@@ -277,6 +277,53 @@ RSpec.describe Api::V2::CustomersController do
       end
     end
 
+    context "with a Fonoa link" do
+      let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+      let(:fonoa_params) { {integration_type: "fonoa", integration_code: fonoa_integration.code, code: "my_tax"} }
+      let(:attributes) { super().merge(integration_customers: [fonoa_params]) }
+
+      it "links the customer to Fonoa and returns the link as type fonoa" do
+        request
+
+        expect(response).to have_http_status(:ok)
+
+        perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+        customer = organization.customers.find_by!(external_id: attributes[:external_id])
+        link = customer.integration_customers.sole
+        expect(link).to be_a(IntegrationCustomers::FonoaCustomer)
+        expect(a_request(:any, /.*/)).not_to have_been_made
+
+        get_with_token(organization, "/api/v2/customers/#{customer.external_id}", {expands: ["integration_customers"]})
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:customer][:integration_customers]).to eq(
+          [
+            {
+              lago_id: link.id,
+              external_customer_id: nil,
+              type: "fonoa",
+              integration_code: "fonoa_prod",
+              code: "my_tax",
+              is_default: true,
+              category: "tax"
+            }
+          ]
+        )
+      end
+
+      context "when no Fonoa integration of the organization matches the integration code" do
+        let(:fonoa_params) { {integration_type: "fonoa", integration_code: "unknown"} }
+
+        it "stores no link and returns the customer" do
+          expect { request }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+
+          expect(response).to have_http_status(:ok)
+          expect(IntegrationCustomers::FonoaCustomer.count).to eq(0)
+        end
+      end
+    end
+
     context "when no QuickBooks integration of the organization matches the integration code" do
       let(:attributes) do
         super().merge(
@@ -579,6 +626,29 @@ RSpec.describe Api::V2::CustomersController do
           expect(WebMock).to have_requested(:post, "https://api.nango.dev/action/trigger")
             .with(body: {action_name: "update-customer", input: hash_including("Id" => "59", "SyncToken" => "3", "sparse" => true)})
             .once
+        end
+      end
+
+      context "with a Fonoa link" do
+        let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_prod") }
+        let(:attributes) do
+          {integration_customers: [{integration_type: "fonoa", integration_code: fonoa_integration.code}]}
+        end
+
+        it "links the customer to Fonoa" do
+          expect { request }.to have_enqueued_job(IntegrationCustomers::CreateJob)
+          expect(response).to have_http_status(:ok)
+
+          perform_enqueued_jobs(only: IntegrationCustomers::CreateJob)
+
+          expect(customer.integration_customers.sole).to have_attributes(
+            type: "IntegrationCustomers::FonoaCustomer",
+            integration: fonoa_integration,
+            category: "tax",
+            is_default: true,
+            settings: {}
+          )
+          expect(a_request(:any, /.*/)).not_to have_been_made
         end
       end
 

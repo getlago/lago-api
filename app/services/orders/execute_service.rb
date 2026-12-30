@@ -17,6 +17,8 @@ module Orders
       return result.forbidden_failure! unless order_forms_enabled?(order.organization)
       # An order queued before the deletion request stays unexecuted: its billing would outlive the termination.
       return result.forbidden_failure!(code: "organization_pending_deletion") if order.organization.pending_deletion?
+      # One queued before a deactivation waits for the reactivation.
+      return result.forbidden_failure!(code: "organization_deactivated") if order.organization.billing_paused?
 
       case order.order_type
       when Quote::ORDER_TYPES[:one_off]

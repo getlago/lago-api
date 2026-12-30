@@ -5,7 +5,10 @@
 # plan-less shape is native (plan_id is nullable). Legacy billing keeps its
 # own `subscriptions` table; the two engines never share rows.
 class Contract < ApplicationRecord
+  include BillingPausable
   include BillingPeriodDateDiff
+  include ConnectionResolvable
+  include Currencies
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
   include Terminatable
@@ -46,6 +49,7 @@ class Contract < ApplicationRecord
   belongs_to :payment_method, optional: true
 
   has_many :applied_rate_cards, class_name: "ContractRateCard"
+  has_many :billing_object_connections, as: :owner, dependent: :destroy
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees
@@ -79,6 +83,10 @@ class Contract < ApplicationRecord
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }
 
+  # The contracts that follow their plan, as #sync_from_plan? reads it, and the others.
+  scope :synced_from_plan, -> { where.not(catalog_plan_id: nil).where(sync_from_plan: [true, nil]) }
+  scope :not_synced_from_plan, -> { where(catalog_plan_id: nil).or(where(sync_from_plan: false)) }
+
   # Pending activation candidates whose start has arrived. A date starts at the
   # customer's local midnight. No timezone expression, so the bound stays on
   # index_contracts_on_started_at_pending.
@@ -96,6 +104,7 @@ class Contract < ApplicationRecord
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
   validates :code, uniqueness: {scope: [:organization_id, :external_id]}, allow_nil: true, if: :will_save_change_to_code?
+  validates :currency, inclusion: {in: currency_list}, if: :will_save_change_to_currency?
 
   validate :validate_started_before_ended
   validate :validate_code_unchanged, on: :update
@@ -155,16 +164,27 @@ class Contract < ApplicationRecord
     pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
-  # Whether the contract follows its plan. Until a contract can be created from a plan without
-  # syncing it, every contract with a plan follows it.
+  # Whether the contract follows its plan. Null reads as following it: a contract without a plan stores
+  # none, nor does one written by a version older than the column.
   def sync_from_plan?
-    catalog_plan_id.present?
+    catalog_plan_id.present? && sync_from_plan != false
   end
 
-  # The currency fees bill in: the plan's when there is one, otherwise the
-  # customer's (a plan-less contract), falling back to the organization default.
+  # The plan the contract follows. Billing reads it rather than catalog_plan, which is only the plan the
+  # contract came from when it isn't synced.
+  def synced_plan
+    catalog_plan if sync_from_plan?
+  end
+
+  def synced_plan_id
+    catalog_plan_id if sync_from_plan?
+  end
+
+  # The currency fees bill in, stored at creation so that a later change of the customer's leaves it.
+  # Only a contract created by a version older than the column has none: it reads its plan's, else
+  # its customer's, else the organization default.
   def currency
-    catalog_plan&.currency || customer.currency || organization.default_currency
+    super || catalog_plan&.currency || customer.currency || organization.default_currency
   end
 
   # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
@@ -312,6 +332,7 @@ end
 #  canceled_at                  :datetime
 #  code                         :string
 #  consolidate_invoice          :boolean          default(TRUE), not null
+#  currency                     :string
 #  ended_at                     :datetime
 #  name                         :string
 #  payment_method_type          :enum             default("provider"), not null
@@ -319,6 +340,7 @@ end
 #  skip_invoice_custom_sections :boolean          default(FALSE), not null
 #  started_at                   :datetime
 #  status                       :enum             default("pending"), not null
+#  sync_from_plan               :boolean
 #  terminated_at                :datetime
 #  created_at                   :datetime         not null
 #  updated_at                   :datetime         not null

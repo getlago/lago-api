@@ -25,6 +25,8 @@ RSpec.describe Integrations::Fonoa::CreateService do
     subject(:service_call) { service.call(**create_args) }
 
     let(:environment) { "test" }
+    let(:calculations_url) { %r{\Ahttps://api(-demo)?\.fonoa\.com/tax/v2/calculations\z} }
+    let(:check_status) { 200 }
 
     let(:create_args) do
       {
@@ -35,6 +37,11 @@ RSpec.describe Integrations::Fonoa::CreateService do
         environment:,
         lookup_enabled: true
       }
+    end
+
+    before do
+      stub_request(:post, calculations_url)
+        .to_return(status: check_status, body: {data: {id: "calc_1", result: {items: []}}}.to_json)
     end
 
     shared_examples "a failure that saves nothing" do |error_class|
@@ -57,8 +64,9 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
       it_behaves_like "a failure that saves nothing", BaseService::ForbiddenFailure
 
-      it "returns the premium integration missing code" do
+      it "returns the premium integration missing code without calling Fonoa" do
         expect(service_call.error.code).to eq("premium_integration_missing")
+        expect(a_request(:post, calculations_url)).not_to have_been_made
       end
     end
 
@@ -88,8 +96,39 @@ RSpec.describe Integrations::Fonoa::CreateService do
           expect(service_call.integration).to be_a(Integrations::FonoaIntegration)
         end
 
+        it "checks the API key with Fonoa before saving" do
+          service_call
+
+          expect(
+            a_request(:post, "https://api-demo.fonoa.com/tax/v2/calculations")
+              .with(headers: {"Ocp-Apim-Subscription-Key" => "123456789"})
+          ).to have_been_made.once
+        end
+
         it_behaves_like "produces a security log", "integration.created" do
           before { service_call }
+        end
+      end
+
+      context "when Fonoa refuses the API key" do
+        let(:check_status) { 401 }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+        it "answers invalid_api_key" do
+          expect(service_call.error.messages).to eq(api_key: ["invalid_api_key"])
+        end
+      end
+
+      context "when Fonoa is unavailable during the check" do
+        let(:check_status) { 503 }
+
+        before { stub_const("LagoHttpClient::Client::RETRY_BACKOFF_RANGE", 0.0..0.0) }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ThirdPartyFailure
+
+        it "returns the Fonoa failure" do
+          expect(service_call.error.error_code).to eq("service_unavailable")
         end
       end
 
@@ -98,8 +137,20 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
         it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
 
-        it "returns the validation errors" do
+        it "returns the validation errors without calling Fonoa" do
           expect(service_call.error.messages).to eq(environment: ["value_is_invalid"])
+          expect(a_request(:post, calculations_url)).not_to have_been_made
+        end
+      end
+
+      context "with an API key that holds a line break" do
+        let(:create_args) { super().merge(api_key: "123456789\n") }
+
+        it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+        it "answers invalid_api_key without calling Fonoa" do
+          expect(service_call.error.messages).to eq(api_key: ["invalid_api_key"])
+          expect(a_request(:post, calculations_url)).not_to have_been_made
         end
       end
 
@@ -134,8 +185,24 @@ RSpec.describe Integrations::Fonoa::CreateService do
 
           it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
 
-          it "refuses the environment" do
+          it "refuses the environment without calling Fonoa" do
             expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+            expect(a_request(:post, calculations_url)).not_to have_been_made
+          end
+
+          context "when the organization becomes a sandbox during the check" do
+            let(:create_args) { super().merge(organization_id: organization.id) }
+
+            before do
+              # The early check reads a production organization, the check under the lock a sandbox.
+              allow_any_instance_of(Organization).to receive(:sandbox?).and_return(false, true) # rubocop:disable RSpec/AnyInstance
+            end
+
+            it_behaves_like "a failure that saves nothing", BaseService::ValidationFailure
+
+            it "refuses the environment under the lock" do
+              expect(service_call.error.messages).to eq(environment: ["sandbox_requires_test_credentials"])
+            end
           end
         end
       end

@@ -162,6 +162,89 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
 
           expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
         end
+
+        context "when the customer also has a NetSuite link the request omits" do
+          let(:netsuite_customer) { create(:netsuite_customer, customer:) }
+
+          before { netsuite_customer }
+
+          it "removes the NetSuite link only" do
+            service_call
+
+            expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+          end
+        end
+      end
+
+      context "when the request sends it" do
+        let(:integration_customers) do
+          [{id: fonoa_customer.id, integration_type: "fonoa", integration_code: fonoa_integration.code}]
+        end
+
+        it "keeps the Fonoa link and calls update job" do
+          expect { service_call }.to have_enqueued_job(IntegrationCustomers::UpdateJob).with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            integration_customer: fonoa_customer
+          )
+
+          expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+        end
+      end
+
+      context "when the request sends it without the Lago id" do
+        let(:integration_customers) do
+          [{integration_type: "fonoa", integration_code: fonoa_integration.code}]
+        end
+
+        it "keeps the Fonoa link and calls update job" do
+          service_call
+
+          expect(IntegrationCustomers::UpdateJob).to have_been_enqueued.with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            integration_customer: fonoa_customer
+          )
+          expect(IntegrationCustomers::CreateJob).not_to have_been_enqueued
+          expect(IntegrationCustomers::BaseCustomer.all).to eq([fonoa_customer])
+        end
+      end
+    end
+
+    context "when creating a Fonoa link" do
+      let(:fonoa_integration) { create(:fonoa_integration, organization:) }
+      let(:integration_customers) { [{integration_type: "fonoa", integration_code:}] }
+      let(:integration_code) { fonoa_integration.code }
+      let(:new_customer) { true }
+
+      before { IntegrationCustomers::BaseCustomer.destroy_all }
+
+      it "calls create job" do
+        expect { service_call }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+          integration_customer_params: integration_customers.first,
+          integration: fonoa_integration,
+          customer:
+        )
+      end
+
+      context "when the existing customer has no Fonoa link" do
+        let(:new_customer) { false }
+
+        it "calls create job" do
+          expect { service_call }.to have_enqueued_job(IntegrationCustomers::CreateJob).with(
+            integration_customer_params: integration_customers.first,
+            integration: fonoa_integration,
+            customer:
+          )
+        end
+      end
+
+      context "when no Fonoa integration has the code" do
+        let(:integration_code) { "unknown" }
+
+        it "does not call create job" do
+          expect { service_call }.not_to have_enqueued_job(IntegrationCustomers::CreateJob)
+        end
       end
     end
 
@@ -235,6 +318,58 @@ RSpec.describe IntegrationCustomers::CreateOrUpdateBatchService do
 
         it "calls create job" do
           expect { service_call }.to have_enqueued_job(IntegrationCustomers::CreateJob).exactly(:twice)
+        end
+      end
+
+      context "with two integrations of the same type" do
+        let(:other_integration) { create(:netsuite_integration, organization:) }
+        let(:integration_customers) do
+          [
+            {
+              integration_type: "netsuite",
+              integration_code:,
+              sync_with_provider:,
+              external_customer_id:,
+              subsidiary_id:
+            },
+            {
+              integration_type: "netsuite",
+              integration_code: other_integration.code,
+              sync_with_provider: true,
+              external_customer_id: nil,
+              subsidiary_id: "2"
+            }
+          ]
+        end
+
+        it "calls create job for each integration" do
+          expect { service_call }
+            .to have_enqueued_job(IntegrationCustomers::CreateJob).with(hash_including(integration:)).exactly(:once)
+            .and have_enqueued_job(IntegrationCustomers::CreateJob)
+            .with(hash_including(integration: other_integration, integration_customer_params: hash_including(subsidiary_id: "2")))
+            .exactly(:once)
+        end
+
+        context "when the customer already has a connection to the first integration" do
+          let(:integration_customer) { create(:netsuite_customer, customer:, integration:) }
+          let(:new_customer) { false }
+
+          before do
+            IntegrationCustomers::BaseCustomer.destroy_all
+
+            integration_customer
+            integration_customers.first[:id] = integration_customer.id
+          end
+
+          it "updates the first connection and creates the second one" do
+            expect { service_call }
+              .to have_enqueued_job(IntegrationCustomers::UpdateJob)
+              .with(hash_including(integration:, integration_customer:, integration_customer_params: hash_including(subsidiary_id:)))
+              .exactly(:once)
+              .and have_enqueued_job(IntegrationCustomers::CreateJob)
+              .with(hash_including(integration: other_integration))
+              .exactly(:once)
+          end
         end
       end
 

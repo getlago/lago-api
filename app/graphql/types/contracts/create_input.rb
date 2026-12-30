@@ -14,6 +14,10 @@ module Types
       # Optional by design: a plan-less contract prices through directly
       # attached rate cards.
       argument :plan_code, String, required: false
+      # With a plan, defaults to true: false copies the plan and then follows nothing from it.
+      argument :sync_from_plan, Boolean, required: false
+      # Without a plan, defaults to the customer's currency; with one, it must be the plan's.
+      argument :currency, Types::CurrencyEnum, required: false
       # A draft never bills until it is published; omitted or null, the start date decides.
       argument :status, Types::Contracts::CreateStatusEnum, required: false
 

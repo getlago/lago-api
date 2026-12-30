@@ -70,7 +70,11 @@ module PaymentRequests
         result.payable = @payable
 
         update_payable_payment_status(payment_status: payable_payment_status, processing:)
-        update_invoices_payment_status(payment_status: payable_payment_status, processing:)
+        update_invoices_payment_status(
+          payment_status: payable_payment_status,
+          payment_refused: payment.provider_refused?(provider_status: stripe_payment.status),
+          processing:
+        )
         update_invoices_paid_amount_cents(payment_status: payable_payment_status)
         reset_customer_dunning_campaign_status(payable_payment_status)
 
@@ -129,11 +133,13 @@ module PaymentRequests
         ).raise_if_error!
       end
 
-      def update_invoices_payment_status(payment_status:, deliver_webhook: true, processing: false)
+      def update_invoices_payment_status(payment_status:, payment_refused:, deliver_webhook: true, processing: false)
         result.payable.invoices.each do |invoice|
           next if invoice.payment_succeeded? && !payment_status_succeeded?(payment_status)
 
           Invoices::UpdateService.call(
+            provider_update: true,
+            payment_refused:,
             invoice: invoice,
             params: {
               payment_status:,

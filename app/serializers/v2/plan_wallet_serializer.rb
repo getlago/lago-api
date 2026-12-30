@@ -6,8 +6,8 @@ module V2
 
     timestamps :created_at, :updated_at, :deleted_at
 
-    expandable :taxes, serializer: ::V2::TaxSerializer
-    expandable :metadata, serializer: ::V1::MetadataSerializer
+    expandable :taxes, serializer: ::V2::TaxSerializer, webhooks: true
+    expandable :metadata, serializer: ::V1::MetadataSerializer, webhooks: true
     expandable :credit_allocations, serializer: ::V2::CatalogWalletCreditAllocationSerializer
 
     PRELOADS = [:catalog_plan, SELECTORS_PRELOAD].freeze
@@ -30,8 +30,7 @@ module V2
 
     private
 
-    # The kept taxes, latest linked first.
-    def taxes = model.taxes.merge(::CatalogWalletAppliedTax.order(::CursorPagination::DEFAULT_SORT))
+    def taxes = WalletTaxes.for(model)
 
     def credit_allocations = ::V2::CatalogWalletCreditAllocationSerializer.listed(model.credit_allocations)
   end

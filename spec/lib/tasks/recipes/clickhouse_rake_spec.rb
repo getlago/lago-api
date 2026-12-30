@@ -12,6 +12,13 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
   let(:subscription) { create(:subscription, customer:, organization:) }
   let(:timestamp) { Time.current.beginning_of_hour - 1.hour }
 
+  # An abort the example does not expect would stop the whole RSpec run instead of failing one example
+  around do |example|
+    example.run
+  rescue SystemExit => e
+    raise "Unexpected abort: #{e.message}"
+  end
+
   before do
     Rake.application.rake_require("tasks/recipes/clickhouse")
     Rake::Task.define_task(:environment)
@@ -349,6 +356,8 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
     context "when PG and CH usage totals diverge but events were received in the last minute" do
       before do
+        # The task counts events up to the start of the hour: the recent one must be after it
+        travel_to(Time.current.beginning_of_hour + 30.minutes)
         create(:event,
           organization_id: organization.id,
           subscription:,

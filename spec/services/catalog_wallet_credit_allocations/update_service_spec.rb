@@ -17,8 +17,6 @@ describe CatalogWalletCreditAllocations::UpdateService do
   end
   let(:params) { {credit_amount: "250.5"} }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "edits the credit allocation in place" do
     allocation_id = credit_allocation.id
 
@@ -46,8 +44,7 @@ describe CatalogWalletCreditAllocations::UpdateService do
   it "logs the update" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce)
-      .with(credit_allocation, "contract_wallet_credit_allocation.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet_credit_allocation.updated").with(credit_allocation).after_commit
   end
 
   it "locks the contract, the wallet and the credit allocation" do
@@ -442,8 +439,7 @@ describe CatalogWalletCreditAllocations::UpdateService do
     it "logs the update" do
       result
 
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(credit_allocation, "plan_wallet_credit_allocation.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("plan_wallet_credit_allocation.updated").with(credit_allocation).after_commit
     end
 
     it "locks the plan wallet and the credit allocation" do

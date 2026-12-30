@@ -55,4 +55,19 @@ RSpec.describe Webhooks::RetryService do
       expect(result.error.code).to eq("is_succeeded")
     end
   end
+
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+    let(:webhook) { create(:webhook, :failed, webhook_endpoint: create(:webhook_endpoint, organization:), organization:) }
+
+    it "refuses the retry" do
+      result = nil
+
+      expect { result = retry_service.call }.not_to have_enqueued_job(SendHttpWebhookJob)
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("organization_deactivated")
+    end
+  end
 end

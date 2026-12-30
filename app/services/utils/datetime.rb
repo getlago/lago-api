@@ -83,5 +83,10 @@ module Utils
 
       (to - from - offset).fdiv(1.day).ceil
     end
+
+    # Counts calendar days, both ends included: a change in the last second of a day still bills that day.
+    def self.calendar_days_in_timezone(from_datetime, to_datetime, timezone)
+      (to_datetime.in_time_zone(timezone).to_date - from_datetime.in_time_zone(timezone).to_date).to_i + 1
+    end
   end
 end

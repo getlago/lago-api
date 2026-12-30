@@ -46,6 +46,7 @@ module ContractWallets
         replace_taxes_and_scope!(contract_wallet)
         create_credit_allocations!(catalog_wallet: contract_wallet)
         contract.flag_wallets_for_refresh
+        CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.created", contract_wallet)
 
         result.contract_wallet = contract_wallet
       end

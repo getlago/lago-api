@@ -15,6 +15,8 @@ module Agents
       end
 
       def call
+        # The code is mailed, and a deactivated organization sends no customer email.
+        return result.forbidden_failure!(code: "organization_deactivated") if storefront.organization.billing_paused?
         return invalid_claim_code unless claim
         return result.single_validation_failure!(error_code: "registration_inactive") unless claim.registration.active?
         return result.single_validation_failure!(error_code: "enrollment_required") unless claim.registration.customer

@@ -54,7 +54,7 @@ RSpec.describe V2::FeeSerializer do
       amount_cents: 126,
       precise_amount_cents: BigDecimal("126"),
       precise_coupons_amount_cents: BigDecimal("6"),
-      precise_credit_notes_amount_cents: BigDecimal("7.6"),
+      precise_credit_notes_amount_cents: BigDecimal("7.5"),
       precise_wallet_coverage_before_tax_amount_cents: 20,
       taxes_amount_cents: 24,
       taxes_precise_amount_cents: BigDecimal("24"),
@@ -115,8 +115,8 @@ RSpec.describe V2::FeeSerializer do
       "sub_total_excluding_taxes_amount_cents" => 126 - 6 - 20,
       "taxes_amount_cents" => 24,
       "sub_total_including_taxes_amount_cents" => 126 - 6 - 20 + 24,
-      "credit_notes_amount_cents" => 8, # 7.6 cents rounded
-      "total_amount_cents" => (126 - 6 - 20 + 24 - BigDecimal("7.6")).round,
+      "credit_notes_amount_cents" => 8, # 7.5 cents rounded
+      "total_amount_cents" => 117, # 126 - 6 - 20 + 24 - 7.5 = 116.5 cents before rounding
       "amount_details" => {},
       "pricing_unit_details" => nil,
       "payment_status" => "pending",

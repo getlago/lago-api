@@ -115,6 +115,30 @@ RSpec.describe Mutations::IntegrationMappings::Create do
     end
   end
 
+  context "with a Fonoa integration" do
+    let(:integration) { create(:fonoa_integration, organization:) }
+    let(:tax_code) { create(:integration_item, integration:, item_type: :tax, external_id: "fs_0504020000") }
+    let(:external_id) { tax_code.external_id }
+
+    it "creates a mapping on a tax code of the integration" do
+      result = create_integration_mapping(input:)
+
+      expect(result).to include("integrationId" => integration.id, "externalId" => "fs_0504020000")
+      expect(IntegrationMappings::FonoaMapping.find(result["id"]).external_id).to eq("fs_0504020000")
+    end
+
+    context "when the code is not a tax code of the integration" do
+      let(:external_id) { create(:integration_item, integration: create(:fonoa_integration, organization:, code: "fonoa_other"), item_type: :tax).external_id }
+
+      it "answers value_is_invalid on externalId" do
+        result = create_integration_mapping(input:, raw: true)
+
+        expect_unprocessable_entity(result, details: {externalId: ["value_is_invalid"]})
+        expect(integration.integration_mappings).to be_empty
+      end
+    end
+  end
+
   context "when the integration belongs to another organization" do
     let(:other_organization) { create(:organization) }
     let(:integration) { create(:netsuite_integration, organization: other_organization) }

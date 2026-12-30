@@ -353,4 +353,62 @@ describe "Taxes on Invoice Scenarios", :premium do
       )
     end
   end
+
+  context "when a coupon leaves fractional cents on the fees of an Anrok customer" do
+    let(:integration) { create(:anrok_integration, organization:) }
+
+    before { stub_nango_action(anrok_draft_taxes_answer) }
+
+    it "sends line amounts that add up to the invoice subtotal" do
+      travel_to(DateTime.new(2023, 1, 1)) do
+        create_or_update_customer({external_id: "customer-1"})
+        customer = organization.customers.find_by(external_id: "customer-1")
+        create(:anrok_customer, integration:, customer:)
+
+        {"plan_code" => 10_000, "plan_code2" => 5_000}.each do |code, amount_cents|
+          create_plan(
+            {
+              name: code,
+              code:,
+              interval: "monthly",
+              amount_cents:,
+              amount_currency: "EUR",
+              pay_in_advance: false,
+              charges: []
+            }
+          )
+          create_subscription({external_customer_id: "customer-1", external_id: "sub_#{code}", plan_code: code})
+        end
+
+        create_coupon(
+          {
+            name: "coupon1",
+            code: "coupon1_code",
+            coupon_type: "fixed_amount",
+            frequency: "once",
+            amount_cents: 1000,
+            amount_currency: "EUR",
+            expiration: "time_limit",
+            expiration_at: Time.current + 15.days,
+            reusable: false
+          }
+        )
+        apply_coupon({external_customer_id: "customer-1", coupon_code: "coupon1_code"})
+      end
+
+      travel_to(DateTime.new(2023, 2, 1)) do
+        perform_billing
+      end
+
+      invoice = organization.invoices.sole
+      reported = nango_action_payloads.select { |payload| payload["action_name"] == "anrok-create-or-update-transaction" }.sole
+      amounts = reported.dig("input", 0, "fees").map { |fee| fee["amount_cents"] }
+
+      # 10000 - 1000 * 10000 / 15000 = 9333.33 and 5000 - 1000 * 5000 / 15000 = 4666.67, where truncation sent 9333 and 4666.
+      expect(amounts).to match_array([9333, 4667])
+      expect(invoice).to be_finalized
+      expect(invoice.sub_total_excluding_taxes_amount_cents).to eq(14_000)
+      expect(amounts.sum).to eq(invoice.sub_total_excluding_taxes_amount_cents)
+    end
+  end
 end

@@ -58,6 +58,7 @@ RSpec.describe Webhooks::Contracts::CreatedService do
           "name" => "Annual agreement",
           "plan_code" => nil,
           "sync_from_plan" => false,
+          "currency" => "EUR",
           "status" => "active",
           "consolidate_invoice" => false,
           "purchase_order_number" => "PO-123",

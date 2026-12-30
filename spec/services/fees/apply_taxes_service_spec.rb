@@ -178,6 +178,29 @@ RSpec.describe Fees::ApplyTaxesService do
         end
       end
 
+      context "with a populated charge tax cache" do
+        let(:charge_taxes_cache) { {charge.id => [tax3]}.freeze }
+
+        it "uses explicit tax codes instead of the cached taxes" do
+          result = described_class.call(fee:, tax_codes: [tax2.code], charge_taxes_cache:)
+
+          expect(result).to be_success
+          expect(result.applied_taxes.map(&:tax_code)).to eq([tax2.code])
+        end
+
+        context "when the fee is a subscription fee" do
+          # Keep a matching charge ID so only the fee type prevents a cache hit.
+          let(:fee) { build(:fee, invoice:, subscription:, charge:) }
+
+          it "uses the plan taxes without accessing the charge tax cache" do
+            result = described_class.call(fee:, charge_taxes_cache:)
+
+            expect(result).to be_success
+            expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+          end
+        end
+      end
+
       context "when fee is a subscription type with taxes applied to the plan" do
         let(:plan) { create(:plan, organization:) }
         let(:subscription) { create(:subscription, organization:, customer:, plan:) }
@@ -444,6 +467,17 @@ RSpec.describe Fees::ApplyTaxesService do
 
           context "when the contract plan has taxes" do
             before { create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: tax2) }
+
+            context "when the contract doesn't follow its plan" do
+              let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+              it "uses the customer taxes" do
+                result = apply_service.call
+
+                expect(result).to be_success
+                expect(result.applied_taxes.map(&:tax_code)).to eq([tax1.code])
+              end
+            end
 
             it "uses the contract plan taxes before the customer taxes" do
               result = apply_service.call
@@ -1012,6 +1046,51 @@ RSpec.describe Fees::ApplyTaxesService do
           expect(result).to be_success
           expect(result.applied_taxes.map(&:tax_code)).to contain_exactly(tax2.code)
         end
+      end
+    end
+
+    context "with two taxes that each leave half a cent" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 250, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+      let(:tax_b) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before do
+        create(:customer_applied_tax, customer:, tax: tax_a)
+        create(:customer_applied_tax, customer:, tax: tax_b)
+      end
+
+      it "rounds each row alone and the fee total once" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13, 13]) # 250 * 5 / 100 = 12.5, rounded per row
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.5, 12.5]) # 250 * 5 / 100, not rounded
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 25, # 12.5 + 12.5, rounded once
+          taxes_precise_amount_cents: 25.0, # 12.5 + 12.5
+          taxes_rate: 10 # 5 + 5
+        )
+        expect(result.applied_taxes.sum(&:amount_cents)).to eq(26) # the rows exceed the fee total by one cent
+      end
+    end
+
+    context "with one tax and a precise amount below the rounded one" do
+      let(:fee) { create(:fee, invoice:, amount_cents: 250, precise_amount_cents: 249.6, precise_coupons_amount_cents: 0) }
+      let(:tax_a) { create(:tax, organization:, rate: 5, applied_to_organization: false) }
+
+      before { create(:customer_applied_tax, customer:, tax: tax_a) }
+
+      it "rounds half up from the rounded amount and keeps the precise one apart" do
+        result = apply_service.call
+
+        expect(result).to be_success
+        expect(result.applied_taxes.map(&:amount_cents)).to eq([13]) # 250 * 5 / 100 = 12.5, rounded half up
+        expect(result.applied_taxes.map(&:precise_amount_cents)).to eq([12.48]) # 249.6 * 5 / 100
+        expect(fee).to have_attributes(
+          taxes_amount_cents: 13, # 12.5 rounded half up
+          taxes_precise_amount_cents: 12.48, # 249.6 * 5 / 100
+          taxes_rate: 5
+        )
       end
     end
   end

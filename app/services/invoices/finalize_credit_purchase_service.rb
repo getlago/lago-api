@@ -53,7 +53,7 @@ module Invoices
     def enqueue_finalization_effects
       SendWebhookJob.perform_after_commit("invoice.paid_credit_added", invoice)
       Utils::ActivityLog.produce_after_commit(invoice, "invoice.paid_credit_added")
-      Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: should_deliver_email?)
+      Invoices::GenerateDocumentsJob.perform_after_commit(invoice:, notify: invoice.should_deliver_finalized_email?)
 
       if invoice.should_sync_hubspot_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_after_commit(invoice:)
@@ -101,11 +101,6 @@ module Invoices
     def stripe_card_details_stored?
       succeeded_payment.payment_provider.is_a?(PaymentProviders::StripeProvider) &&
         succeeded_payment.provider_payment_method_data.present?
-    end
-
-    def should_deliver_email?
-      License.premium? &&
-        invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
   end
 end

@@ -410,8 +410,8 @@ RSpec.describe FixedCharges::CascadeChildPlanUpdateService do
       expect(result).to be_success
       expect(SendWebhookJob).to have_been_enqueued.with("plan.updated", parent_plan).exactly(:once)
       expect(SendWebhookJob).not_to have_been_enqueued.with("plan.updated", plan)
-      expect(Utils::ActivityLog).to have_received(:produce).with(parent_plan, "plan.updated", any_args).once
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(plan, "plan.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("plan.updated").with(parent_plan).after_commit.once
+      expect(Utils::ActivityLog).not_to have_produced("plan.updated").with(plan)
     end
 
     it "calls both create and update services" do

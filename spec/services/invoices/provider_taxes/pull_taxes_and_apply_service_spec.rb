@@ -955,16 +955,16 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         let(:service_call) { pull_taxes_service.call }
       end
 
-      it "enqueues a SendWebhookJob" do
-        expect do
-          pull_taxes_service.call
-        end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
-      end
-
-      it "produces an activity log" do
-        described_class.call(invoice:)
-
-        expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last,
+        before_commit: [
+          SendWebhookJob,
+          Utils::ActivityLog,
+          Invoices::GenerateDocumentsJob,
+          Integrations::Aggregator::Invoices::CreateJob,
+          Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+          Invoices::Payments::CreateService
+        ] do
+        let(:publish_call) { pull_taxes_service.call }
       end
 
       it "does not enqueue invoice.ready_to_finalize" do
@@ -1060,6 +1060,67 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             expect(result.invoice.total_amount_cents).to eq(3_350)
             expect(result.invoice.credits.count).to eq(0)
           end
+        end
+      end
+
+      context "when the invoice is a one-off with a payment method and no automatic payment" do
+        let(:payment_method) { create(:payment_method, organization:, customer:) }
+        let(:add_on) { create(:add_on, organization:, amount_cents: 2_000) }
+
+        let(:invoice) do
+          create(
+            :invoice,
+            :pending,
+            :with_tax_error,
+            customer:,
+            billing_entity:,
+            organization:,
+            invoice_type: :one_off,
+            currency: "EUR",
+            tax_status: "pending",
+            issuing_date: Time.zone.at(timestamp).to_date,
+            payment_method:,
+            skip_automatic_payment: true
+          )
+        end
+
+        let(:fee_subscription) { nil }
+        let(:fee_charge) { nil }
+
+        let(:fee_add_on) do
+          create(
+            :fee,
+            invoice:,
+            add_on:,
+            fee_type: :add_on,
+            invoiceable: add_on,
+            subscription: nil,
+            amount_cents: 2_000
+          )
+        end
+
+        let(:body) do
+          path = Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response_multiple_fees.json")
+          response = JSON.parse(File.read(path))
+          fee_response = response["succeededInvoices"].first["fees"].first
+          response["succeededInvoices"].first["fees"] = [fee_response.merge("item_id" => fee_add_on.id)]
+
+          response.to_json
+        end
+
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+        # Current behaviour: unlike the one-off creation and VIES services, this service sends
+        # `invoice.created` and ignores both the payment method and `skip_automatic_payment`.
+        it "sends invoice.created and requests a payment without the payment method" do
+          result = pull_taxes_service.call
+
+          expect(result.invoice).to be_finalized
+          expect(result.invoice).to have_attributes(fees_amount_cents: 2_000, taxes_amount_cents: 200, total_amount_cents: 2_200)
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.one_off_created", Invoice)
+          expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::Payments::CreateService).to have_received(:call_async).with(invoice: result.invoice).once
         end
       end
 
@@ -1371,6 +1432,22 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(result).to be_success
           expect(result.invoice).to have_attributes(status: "draft", total_amount_cents: 0)
           expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when the customer skips zero amount invoices" do
+        let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+        it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
+          result = pull_taxes_service.call
+
+          expect(result.invoice).to be_closed
+          expect(SendWebhookJob).not_to have_been_enqueued
+          expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+          expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
         end
       end
     end
@@ -1787,6 +1864,39 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
           expect(wallet_transaction.reload).to be_pending
         end
 
+        context "when the customer's day changes" do
+          let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/Los_Angeles") }
+          let(:retried_on) { Date.new(2026, 12, 4) }
+
+          # 23:59:59 on December 4 in Los Angeles.
+          around { |example| travel_to(Time.utc(2026, 12, 5, 7, 59, 59)) { example.run } }
+
+          before { invoice.update!(issuing_date: retried_on, payment_due_date: retried_on + 30.days, net_payment_term: 30) }
+
+          it "keeps the day sent to the provider when midnight falls before its answer" do
+            stub_nango_action(lambda { |_request|
+              travel 2.seconds
+              {status: 200, body:}
+            })
+            perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { described_class.call!(invoice:) }
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-04", "tax_date" => "2026-12-04")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 4), payment_due_date: Date.new(2027, 1, 3) # Dec 4 + net 30
+            )
+          end
+
+          it "taxes and dates the purchase on the job's day when midnight falls before the job" do
+            travel 2.seconds
+            perform_enqueued_jobs(only: Invoices::FinalizeCreditPurchaseJob) { described_class.call!(invoice:) }
+
+            expect(nango_action_payloads.sole.dig("input", 0)).to include("issuing_date" => "2026-12-05", "tax_date" => "2026-12-05")
+            expect(invoice.reload).to have_attributes(
+              status: "finalized", issuing_date: Date.new(2026, 12, 5), payment_due_date: Date.new(2027, 1, 4) # Dec 5 + net 30
+            )
+          end
+        end
+
         it "finalizes the purchase in a job once the taxes commit" do
           expect { pull_taxes_service.call }
             .to have_enqueued_job_after_commit(Invoices::FinalizeCreditPurchaseJob).with(invoice).exactly(:once)
@@ -1812,12 +1922,12 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
             File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json"))
           end
 
-          it "closes the invoice and fails the entry" do
+          it "keeps the invoice visible as failed and fails the entry" do
             expect { pull_taxes_service.call }
               .to not_have_enqueued_job(Invoices::FinalizeCreditPurchaseJob)
               .and not_have_enqueued_job(Invoices::Payments::CreateJob)
 
-            expect(invoice.reload).to have_attributes(status: "closed", tax_status: "failed")
+            expect(invoice.reload).to have_attributes(status: "failed", tax_status: "failed")
             expect(wallet_transaction.reload).to be_failed
           end
         end

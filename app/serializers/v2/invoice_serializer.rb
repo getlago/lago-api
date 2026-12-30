@@ -15,6 +15,7 @@ module V2
     expandable :contracts, serializer: ::V2::ContractSerializer, webhooks: true
     expandable :applied_invoice_custom_sections, serializer: ::V2::Invoices::AppliedInvoiceCustomSectionSerializer, webhooks: true
     expandable :error_details, serializer: ::V2::ErrorDetailSerializer, webhooks: true
+    expandable :applied_wallet_credits, serializer: ::V2::Invoices::AppliedWalletCreditSerializer
 
     def webhook_includes = model.credit_purchase? ? [:fees, *super] : super
 
@@ -81,6 +82,10 @@ module V2
 
     def error_details
       model.error_details.order(:created_at, :id)
+    end
+
+    def applied_wallet_credits
+      InvoiceAppliedWalletCreditsQuery.call!(invoice: model).applied_wallet_credits
     end
   end
 end

@@ -6,6 +6,8 @@ module Contracts
   # active when its start has arrived, pending when it starts in the future
   # — lifecycle state lives in the status, the dates only carry the window.
   # A draft stays a draft whatever its start date, until it is published.
+  # The contract follows its plan unless sync_from_plan is false: it then keeps
+  # its own copy of everything the plan has, and takes nothing from it afterwards.
   class CreateService < BaseService
     include CustomerTimezone
     include SettingsResolvable
@@ -26,6 +28,11 @@ module Contracts
 
       if params[:plan_code].present? && catalog_plan.nil?
         return result.not_found_failure!(resource: "plan")
+      end
+
+      # A null one means omitted, as the status. Without a plan there is nothing to follow.
+      if !params[:sync_from_plan].nil? && (requested_sync_from_plan.nil? || (requested_sync_from_plan && catalog_plan.nil?))
+        return result.single_validation_failure!(field: :sync_from_plan, error_code: "value_is_invalid")
       end
 
       # Date columns: a malformed value would silently cast to nil instead of
@@ -63,8 +70,12 @@ module Contracts
 
       ActiveRecord::Base.transaction do
         Customers::LockService.call!(customer:, scope: :billing_schedule) do
-          # Waits for a deletion of the plan, which locks it FOR UPDATE. Other contracts and plan edits do not wait.
-          lock_plan!(catalog_plan, lock: "FOR KEY SHARE") if catalog_plan
+          lock_plan_for_contract!(synced: sync_from_plan?) if catalog_plan
+
+          # Compared on the locked plan. A null currency means omitted, as the status.
+          if catalog_plan && !params[:currency].nil? && params[:currency] != catalog_plan.currency
+            result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match").raise_if_error!
+          end
 
           # One live agreement per external id. Replacement flows (upgrade,
           # downgrade, renewal) will create their pending sibling explicitly when
@@ -78,6 +89,7 @@ module Contracts
           contract = organization.contracts.new(
             customer:,
             catalog_plan:,
+            sync_from_plan: (sync_from_plan? if catalog_plan),
             external_id: params[:external_id],
             code: params[:code],
             name: params[:name],
@@ -87,11 +99,17 @@ module Contracts
             status: draft? ? :draft : :pending
           )
           apply_settings(contract)
+          # Another request may have set the customer's currency since it was loaded.
+          customer.lock!("FOR NO KEY UPDATE") if customer.currency.nil?
+          contract.currency = currency_for(contract)
           contract.save!
+          # As for subscriptions, a customer without a currency takes its first contract's. Another one keeps its own.
+          Customers::UpdateCurrencyService.call!(customer:, currency: contract.currency)
           InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)
-          Contracts::ApplyTaxesService.call!(contract:, tax_codes: params[:tax_codes]) unless params[:tax_codes].nil?
+          Contracts::ApplyTaxesService.call!(contract:, tax_codes:) unless tax_codes.nil?
 
           if contract.catalog_plan
+            Contracts::MaterializeEntitlementsService.call!(contract:) unless contract.sync_from_plan?
             # Activation initializes the clocks itself when the contract is due.
             reset_billing_clock = !contract.activation_due?(at: Time.current)
             Contracts::MaterializeRateCardsService.call!(contract:, reset_billing_clock:)
@@ -130,6 +148,26 @@ module Contracts
 
     def catalog_plan
       @catalog_plan ||= organization.catalog_plans.find_by(code: params[:plan_code])
+    end
+
+    def sync_from_plan?
+      requested_sync_from_plan != false
+    end
+
+    def tax_codes
+      if !params[:tax_codes].nil? || catalog_plan.nil? || sync_from_plan?
+        params[:tax_codes]
+      else
+        plan_tax_codes
+      end
+    end
+
+    # The customer's currency is only a default, for a contract without a plan nor a requested currency.
+    def currency_for(contract)
+      return catalog_plan.currency if catalog_plan
+      return params[:currency] unless params[:currency].nil?
+
+      customer.currency || contract.applicable_billing_entity.default_currency
     end
 
     def draft?
