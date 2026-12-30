@@ -2665,6 +2665,7 @@ type ContractWalletTransaction {
   allocationType: WalletCreditAllocationTriggerEnum
   createdAt: ISO8601DateTime!
   creditAllocationCode: String
+  creditAllocationDeletedAt: ISO8601DateTime
   creditAllocationId: ID
 
   """

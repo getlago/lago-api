@@ -20,6 +20,7 @@ module Types
       field :wallet_id, ID, null: false, method: :catalog_wallet_id
 
       field :credit_allocation_code, String, null: true
+      field :credit_allocation_deleted_at, GraphQL::Types::ISO8601DateTime, null: true
       field :credit_allocation_id, ID, null: true
 
       field :allocation_type, Types::CatalogWallets::CreditAllocations::TriggerEnum, null: true
@@ -52,6 +53,10 @@ module Types
       # The association keeps a removed allocation, so its code still resolves.
       def credit_allocation_code
         credit_allocation&.code
+      end
+
+      def credit_allocation_deleted_at
+        credit_allocation&.deleted_at
       end
 
       def credit_amount
