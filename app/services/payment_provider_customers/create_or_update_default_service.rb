@@ -17,7 +17,11 @@ module PaymentProviderCustomers
       @params = params || {}
       @new_customer = new_customer
       @api_version = api_version
+
       @old_connection = customer.provider_customer
+      @old_payment_provider_type = customer.payment_provider
+
+      @new_payment_provider = find_payment_provider
 
       super
     end
@@ -41,7 +45,7 @@ module PaymentProviderCustomers
 
     private
 
-    attr_reader :customer, :params, :new_customer, :api_version, :old_connection
+    attr_reader :customer, :params, :new_customer, :api_version, :old_connection, :new_payment_provider, :old_payment_provider_type
     alias new_customer? new_customer
 
     def multi_connection?
@@ -49,29 +53,32 @@ module PaymentProviderCustomers
     end
 
     def new_connection?
-      customer.provider_customer&.provider_customer_id.nil? &&
-        (params[:sync_with_provider] || params[:provider_customer_id].present?)
+      customer.provider_customer&.provider_customer_id.nil? && sync_connetion?
     end
 
     def remove_connection?
       customer.provider_customer && params.key?(:payment_provider) && params[:payment_provider].nil?
     end
 
+    def upsert_connection?
+      type_present = params.key?(:payment_provider) && params[:payment_provider].present?
+      code_present = params.key?(:payment_provider_code) && params[:payment_provider_code].present?
+
+      type_present || code_present || sync_connetion? || params[:provider_payment_methods].present?
+    end
+
+    def sync_connetion?
+      params[:sync_with_provider] || params[:provider_customer_id].present?
+    end
+
     def upsert_connection
-      return if params[:payment_provider].nil?
-      puts "params = #{params}"
+      return unless upsert_connection?
 
-      payment_provider = find_payment_provider
-      puts "payment_provider = #{payment_provider&.attributes}"
-      puts "old_provider = #{old_connection&.payment_provider&.attributes}"
-
-      update_customer(payment_provider)
-      puts "customer = #{customer.payment_provider} - #{customer.payment_provider_code}"
+      update_customer
 
       ActiveRecord::Base.transaction do
         customer.payment_provider_customers.update_all(is_default: false)
-        upsert_provider_customer(payment_provider) if payment_provider
-        puts "connections = #{customer.reload.payment_provider_customers.map { [it.type, it.code] }}"
+        upsert_provider_customer if new_payment_provider
       end
     end
 
@@ -83,25 +90,29 @@ module PaymentProviderCustomers
       ).payment_provider
     end
 
-    def update_customer(payment_provider) 
+    def update_customer
       supported = Customer::PAYMENT_PROVIDERS.include?(params[:payment_provider])
 
-      payment_provider_type = params[:payment_provider] if supported
-      payment_provider_code = if payment_provider
-                                payment_provider.code
-                              elsif supported && params.key?(:payment_provider_code)
-                                params[:payment_provider_code]
-                              end
+      if params.key?(:payment_provider)
+        customer.payment_provider = supported ? params[:payment_provider] : nil
+      end
 
-      customer.update!(payment_provider: payment_provider_type, payment_provider_code:)
+      customer.payment_provider_code = 
+        if new_payment_provider
+          new_payment_provider.code
+        elsif supported && params.key?(:payment_provider_code)
+          params[:payment_provider_code]
+        end
+
+      customer.save!
     end
 
-    def upsert_provider_customer(payment_provider)
+    def upsert_provider_customer
       connection = PaymentProviders::CreateCustomerFactory.new_instance(
-        provider: params[:payment_provider],
+        provider: params[:payment_provider] || old_payment_provider_type,
         customer:,
-        payment_provider_id: payment_provider.id,
-        params: params,
+        payment_provider_id: new_payment_provider.id,
+        params:,
         async: !params[:sync]
       ).call!.provider_customer
 
@@ -109,17 +120,16 @@ module PaymentProviderCustomers
 
       connection.is_default = true
       connection.save!
-      puts "upsert connection: #{connection.attributes}"
     end
 
     def update_connection
       upsert_connection
 
-      UpdateService.call!(customer) if sync_connection?
+      UpdateService.call!(customer) if update_connection?
       discard_old_payment_methods if discard_old_payment_methods?
     end
 
-    def sync_connection?
+    def update_connection?
       if v1?
         customer.provider_customer&.provider_customer_id.present?
       else
@@ -128,17 +138,11 @@ module PaymentProviderCustomers
     end
 
     def discard_old_payment_methods?
-      puts "v1? = #{v1?}"
-      puts "api_context? = #{api_context?}"
-      puts "multi_connection? = #{multi_connection?}"
-      puts "old_connection = #{old_connection&.attributes}"
-      puts "current_connection = #{customer.provider_customer&.attributes}"
-      puts "change = #{old_connection != customer.provider_customer}"
       return false unless v1? || api_context?
       return false if multi_connection? || old_connection.nil?
       return false if customer.provider_customer.nil?
 
-      old_connection != customer.provider_customer
+      old_connection.payment_provider_id != new_payment_provider&.id
     end
 
     def discard_old_payment_methods
