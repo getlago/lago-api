@@ -75,6 +75,42 @@ RSpec.describe PaymentProviders::DestroyService do
       end
     end
 
+    context "with a Stripe invoicing integration" do
+      let(:integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: payment_provider) }
+      let(:other_connection) { create(:stripe_provider, organization:) }
+      let(:other_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
+      let(:other_mapping) { create(:stripe_mapping, integration: other_integration) }
+
+      before do
+        create(:stripe_mapping, integration:)
+        create(:stripe_collection_mapping, integration:)
+        create(:integration_item, integration:)
+        other_mapping
+      end
+
+      it "destroys it with its mappings and items, and keeps the one of another connection" do
+        expect(destroy_service.call).to be_success
+
+        expect(payment_provider.reload).to be_discarded
+        expect(Integrations::StripeInvoicingIntegration.all).to eq([other_integration])
+        expect(IntegrationMappings::BaseMapping.all).to eq([other_mapping])
+        expect(IntegrationCollectionMappings::BaseCollectionMapping.where(integration_id: integration.id)).to be_empty
+        expect(IntegrationItem.where(integration_id: integration.id)).to be_empty
+      end
+
+      context "when the payment provider is not a Stripe connection" do
+        let(:payment_provider) { create(:adyen_provider, organization:) }
+        let(:integration) { create(:stripe_invoicing_integration, organization:) }
+
+        it "keeps the invoicing integrations of the organization" do
+          expect(destroy_service.call).to be_success
+
+          expect(payment_provider.reload).to be_discarded
+          expect(Integrations::StripeInvoicingIntegration.all).to match_array([integration, other_integration])
+        end
+      end
+    end
+
     context "when payment provider is not found" do
       let(:payment_provider) { nil }
 

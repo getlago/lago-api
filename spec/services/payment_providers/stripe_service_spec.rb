@@ -365,6 +365,91 @@ RSpec.describe PaymentProviders::StripeService do
       end
     end
 
+    it "creates the invoicing integration of a connection created with invoice in Stripe" do
+      result = stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:, invoice_in_stripe: true)
+
+      expect(Integrations::StripeInvoicingIntegration.sole).to have_attributes(
+        organization_id: organization.id,
+        code: "stripe-invoicing-#{result.stripe_provider.id}",
+        name:,
+        payment_provider_id: result.stripe_provider.id
+      )
+    end
+
+    it "creates no invoicing integration for a connection created without invoice in Stripe" do
+      expect(stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:)).to be_success
+
+      expect(Integrations::StripeInvoicingIntegration.count).to eq(0)
+    end
+
+    context "with the invoicing integration of an existing provider" do
+      let(:stripe_provider) { create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456") }
+      let(:other_connection) { create(:stripe_provider, organization:) }
+      let(:other_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
+
+      before do
+        stripe_provider
+        other_integration
+      end
+
+      def update(**args)
+        stripe_service.create_or_update(id: stripe_provider.id, organization_id: organization.id, **args)
+      end
+
+      it "creates it once when the option is turned on" do
+        expect(update(invoice_in_stripe: true)).to be_success
+        expect(update(invoice_in_stripe: true)).to be_success
+        expect(update(supports_3ds: true)).to be_success
+
+        expect(Integrations::StripeInvoicingIntegration.where.not(id: other_integration.id).sole).to have_attributes(
+          organization_id: organization.id,
+          code: "stripe-invoicing-#{stripe_provider.id}",
+          name:,
+          payment_provider_id: stripe_provider.id
+        )
+      end
+
+      it "does not create it while the option is off" do
+        expect(update(name: "Renamed")).to be_success
+        expect(update(invoice_in_stripe: false)).to be_success
+
+        expect(Integrations::StripeInvoicingIntegration.all).to eq([other_integration])
+      end
+
+      context "when the option is already on and the connection has no row" do
+        let(:stripe_provider) { create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", invoice_in_stripe: true) }
+
+        it "creates it on a save that does not send the option" do
+          expect(update(supports_3ds: true)).to be_success
+
+          expect(stripe_provider.invoicing_integration).to have_attributes(code: "stripe-invoicing-#{stripe_provider.id}", name:)
+        end
+      end
+
+      context "when the option is on" do
+        let(:stripe_provider) { create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", invoice_in_stripe: true) }
+        let(:integration) { create(:stripe_invoicing_integration, organization:, stripe_provider:) }
+        let(:mapping) { create(:stripe_mapping, integration:) }
+
+        before { mapping }
+
+        it "keeps it and its mappings when the option is turned off" do
+          expect(update(invoice_in_stripe: false)).to be_success
+
+          expect(stripe_provider.reload.invoicing_integration).to eq(integration)
+          expect(integration.integration_mappings).to eq([mapping])
+        end
+
+        it "finds it with its mappings when the option is turned on again" do
+          expect(update(invoice_in_stripe: false)).to be_success
+
+          expect(update(invoice_in_stripe: true)).to be_success
+          expect(Integrations::StripeInvoicingIntegration.all).to match_array([integration, other_integration])
+          expect(integration.integration_mappings).to eq([mapping])
+        end
+      end
+    end
+
     context "when invoice in Stripe changes on an existing provider" do
       let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
       let(:stripe_provider) do
