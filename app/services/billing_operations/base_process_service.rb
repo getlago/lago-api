@@ -364,10 +364,8 @@ module BillingOperations
     end
 
     def finalize_generating_invoices(operations: [])
-      invoice_ids = customer.billing_operations.completed.where(organization_id: customer.organization_id)
-        .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
-
-      invoices = customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids).to_a
+      invoices = customer.invoices.where(organization_id: customer.organization_id)
+        .ready_for_contract_finalization.merge(customer.billing_operations).to_a
       # Number a retried invoice by the date it will carry, not its original projection.
       invoices.sort_by! do |invoice|
         date = invoice.contract? ? invoice.issuing_date_on_finalization : invoice.issuing_date

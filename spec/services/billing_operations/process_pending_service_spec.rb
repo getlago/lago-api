@@ -60,6 +60,41 @@ RSpec.describe BillingOperations::ProcessPendingService do
     end
   end
 
+  context "when billing is paused while the worker waits for the customer lock", transaction: false do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :self_serve) }
+    let(:actor) { create(:user, cs_admin: true) }
+
+    it "leaves the renewal and units change unbilled" do
+      waiting = Queue.new
+      worker = nil
+      Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
+        worker = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do |connection|
+            worker_customer = Customer.includes(:organization).find(customer.id)
+            listener = lambda do |event|
+              waiting << true if event.payload[:connection] == connection && event.payload[:sql].include?("pg_try_advisory_lock")
+            end
+            ActiveSupport::Notifications.subscribed(listener, "sql.active_record") do
+              described_class.call!(customer: worker_customer, timestamp:)
+            end
+          end
+        end
+
+        expect(waiting.pop(timeout: 5)).to be(true)
+        Organizations::DeactivateService.call!(organization:, actor:, reason: "payment_overdue")
+      end
+
+      Timeout.timeout(10) { worker.value }
+      expect(Invoice.where(organization:)).to be_empty
+      expect(periodic.reload.processed_at).to be_nil
+      expect(change.reload.processed_at).to be_nil
+    ensure
+      worker.kill.join(1) if worker&.alive?
+    end
+  end
+
   context "when the organization requests deletion before the next renewal" do
     let(:next_cycle) { Time.utc(2026, 2, 1) }
     let(:change_time) { next_cycle - 10.minutes }

@@ -69,9 +69,9 @@ RSpec.describe Clock::RetryGeneratingContractInvoicesJob, job: true do
 
         context "when the second batch times out" do
           before do
-            completed = BillingOperation.completed
-            allow(BillingOperation).to receive(:completed).and_invoke(
-              -> { completed },
+            eligible = Invoice.ready_for_contract_finalization
+            allow(Invoice).to receive(:ready_for_contract_finalization).and_invoke(
+              -> { eligible },
               -> { raise ActiveRecord::StatementTimeout }
             )
           end

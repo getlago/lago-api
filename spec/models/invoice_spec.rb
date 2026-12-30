@@ -32,6 +32,9 @@ RSpec.describe Invoice do
       expect(invoice).to have_one_attached(:file)
       expect(invoice).to have_one_attached(:xml_file)
       expect(invoice).to have_many(:billing_operations)
+      expect(described_class.reflect_on_association(:completed_billing_operations)).to have_attributes(
+        macro: :has_many, klass: BillingOperation, active_record_primary_key: %w[id organization_id], foreign_key: %w[invoice_id organization_id]
+      )
       expect(invoice).to have_many(:contract_fees).class_name("Fee")
       expect(invoice).to have_many(:catalog_fees).class_name("Fee")
       expect(invoice).to have_one(:purchased_catalog_wallet_transaction).class_name("CatalogWalletTransaction").inverse_of(:invoice)
@@ -952,6 +955,39 @@ RSpec.describe Invoice do
 
     it "returns only the invoices that are ready for refresh" do
       expect(described_class.ready_to_be_refreshed.pluck(:id)).to include(invoices[0].id)
+    end
+  end
+
+  describe ".generating_for_contract_billing" do
+    let(:contract_invoice) { create(:invoice, :generating, invoice_type: :contract) }
+    let(:advance_invoice) { create(:invoice, :generating, invoice_type: :advance_charges) }
+
+    before do
+      contract_invoice
+      advance_invoice
+      create(:invoice, :generating, invoice_type: :subscription)
+      create(:invoice, status: :finalized, invoice_type: :contract)
+    end
+
+    it "returns only generating contract and advance charge invoices" do
+      expect(described_class.generating_for_contract_billing).to match_array([contract_invoice, advance_invoice])
+    end
+  end
+
+  describe ".ready_for_contract_finalization" do
+    let(:customer) { create(:customer, organization:) }
+    let(:contract) { create(:contract, customer:, organization:) }
+    let(:card) { create(:contract_rate_card, contract:, organization:) }
+    let(:invoice) { create(:invoice, :generating, customer:, invoice_type: :contract) }
+    let(:pending_invoice) { create(:invoice, :generating, customer:, invoice_type: :contract) }
+
+    before do
+      create_list(:billing_operation, 2, organization:, contract_rate_card: card, invoice:, processed_at: Time.current)
+      create(:billing_operation, organization:, contract_rate_card: card, invoice: pending_invoice)
+    end
+
+    it "returns the invoice once when multiple operations have completed" do
+      expect(described_class.ready_for_contract_finalization).to eq([invoice])
     end
   end
 

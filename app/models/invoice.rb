@@ -121,6 +121,8 @@ class Invoice < ApplicationRecord
     inverse_of: :invoice
   has_many :invoice_subscriptions
   has_many :billing_operations
+  has_many :completed_billing_operations, -> { completed }, class_name: "BillingOperation",
+    primary_key: %i[id organization_id], foreign_key: %i[invoice_id organization_id]
   has_many :contracts, -> { distinct }, through: :contract_fees
   has_many :subscriptions, through: :invoice_subscriptions
   has_many :plans, through: :subscriptions
@@ -167,6 +169,8 @@ class Invoice < ApplicationRecord
   # A failed credit purchase is retried by hand only.
   scope :retryable_in_batch, -> { failed.where.not(invoice_type: :credit_purchase) }
   scope :ready_to_be_finalized, -> { draft.where("COALESCE(expected_finalization_date, issuing_date) <= ?", Time.current.to_date) }
+  scope :generating_for_contract_billing, -> { generating.where(invoice_type: %i[advance_charges contract]) }
+  scope :ready_for_contract_finalization, -> { generating_for_contract_billing.joins(:completed_billing_operations).distinct }
 
   scope :created_before,
     lambda { |invoice|
