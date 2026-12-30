@@ -25,6 +25,24 @@ RSpec.describe Integrations::BaseIntegration do
 
   it { expect(described_class.table_name).to eq("integrations") }
 
+  describe "Scopes" do
+    describe ".user_managed" do
+      let(:organization) { create(:organization) }
+      let(:netsuite_integration) { create(:netsuite_integration, organization:) }
+      let(:agent_storefront_integration) { create(:agent_storefront_integration, organization:) }
+
+      before do
+        netsuite_integration
+        agent_storefront_integration
+        create(:stripe_invoicing_integration, organization:)
+      end
+
+      it "leaves out the Stripe invoicing integration" do
+        expect(described_class.user_managed).to match_array([netsuite_integration, agent_storefront_integration])
+      end
+    end
+  end
+
   describe ".secrets_json" do
     it { expect(integration.secrets_json).to eq(secrets) }
   end

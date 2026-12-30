@@ -117,4 +117,23 @@ RSpec.describe Resolvers::IntegrationResolver do
       )
     end
   end
+
+  context "with a Stripe invoicing integration" do
+    let(:stripe_invoicing_integration) { create(:stripe_invoicing_integration, organization:) }
+
+    it "returns an error" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {integrationId: stripe_invoicing_integration.id}
+      )
+
+      expect_graphql_error(
+        result:,
+        message: "Resource not found"
+      )
+    end
+  end
 end

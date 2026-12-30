@@ -253,4 +253,41 @@ RSpec.describe Resolvers::IntegrationsResolver do
       expect(integrations_response["metadata"]["totalCount"]).to eq(1)
     end
   end
+
+  context "with a Stripe invoicing integration" do
+    let(:query) do
+      <<~GQL
+        query {
+          integrations(limit: 5) {
+            collection {
+              __typename
+              ... on NetsuiteIntegration { id }
+              ... on XeroIntegration { id }
+            }
+            metadata { totalCount }
+          }
+        }
+      GQL
+    end
+
+    before { create(:stripe_invoicing_integration, organization:) }
+
+    it "leaves it out of the list" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:
+      )
+
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["integrations"]["collection"]).to match_array(
+        [
+          {"__typename" => "NetsuiteIntegration", "id" => netsuite_integration.id},
+          {"__typename" => "XeroIntegration", "id" => xero_integration.id}
+        ]
+      )
+      expect(result["data"]["integrations"]["metadata"]["totalCount"]).to eq(2)
+    end
+  end
 end

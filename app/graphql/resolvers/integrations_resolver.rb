@@ -16,7 +16,7 @@ module Resolvers
     type Types::Integrations::Object.collection_type, null: true
 
     def resolve(types: nil, page: nil, limit: nil)
-      scope = current_organization.integrations.page(page).per(limit)
+      scope = current_organization.integrations.user_managed.page(page).per(limit)
       scope = scope.where(type: types(types)) if types.present?
       scope
     end
