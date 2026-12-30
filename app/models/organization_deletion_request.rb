@@ -72,7 +72,7 @@ class OrganizationDeletionRequest < ApplicationRecord
     CreditNote.finalized
       .where(organization_id: organization_ids, refund_status: :pending, created_at: (purge_at - UNSENT_REFUND_WINDOW)..)
       .where.missing(:refunds)
-      .joins(:invoice).where(invoices: {payment_dispute_lost_at: nil})
+      .joins(:invoice).where(invoices: {payment_status: :succeeded, payment_dispute_lost_at: nil})
       .find_each.any? { sent_by_job?(it) }
   end
 

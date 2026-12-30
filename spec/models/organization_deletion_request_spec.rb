@@ -202,7 +202,8 @@ RSpec.describe OrganizationDeletionRequest do
 
     context "with a refund not sent to the payment provider yet" do
       let(:customer) { create(:customer, organization:) }
-      let(:invoice) { create(:invoice, organization:, customer:, payment_status: :succeeded, payment_dispute_lost_at:) }
+      let(:invoice) { create(:invoice, organization:, customer:, payment_status:, payment_dispute_lost_at:) }
+      let(:payment_status) { :succeeded }
       let(:payment_dispute_lost_at) { nil }
       let(:payment_provider) { create(:stripe_provider, organization:) }
       let(:payment_attributes) { {payment_provider:} }
@@ -243,6 +244,12 @@ RSpec.describe OrganizationDeletionRequest do
 
       context "when the provider has no refund job" do
         let(:payment_provider) { create(:cashfree_provider, organization:) }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+      end
+
+      context "when the invoice is not fully paid, as no job is enqueued" do
+        let(:payment_status) { :pending }
 
         it { expect(deletion_request.hold_reason).to be_nil }
       end
