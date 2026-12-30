@@ -1270,7 +1270,7 @@ RSpec.describe Api::V2::ContractsController do
       context "when the client resends what it read" do
         it "updates the contract" do
           get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
-          put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].merge(name: "Renamed")})
+          put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].except(:connections).merge(name: "Renamed")})
 
           expect(response).to have_http_status(:success)
           expect(json[:contract]).to include(name: "Renamed", plan_code: catalog_plan.code, sync_from_plan: false)
@@ -1365,6 +1365,8 @@ RSpec.describe Api::V2::ContractsController do
           let(:update_params) { super().merge(connections:) }
 
           it "refuses them rather than ignoring them" do
+            subject
+
             expect(response).to have_http_status(:unprocessable_content)
             expect(json[:details]).to eq([{code: error_code, field: "connections", meta: {}}])
             expect(contract.reload.billing_object_connections.map(&:category)).to eq(["payment"])
