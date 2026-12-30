@@ -359,10 +359,9 @@ RSpec.describe PaymentProviders::StripeService do
           .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
       end
 
-      it "does not refresh the webhook endpoint when the value is unchanged" do
-        expect(update(invoice_in_stripe: false)).to be_success
-
-        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+      it "refreshes the webhook endpoint again when the value is sent unchanged" do
+        expect { update(invoice_in_stripe: false) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
       end
 
       it "does not refresh the webhook endpoint when the option is not sent" do

@@ -72,7 +72,10 @@ module PaymentProviders
           end
 
           webhook_events_changed = stripe_provider.webhook_events != webhook_events_before
-          if (code_changed || webhook_events_changed) && !secret_key_changed
+          # The option sent again, even unchanged, sends the endpoint again: after a refresh that Stripe refused,
+          # saving once more is how the endpoint gets its events.
+          option_sent = args.key?(:invoice_in_stripe)
+          if (code_changed || webhook_events_changed || option_sent) && !secret_key_changed
             # Until this job is processed, the webhook endpoint returns a 400 error after a code change, and keeps
             # its previous events after a change of its events.
             # A new key goes through RotateKeyWebhookJob, which also sets the URL built from the new code and the events.
