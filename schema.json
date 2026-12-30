@@ -42424,12 +42424,6 @@
               "deprecationReason": null
             },
             {
-              "name": "persisted_recurring_values",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
               "name": "skip_recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
@@ -42485,12 +42479,6 @@
             },
             {
               "name": "sso_cross_organization_sessions",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
-              "name": "recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null

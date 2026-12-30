@@ -42,10 +42,6 @@ charge_filters_single_scan:
   description: "Aggregate every filter of a count or sum charge in one ClickHouse read instead of one read per filter"
   owners: ["@jdenquin"]
 
-persisted_recurring_values:
-  description: "No longer read: snapshots are read unless skip_recurring_aggregation_snapshots is on. Removed in the next release"
-  owners: ["@vincent-pochet"]
-
 skip_recurring_aggregation_snapshots:
   description: "Opt an organization out of recurring aggregation snapshots: invoices neither write nor read them and recurring aggregations scan the full event history (a manual backfill still writes)"
   owners: ["@vincent-pochet"]
@@ -85,10 +81,6 @@ incremental_charge_cache:
 sso_cross_organization_sessions:
   description: "Keep the former Okta and Entra ID scope between flagged organizations: each accepts SSO sessions from the others' integrations, and its own integration signs in users who are not members yet, even when it does not allow the login method itself"
   owners: ["@jdenquin", "@vincent-pochet"]
-
-recurring_aggregation_snapshots:
-  description: "No longer read: snapshots are written unless skip_recurring_aggregation_snapshots is on. Removed in the next release"
-  owners: ["@vincent-pochet"]
 
 catalog_wallets:
   description: "Enable contract wallets (prepaid credit owned by a contract) on the v2 API, on top of product_catalog"
