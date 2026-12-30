@@ -51,6 +51,8 @@ module Organizations
     end
 
     def settle(pause)
+      # First, as the new plan can also have ended during the pause.
+      apply_downgrades(pause)
       # The clock only ends a subscription on its end date. Its final invoice fell in the pause, but the days the
       # customer paid in advance after the end are still credited. One that never started is canceled.
       end_subscriptions(pause.started_at..pause.ended_at, on_termination_invoice: :skip)
@@ -72,6 +74,17 @@ module Organizations
       end
 
       end_subscriptions(reactivated_at..now)
+    end
+
+    def apply_downgrades(pause)
+      organization.subscriptions.active.where(id: organization.subscriptions.pending.select(:previous_subscription_id))
+        .find_each do |subscription|
+          attempt do
+            Subscriptions::SkipPausedDowngradeService.call(
+              subscription:, paused_from: pause.started_at, paused_until: pause.ended_at
+            )
+          end
+        end
     end
 
     def end_subscriptions(window, **options)

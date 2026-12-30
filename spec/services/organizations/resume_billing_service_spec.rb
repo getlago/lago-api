@@ -65,6 +65,23 @@ RSpec.describe Organizations::ResumeBillingService do
       end
     end
 
+    context "when its downgrade was due during the pause" do
+      let(:ending_at) { nil }
+      let(:downgrade) do
+        create(:subscription, :pending, :calendar, organization:, customer:, plan: create(:plan, organization:, amount_cents: 310, interval: "monthly"),
+          previous_subscription: subscription, external_id: subscription.external_id, subscription_at: Time.utc(2025, 12, 1),
+          created_at: Time.utc(2026, 1, 10), ending_at: Time.utc(2026, 2, 20))
+      end
+
+      before { downgrade }
+
+      it "switches the plans first, then ends the new subscription" do
+        expect { result }.not_to have_enqueued_job(BillSubscriptionJob)
+        expect(subscription.reload).to have_attributes(status: "terminated", terminated_at: Time.utc(2026, 2, 1))
+        expect(downgrade.reload).to have_attributes(status: "terminated", terminated_at: Time.utc(2026, 2, 20))
+      end
+    end
+
     context "when it never started" do
       let(:status) { :pending }
 

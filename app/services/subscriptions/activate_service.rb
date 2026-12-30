@@ -4,9 +4,11 @@ module Subscriptions
   class ActivateService < BaseService
     Result = BaseResult[:subscription]
 
-    def initialize(subscription:, timestamp: Time.current)
+    # without_invoice: switches the plans of a downgrade that fell due while the organization was deactivated
+    def initialize(subscription:, timestamp: Time.current, without_invoice: false)
       @subscription = subscription
       @timestamp = timestamp
+      @without_invoice = without_invoice
       super
     end
 
@@ -30,7 +32,7 @@ module Subscriptions
 
     private
 
-    attr_reader :subscription, :timestamp
+    attr_reader :subscription, :timestamp, :without_invoice
 
     def gate_subscription
       subscription.mark_as_incomplete!(timestamp)
@@ -48,10 +50,10 @@ module Subscriptions
     def activate_subscription
       return if subscription.incomplete? && subscription.activation_rules.rejected.exists?
 
-      if upgrade?
-        activate_for_upgrade
-      elsif downgrade?
+      if without_invoice || downgrade?
         activate_for_downgrade
+      elsif upgrade?
+        activate_for_upgrade
       else
         activate_standalone
       end
@@ -119,7 +121,7 @@ module Subscriptions
         enqueue_gating_catch_up_jobs if from_incomplete
       end
 
-      bill_rotation_subscriptions(billable_subscriptions, billing_at: timestamp)
+      bill_rotation_subscriptions(billable_subscriptions, billing_at: timestamp) unless without_invoice
     end
 
     def activate_standalone
