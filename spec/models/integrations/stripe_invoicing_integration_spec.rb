@@ -29,6 +29,31 @@ RSpec.describe Integrations::StripeInvoicingIntegration do
 
   describe "validations" do
     it { is_expected.to validate_presence_of(:payment_provider_id) }
+
+    describe "code validation" do
+      it "accepts the code of its connection" do
+        expect(integration.code).to eq("stripe-invoicing-#{stripe_provider.id}")
+        expect(integration).to be_valid
+      end
+
+      context "with another code" do
+        before { integration.code = "stripe-invoicing" }
+
+        it "is refused" do
+          expect(integration).not_to be_valid
+          expect(integration.errors.where(:code, :inclusion)).to be_present
+        end
+      end
+
+      context "with the code of another connection" do
+        before { integration.code = "stripe-invoicing-#{create(:stripe_provider, organization:).id}" }
+
+        it "is refused" do
+          expect(integration).not_to be_valid
+          expect(integration.errors.where(:code, :inclusion)).to be_present
+        end
+      end
+    end
   end
 
   describe "#stripe_provider" do

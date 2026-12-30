@@ -8,6 +8,12 @@ module Integrations
     scope :for_payment_provider, ->(provider) { where("settings->>'payment_provider_id' = ?", provider.id) }
 
     validates :payment_provider_id, presence: true
+    # A connection has one row: its code comes from the connection, and the unique index on the code holds the rule.
+    validates :code, inclusion: {in: ->(integration) { [code_for(integration.payment_provider_id)] }}
+
+    def self.code_for(payment_provider_id)
+      "stripe-invoicing-#{payment_provider_id}"
+    end
 
     def stripe_provider
       organization&.stripe_payment_providers&.find_by(id: payment_provider_id)

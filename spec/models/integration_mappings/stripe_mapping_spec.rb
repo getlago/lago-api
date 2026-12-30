@@ -13,7 +13,7 @@ RSpec.describe IntegrationMappings::StripeMapping do
         expect(mapping).to be_valid
       end
 
-      %w[AddOn BillableMetric].each do |refused_type|
+      (IntegrationMappings::BaseMapping::MAPPABLE_TYPES.map(&:to_s) - %w[Product]).each do |refused_type|
         context "with a #{refused_type}" do
           let(:mappable_type) { refused_type }
 
