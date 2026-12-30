@@ -515,6 +515,32 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#awaiting_first_rate_card?" do
+    subject(:contract) { create(:contract, :pending, catalog_plan:) }
+
+    let(:catalog_plan) { nil }
+
+    it "is true without a plan nor a rate card" do
+      expect(contract.awaiting_first_rate_card?).to be(true)
+    end
+
+    it "is false with a rate card, and true again once it is removed" do
+      card = create(:contract_rate_card, contract:)
+      expect(contract.awaiting_first_rate_card?).to be(false)
+
+      card.discard!
+      expect(contract.awaiting_first_rate_card?).to be(true)
+    end
+
+    context "with a plan" do
+      let(:catalog_plan) { create(:catalog_plan) }
+
+      it "is false, even without a rate card" do
+        expect(contract.awaiting_first_rate_card?).to be(false)
+      end
+    end
+  end
+
   describe "#billing_finished?" do
     subject(:contract) { create(:contract, :terminated) }
 
@@ -1016,8 +1042,9 @@ RSpec.describe Contract do
 
     describe ".due_for_activation" do
       let(:timestamp) { Time.zone.parse("2026-09-30T00:00:00Z") }
-      let(:due) { create(:contract, :pending, started_at: timestamp) }
-      let(:not_yet) { create(:contract, :pending, started_at: timestamp + 1.second) }
+      let(:catalog_plan) { create(:catalog_plan) }
+      let(:due) { create(:contract, :pending, catalog_plan:, started_at: timestamp) }
+      let(:not_yet) { create(:contract, :pending, catalog_plan:, started_at: timestamp + 1.second) }
       let(:active) { create(:contract, started_at: timestamp - 1.day) }
 
       before do
@@ -1031,9 +1058,29 @@ RSpec.describe Contract do
       end
 
       it "leaves out a draft whose start has arrived" do
-        create(:contract, :draft, started_at: timestamp - 1.day)
+        create(:contract, :draft, catalog_plan:, started_at: timestamp - 1.day)
 
         expect(described_class.due_for_activation(timestamp)).to eq([due])
+      end
+
+      context "without a plan" do
+        let(:catalog_plan) { nil }
+
+        it "leaves out a contract without any rate card" do
+          expect(described_class.due_for_activation(timestamp)).to be_empty
+        end
+
+        it "returns it once it has a rate card" do
+          create(:contract_rate_card, contract: due)
+
+          expect(described_class.due_for_activation(timestamp)).to eq([due])
+        end
+
+        it "leaves it out when its rate cards were removed" do
+          create(:contract_rate_card, contract: due).discard!
+
+          expect(described_class.due_for_activation(timestamp)).to be_empty
+        end
       end
 
       context "with sequential scans disabled" do
@@ -1067,6 +1114,19 @@ RSpec.describe Contract do
         create(:contract, :terminated, started_at: timestamp - 1.month, ended_at: timestamp - 1.day)
 
         expect(described_class.due_for_termination(timestamp)).to eq([due])
+      end
+
+      it "returns the ended pending contracts without a plan nor a rate card, which never start" do
+        dates = {started_at: timestamp - 1.month, ended_at: timestamp}
+        waiting = create(:contract, :pending, catalog_plan: nil, **dates)
+        with_removed_card = create(:contract, :pending, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: with_removed_card).discard!
+        create(:contract, :pending, catalog_plan: nil, **dates, ended_at: timestamp + 1.second)
+        create(:contract, :pending, catalog_plan: create(:catalog_plan), **dates)
+        create(:contract, :draft, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: create(:contract, :pending, catalog_plan: nil, **dates))
+
+        expect(described_class.due_for_termination(timestamp)).to match_array([waiting, with_removed_card])
       end
     end
 

@@ -89,11 +89,16 @@ class Contract < ApplicationRecord
 
   # Pending activation candidates whose start has arrived. A date starts at the
   # customer's local midnight. No timezone expression, so the bound stays on
-  # index_contracts_on_started_at_pending.
-  scope :due_for_activation, ->(timestamp) { pending.where(started_at: ..timestamp) }
+  # index_contracts_on_started_at_pending. Leaves out what #awaiting_first_rate_card? holds back.
+  scope :due_for_activation, ->(timestamp) {
+    pending.where(started_at: ..timestamp).where(arel_table[:catalog_plan_id].not_eq(nil).or(rate_cards_exist))
+  }
 
-  # Active contracts whose planned end has arrived, compared as an instant like the start.
-  scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
+  # Active contracts whose planned end has arrived, compared as an instant like the start, and the
+  # pending ones still waiting for their first rate card (#awaiting_first_rate_card?), which never start.
+  scope :due_for_termination, ->(timestamp) {
+    where(ended_at: ..timestamp).merge(active.or(pending.where(catalog_plan_id: nil).where(rate_cards_exist.not)))
+  }
 
   scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
 
@@ -116,6 +121,11 @@ class Contract < ApplicationRecord
     live.where(external_id:)
       .order(Arel.sql("status = 'active' DESC, status = 'pending' DESC"), started_at: :desc, created_at: :desc)
       .first
+  end
+
+  # Correlated condition for the scopes: the contract has a rate card.
+  def self.rate_cards_exist
+    ContractRateCard.where(ContractRateCard.arel_table[:contract_id].eq(arel_table[:id])).arel.exists
   end
 
   # A signed anchor applies in every timezone. Without one, the contract
@@ -162,6 +172,12 @@ class Contract < ApplicationRecord
 
   def activation_due?(at:)
     pending? && started_at.present? && started_at <= at && customer.kept?
+  end
+
+  # An active contract takes no card, so one without a plan nor a card could never be priced once
+  # active. A plan-based contract without cards still starts: its plan can carry only wallets or entitlements.
+  def awaiting_first_rate_card?
+    catalog_plan_id.nil? && applied_rate_cards.none?
   end
 
   # Whether the contract follows its plan. Null reads as following it: a contract without a plan stores

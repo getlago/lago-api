@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 module Contracts
-  # Terminates every active contract whose planned end has arrived, one job each
-  # so a contract that fails does not hold back the others.
+  # Terminates every active contract whose planned end has arrived, and cancels those still waiting
+  # for their first rate card, one job each so a contract that fails does not hold back the others.
   class TerminateAllEndedService < BaseService
     Result = BaseResult
 

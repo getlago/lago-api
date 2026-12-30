@@ -139,6 +139,7 @@ module Contracts
 
       previous_billing_anchor_date = contract.billing_anchor_date
       previous_started_at = contract.started_at
+      previously_due = contract.activation_due?(at: Time.current)
 
       contract.name = params[:name] if params.key?(:name)
       contract.ended_at = ended_at_in_customer_timezone if params.key?(:ended_at)
@@ -167,6 +168,14 @@ module Contracts
       # Read before saving: attaching invoice sections saves the contract again,
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
+
+      # ActivateService would leave it pending past its start. Removing the plan also removes its cards.
+      # One already waiting past its start can correct it. Raised, as the taxes are already written.
+      if start_moved && !previously_due && contract.activation_due?(at: Time.current) &&
+          (contract.awaiting_first_rate_card? || (plan_changed && contract.catalog_plan.nil?))
+        result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory").raise_if_error!
+      end
+
       lifecycle_moved = start_moved || contract.billing_anchor_date_changed?
       contract.save!
       InvoiceCustomSections::AttachToResourceService.call!(resource: contract, params:)

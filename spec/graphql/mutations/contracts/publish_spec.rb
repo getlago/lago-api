@@ -48,6 +48,15 @@ RSpec.describe Mutations::Contracts::Publish do
     it "activates it" do
       expect(execution["data"]["publishContract"]["status"]).to eq("active")
     end
+
+    context "without a plan nor a rate card" do
+      let(:catalog_plan) { nil }
+
+      it "returns a validation error" do
+        expect_unprocessable_entity(execution, details: {appliedRateCards: ["value_is_mandatory"]})
+        expect(contract.reload).to be_draft
+      end
+    end
   end
 
   context "when the contract was canceled" do
