@@ -1,0 +1,9 @@
+{
+  "id": "hook_Lago1234567890",
+  "url": "https://api.lago.dev/webhooks/whop/org",
+  "enabled": true,
+  "api_version": "v1",
+  "api_version_date": "2026-11-25",
+  "events": ["payment.succeeded", "payment.failed", "payment.pending", "payment.canceled", "setup_intent.succeeded"],
+  "webhook_secret": "ws_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}

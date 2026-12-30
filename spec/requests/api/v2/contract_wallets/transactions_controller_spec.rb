@@ -17,7 +17,8 @@ describe Api::V2::ContractWallets::TransactionsController do
   let(:wallet_code) { contract_wallet.code }
   let(:keys) do
     %i[
-      lago_id external_id lago_wallet_id wallet_code lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
+      lago_id external_id lago_wallet_id wallet_code lago_contract_id external_contract_id contract_code external_customer_id
+      lago_invoice_id purchase_order_number lago_credit_allocation_id credit_allocation_code
       direction status reason allocation_type currency purchase_amount_cents invoice_requires_successful_payment credit_amount_cents
       credit_amount remaining_credit_amount_cents remaining_credit_amount priority settled_at failed_at created_at updated_at
     ]
@@ -360,6 +361,10 @@ describe Api::V2::ContractWallets::TransactionsController do
         external_id: "top-up-42",
         lago_wallet_id: contract_wallet.id,
         wallet_code: "ai_credits",
+        lago_contract_id: contract.id,
+        external_contract_id: "acme-pro",
+        contract_code: contract.code,
+        external_customer_id: "acme",
         lago_invoice_id: nil,
         purchase_order_number: nil,
         lago_credit_allocation_id: nil,
@@ -658,12 +663,13 @@ describe Api::V2::ContractWallets::TransactionsController do
     context "with a purchase amount" do
       let(:top_up_params) { super().merge(credit_amount: "100.00", purchase_amount_cents: 5000) }
 
-      it "answers a pending entry with its credit purchase invoice" do
+      it "answers a pending entry, without the id of its invoice while it is hidden" do
         expect { subject }
           .to change(customer.invoices.where(invoice_type: :credit_purchase), :count).by(1)
           .and not_change { contract_wallet.reload.balance_cents }
 
         expect(response).to have_http_status(:ok)
+        expect(customer.invoices.where(invoice_type: :credit_purchase).sole).to be_open
         expect(json[:wallet_transaction]).to include(
           status: "pending",
           external_id: top_up_external_id,
@@ -672,8 +678,20 @@ describe Api::V2::ContractWallets::TransactionsController do
           credit_amount_cents: 10_000,
           credit_amount: "100.00",
           settled_at: nil,
-          lago_invoice_id: customer.invoices.where(invoice_type: :credit_purchase).sole.id
+          lago_invoice_id: nil
         )
+      end
+
+      context "when the invoice waits for the payment" do
+        let(:top_up_params) { super().merge(invoice_requires_successful_payment: true) }
+
+        it "answers a pending entry without the id of its hidden invoice" do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(contract_wallet.transactions.sole.invoice).to be_open
+          expect(json[:wallet_transaction]).to include(status: "pending", invoice_requires_successful_payment: true, lago_invoice_id: nil)
+        end
       end
 
       context "when the contract has a purchase order number" do
@@ -930,7 +948,7 @@ describe Api::V2::ContractWallets::TransactionsController do
             .and not_change { contract_wallet.reload.balance_cents }
 
           expect(response).to have_http_status(:ok)
-          expect(json[:wallet_transaction]).to include(lago_id: first_entry.id, status: "pending", lago_invoice_id: first_entry.invoice_id)
+          expect(json[:wallet_transaction]).to include(lago_id: first_entry.id, status: "pending", lago_invoice_id: nil)
           expect(first_entry.invoice_id).to be_present
         end
 

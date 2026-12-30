@@ -39,6 +39,18 @@ RSpec.describe Admin::OrganizationActivationsController, type: [:request, :admin
       end
     end
 
+    context "with an organization CS deactivated" do
+      let(:organization) { create(:organization, :self_serve, :deactivated) }
+
+      it "refuses, so billing-accounts does not take it as open" do
+        request
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_deactivated")
+        expect(organization.reload.activation_status).to eq("deactivated")
+      end
+    end
+
     context "with an organization that is not self-serve" do
       let(:organization) { create(:organization) }
 

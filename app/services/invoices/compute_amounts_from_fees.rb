@@ -28,7 +28,8 @@ module Invoices
       invoice.coupons_amount_cents = invoice.credits.coupon_kind.sum(&:amount_cents)
 
       invoice.sub_total_excluding_taxes_amount_cents = (
-        invoice.fees_amount_cents - invoice.progressive_billing_credit_amount_cents - invoice.coupons_amount_cents
+        invoice.fees_amount_cents - invoice.progressive_billing_credit_amount_cents -
+          invoice.coupons_amount_cents - invoice.prepaid_credit_before_tax_amount_cents
       )
 
       if should_apply_provider_taxes?

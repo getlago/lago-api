@@ -9,7 +9,7 @@ RSpec.describe Resolvers::PlanWallets::CreditAllocationsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {planWalletId: plan_wallet_id, page:, limit:}
+      variables: {planWalletId: plan_wallet_id, page:, limit:, searchTerm: search_term}
     )
   end
 
@@ -39,10 +39,11 @@ RSpec.describe Resolvers::PlanWallets::CreditAllocationsResolver do
   let(:plan_wallet_id) { plan_wallet.id }
   let(:page) { nil }
   let(:limit) { nil }
+  let(:search_term) { nil }
   let(:query) do
     <<~GQL
-      query($planWalletId: ID!, $page: Int, $limit: Int) {
-        planWalletCreditAllocations(planWalletId: $planWalletId, page: $page, limit: $limit) {
+      query($planWalletId: ID!, $page: Int, $limit: Int, $searchTerm: String) {
+        planWalletCreditAllocations(planWalletId: $planWalletId, page: $page, limit: $limit, searchTerm: $searchTerm) {
           collection {
             id walletId code trigger productCode productFilterCode
             creditAmount thresholdCredits purchaseAmountCents invoiceRequiresSuccessfulPayment
@@ -131,6 +132,17 @@ RSpec.describe Resolvers::PlanWallets::CreditAllocationsResolver do
         ["top_up", nil, nil, "EUR"],
         ["monthly_credits", "api_calls", nil, "EUR"]
       ])
+    end
+  end
+
+  context "with a search term" do
+    let(:search_term) { "MONTHLY" }
+
+    it "returns only the credit allocations whose code contains it, ignoring case" do
+      response = execution["data"]["planWalletCreditAllocations"]
+
+      expect(response["collection"].pluck("id")).to eq([monthly_allocation.id])
+      expect(response["metadata"]).to eq("currentPage" => 1, "totalCount" => 1)
     end
   end
 

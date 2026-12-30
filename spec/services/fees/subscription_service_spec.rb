@@ -904,6 +904,98 @@ RSpec.describe Fees::SubscriptionService do
           end
         end
       end
+
+      context "when the prorated amount lands on half a cent" do
+        let(:started_at) { Time.zone.parse("2022-04-16 00:00:00") }
+        let(:plan) { create(:plan, organization:, amount_cents: 101, amount_currency: "EUR") }
+
+        it "rounds the amount up and derives the unit amounts from the rounded cents" do
+          result = fees_subscription_service.call
+
+          expect(result.fee).to have_attributes(
+            amount_cents: 51, # 101 * 15 / 30 = 50.5, April 16 to April 30 is 15 days out of 30
+            precise_amount_cents: 50.5,
+            unit_amount_cents: 51,
+            precise_unit_amount: BigDecimal("0.51") # 51 / 100, not 0.505
+          )
+        end
+      end
+
+      context "when the trial ends on the UTC day of the period end, for a customer behind UTC" do
+        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let(:plan) { create(:plan, organization:, amount_cents: 3100, amount_currency: "EUR", trial_period: 30) }
+
+        # January 2022 in New York ends on 2022-02-01 at 04:59:59 UTC
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: started_at.in_time_zone("America/New_York").beginning_of_day.utc,
+            to_datetime: Time.zone.parse("2022-02-01 04:59:59.999"),
+            charges_from_datetime: started_at,
+            charges_to_datetime: Time.zone.parse("2022-02-01 04:59:59.999"),
+            charges_duration: 31,
+            timestamp: Time.zone.parse("2022-02-01 12:00:00").to_i
+          )
+        end
+
+        context "when the trial ends before the period end" do
+          let(:started_at) { Time.zone.parse("2022-01-02 02:00:00") }
+
+          it "bills the last day of the period" do
+            result = fees_subscription_service.call
+
+            # The trial ends on 2022-02-01 at 02:00 UTC, January 31 at 21:00 in New York
+            expect(result.fee).to have_attributes(
+              amount_cents: 100, # 1 day * 3100 / 31
+              precise_amount_cents: 100.0,
+              unit_amount_cents: 100
+            )
+          end
+        end
+
+        context "when the trial ends after the period end" do
+          let(:started_at) { Time.zone.parse("2022-01-02 15:00:00") }
+
+          it "creates a fee with zero amount" do
+            result = fees_subscription_service.call
+
+            # The trial ends on 2022-02-01 at 15:00 UTC, February 1 at 10:00 in New York.
+            # Its UTC date starts before the period end, so the zero comes from the day count: -10 hours is 0 day.
+            expect(result.fee).to have_attributes(
+              amount_cents: 0,
+              precise_amount_cents: 0.0,
+              unit_amount_cents: 0
+            )
+          end
+        end
+      end
+
+      context "when the clocks change during the period, for a customer behind UTC" do
+        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let(:plan) { create(:plan, organization:, amount_cents: 3000, amount_currency: "EUR") }
+        let(:started_at) { Time.zone.parse("2022-11-01 04:00:00") }
+
+        # November 2022 in New York starts at 04:00 UTC (UTC-4) and ends on 2022-12-01 at 04:59:59 UTC (UTC-5)
+        let(:boundaries) do
+          BillingPeriodBoundaries.new(
+            from_datetime: started_at,
+            to_datetime: Time.zone.parse("2022-12-01 04:59:59.999"),
+            charges_from_datetime: started_at,
+            charges_to_datetime: Time.zone.parse("2022-12-01 04:59:59.999"),
+            charges_duration: 30,
+            timestamp: Time.zone.parse("2022-12-01 12:00:00").to_i
+          )
+        end
+
+        it "counts the days in the customer timezone" do
+          result = fees_subscription_service.call
+
+          expect(result.fee).to have_attributes(
+            amount_cents: 3000, # 30 days in New York * 3000 / 30, the same period covers 31 days in UTC
+            precise_amount_cents: 3000.0,
+            unit_amount_cents: 3000
+          )
+        end
+      end
     end
 
     context "when plan is yearly" do
@@ -1487,6 +1579,68 @@ RSpec.describe Fees::SubscriptionService do
           amount_cents: 55,
           precise_amount_cents: 54.83870967741935
         )
+      end
+    end
+  end
+
+  context "when the first billing is prorated and the draft fee is adjusted" do
+    let(:plan) { create(:plan, organization:, amount_cents: 5007, amount_currency: "EUR") }
+    let(:started_at) { Time.zone.parse("2022-04-25 00:00:00") }
+    let(:invoice) { create(:invoice, :draft, organization:, customer:) }
+    let(:boundaries) do
+      BillingPeriodBoundaries.new(
+        from_datetime: started_at,
+        to_datetime: Time.zone.parse("2022-04-30 23:59:59"),
+        charges_from_datetime: started_at,
+        charges_to_datetime: Time.zone.parse("2022-04-30 23:59:59"),
+        charges_duration: 30,
+        timestamp: Time.zone.parse("2022-05-01 00:00:00").to_i
+      )
+    end
+    # Holds the columns that Fees::SubscriptionService reads.
+    let(:adjusted_fee) do
+      unit_precise_amount_cents = BigDecimal(adjustment[:unit_amount] || "0") * 100
+
+      create(
+        :adjusted_fee,
+        invoice:,
+        subscription:,
+        fee: nil,
+        properties: {from_datetime: boundaries.from_datetime, to_datetime: boundaries.to_datetime},
+        adjusted_units: adjustment.key?(:units) && !adjustment.key?(:unit_amount),
+        adjusted_amount: adjustment.key?(:units) && adjustment.key?(:unit_amount),
+        units: adjustment[:units] || 0,
+        unit_amount_cents: unit_precise_amount_cents.round,
+        unit_precise_amount_cents:,
+        invoice_display_name: adjustment[:invoice_display_name]
+      )
+    end
+    let(:adjusted_subscription_fee) { fees_subscription_service.call.fee.reload }
+
+    before { adjusted_fee }
+
+    # Unlike the estimate and the regeneration:
+    # - the precise amount keeps the unrounded prorated amount: 2.5 * 1001.4 = 2503.5
+    # - the fee is a new one, so an omitted display name leaves it without a name
+    # This group builds the adjusted fee row itself and does not use `stored_fee_attributes`.
+    it_behaves_like "an adjusted subscription fee",
+      precise_amount_for_units: "2503.5",
+      omitted_display_name: nil,
+      display_name_only: {
+        units: 1,
+        unit_amount_cents: 1001,
+        precise_unit_amount: "10.01",
+        amount_cents: 1001,
+        precise_amount_cents: "1001.4"
+      }
+
+    context "with units only" do
+      let(:adjustment) { {units: 2.5, invoice_display_name: "New name"} }
+
+      it "links the adjusted fee to the new fee" do
+        new_fee = adjusted_subscription_fee
+
+        expect(adjusted_fee.reload.fee).to eq(new_fee)
       end
     end
   end

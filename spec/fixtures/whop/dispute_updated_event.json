@@ -1,0 +1,24 @@
+{
+  "id": "msg_Lago1234567890",
+  "api_version": "v1",
+  "api_version_date": "2026-11-25",
+  "timestamp": "2026-12-10T12:00:00.000Z",
+  "type": "dispute.updated",
+  "account_id": "biz_Lago1234567890",
+  "data": {
+    "id": "dspt_Lago1234567890",
+    "status": "lost",
+    "inquiry": false,
+    "amount": 100.0,
+    "currency": "usd",
+    "reason": "fraudulent",
+    "reason_code": "10.4",
+    "account_id": "biz_Lago1234567890",
+    "payment": {
+      "id": "pay_Lago1234567890",
+      "amount": 100.0,
+      "currency": "usd",
+      "payment_method_type": "card"
+    }
+  }
+}

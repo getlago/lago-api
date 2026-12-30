@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "id": "payt_Lago1234567890",
+      "typename": "CardPaymentMethod",
+      "payment_method_type": "card",
+      "card": {"brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2030},
+      "created_at": "2026-12-01T00:00:00.000Z"
+    }
+  ],
+  "page_info": {"has_next_page": false, "end_cursor": null}
+}

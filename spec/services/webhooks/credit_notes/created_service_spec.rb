@@ -24,7 +24,13 @@ RSpec.describe Webhooks::CreditNotes::CreatedService do
     end
 
     context "when the invoice is from the product catalog" do
-      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
+      let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract, fees_amount_cents: 200, prepaid_credit_before_tax_amount_cents: 100) }
+      let(:fee) { create(:product_fee, invoice:, subscription: nil, amount_cents: 200, precise_wallet_coverage_before_tax_amount_cents: 100) }
+
+      let(:credit_note) do
+        item = build(:credit_note_item, credit_note: nil, fee:, amount_cents: 200, precise_amount_cents: 200)
+        create(:credit_note, :with_metadata, customer:, invoice:, items: [item])
+      end
 
       it "sends the v2 credit note with its webhook expansions" do
         webhook_service.call
@@ -105,7 +111,8 @@ RSpec.describe Webhooks::CreditNotes::CreatedService do
       "xml_url" => credit_note.xml_url,
       "self_billed" => invoice.self_billed,
       "customer" => V2::CustomerSerializer.new(customer).serialize.deep_stringify_keys,
-      "items" => [],
+      "wallet_credit_before_tax_adjustment_amount_cents" => 100,
+      "items" => [{"lago_fee_id" => fee.id, "amount_cents" => 200}],
       "applied_taxes" => [],
       "metadata" => {"key" => "value"}
     }

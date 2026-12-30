@@ -16,7 +16,15 @@ module Invoices
 
       # Tax provider takes precedence - VIES is irrelevant for these customers
       if customer_provider_taxation? && invoice.should_apply_provider_tax?
-        set_pending_tax_status!
+        if finalizing && invoice.contract? && paid_in_full_before_tax?
+          Invoices::ComputeAmountsFromFees.call!(invoice:, provider_taxes: [])
+          invoice.tax_status = :succeeded
+          result.invoice = invoice
+          return result
+        end
+
+        invoice.assign_pending_tax_statuses(finalizing:)
+        invoice.save!
         after_commit { Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:) }
         return result.unknown_tax_failure!(code: "tax_error", message: "unknown taxes")
       end
@@ -24,8 +32,9 @@ module Invoices
       vies_result = Invoices::EnsureCompletedViesCheckService.call(invoice:, finalizing:)
       return vies_result if vies_result.failure?
 
-      # Apply local taxes
-      Invoices::ComputeAmountsFromFees.call(invoice:)
+      # Both periodic and instant contract fees are taxed once, after the wallet payment.
+      Credits::ApplyWalletsService.call!(invoice:, before_tax: true) if finalizing && invoice.contract?
+      Invoices::ComputeAmountsFromFees.call!(invoice:)
 
       result.invoice = invoice
       result
@@ -35,10 +44,9 @@ module Invoices
 
     attr_reader :invoice, :finalizing
 
-    def set_pending_tax_status!
-      invoice.status = (invoice.subscription_gated? ? :open : :pending) if finalizing
-      invoice.tax_status = :pending
-      invoice.save!
+    def paid_in_full_before_tax?
+      payment = Credits::ApplyWalletsService.call!(invoice:, before_tax: true, full_coverage_only: true)
+      payment.prepaid_credit_amount_cents.positive?
     end
 
     def customer_provider_taxation?

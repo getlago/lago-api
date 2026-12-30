@@ -34,6 +34,13 @@ RSpec.describe PaymentProviderCustomers::DestroyService do
           .to(false)
       end
 
+      it "does not flag another connection of the customer as default" do
+        other_connection = create(:gocardless_customer, organization:, customer:, is_default: false)
+
+        expect { destroy_service.call }.not_to change { other_connection.reload.is_default }.from(false)
+        expect(customer.default_connection("payment")).to be_nil
+      end
+
       it "soft deletes the payment provider customer" do
         freeze_time do
           expect { destroy_service.call }

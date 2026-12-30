@@ -3,7 +3,7 @@
 require "rails_helper"
 
 describe ContractWalletsQuery, type: :query do
-  subject(:result) { described_class.call(organization:, pagination:, filters:) }
+  subject(:result) { described_class.call(organization:, pagination:, filters:, search_term:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:contract) { create(:contract, organization:) }
@@ -13,6 +13,7 @@ describe ContractWalletsQuery, type: :query do
 
   let(:pagination) { nil }
   let(:filters) { {} }
+  let(:search_term) { nil }
 
   before_all do
     create(:catalog_wallet, organization:, contract:, deleted_at: Time.current)
@@ -60,6 +61,24 @@ describe ContractWalletsQuery, type: :query do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({created_at_from: ["invalid_date"]})
       end
+    end
+  end
+
+  context "with a search term" do
+    let(:filters) { {contract_id: searched_contract.id} }
+    let(:searched_contract) { create(:contract, organization:) }
+    let(:search_term) { "ai" }
+    let(:matching_name) { create(:catalog_wallet, organization:, contract: searched_contract, name: "AI credits", code: "prepaid") }
+    let(:matching_code) { create(:catalog_wallet, organization:, contract: searched_contract, name: "Tokens", code: "ai_tokens") }
+
+    before do
+      matching_name
+      matching_code
+      create(:catalog_wallet, organization:, contract: searched_contract, name: "Support", code: "support")
+    end
+
+    it "returns the contract wallets whose name or code contains it, ignoring case" do
+      expect(result.contract_wallets).to contain_exactly(matching_name, matching_code)
     end
   end
 

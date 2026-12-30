@@ -134,6 +134,7 @@ module Types
     field :add_gocardless_payment_provider, mutation: Mutations::PaymentProviders::Gocardless::Create
     field :add_moneyhash_payment_provider, mutation: Mutations::PaymentProviders::Moneyhash::Create
     field :add_stripe_payment_provider, mutation: Mutations::PaymentProviders::Stripe::Create
+    field :add_whop_payment_provider, mutation: Mutations::PaymentProviders::Whop::Create
 
     field :update_adyen_payment_provider, mutation: Mutations::PaymentProviders::Adyen::Update
     field :update_cashfree_payment_provider, mutation: Mutations::PaymentProviders::Cashfree::Update
@@ -141,6 +142,7 @@ module Types
     field :update_gocardless_payment_provider, mutation: Mutations::PaymentProviders::Gocardless::Update
     field :update_moneyhash_payment_provider, mutation: Mutations::PaymentProviders::Moneyhash::Update
     field :update_stripe_payment_provider, mutation: Mutations::PaymentProviders::Stripe::Update
+    field :update_whop_payment_provider, mutation: Mutations::PaymentProviders::Whop::Update
 
     field :destroy_payment_provider, mutation: Mutations::PaymentProviders::Destroy
 
@@ -291,6 +293,9 @@ module Types
     field :create_avalara_integration, mutation: Mutations::Integrations::Avalara::Create
     field :update_avalara_integration, mutation: Mutations::Integrations::Avalara::Update
 
+    field :create_fonoa_integration, mutation: Mutations::Integrations::Fonoa::Create
+    field :update_fonoa_integration, mutation: Mutations::Integrations::Fonoa::Update
+
     field :fetch_draft_invoice_taxes, mutation: Mutations::Integrations::FetchDraftInvoiceTaxes
 
     field :create_xero_integration, mutation: Mutations::Integrations::Xero::Create
@@ -391,7 +396,9 @@ module Types
     field :update_x402_connection, mutation: Mutations::X402::Connections::Update
 
     field :admin_create_organization, mutation: Mutations::Admin::CreateOrganization
+    field :admin_deactivate_organization, mutation: Mutations::Admin::DeactivateOrganization
     field :admin_link_sandbox_organization, mutation: Mutations::Admin::LinkSandboxOrganization
+    field :admin_reactivate_organization, mutation: Mutations::Admin::ReactivateOrganization
     field :admin_request_organization_deletion, mutation: Mutations::Admin::RequestOrganizationDeletion
     field :admin_retry_organization_deletion, mutation: Mutations::Admin::RetryOrganizationDeletion
     field :admin_rollback_change, mutation: Mutations::Admin::RollbackChange

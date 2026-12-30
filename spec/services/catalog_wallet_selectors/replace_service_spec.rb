@@ -28,6 +28,7 @@ describe CatalogWalletSelectors::ReplaceService do
 
   it "stores one selector per target on the wallet" do
     expect(result).to be_success
+    expect(result.scope_changed).to be(true)
     expect(targets(result.selectors)).to match_array([
       {selector_type: "fee_type", fee_type: "metered", with_product_filters: false},
       {selector_type: "product", product_id: product.id, with_product_filters: true},
@@ -188,9 +189,15 @@ describe CatalogWalletSelectors::ReplaceService do
 
     it "keeps the matching ones, updates their flag and removes the others" do
       expect(result).to be_success
+      expect(result.scope_changed).to be(true)
       expect(result.selectors.map(&:id)).to match_array([kept_selector.id, changed_selector.id])
       expect(changed_selector.reload.with_product_filters).to be(false)
       expect(CatalogWalletSelector.where(id: removed_selector.id)).to be_empty
+    end
+
+    it "ignores a reordering of the saved scope" do
+      result
+      expect(described_class.call!(wallet:, scope: scope.reverse).scope_changed).to be(false)
     end
 
     context "when the scope is empty" do

@@ -19,8 +19,6 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
   let(:feature_code) { "sso" }
   let(:values) { [{"privilege_code" => "provider", "value" => "okta"}] }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   def granted_values(feature)
     Entitlement::EntitlementValue
       .joins(:entitlement, :privilege)
@@ -408,12 +406,11 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
         expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(:once)
 
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", result.entitlement)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          result.entitlement, "plan_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(result.entitlement).after_commit.with_options(
           changes: {"values" => [nil, [{privilege_code: "provider", value: "okta"}]]},
           activity_object: hash_including(lago_id: result.entitlement.id)
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when the feature is already granted" do
@@ -423,7 +420,7 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
         it "sends nothing" do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
           expect(result).not_to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 
@@ -433,7 +430,7 @@ RSpec.describe Entitlement::PlanEntitlementGrantService do
         it "sends nothing" do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
           expect(result).not_to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end

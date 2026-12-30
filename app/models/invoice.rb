@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Invoice < ApplicationRecord
+  include BillingPausable
   include PreloadableAggregations
 
   include AASM
@@ -74,6 +75,8 @@ class Invoice < ApplicationRecord
   monetize :coupons_amount_cents,
     :credit_notes_amount_cents,
     :fees_amount_cents,
+    :prepaid_credit_before_tax_amount_cents,
+    :prepaid_credit_after_tax_amount_cents,
     :prepaid_credit_amount_cents,
     :progressive_billing_credit_amount_cents,
     :sub_total_excluding_taxes_amount_cents,
@@ -161,6 +164,8 @@ class Invoice < ApplicationRecord
   scope :invisible, -> { where(status: INVISIBLE_STATUS.keys) }
   scope :with_generated_number, -> { where(status: %w[finalized voided]) }
   scope :ready_to_be_refreshed, -> { draft.where(ready_to_be_refreshed: true) }
+  # A failed credit purchase is retried by hand only.
+  scope :retryable_in_batch, -> { failed.where.not(invoice_type: :credit_purchase) }
   scope :ready_to_be_finalized, -> { draft.where("COALESCE(expected_finalization_date, issuing_date) <= ?", Time.current.to_date) }
 
   scope :created_before,
@@ -284,6 +289,17 @@ class Invoice < ApplicationRecord
 
   def provider_taxes?
     applied_taxes.any?(&:provider_tax?)
+  end
+
+  def preload_contract_fee_taxes
+    customer.taxes.load
+    ActiveRecord::Associations::Preloader.new(
+      records: fees.to_a,
+      associations: [
+        :applied_taxes, :contract_rate_card,
+        {rate_card_rate: {rate_card: :taxes}, contract: [:taxes, {catalog_plan: :taxes}], billing_entity: :taxes}
+      ]
+    ).call
   end
 
   def booked_tax_by_fee
@@ -452,6 +468,9 @@ class Invoice < ApplicationRecord
   def available_to_credit_amount_cents
     if version_number < CREDIT_NOTES_MIN_VERSION || draft? || credit_purchase?
       0
+    elsif prepaid_credit_before_tax_amount_cents.positive?
+      # Wallet credits round each fee cumulatively. Prorating the remaining fees again loses cents.
+      remaining_invoice_amount_cents
     else
       [fees_available_to_credit_amount_cents, remaining_invoice_amount_cents].min
     end
@@ -500,6 +519,11 @@ class Invoice < ApplicationRecord
         .where(payable: payment_requests.payment_succeeded)
         .order(created_at: :desc)
         .first
+  end
+
+  # At most one: a partial unique index covers the open provider payments of an invoice
+  def open_provider_payment
+    payments.payment_type_provider.find_by(payable_payment_status: %w[pending processing])
   end
 
   # Credit invoices have a single credit-type fee linked to the wallet transaction
@@ -559,6 +583,12 @@ class Invoice < ApplicationRecord
     contract_processing_date + settings.issuing_date_adjustment
   end
 
+  # Assigns without saving: the caller saves the invoice with its other changes.
+  def assign_finalization_dates
+    self.issuing_date = issuing_date_on_finalization
+    self.payment_due_date = snapshotted_payment_term.due_date_for(issuing_date)
+  end
+
   # An advance_charges invoice rebuilt from a voided one: no coupon or wallet applies to it.
   def regenerated_advance_charges?
     advance_charges? && voided_invoice_id.present?
@@ -592,6 +622,12 @@ class Invoice < ApplicationRecord
     credit_purchase? && open? && tax_pending?
   end
 
+  # Statuses of an invoice whose taxes are not known yet. Assigned only: the calling service saves.
+  def assign_pending_tax_statuses(finalizing:)
+    self.status = (subscription_gated? ? :open : :pending) if finalizing
+    self.tax_status = :pending
+  end
+
   # The finalization step creates a purchase's receipt once the real number exists.
   def receipt_awaits_finalization?
     credit_purchase? && !finalized?
@@ -621,13 +657,13 @@ class Invoice < ApplicationRecord
   def all_fixed_charges_have_fees?
     return true unless subscription?
 
-    !FixedCharge.exists?(
-      FixedCharge.joins(plan: :subscriptions)
+    matching_fees = fees.fixed_charge
+      .where("fees.fixed_charge_id = fixed_charges.id AND fees.subscription_id = subscriptions.id")
+
+    FixedCharge.joins(plan: :subscriptions)
       .where(subscriptions: {id: subscriptions.select(:id)})
-      .where.not(
-        id: fees.fixed_charge.select(:fixed_charge_id)
-      )
-    )
+      .where.not(matching_fees.select(1).arel.exists)
+      .none?
   end
 
   def has_different_boundaries_for_subscription_and_charges?(subscription)
@@ -672,6 +708,10 @@ class Invoice < ApplicationRecord
 
   def should_update_hubspot_invoice?
     !self_billed && customer.integration_customers.hubspot_kind.any? { |c| c.integration.sync_invoices }
+  end
+
+  def should_deliver_finalized_email?
+    License.premium? && billing_entity.email_settings.include?("invoice.finalized")
   end
 
   def document_invoice_name
@@ -986,6 +1026,7 @@ end
 #  applied_grace_period                    :integer
 #  coupons_amount_cents                    :bigint           default(0), not null
 #  credit_notes_amount_cents               :bigint           default(0), not null
+#  credit_purchase_payment_refused         :boolean          default(FALSE), not null
 #  currency                                :string
 #  expected_finalization_date              :date
 #  fees_amount_cents                       :bigint           default(0), not null

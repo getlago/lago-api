@@ -84,6 +84,23 @@ RSpec.describe Mutations::AiConversations::Create do
           expect { result }.to have_enqueued_job(AiConversations::StreamJob).with(ai_conversation:, message:)
           expect(result["data"]["createAiConversation"]["id"]).to eq(ai_conversation.id)
         end
+
+        context "when an answer is already in progress" do
+          before do
+            busy_lock = instance_double(ActiveJob::Uniqueness::LockManager, lock: false)
+            allow(ActiveJob::Uniqueness).to receive(:lock_manager).and_return(busy_lock)
+          end
+
+          it "returns an error" do
+            expect { result }.not_to have_enqueued_job(AiConversations::StreamJob)
+            expect_graphql_error(result:, message: "Unprocessable Entity")
+            expect(result["errors"].first["extensions"]).to include(
+              "status" => 422,
+              "code" => "unprocessable_entity",
+              "details" => {"base" => ["answer_in_progress"]}
+            )
+          end
+        end
       end
 
       context "when the conversation belongs to another member of the organization" do

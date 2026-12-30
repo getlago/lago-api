@@ -39,6 +39,11 @@ class WebhookEndpoint < ApplicationRecord
     .to_set
     .freeze
 
+  FEATURE_FLAG_BY_EVENT_TYPE = WEBHOOK_EVENT_TYPE_CONFIG.values
+    .select { |config| config[:feature_flag] }
+    .to_h { |config| [config[:name], config[:feature_flag]] }
+    .freeze
+
   # Former names, still accepted from API clients and mapped to the current one.
   RENAMED_EVENT_TYPES = {"credit_note.provider_refund_failure" => "credit_note.refund_failure"}.freeze
 

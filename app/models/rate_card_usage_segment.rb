@@ -7,7 +7,7 @@ RateCardUsageSegment = Data.define(:billing_segment, :fees) do
   def rate_model = billing_segment.rate.rate_model
 
   def units
-    fees.sum(BigDecimal(0), &:units)
+    billing_segment.units || fees.sum(BigDecimal(0), &:units)
   end
 
   def events_count

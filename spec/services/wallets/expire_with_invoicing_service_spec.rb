@@ -53,6 +53,24 @@ RSpec.describe Wallets::ExpireWithInvoicingService, :premium, transaction: false
     expect(wallet.reload).to have_attributes(status: "terminated", balance_cents: 900)
   end
 
+  context "when the organization is deactivated" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated, feature_flags:) }
+
+    it "keeps the wallet active and invoices its usage after the reactivation" do
+      expect(result).to be_success
+      expect(customer.invoices).to be_empty
+      expect(wallet.reload).to have_attributes(status: "active", balance_cents: 1000)
+
+      organization.update!(activation_status: :active, deactivation_reason: nil, deactivated_at: nil)
+      described_class.call!(wallet: Wallet.find(wallet.id))
+
+      expect(customer.invoices.progressive_billing.count).to eq(1)
+      expect(wallet.reload.status).to eq("terminated")
+    end
+  end
+
   context "when the wallet does not invoice its usage on expiration" do
     let(:invoice_usage_on_expiration) { false }
 

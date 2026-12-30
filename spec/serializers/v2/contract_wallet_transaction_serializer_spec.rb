@@ -23,6 +23,10 @@ describe V2::ContractWalletTransactionSerializer do
       external_id: "top-up-42",
       lago_wallet_id: contract_wallet.id,
       wallet_code: "ai_credits",
+      lago_contract_id: contract.id,
+      external_contract_id: contract.external_id,
+      contract_code: contract.code,
+      external_customer_id: customer.external_id,
       lago_invoice_id: nil,
       purchase_order_number: nil,
       lago_credit_allocation_id: nil,
@@ -87,6 +91,18 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
+  context "when the purchase invoice is still hidden" do
+    let(:invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, invoice:,
+        purchase_amount_cents: 5000, credit_amount_cents: 10_000, priority: 10, invoice_requires_successful_payment: true)
+    end
+
+    it "renders no invoice id" do
+      expect(payload).to include(lago_invoice_id: nil, status: "pending")
+    end
+  end
+
   context "when the top-up failed" do
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :failed, organization:, catalog_wallet: contract_wallet, purchase_amount_cents: 5000,
@@ -139,8 +155,8 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
-  context "when it is outbound" do
-    let(:invoice) { create(:invoice, organization:, customer:) }
+  context "when it is outbound and the invoice is still generating" do
+    let(:invoice) { create(:invoice, organization:, customer:, status: :generating) }
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: contract_wallet, invoice:,
         credit_amount_cents: 2500, settled_at: Time.zone.parse("2026-09-30 08:30:00"))

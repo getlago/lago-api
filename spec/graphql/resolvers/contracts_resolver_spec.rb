@@ -114,6 +114,48 @@ RSpec.describe Resolvers::ContractsResolver do
     end
   end
 
+  context "with a sync_from_plan filter" do
+    let(:query) do
+      <<~GQL
+        query($syncFromPlan: Boolean) {
+          contracts(limit: 5, syncFromPlan: $syncFromPlan) {
+            collection { id syncFromPlan }
+          }
+        }
+      GQL
+    end
+
+    let!(:plan_contract) do
+      create(:contract, organization:, catalog_plan: create(:catalog_plan, organization:))
+    end
+
+    context "when true" do
+      let(:variables) { {syncFromPlan: true} }
+
+      it "returns only contracts that follow a plan" do
+        expect(execution["data"]["contracts"]["collection"]).to eq([{"id" => plan_contract.id, "syncFromPlan" => true}])
+      end
+    end
+
+    context "when false" do
+      let(:variables) { {syncFromPlan: false} }
+
+      it "returns only contracts that follow no plan" do
+        expect(execution["data"]["contracts"]["collection"].map { it["id"] })
+          .to match_array([active_contract.id, pending_contract.id])
+      end
+    end
+
+    context "when null" do
+      let(:variables) { {syncFromPlan: nil} }
+
+      it "does not filter" do
+        expect(execution["data"]["contracts"]["collection"].map { it["id"] })
+          .to match_array([active_contract.id, pending_contract.id, plan_contract.id])
+      end
+    end
+  end
+
   context "with a search term" do
     let(:variables) { {searchTerm: "needle"} }
     let!(:matching_contract) { create(:contract, organization:, external_id: "needle-1") }
@@ -168,6 +210,71 @@ RSpec.describe Resolvers::ContractsResolver do
       expect(cards_queries.count { it.include?('"contract_rate_cards"."contract_id"') }).to eq(1)
       counts = execution["data"]["contracts"]["collection"].map { it["appliedRateCardsCount"] }
       expect(counts.sum).to eq(2)
+    end
+  end
+
+  context "when the taxes are requested for several contracts" do
+    let(:query) do
+      <<~GQL
+        query {
+          contracts(limit: 10) {
+            collection { id taxes { code } }
+          }
+        }
+      GQL
+    end
+    let(:taxes) { create_list(:tax, 2, organization:) }
+
+    before do
+      # Linked oldest first, the reverse of the listed order.
+      create(:contract_applied_tax, contract: active_contract, tax: taxes.first, created_at: 2.minutes.ago)
+      create(:contract_applied_tax, contract: active_contract, tax: taxes.second, created_at: 1.minute.ago)
+      create(:contract_applied_tax, contract: pending_contract, tax: taxes.first)
+      # A discarded tax whose link was kept.
+      create(:contract_applied_tax, contract: pending_contract, tax: create(:tax, organization:)).tax.discard!
+    end
+
+    it "lists each contract's kept taxes, the latest linked first, reading the links and taxes once" do
+      queries = capture_sql { execution }
+
+      expect(execution["data"]["contracts"]["collection"].to_h { [it["id"], it["taxes"].pluck("code")] }).to eq(
+        active_contract.id => [taxes.second.code, taxes.first.code],
+        pending_contract.id => [taxes.first.code]
+      )
+      expect(queries.grep(/FROM "contracts_taxes"/).size).to eq(1)
+      expect(queries.grep(/FROM "taxes"/).size).to eq(1)
+    end
+  end
+
+  context "when the currency is requested for several contracts" do
+    let(:query) { "query { contracts(limit: 10) { collection { id currency } } }" }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let!(:active_contract) { create(:contract, organization:, customer:, currency: "GBP") }
+    let!(:pending_contract) { create(:contract, :pending, organization:, catalog_plan:) }
+    let(:currencies) { execution["data"]["contracts"]["collection"].to_h { [it["id"], it["currency"]] } }
+
+    it "reads the stored currency without loading the plans nor the customers" do
+      queries = capture_sql { currencies }
+
+      expect(currencies).to eq(active_contract.id => "GBP", pending_contract.id => "USD")
+      expect(queries.grep(/FROM "(catalog_plans|customers)"/)).to be_empty
+    end
+
+    context "when contracts have no stored currency" do
+      before do
+        without_currency = create_list(:customer, 2, organization:, currency: nil)
+        without_currency.each { create(:contract, organization:, customer: it, currency: nil) }
+        create_list(:contract, 2, organization:, catalog_plan:, currency: nil)
+        create(:contract, organization:, currency: nil)
+      end
+
+      it "falls back to the plan's, the customer's, then the organization's, reading each table once" do
+        queries = capture_sql { currencies }
+
+        expect(currencies.values.tally).to eq("GBP" => 1, "USD" => 5, "EUR" => 1)
+        expect(queries.grep(/FROM "catalog_plans"/).size).to eq(1)
+        expect(queries.grep(/FROM "customers"/).size).to eq(1)
+      end
     end
   end
 

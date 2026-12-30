@@ -74,6 +74,12 @@ FactoryBot.define do
       production_organization { association(:organization) }
     end
 
+    trait :deactivated do
+      activation_status { "deactivated" }
+      deactivation_reason { "payment_overdue" }
+      deactivated_at { Time.current }
+    end
+
     trait :with_invoice_custom_sections do
       after :create do |org|
         create_list(:invoice_custom_section, 3, organization: org)

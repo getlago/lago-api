@@ -191,6 +191,48 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::Payloads::Avalara do
       end
     end
 
+    context "with coupons split across fees" do
+      subject(:amounts) do
+        described_class.new(integration:, customer:, invoice:, integration_customer:, fees:).body.sole["fees"]
+          .map { |item| item["amount"] }
+      end
+
+      let(:organization) { create(:organization) }
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:customer) { create(:customer, organization:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+      let(:invoice) { create(:invoice, organization:, customer:, sub_total_excluding_taxes_amount_cents: 600) }
+      let(:fees) do
+        coupons.map { |coupon| create(:add_on_fee, invoice:, amount_cents: 300, precise_coupons_amount_cents: coupon) }
+      end
+
+      context "when the fee subtotals end in .333, .333 and .334" do
+        let(:coupons) { [99.667, 99.667, 100.666] }
+
+        it "sends line amounts that add up to the invoice subtotal" do
+          expect(amounts).to eq(%w[2.0 2.0 2.0])
+          expect(amounts.sum { |amount| BigDecimal(amount) * 100 }).to eq(invoice.sub_total_excluding_taxes_amount_cents)
+        end
+      end
+
+      context "when the fee subtotals end in .667, .667 and .666" do
+        let(:coupons) { [99.333, 99.333, 101.334] }
+
+        it "sends line amounts that add up to the invoice subtotal" do
+          expect(amounts).to eq(%w[2.01 2.01 1.98])
+          expect(amounts.sum { |amount| BigDecimal(amount) * 100 }).to eq(invoice.sub_total_excluding_taxes_amount_cents)
+        end
+
+        context "when the invoice is voided" do
+          before { invoice.voided! }
+
+          it "sends the negated allocated amounts" do
+            expect(amounts).to eq(%w[-2.01 -2.01 -1.98])
+          end
+        end
+      end
+    end
+
     context "with a credit purchase fee" do
       subject(:item_code) do
         described_class.new(integration:, customer:, invoice:, integration_customer:, fees: [fee]).body.sole["fees"].sole["item_code"]

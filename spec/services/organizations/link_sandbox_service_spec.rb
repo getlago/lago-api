@@ -135,6 +135,13 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(refusal).to eq("sandbox_is_self_serve")
     end
 
+    it "refuses a deactivated target" do
+      target.update!(activation_status: "deactivated", deactivation_reason: "fraud", deactivated_at: Time.current)
+
+      expect(refusal).to eq("sandbox_is_deactivated")
+      expect(target.reload).to be_production
+    end
+
     it "refuses a target with a live payment provider" do
       create(:stripe_provider, organization: target, secret_key: "sk_live_123")
 
@@ -161,6 +168,19 @@ RSpec.describe Organizations::LinkSandboxService do
     it "links a target whose payment providers are in test mode or deleted" do
       create(:stripe_provider, organization: target, secret_key: "sk_test_123")
       create(:stripe_provider, organization: target, secret_key: "sk_live_123", deleted_at: Time.current)
+
+      expect(result).to be_success
+    end
+
+    it "refuses a target with a production Fonoa integration" do
+      create(:fonoa_integration, organization: target, settings: {environment: "production", lookup_enabled: false})
+
+      expect(refusal).to eq("sandbox_has_production_fonoa_integration")
+      expect(target.reload).to be_production
+    end
+
+    it "links a target whose Fonoa integration uses the test environment" do
+      create(:fonoa_integration, organization: target)
 
       expect(result).to be_success
     end

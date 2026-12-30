@@ -50,8 +50,11 @@ module Types
       field :taxes_amount_cents, GraphQL::Types::BigInt, null: false
       field :taxes_precise_amount_cents, GraphQL::Types::Float, null: false
       field :taxes_rate, GraphQL::Types::Float, null: true
+      field :total_after_credits_amount_cents, GraphQL::Types::BigInt, null: true
       field :total_amount_cents, GraphQL::Types::BigInt, null: false
       field :units, GraphQL::Types::Float, null: false
+      field :wallet_credit_after_tax_amount_cents, GraphQL::Types::BigInt, null: false
+      field :wallet_credit_before_tax_amount_cents, GraphQL::Types::BigInt, null: false
 
       field :applied_taxes, [Types::Fees::AppliedTaxes::Object]
 
@@ -64,6 +67,10 @@ module Types
       field :presentation_breakdowns, [Types::Customers::Usage::PresentationBreakdown], null: true
       field :pricing_unit_usage, Types::PricingUnitUsages::Object, null: true
       field :properties, Types::Fees::Properties, null: true, method: :itself
+
+      def total_after_credits_amount_cents
+        object.total_after_credits_amount_cents if object.product?
+      end
 
       def wallet_transaction
         object.invoiceable if object.credit?

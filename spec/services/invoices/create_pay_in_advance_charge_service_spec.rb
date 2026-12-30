@@ -252,6 +252,18 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
 
         before { create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 100) }
 
+        context "when credit was taxed on purchase" do
+          let(:wallet) do
+            create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 100, tax_application: "tax_on_purchase")
+          end
+
+          it "pays the instant fee without its usual two cents of tax" do
+            expect(invoice_service.call.invoice.reload).to have_attributes(prepaid_credit_before_tax_amount_cents: 10,
+              taxes_amount_cents: 0, prepaid_credit_amount_cents: 0, total_amount_cents: 0)
+            expect(wallet.reload.balance_cents).to eq(100 - 10)
+          end
+        end
+
         it "pays the instant invoice from the contract wallet" do
           invoice = invoice_service.call.invoice
 
@@ -262,6 +274,22 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
             payment_status: "succeeded"
           )
           expect(wallet.reload.balance_cents).to eq(100 - 12)
+        end
+      end
+
+      context "when the multi_connection flag is enabled" do
+        let!(:gocardless) { create(:gocardless_customer, customer:, organization:, is_default: true) }
+        let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the customer connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
         end
       end
 
@@ -611,6 +639,38 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the subscription connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     context "when the subscription has its own payment term" do
       let(:customer) { create(:customer, organization:, payment_term: {"term_type" => "net", "days" => 30}) }
       let(:subscription) do
@@ -655,6 +715,18 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
       expect do
         invoice_service.call
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
+    end
+
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last,
+      before_commit: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Invoices::Payments::CreateService
+      ] do
+      let(:publish_call) { invoice_service.call }
     end
 
     it "enqueues a SendWebhookJob for the fees" do
@@ -840,6 +912,159 @@ RSpec.describe Invoices::CreatePayInAdvanceChargeService do
         expect(result.invoice.prepaid_credit_amount_cents).to eq(0)
 
         expect(Credits::AppliedPrepaidCreditsService).not_to have_received(:call)
+      end
+    end
+
+    context "when the charge is worth zero and the customer skips zero amount invoices" do
+      let(:charge_result) do
+        Charges::ApplyPayInAdvanceChargeModelService::Result.new.tap do |result|
+          result.amount = 0
+          result.precise_amount = 0.0
+          result.unit_amount = 0
+          result.count = 1
+          result.units = 9
+          result.amount_details = {}
+        end
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
+    context "with a coupon" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+
+      before { applied_coupon }
+
+      it "applies the coupon before taxes" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 8, # 7 + 1 tax
+          payment_status: "pending",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+      end
+    end
+
+    context "with a coupon and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        wallet
+      end
+
+      it "pays the total after coupon and taxes with the wallet" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 8, # whole total of 8 taken from the wallet
+          total_amount_cents: 0, # 8 - 8 wallet
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+        expect(wallet.reload.balance_cents).to eq(92) # 100 - 8
+      end
+    end
+
+    context "with a coupon larger than the fee" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 50, amount_currency: "EUR") }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        wallet
+      end
+
+      it "caps the coupon at the fee and leaves the wallet unused" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 10, # 50 coupon capped at the 10 fee
+          sub_total_excluding_taxes_amount_cents: 0, # 10 fee - 10 coupon
+          taxes_amount_cents: 0, # 20 % of 0
+          sub_total_including_taxes_amount_cents: 0,
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 0,
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("active") # 50 - 10 = 40 cents remain
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(10)
+        expect(wallet.reload.balance_cents).to eq(100)
+      end
+    end
+
+    context "with a coupon, a credit note and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 3, amount_currency: "EUR") }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 5, balance_amount_cents: 5) }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 100) }
+
+      before do
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies the credit note before the prepaid credits" do
+        result = invoice_service.call
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 10,
+          coupons_amount_cents: 3, # whole coupon of 3
+          sub_total_excluding_taxes_amount_cents: 7, # 10 fee - 3 coupon
+          taxes_amount_cents: 1, # 20 % of (10 fee - 3 coupon) = 1.4, rounded
+          sub_total_including_taxes_amount_cents: 8, # 7 + 1 tax
+          credit_notes_amount_cents: 5, # whole balance of 5
+          prepaid_credit_amount_cents: 3, # 8 - 5 credit note
+          total_amount_cents: 0, # 8 - 5 credit note - 3 wallet
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(invoice.credits.coupon_kind.sole.amount_cents).to eq(3)
+        expect(credit_note.reload.balance_amount_cents).to eq(0) # 5 - 5
+        expect(wallet.reload.balance_cents).to eq(97) # 100 - 3
       end
     end
 

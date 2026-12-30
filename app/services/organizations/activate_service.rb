@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module Organizations
-  # Opens a self-serve production organization that was waiting for a payment method. Signup sets
-  # `activation_status` at creation; this is the only service that changes it afterwards, called by
-  # billing-accounts once the customer saved a card.
+  # Opens a self-serve production organization that was waiting for a payment method, called by billing-accounts once
+  # the customer saved a card. CS deactivates and reactivates with `DeactivateService` and `ReactivateService`.
   class ActivateService < BaseService
     Result = BaseResult[:organization]
 
@@ -20,6 +19,9 @@ module Organizations
 
         if !organization.self_serve? || !organization.production?
           result.forbidden_failure!(code: "organization_not_self_serve_production")
+        elsif organization.activation_status_deactivated?
+          # A card does not reopen an organization CS shut: only `ReactivateService` does.
+          result.forbidden_failure!(code: "organization_deactivated")
         elsif organization.activation_status_pending_payment_method?
           activate
         end

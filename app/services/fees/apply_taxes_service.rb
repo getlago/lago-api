@@ -4,11 +4,13 @@ module Fees
   class ApplyTaxesService < BaseService
     Result = BaseResult[:applied_taxes]
 
-    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, charge_taxes_cache: nil)
+    # A caller billing a batch passes the contract and plan whose taxes it preloaded.
+    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, contract: nil, charge_taxes_cache: nil)
       @fee = fee
       @tax_codes = tax_codes
       @customer = customer || fee.invoice&.customer || fee.subscription.customer
       @plan = plan || fee.subscription&.plan
+      @contract = contract
       @charge_taxes_cache = charge_taxes_cache
 
       super
@@ -60,7 +62,7 @@ module Fees
 
     private
 
-    attr_reader :fee, :tax_codes, :customer, :plan, :charge_taxes_cache
+    attr_reader :fee, :tax_codes, :customer, :plan, :contract, :charge_taxes_cache
 
     def applicable_taxes
       return customer.organization.taxes.where(code: tax_codes) if tax_codes
@@ -95,7 +97,7 @@ module Fees
       if rate_card_taxes.any?
         rate_card_taxes
       else
-        catalog_fallback_taxes(plan || fee.contract&.catalog_plan)
+        catalog_fallback_taxes(contract || fee.contract)
       end
     end
 
@@ -106,11 +108,16 @@ module Fees
       if wallet.taxes.any?
         wallet.taxes
       else
-        catalog_fallback_taxes(plan || wallet.contract.catalog_plan)
+        catalog_fallback_taxes(contract || wallet.contract)
       end
     end
 
-    def catalog_fallback_taxes(catalog_plan)
+    # A contract's own taxes come before its plan's, which only a contract that follows its plan takes.
+    def catalog_fallback_taxes(contract)
+      contract_taxes = contract&.taxes.to_a
+      return contract_taxes if contract_taxes.any?
+
+      catalog_plan = plan || contract&.synced_plan
       return catalog_plan.taxes if catalog_plan&.taxes&.any?
 
       if customer.taxes.any?

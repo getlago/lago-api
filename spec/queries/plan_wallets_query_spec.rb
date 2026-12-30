@@ -3,7 +3,7 @@
 require "rails_helper"
 
 describe PlanWalletsQuery, type: :query do
-  subject(:result) { described_class.call(organization:, pagination:, filters:) }
+  subject(:result) { described_class.call(organization:, pagination:, filters:, search_term:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
@@ -13,6 +13,7 @@ describe PlanWalletsQuery, type: :query do
 
   let(:pagination) { nil }
   let(:filters) { {} }
+  let(:search_term) { nil }
 
   before_all do
     create(:plan_wallet, organization:, catalog_plan:, deleted_at: Time.current)
@@ -58,6 +59,24 @@ describe PlanWalletsQuery, type: :query do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({created_at_from: ["invalid_date"]})
       end
+    end
+  end
+
+  context "with a search term" do
+    let(:filters) { {plan_id: searched_catalog_plan.id} }
+    let(:searched_catalog_plan) { create(:catalog_plan, organization:) }
+    let(:search_term) { "ai" }
+    let(:matching_name) { create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "AI credits", code: "prepaid") }
+    let(:matching_code) { create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "Tokens", code: "ai_tokens") }
+
+    before do
+      matching_name
+      matching_code
+      create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "Support", code: "support")
+    end
+
+    it "returns the wallet templates whose name or code contains it, ignoring case" do
+      expect(result.plan_wallets).to contain_exactly(matching_name, matching_code)
     end
   end
 

@@ -42,13 +42,11 @@ module Integrations
 
           private
 
-          # NOTE: Only an invoice carrying no fee at all is left unreported, so it holds no
-          #       transaction to void and the call would be answered with an error that lands on
-          #       the customer as a tax webhook. A resource recorded against the tax integration
-          #       is proof the create call did reach the provider, so such an invoice is voided
-          #       whatever its fees look like now.
+          # Zero-amount fees are still reported unless before-tax credit covered the invoice.
+          # A recorded transaction always needs a void, even if the fees have since changed.
           def never_reported?
-            taxable_fees.empty? && reported_resources.none?
+            fully_covered = invoice.prepaid_credit_before_tax_amount_cents.positive? && fees.none?(&:taxable?)
+            (fees.empty? || fully_covered) && reported_resources.none?
           end
 
           def reported_resources

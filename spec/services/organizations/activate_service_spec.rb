@@ -47,6 +47,17 @@ RSpec.describe Organizations::ActivateService do
     end
   end
 
+  context "with an organization CS deactivated" do
+    let(:organization) { create(:organization, :self_serve, :deactivated) }
+
+    it "refuses, so billing-accounts does not take it as open" do
+      expect(result).to be_failure
+      expect(result.error).to be_a(BaseService::ForbiddenFailure)
+      expect(result.error.code).to eq("organization_deactivated")
+      expect(organization.reload.activation_status).to eq("deactivated")
+    end
+  end
+
   context "with an organization that is not self-serve" do
     let(:organization) { create(:organization) }
 

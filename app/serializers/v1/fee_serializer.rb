@@ -61,6 +61,12 @@ module V1
         presentation_breakdowns: model.presentation_breakdowns_displayed_in_invoice.map { |breakdown| PresentationBreakdownSerializer.new(breakdown).serialize }
       }
 
+      if model.product?
+        payload[:wallet_credit_before_tax_amount_cents] = model.wallet_credit_before_tax_amount_cents
+        payload[:wallet_credit_after_tax_amount_cents] = model.wallet_credit_after_tax_amount_cents
+        payload[:total_after_credits_amount_cents] = model.total_after_credits_amount_cents
+      end
+
       payload.merge!(model.date_boundaries) if model.charge? || model.subscription? || model.add_on? || model.fixed_charge?
       payload.merge!(pay_in_advance_charge_attributes) if model.pay_in_advance? && model.charge?
       payload.merge!(applied_taxes) if include?(:applied_taxes)

@@ -10,6 +10,7 @@ module PaymentProviders
     PROCESSING_STATUSES = %w[pending_customer_approval pending_submission submitted confirmed].freeze
     SUCCESS_STATUSES = %w[paid_out].freeze
     FAILED_STATUSES = %w[cancelled customer_approval_denied failed charged_back].freeze
+    REFUSAL_STATUSES = %w[failed customer_approval_denied].freeze
 
     secrets_accessors :access_token
 

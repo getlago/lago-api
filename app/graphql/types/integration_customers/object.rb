@@ -7,6 +7,7 @@ module Types
 
       possible_types Types::IntegrationCustomers::Anrok,
         Types::IntegrationCustomers::Avalara,
+        Types::IntegrationCustomers::Fonoa,
         Types::IntegrationCustomers::Hubspot,
         Types::IntegrationCustomers::Netsuite,
         Types::IntegrationCustomers::Quickbooks,
@@ -19,6 +20,8 @@ module Types
           Types::IntegrationCustomers::Anrok
         when "IntegrationCustomers::AvalaraCustomer"
           Types::IntegrationCustomers::Avalara
+        when "IntegrationCustomers::FonoaCustomer"
+          Types::IntegrationCustomers::Fonoa
         when "IntegrationCustomers::HubspotCustomer"
           Types::IntegrationCustomers::Hubspot
         when "IntegrationCustomers::NetsuiteCustomer"

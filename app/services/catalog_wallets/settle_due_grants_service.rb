@@ -17,6 +17,7 @@ module CatalogWallets
         Customers::LockService.call(customer_id: catalog_wallet.customer_id, scope: :catalog_wallet) do
           catalog_wallet.lock!("FOR NO KEY UPDATE")
 
+          @webhook_subscription_cache = {}
           due_credit_allocations.each do |credit_allocation|
             wallet_transactions.concat(settle_credit_allocation(credit_allocation))
           end
@@ -35,7 +36,7 @@ module CatalogWallets
 
     private
 
-    attr_reader :catalog_wallet, :timestamp
+    attr_reader :catalog_wallet, :timestamp, :webhook_subscription_cache
 
     delegate :contract, :organization, to: :catalog_wallet
 
@@ -81,7 +82,11 @@ module CatalogWallets
         remaining_credit_amount_cents: 0
       )
 
-      CatalogWallets::Ledger::SettleService.call!(wallet_transaction:).wallet_transaction
+      CatalogWallets::Ledger::SettleService.call!(
+        wallet_transaction:,
+        new_entry: true,
+        webhook_subscription_cache:
+      ).wallet_transaction
     end
   end
 end

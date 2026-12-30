@@ -120,6 +120,22 @@ describe V2::PlanWalletSerializer do
       create(:catalog_wallet_applied_tax, :plan_level, organization:, plan_wallet:, tax: create(:tax, organization:, deleted_at: Time.current))
     end
 
+    it "orders simultaneous tax links by descending ID with or without preloading" do
+      links = plan_wallet.applied_taxes.where(tax: [vat, gst]).order(id: :desc)
+      links.each { |link| link.update!(created_at: plan_wallet.created_at) }
+      expected = links.map { |link| V2::TaxSerializer.new(link.tax).serialize }
+
+      expect(described_class.new(plan_wallet, options).serialize[:taxes]).to eq(expected)
+      ActiveRecord::Associations::Preloader.new(records: [plan_wallet], associations: {applied_taxes: :tax}).call
+      expect(payload[:taxes]).to eq(expected)
+    end
+
+    it "keeps the same order when a webhook batch preloads taxes" do
+      ActiveRecord::Associations::Preloader.new(records: [plan_wallet], associations: {applied_taxes: :tax}).call
+
+      expect(payload[:taxes]).to eq([vat, gst].map { V2::TaxSerializer.new(it).serialize })
+    end
+
     it "embeds the kept taxes, the latest linked first" do
       expect(payload).to eq(flat_payload.merge(taxes: [vat, gst].map { V2::TaxSerializer.new(it).serialize }))
     end

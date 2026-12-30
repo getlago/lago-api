@@ -108,8 +108,10 @@ describe "Contract wallet top-ups" do
         it "finalizes the invoice and leaves the credits to the payment" do
           entry = top_up(paid_params.merge(setting))[:wallet_transaction]
 
-          expect(entry).to include(status: "pending", invoice_requires_successful_payment: false)
-          expect(fetch_invoice(entry[:lago_invoice_id])).to include(
+          # The invoice is finalized by a job after the response, so the id shows once it is visible.
+          expect(entry).to include(status: "pending", invoice_requires_successful_payment: false, lago_invoice_id: nil)
+          listed = wallet_transactions.find { it[:lago_id] == entry[:lago_id] }
+          expect(fetch_invoice(listed[:lago_invoice_id])).to include(
             invoice_type: "credit_purchase", status: "finalized", number: "ACM-8924-001-001", total_amount_cents: 5_000, payment_status: "pending"
           )
           expect(wallet_balance_cents).to eq(10_050) # the free top-up only
@@ -135,13 +137,12 @@ describe "Contract wallet top-ups" do
           Timeout.timeout(10) { top_up(paid_params, perform_jobs: false)[:wallet_transaction] }
         end
 
-        expect(entry).to include(status: "pending", invoice_requires_successful_payment: false)
-        expect(fetch_invoice(entry[:lago_invoice_id])).to be_nil
-        expect(response).to have_http_status(:not_found)
+        expect(entry).to include(status: "pending", invoice_requires_successful_payment: false, lago_invoice_id: nil)
 
         perform_all_enqueued_jobs
 
-        expect(fetch_invoice(entry[:lago_invoice_id])).to include(status: "finalized", number: "ACM-8924-202612-001")
+        listed = wallet_transactions.find { it[:lago_id] == entry[:lago_id] }
+        expect(fetch_invoice(listed[:lago_invoice_id])).to include(status: "finalized", number: "ACM-8924-202612-001")
         expect(wallet_balance_cents).to eq(10_050) # the free top-up only
       end
     end
@@ -166,13 +167,13 @@ describe "Contract wallet top-ups" do
       expect(listed).to include(
         direction: "inbound", reason: "top_up", status: "pending",
         external_id: paid_external_id, purchase_amount_cents: 5_000, credit_amount_cents: 10_000, credit_amount: "100.00",
-        lago_invoice_id: be_present
+        lago_invoice_id: nil
       )
 
       # The invoice stays open, an invisible status, so it is not readable through the API until it is paid.
-      expect(fetch_invoice(listed[:lago_invoice_id])).to be_nil
+      invoice = customer.invoices.credit_purchase.sole
+      expect(fetch_invoice(invoice.id)).to be_nil
       expect(response).to have_http_status(:not_found)
-      invoice = Invoice.find(listed[:lago_invoice_id])
       expect(invoice).to have_attributes(invoice_type: "credit_purchase", status: "open", customer:)
       expect(invoice).to have_attributes(currency: "USD", fees_amount_cents: 5_000, taxes_amount_cents: 0, total_amount_cents: 5_000)
       expect(invoice.fees.sole).to have_attributes(
@@ -180,16 +181,16 @@ describe "Contract wallet top-ups" do
       )
     end
 
-    context "when the invoice is paid by hand", :premium do
-      it "finalizes the invoice and settles the credits" do
-        create_payment(customer, Invoice.find(paid_entry[:lago_invoice_id]), 5_000)
+    context "when a payment is recorded by hand", :premium do
+      it "refuses it and leaves the purchase pending" do
+        invoice = CatalogWalletTransaction.find(paid_entry[:lago_id]).invoice
 
-        expect(fetch_invoice(paid_entry[:lago_invoice_id])).to include(
-          status: "finalized", number: "ACM-8924-001-001", total_amount_cents: 5_000, payment_status: "succeeded"
-        )
-        expect(wallet_balance_cents).to eq(20_050) # 10_050 + 10_000
-        expect(wallet_transactions.find { it[:lago_id] == paid_entry[:lago_id] })
-          .to include(status: "settled", invoice_requires_successful_payment: true)
+        expect(create_payment(customer, invoice, 5_000, raise_on_error: false)).to include(code: "invoice_not_found")
+        expect(response).to have_http_status(:not_found)
+        expect(invoice.reload).to have_attributes(status: "open", payment_status: "pending")
+        expect(invoice.payments).to be_empty
+        expect(wallet_balance_cents).to eq(10_050)
+        expect(wallet_transactions.find { it[:lago_id] == paid_entry[:lago_id] }).to include(status: "pending")
       end
     end
 

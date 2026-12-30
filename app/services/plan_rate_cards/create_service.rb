@@ -18,23 +18,28 @@ module PlanRateCards
     def call
       return result.not_found_failure!(resource: "plan") unless catalog_plan
 
-      # A plan with contracts is immutable: pricing changes go through a new
-      # plan and a contract migration.
-      if catalog_plan.attached_to_contracts?
-        return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
-      end
-
-      rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
-      return result.not_found_failure!(resource: "rate_card") unless rate_card
-
-      # Fees are billed in the card currency and the invoice in the plan
-      # currency; a mismatch must fail at configuration time, not on the
-      # first invoice.
-      if rate_card.currency != catalog_plan.currency
-        return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
-      end
-
+      # The plan is checked once locked: until then, a contract can start following it, its currency can
+      # change or it can be deleted.
       catalog_plan.with_lock do
+        return result.not_found_failure!(resource: "plan") if catalog_plan.discarded?
+
+        # A plan that contracts follow is immutable: pricing changes go through a new
+        # plan and a contract migration.
+        if catalog_plan.synced_to_contracts?
+          return result.single_validation_failure!(field: :plan, error_code: "plan_locked")
+        end
+
+        # Locked too: until it is attached, its currency can change and it can be deleted.
+        rate_card = organization.rate_cards.lock("FOR SHARE").find_by(code: params[:rate_card_code])
+        return result.not_found_failure!(resource: "rate_card") unless rate_card
+
+        # Fees are billed in the card currency and the invoice in the plan
+        # currency; a mismatch must fail at configuration time, not on the
+        # first invoice.
+        if rate_card.currency != catalog_plan.currency
+          return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
+        end
+
         # One card per pricing slice: a plan may hold several cards of the same
         # item only when they cover different filter slices (default + EU, ...).
         if slice_already_priced?(rate_card)

@@ -7,7 +7,7 @@ module Integrations
     include SettingsStorable
 
     INTEGRATION_ACCOUNTING_TYPES = %w[Integrations::NetsuiteIntegration Integrations::XeroIntegration Integrations::QuickbooksIntegration].freeze
-    INTEGRATION_TAX_TYPES = %w[Integrations::AnrokIntegration Integrations::AvalaraIntegration].freeze
+    INTEGRATION_TAX_TYPES = %w[Integrations::AnrokIntegration Integrations::AvalaraIntegration Integrations::FonoaIntegration].freeze
 
     self.table_name = "integrations"
 
@@ -43,6 +43,8 @@ module Integrations
         "Integrations::AnrokIntegration"
       when "avalara"
         "Integrations::AvalaraIntegration"
+      when "fonoa"
+        "Integrations::FonoaIntegration"
       when "xero"
         "Integrations::XeroIntegration"
       when "quickbooks"

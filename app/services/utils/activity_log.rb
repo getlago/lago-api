@@ -14,6 +14,7 @@ module Utils
       catalog_wallet: %i[taxes metadata credit_allocations],
       # Every rate rather than `active_rate`, one of them, so that the audit diff shows what changed.
       rate_card: %i[rates taxes],
+      contract: %i[taxes],
       contract_rate_card: %i[rate_phases],
       credit_note: %i[items applied_taxes error_details],
       customer: %i[taxes integration_customers applicable_invoice_custom_sections],
@@ -158,7 +159,7 @@ module Utils
       when ContractRateCard then V2::ContractAppliedRateCardSerializer
       when CatalogWallet then V2::ContractWalletSerializer
       when PlanWalletCreditAllocation then V2::CatalogWalletCreditAllocationSerializer
-      # A catalog invoice logs the body its webhooks send.
+      # A catalog invoice logs the body its webhooks send, plus the wallet credits of a contract invoice.
       when Invoice then object.product_catalog? ? V2::InvoiceSerializer : V1::InvoiceSerializer
       else
         # V1-first keeps legacy records' existing shapes.
@@ -179,7 +180,7 @@ module Utils
         end
       when :invoice
         if object.product_catalog?
-          V2::InvoiceSerializer.new(object).webhook_includes
+          catalog_invoice_includes
         elsif object.fees.count > MAX_SERIALIZED_FEES
           SERIALIZED_INCLUDED_OBJECTS[:invoice] - [:fees]
         else
@@ -200,6 +201,12 @@ module Utils
       else
         SERIALIZED_INCLUDED_OBJECTS[root_name] || []
       end
+    end
+
+    # The webhooks leave out which credits were free and which were purchased: only the log tells them apart.
+    def catalog_invoice_includes
+      includes = V2::InvoiceSerializer.new(object).webhook_includes
+      object.contract? ? [*includes, :applied_wallet_credits] : includes
     end
 
     def object_changes(changes)

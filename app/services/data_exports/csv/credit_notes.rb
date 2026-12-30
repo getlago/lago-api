@@ -93,7 +93,10 @@ module DataExports
       end
 
       def collection
-        CreditNote.includes(:customer, :organization).find(data_export_part.object_ids)
+        notes = CreditNote.includes(:customer, :organization, invoice: :billing_entity).find(data_export_part.object_ids)
+        # Only before-tax wallet credits need each item's fee to compute the precise total.
+        ActiveRecord::Associations::Preloader.new(records: notes.select(&:before_tax_wallet?), associations: {items: :fee}).call
+        notes
       end
 
       def organization

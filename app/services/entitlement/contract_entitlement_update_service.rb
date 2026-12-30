@@ -47,7 +47,7 @@ module Entitlement
         if entitlements_params.present?
           # The limits and the events compare the entitlements before and after the write: a catalog plan write
           # committed between the two reads would count as a change of this call.
-          contract.catalog_plan&.lock!("FOR SHARE")
+          contract.synced_plan&.lock!("FOR SHARE")
           lock_entry_features!
           entitlements_before = SubscriptionEntitlement.for_contract(contract)
           refuse_unapplied_features!(entitlements_before) if require_applied_features

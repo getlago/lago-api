@@ -88,7 +88,11 @@ module CreditNotes
     # NOTE: Check if total amount matched the items amount
     #       The comparison takes care of the rounding precision
     def valid_items_amount?
-      return true if (total_amount_cents - precise_total_items_amount_cents).abs <= 1
+      if credit_note.before_tax_wallet?
+        return true if total_amount_cents == credit_note.total_amount_cents
+      elsif (total_amount_cents - precise_total_items_amount_cents).abs <= 1
+        return true
+      end
 
       add_error(field: :base, error_code: "does_not_match_item_amounts")
     end
@@ -155,10 +159,11 @@ module CreditNotes
 
     # NOTE: Check if total amount is less than or equal to invoice fee amount
     def valid_remaining_invoice_amount?
-      remaining = invoice.fee_total_amount_cents - invoice_credit_note_total_amount_cents
+      limit = credit_note.before_tax_wallet? ? invoice.sub_total_including_taxes_amount_cents : invoice.fee_total_amount_cents
+      remaining = limit - invoice_credit_note_total_amount_cents
       return true if total_amount_cents <= remaining
 
-      if (total_amount_cents - remaining).abs > 1
+      if credit_note.before_tax_wallet? || (total_amount_cents - remaining).abs > 1
         add_error(field: :base, error_code: "higher_than_remaining_invoice_amount")
       end
     end

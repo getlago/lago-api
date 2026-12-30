@@ -9,11 +9,14 @@ class ContractsQuery < BaseQuery
     :status,
     :billing_entity_ids,
     :has_rate_overrides,
+    :sync_from_plan,
     :created_at_from,
     :created_at_to
   ]
 
   def call
+    return result unless validate_filters.success?
+
     contracts = base_scope
     contracts = apply_consistent_ordering(contracts)
 
@@ -23,6 +26,7 @@ class ContractsQuery < BaseQuery
     contracts = with_status(contracts) if filters.status.present?
     contracts = with_billing_entity_ids(contracts) if filters.billing_entity_ids.present?
     contracts = with_rate_overrides(contracts) unless has_rate_overrides_filter.nil?
+    contracts = with_sync_from_plan(contracts) unless sync_from_plan_filter.nil?
     contracts = with_date_range(contracts, :created_at)
 
     result.contracts = paginate(contracts)
@@ -32,6 +36,10 @@ class ContractsQuery < BaseQuery
   end
 
   private
+
+  def filters_contract
+    @filters_contract ||= Queries::ContractsQueryFiltersContract.new
+  end
 
   def base_scope
     scope = Contract.where(organization:)
@@ -91,7 +99,8 @@ class ContractsQuery < BaseQuery
   end
 
   def with_plan_code(scope)
-    scope.where(catalog_plan_id: organization.catalog_plans.where(code: filters.plan_code).select(:id))
+    # Deleted plans too: a contract that didn't follow its plan outlives it and still shows its code.
+    scope.where(catalog_plan_id: organization.catalog_plans.with_discarded.where(code: filters.plan_code).select(:id))
   end
 
   def with_external_id(scope)
@@ -140,5 +149,21 @@ class ContractsQuery < BaseQuery
 
   def has_rate_overrides_filter
     filters.has_rate_overrides
+  end
+
+  # False returns the contracts without a plan and those that only came from one.
+  def with_sync_from_plan(scope)
+    if sync_from_plan_filter
+      scope.synced_from_plan
+    else
+      scope.not_synced_from_plan
+    end
+  end
+
+  # The value coerced by the filters contract, so that it reads "false" or "0"
+  # the way the validation accepted it, and an empty string as no filter.
+  def sync_from_plan_filter
+    @coerced_filters ||= filters_contract.call(filters.to_h).to_h
+    @coerced_filters[:sync_from_plan]
   end
 end

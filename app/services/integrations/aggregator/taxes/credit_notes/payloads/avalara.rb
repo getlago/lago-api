@@ -17,6 +17,8 @@ module Integrations
 
             def body
               shipping = customer.effective_shipping_address
+              items = credit_note.items.order(created_at: :asc)
+              @subtotals = ::CreditNotes::WalletCreditAmounts.subtotals_by_item(credit_note, items:) if credit_note.before_tax_wallet?
 
               [
                 {
@@ -42,7 +44,7 @@ module Integrations
                     "region" => billing_entity&.state,
                     "country" => billing_entity&.country
                   },
-                  "fees" => credit_note.items.order(created_at: :asc).map { |item| cn_item(item) }
+                  "fees" => items.map { |item| cn_item(item) }
                 }
               ]
             end
@@ -63,7 +65,8 @@ module Integrations
             attr_reader :customer, :integration_customer, :credit_note, :billing_entity
 
             def item_amount(item, fee)
-              amount = (item.sub_total_excluding_taxes_amount_cents.round * -1).fdiv(fee.amount.currency.subunit_to_unit)
+              subtotal = @subtotals ? @subtotals.fetch(item) : item.sub_total_excluding_taxes_amount_cents
+              amount = (subtotal.round * -1).fdiv(fee.amount.currency.subunit_to_unit)
 
               amount.to_s
             end

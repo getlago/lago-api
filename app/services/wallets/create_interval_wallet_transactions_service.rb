@@ -5,10 +5,10 @@ module Wallets
     Result = BaseResult
 
     def call
-      pending_deletion_ids = Organization.pending_deletion.ids.to_set
+      closed_organization_ids = Organization.closed_to_new_billing.ids.to_set
 
       recurring_transaction_rules.each do |rule|
-        next if pending_deletion_ids.include?(rule.organization_id)
+        next if closed_organization_ids.include?(rule.organization_id)
         next if rule.wallet.reserved_for_expiration_invoice?
 
         ongoing_balance = rule.wallet.credits_ongoing_balance
@@ -30,6 +30,10 @@ module Wallets
         }
 
         params[:invoice_custom_section] = rule.invoice_custom_section_params if rule.invoice_custom_section_params
+        if rule.organization.feature_flag_enabled?(:multi_connection)
+          connection_params = rule.connection_params
+          params[:connections] = connection_params if connection_params.present?
+        end
 
         WalletTransactions::CreateJob.perform_later(
           organization_id: rule.wallet.organization.id,

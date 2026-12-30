@@ -278,6 +278,44 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end
     end
 
+    context "with a coupon, a credit note and a wallet" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 1, unit_amount_cents: 10}]
+      end
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
+      let(:credit_note) do
+        create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), total_amount_cents: 300, credit_amount_cents: 300, balance_amount_cents: 300)
+      end
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 1000, credits_balance: 10) }
+
+      before do
+        tax
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies the coupon before taxes, then the credit note, then the prepaid credits" do
+        invoice = regenerate_result.invoice.reload
+
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 1000, # 1 unit * 10.00
+          coupons_amount_cents: 13,
+          sub_total_excluding_taxes_amount_cents: 987, # 1000 - 13
+          taxes_amount_cents: 197, # 20 % of 987 = 197.4, rounded
+          sub_total_including_taxes_amount_cents: 1184, # 987 + 197
+          credit_notes_amount_cents: 300,
+          prepaid_credit_amount_cents: 884, # 1184 - 300, what the credit note leaves
+          total_amount_cents: 0, # 1184 - 300 - 884
+          payment_status: "succeeded",
+          status: "finalized"
+        )
+        expect(applied_coupon.reload.status).to eq("terminated")
+        expect(credit_note.reload.balance_amount_cents).to eq(0) # 300 - 300
+        expect(wallet.reload.balance_cents).to eq(116) # 1000 - 884
+      end
+    end
+
     context "with the payment term" do
       it "inherits the voided invoice's snapshotted term instead of the live customer term" do
         voided_invoice.update!(payment_term: {term_type: "net", days: 60}, net_payment_term: 60)
@@ -308,6 +346,48 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(invoice.payment_term_source).to be_nil
         expect(invoice.net_payment_term).to eq(30)
         expect(invoice.payment_due_date).to eq(invoice.issuing_date + 30.days)
+      end
+    end
+
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let(:netsuite) { create(:netsuite_customer, customer:, organization:) }
+      let(:stripe) { create(:stripe_customer, customer:, organization:, is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        stripe
+      end
+
+      context "when the voided invoice has a connection snapshot" do
+        before do
+          create(:invoice_connection, invoice: voided_invoice, category: :payment, payment_provider_customer: gocardless)
+          create(:invoice_connection, invoice: voided_invoice, category: :accounting,
+            payment_provider_customer: nil, integration_customer: netsuite)
+        end
+
+        it "carries the voided invoice's connections instead of the live routing" do
+          expect(regenerate_result.invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
+          ])
+        end
+
+        context "when the snapshotted provider customer was deleted" do
+          before { gocardless.discard! }
+
+          it "snapshots no payment connection rather than the customer default" do
+            expect(regenerate_result.invoice.invoice_connections).to match_array([
+              have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: netsuite.id)
+            ])
+          end
+        end
+      end
+
+      context "when the voided invoice has no connection snapshot" do
+        it "snapshots no connection" do
+          expect(regenerate_result.invoice.invoice_connections).to be_empty
+        end
       end
     end
 
@@ -463,6 +543,65 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
         expect(regenerated_invoice.fees.sum(:progressive_billing_credit_amount_cents))
           .to eq(regenerated_invoice.progressive_billing_credit_amount_cents)
         expect(original_fee.reload.progressive_billing_credit_amount_cents).to eq(200)
+      end
+
+      context "with a coupon larger than what the progressive billing credit leaves" do
+        let(:fees_params) do
+          [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 1}]
+        end
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 900, amount_currency: "EUR") }
+
+        before { applied_coupon }
+
+        it "caps the coupon at what the progressive billing credit leaves" do
+          invoice = regenerate_result.invoice.reload
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 1000, # 10 units * 1.00
+            progressive_billing_credit_amount_cents: 300,
+            coupons_amount_cents: 700, # 1000 - 300, less than the coupon of 900
+            sub_total_excluding_taxes_amount_cents: 0, # 1000 - 300 - 700
+            total_amount_cents: 0,
+            payment_status: "succeeded"
+          )
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 1000 # 300 progressive billing credit + 700 coupon
+          )
+          expect(applied_coupon.reload.status).to eq("active") # 200 left of 900
+        end
+      end
+
+      context "with a coupon smaller than what the progressive billing credit leaves" do
+        let(:fees_params) do
+          [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 1}]
+        end
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 250, amount_currency: "EUR") }
+
+        before do
+          tax
+          applied_coupon
+        end
+
+        it "adds the coupon to the progressive billing credit and taxes what is left" do
+          invoice = regenerate_result.invoice.reload
+
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 1000, # 10 units * 1.00
+            progressive_billing_credit_amount_cents: 300,
+            coupons_amount_cents: 250,
+            sub_total_excluding_taxes_amount_cents: 450, # 1000 - 300 - 250
+            taxes_amount_cents: 90, # 20 % of 450
+            total_amount_cents: 540, # 450 + 90
+            payment_status: "pending"
+          )
+          expect(invoice.fees.sole).to have_attributes(
+            progressive_billing_credit_amount_cents: 300,
+            precise_coupons_amount_cents: 550, # 300 progressive billing credit + 250 * (1000 - 300) / 700 coupon
+            taxes_amount_cents: 90 # 20 % of (1000 - 550)
+          )
+          expect(applied_coupon.reload.status).to eq("terminated")
+        end
       end
     end
 
@@ -766,6 +905,38 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       end.to have_enqueued_job(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", order: :payment_last,
+      before_commit: [
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob,
+        Invoices::Payments::CreateService
+      ] do
+      let(:publish_call) { Invoices::RegenerateFromVoidedService.call!(voided_invoice:, fees_params:) }
+    end
+
+    context "when the customer skips zero amount invoices and the regenerated invoice is worth zero" do
+      let(:fees_params) do
+        [{id: original_fee.id, subscription_id: subscription.id, units: 10, unit_amount_cents: 0}]
+      end
+
+      before do
+        customer.update!(finalize_zero_amount_invoice: :skip)
+        allow(Invoices::Payments::CreateService).to receive(:call_async)
+      end
+
+      it "closes the invoice, enqueues no webhook and no documents job, and requests no payment" do
+        result = regenerate_result
+
+        expect(result.invoice).to be_closed
+        expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.created", Invoice)
+        expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+      end
+    end
+
     it "produces an activity log" do
       invoice = regenerate_result.invoice
 
@@ -776,6 +947,24 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
       expect do
         regenerate_result
       end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+    end
+
+    context "with lago_premium", :premium do
+      it "enqueues GenerateDocumentsJob with email true" do
+        expect do
+          regenerate_result
+        end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: true))
+      end
+
+      context "when organization does not have right email settings" do
+        before { customer.billing_entity.update!(email_settings: []) }
+
+        it "enqueues GenerateDocumentsJob with email false" do
+          expect do
+            regenerate_result
+          end.to have_enqueued_job(Invoices::GenerateDocumentsJob).with(hash_including(notify: false))
+        end
+      end
     end
 
     it_behaves_like "syncs invoice" do
@@ -1409,6 +1598,61 @@ describe "Regenerate From Voided Invoice Scenarios", :with_pdf_generation_stub, 
               }
             )
           end
+        end
+      end
+    end
+
+    context "when the voided subscription fee is prorated" do
+      let(:fees_params) do
+        [
+          {
+            id: original_fee.id,
+            subscription_id: subscription.id,
+            units: adjustment[:units],
+            unit_amount_cents: adjustment[:unit_amount], # in currency units, despite its name
+            invoice_display_name: adjustment[:invoice_display_name]
+          }.compact
+        ]
+      end
+      let(:adjusted_subscription_fee) { regenerate_result.invoice.fees.sole.reload }
+
+      before { original_fee.update!(stored_fee_attributes) }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      # Unlike the two other services, a display name without units sets the units and the amounts to 0.
+      # This is the current behavior, not a rule to keep.
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 0,
+          unit_amount_cents: 0,
+          precise_unit_amount: "0",
+          amount_cents: 0,
+          precise_amount_cents: "0"
+        }
+
+      context "when the stored fee has several units" do
+        let(:adjustment) { {units: 3} }
+        let(:stored_fee_attributes) do
+          {
+            invoice_display_name: "Old name",
+            units: 5,
+            amount_cents: 6173, # 5 * 1234.5 = 6172.5
+            precise_amount_cents: BigDecimal("6172.5"),
+            unit_amount_cents: 1235, # 1234.5 rounded half up
+            precise_unit_amount: BigDecimal("12.345")
+          }
+        end
+
+        it "multiplies the rounded unit amount of the stored fee, not its exact unit amount nor its total" do
+          expect(adjusted_subscription_fee).to have_attributes(
+            units: 3,
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.35"), # 1235 / 100
+            amount_cents: 3705, # 3 * 1235, and not 3 * 1234.5 = 3703.5 rounded to 3704
+            precise_amount_cents: 3705 # 3 * 1235
+          )
         end
       end
     end

@@ -21,6 +21,8 @@ RSpec.describe Api::V1::CreditNotesController do
     )
   end
 
+  it_behaves_like "a contract credit note with a wallet adjustment", "/api/v1/credit_notes"
+
   describe "GET /api/v1/credit_notes/:id" do
     subject { get_with_token(organization, "/api/v1/credit_notes/#{credit_note_id}") }
 
@@ -589,6 +591,22 @@ RSpec.describe Api::V1::CreditNotesController do
         expect(json[:credit_note][:credit_amount_cents]).to eq(0)
         expect(json[:credit_note][:refund_amount_cents]).to eq(0)
         expect(json[:credit_note][:total_amount_cents]).to eq(15)
+      end
+    end
+
+    context "when the subscription invoice is still in draft" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:invoice) { create(:invoice, :draft, customer:, invoice_type: :subscription, fees_amount_cents: 100, total_amount_cents: 100) }
+      let(:fee1) { create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+      let(:create_params) do
+        {invoice_id:, reason: "other", offset_amount_cents: 50, items: [{fee_id: fee1.id, amount_cents: 50}]}
+      end
+
+      it "keeps the requested offset on a draft credit note" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(invoice.credit_notes.sole).to have_attributes(status: "draft", offset_amount_cents: 50)
       end
     end
 

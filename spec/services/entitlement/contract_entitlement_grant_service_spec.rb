@@ -23,8 +23,6 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
   let(:feature_code) { "beta_reports" }
   let(:values) { [{"privilege_code" => "limit", "value" => 10}] }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   def render(entitlement)
     V2::ContractEntitlementSerializer.new(entitlement).serialize
   end
@@ -55,7 +53,7 @@ RSpec.describe Entitlement::ContractEntitlementGrantService do
         .and not_change(Entitlement::SubscriptionFeatureRemoval, :count)
 
       expect(result).not_to be_success
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 

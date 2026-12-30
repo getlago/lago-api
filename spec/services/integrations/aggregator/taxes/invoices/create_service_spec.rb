@@ -114,6 +114,33 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
       .and_return(status: response_status, body:)
   end
 
+  describe "#rate_limit_error" do
+    subject(:error) { described_class.new(invoice:).rate_limit_error }
+
+    let(:body) { "" }
+
+    context "without a tax integration" do
+      let(:integration_customer) { nil }
+
+      it { is_expected.to be_nil }
+    end
+
+    context "with Avalara at its global limit" do
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+      let(:limiter) { instance_double(Throttling::Base) }
+
+      before do
+        allow(Throttling).to receive(:for).with(:avalara).and_return(limiter)
+        allow(limiter).to receive(:check).with(:client, "avalara", false).and_return(false)
+      end
+
+      it "returns the retryable error without consuming a request" do
+        expect(error).to be_a(BaseService::ThrottlingError).and have_attributes(provider_name: :avalara)
+      end
+    end
+  end
+
   describe "#call" do
     context "when service call is successful" do
       context "when taxes are successfully fetched for finalized invoice" do
@@ -187,6 +214,27 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
           it "still reports the invoice, standing it on a single fee" do
             service_call
 
+            expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
+          end
+        end
+
+        context "when coupons leave fractional cents on the fees" do
+          let(:fee_add_on) do
+            create(:fee, invoice:, add_on:, amount_cents: 10_000, precise_coupons_amount_cents: 945.5, created_at: current_time - 3.seconds)
+          end
+          let(:fee_add_on_two) do
+            create(:fee, invoice:, add_on: add_on_two, amount_cents: 10_000, precise_coupons_amount_cents: 944.5, created_at: current_time - 2.seconds)
+          end
+          let(:params) do
+            super().tap do |body|
+              body.first["fees"] = body.first["fees"].map { |fee| fee.merge("amount_cents" => 9055) }
+            end
+          end
+
+          it "sends line amounts that add up to the subtotal" do
+            service_call
+
+            # 9054.5 and 9055.5 add up to 18110, where truncation sent 18109.
             expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
           end
         end
@@ -338,6 +386,27 @@ RSpec.describe Integrations::Aggregator::Taxes::Invoices::CreateService do
             result = service_call
 
             expect(result).to be_success
+          end
+        end
+
+        context "when coupons leave fractional cents on the fees" do
+          let(:fee_add_on) do
+            create(:fee, invoice:, add_on:, amount_cents: 10_000, precise_coupons_amount_cents: 945.5, created_at: current_time - 3.seconds)
+          end
+          let(:fee_add_on_two) do
+            create(:fee, invoice:, add_on: add_on_two, amount_cents: 10_000, precise_coupons_amount_cents: 944.5, created_at: current_time - 2.seconds)
+          end
+          let(:params) do
+            super().tap do |body|
+              body.first["fees"] = body.first["fees"].map { |fee| fee.merge("amount" => "90.55") }
+            end
+          end
+
+          it "sends line amounts that add up to the subtotal" do
+            service_call
+
+            # 90.545 and 90.555 add up to 181.10, where truncation sent 181.09.
+            expect(WebMock).to have_requested(:post, endpoint).with(body: {action_name:, input: params}.to_json)
           end
         end
       end

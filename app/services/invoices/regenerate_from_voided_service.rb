@@ -335,7 +335,8 @@ module Invoices
         billing_entity: voided_invoice.billing_entity,
         payment_term: voided_invoice.snapshotted_payment_term,
         payment_term_source: voided_invoice.payment_term_source,
-        progressive_billing_trigger: voided_invoice.progressive_billing_trigger
+        progressive_billing_trigger: voided_invoice.progressive_billing_trigger,
+        connections: voided_invoice_connections
       ).invoice.tap do |invoice|
         invoice.update!(
           voided_invoice_id: voided_invoice.id,
@@ -343,6 +344,12 @@ module Invoices
         )
 
         Invoices::RefreshSearchTermsService.call!(invoice:)
+      end
+    end
+
+    def voided_invoice_connections
+      voided_invoice.invoice_connections.to_h do |invoice_connection|
+        [invoice_connection.category, invoice_connection.connection]
       end
     end
 
@@ -359,14 +366,10 @@ module Invoices
 
       SendWebhookJob.perform_later("invoice.created", invoice)
       Utils::ActivityLog.produce(invoice, "invoice.created")
-      GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+      GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
       Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
       Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
       Invoices::Payments::CreateService.call_async(invoice:)
-    end
-
-    def should_deliver_email?
-      License.premium? && regenerated_invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
   end
 end

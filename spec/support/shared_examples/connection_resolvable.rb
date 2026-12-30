@@ -449,20 +449,146 @@ RSpec.shared_examples "a connection-resolvable billing object" do |fallback: fal
     end
   end
 
+  describe "#connection_snapshot" do
+    let!(:default_connection) do
+      create(:stripe_customer, customer: resolution_customer, organization:, is_default: true, code: "stripe_default")
+    end
+
+    let(:snapshot) { resolvable.connection_snapshot }
+
+    it "reports only the categories that have a connection" do
+      expect(snapshot).to eq("payment" => default_connection)
+    end
+
+    context "when the category is inherited from the customer" do
+      it "returns the default connection" do
+        expect(snapshot["payment"]).to eq(default_connection)
+      end
+    end
+
+    context "when the object pins a specific connection" do
+      let(:override_connection) do
+        create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu")
+      end
+
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: override_connection)
+      end
+
+      it "reports the pinned connection" do
+        expect(snapshot["payment"]).to eq(override_connection)
+      end
+    end
+
+    context "when the object pins a payment connection with a deleted payment_provider_customer" do
+      let(:override_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: override_connection)
+
+        override_connection.update(deleted_at: Time.zone.now)
+      end
+
+      it "returns the default connection" do
+        expect(snapshot["payment"]).to eq(default_connection)
+      end
+    end
+
+    context "when the object skips the category" do
+      before do
+        create(:billing_object_connection, owner: resolvable, organization:, category: :payment, behavior: :skip)
+      end
+
+      it "leaves the category out" do
+        expect(snapshot).not_to have_key("payment")
+      end
+    end
+
+    context "when nothing resolves" do
+      before { default_connection.delete }
+
+      it "returns an empty snapshot" do
+        expect(snapshot).to eq({})
+      end
+    end
+
+    if fallback
+      context "when fallback_connection is defined to pin a specific connection" do
+        let(:fallback_connection) do
+          create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu")
+        end
+
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+        end
+
+        it "returns the fallback connection" do
+          expect(snapshot["payment"]).to eq(fallback_connection)
+        end
+      end
+
+      context "when the object pins a connection with a deleted payment_provider_customer" do
+        let(:override_connection) { create(:moneyhash_customer, customer: resolution_customer, organization:, code: "moneyhash_eu") }
+        let(:fallback_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+        before do
+          create(:billing_object_connection, owner: resolvable, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: override_connection)
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+
+          override_connection.update(deleted_at: Time.zone.now)
+        end
+
+        it "returns the fallback connection" do
+          expect(snapshot["payment"]).to eq(fallback_connection)
+        end
+      end
+
+      context "when fallback_connection pins a connection with a deleted payment_provider_customer" do
+        let(:fallback_connection) { create(:gocardless_customer, customer: resolution_customer, organization:, code: "gocardless_eu") }
+
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment,
+            behavior: :specific, payment_provider_customer: fallback_connection)
+
+          fallback_connection.update(deleted_at: Time.zone.now)
+        end
+
+        it "returns the default connection" do
+          expect(snapshot["payment"]).to eq(default_connection)
+        end
+      end
+
+      context "when fallback_connection is defined as skip" do
+        before do
+          create(:billing_object_connection, owner: resolvable.fallback_record, organization:, category: :payment, behavior: :skip)
+        end
+
+        it "leaves the category out" do
+          expect(snapshot).not_to have_key("payment")
+        end
+      end
+    end
+  end
+
   describe "before the connection backfill" do
     context "when the customer's only connection is not flagged as default" do
-      let!(:only_connection) do
-        create(:stripe_customer, customer: resolution_customer, organization:, is_default: false)
+      before do
+        create(:stripe_customer, customer: resolution_customer, organization:, code: "stripe_us", is_default: false)
       end
 
-      it "resolves it as the customer default" do
-        expect(resolvable.effective_payment_connection).to eq(only_connection)
+      it "resolves nothing until the connection is flagged as default" do
+        expect(resolvable.effective_payment_connection).to be_nil
       end
 
-      it "reports it on the routing" do
+      it "reports no connection on the routing" do
         routing = resolvable.connection_routing.index_by(&:category)
 
-        expect(routing["payment"]).to have_attributes(behavior: "inherit", code: only_connection.code)
+        expect(routing["payment"]).to have_attributes(behavior: "inherit", code: nil)
       end
     end
 

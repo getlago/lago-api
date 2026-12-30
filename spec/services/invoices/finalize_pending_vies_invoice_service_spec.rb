@@ -164,17 +164,6 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(invoice.reload.payment_status).to eq("pending")
       end
 
-      it "enqueues SendWebhookJob" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice)
-      end
-
-      it "produces an activity log" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.created").with(invoice)
-      end
-
       it "enqueues Invoices::GenerateDocumentsJob" do
         expect { finalize_service.call }
           .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
@@ -195,27 +184,41 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
         expect(result.invoice).to eq(invoice)
       end
 
-      context "when customer has accounting integration" do
-        let(:netsuite_integration) { create(:netsuite_integration, organization:, sync_invoices: true) }
-        let(:netsuite_customer) { create(:netsuite_customer, integration: netsuite_integration, customer:) }
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, log_after_commit: false, order: :payment_last, before_commit: [] do
+        let(:publish_call) { finalize_service.call }
+      end
 
-        before { netsuite_customer }
+      context "when the service runs in an outer transaction" do
+        before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
 
-        it "enqueues Integrations::Aggregator::Invoices::CreateJob" do
-          expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::CreateJob).with(invoice:)
+        it "sends the log and requests the payment after the commit" do
+          result = nil
+
+          ApplicationRecord.transaction do
+            result = finalize_service.call
+
+            expect(Utils::ActivityLog).not_to have_produced("invoice.created")
+            expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+          end
+
+          expect(Utils::ActivityLog).to have_produced("invoice.created").with(result.invoice)
+          expect(Invoices::Payments::CreateService).to have_received(:call_async).once
         end
       end
 
-      context "when customer has hubspot integration" do
-        let(:hubspot_integration) { create(:hubspot_integration, organization:, sync_invoices: true) }
-        let(:hubspot_customer) { create(:hubspot_customer, integration: hubspot_integration, customer:) }
-
-        before { hubspot_customer }
-
-        it "enqueues Integrations::Aggregator::Invoices::Hubspot::CreateJob" do
+      context "with lago_premium", :premium do
+        it "enqueues Invoices::GenerateDocumentsJob with email true" do
           expect { finalize_service.call }
-            .to have_enqueued_job(Integrations::Aggregator::Invoices::Hubspot::CreateJob).with(invoice:)
+            .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: true)
+        end
+
+        context "when the billing entity does not send finalized invoices by email" do
+          let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["credit_note.created"]) }
+
+          it "enqueues Invoices::GenerateDocumentsJob with email false" do
+            expect { finalize_service.call }
+              .to have_enqueued_job(Invoices::GenerateDocumentsJob).with(invoice:, notify: false)
+          end
         end
       end
 
@@ -239,6 +242,62 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 2_500)
         end
 
+        context "with a wallet taxed on purchase" do
+          let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+          let(:wallet) do
+            create(:catalog_wallet, organization:, customer:, contract:, currency: "EUR", balance_cents: 2_500, tax_application: "tax_on_purchase")
+          end
+
+          context "when resuming a pending invoice" do
+            before do
+              allow(invoice).to receive(:lock!).and_call_original
+              allow(Credits::ApplyWalletsService).to receive(:call!).and_call_original
+            end
+
+            it "locks the invoice before applying the before-tax payment" do
+              finalize_service.call
+
+              expect(invoice).to have_received(:lock!).ordered
+              expect(Credits::ApplyWalletsService).to have_received(:call!).with(invoice:, before_tax: true).ordered
+            end
+          end
+
+          it "loads the contract's tax sources once for all fees after VIES" do
+            create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 20))
+            4.times { create_contract_fee(100) }
+
+            queries = ActiveRecord::Base.uncached { capture_sql { finalize_service.call } }
+
+            expect(invoice.reload.taxes_amount_cents).to eq(180) # (2,000 + 1,000 + 4 * 100 - 2,500) * 20%
+            %w[fees_taxes rate_card_rates rate_cards_taxes plans_taxes billing_entities_taxes].each do |table|
+              reads = queries.grep(/SELECT .* FROM "#{table}"/)
+              expect(reads.size).to be <= 1, "expected at most one read of #{table}, got #{reads.size}"
+            end
+          end
+
+          it "taxes only the amount left after the wallet payment" do
+            create(:customer_applied_tax, customer:, tax: create(:tax, organization:, rate: 20))
+
+            expect(finalize_service.call.invoice).to have_attributes(taxes_amount_cents: 100, total_amount_cents: 500 + 100)
+            expect(fee_subscription.reload.taxes_amount_cents).to be_zero
+            expect(fee_charge.reload.applied_taxes.sole.amount_cents).to eq(100) # 20% of the remaining 500
+          end
+
+          it "spends at finalization and ignores a second worker holding a stale invoice" do
+            stale = Invoice.find(invoice.id)
+            expect { finalize_service.call }.to have_enqueued_job(SendWebhookJob).with("invoice.created", invoice).once
+            expect(invoice.reload).to have_attributes(status: "finalized", prepaid_credit_before_tax_amount_cents: 2_500,
+              prepaid_credit_amount_cents: 0, total_amount_cents: 500)
+            number = invoice.number
+
+            expect { described_class.call!(invoice: stale) }.not_to change(CatalogWalletTransaction.outbound, :count)
+            expect(invoice.reload.number).to eq(number)
+            expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", invoice).once
+            expect(wallet.transactions.outbound.count).to eq(1)
+          end
+        end
+
         it "pays the invoice from the contract wallet once the VIES check is done" do
           finalize_service.call
 
@@ -260,6 +319,22 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           finalize_service.call
 
           expect(invoice.reload.payment_status).to eq("succeeded")
+        end
+
+        context "when the customer skips zero amount invoices" do
+          let(:customer) { create(:customer, organization:, billing_entity:, finalize_zero_amount_invoice: "skip") }
+
+          before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+          it "closes the invoice, enqueues no webhook and no documents job, sends no activity log, and requests no payment" do
+            result = finalize_service.call
+
+            expect(result.invoice).to be_closed
+            expect(SendWebhookJob).not_to have_been_enqueued
+            expect(Utils::ActivityLog).not_to have_produced("invoice.created").with(result.invoice)
+            expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+            expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+          end
         end
       end
 
@@ -472,15 +547,8 @@ RSpec.describe Invoices::FinalizePendingViesInvoiceService do
           .to change { invoice.reload.status }.from("pending").to("finalized")
       end
 
-      it "enqueues SendWebhookJob with one_off webhook type" do
-        expect { finalize_service.call }
-          .to have_enqueued_job(SendWebhookJob).with("invoice.one_off_created", invoice)
-      end
-
-      it "produces an activity log with one_off action" do
-        finalize_service.call
-
-        expect(Utils::ActivityLog).to have_produced("invoice.one_off_created").with(invoice)
+      it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, log_after_commit: false, order: :payment_last, before_commit: [] do
+        let(:publish_call) { finalize_service.call }
       end
 
       it "does not apply credit note credits" do

@@ -63,7 +63,7 @@ RSpec.describe Entitlement::ContractEntitlementValueResetService, transaction: f
       expect(results.reject(&:success?).map { it.error.resource }).to eq(["entitlement_value"])
       expect(Entitlement::EntitlementValue.joins(:entitlement).where(entitlement: {contract_id: contract.id})).to be_empty
       expect(sent_webhooks.map(&:first)).to eq(["contract_entitlement.updated"])
-      expect(Utils::ActivityLog).to have_received(:produce).with(contract, "contract_entitlement.updated", any_args).once
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
     end
   end
 end
