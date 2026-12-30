@@ -84,6 +84,11 @@ class ContractRateCard < ApplicationRecord
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
     if: :validate_rate_card_uniqueness?
 
+  # Orders the cards pricing usage from before their addition (Contract#backdated_product_filters).
+  def self.backdated_rank(billing_timing:, added_at:)
+    [(billing_timing.to_s == "advance") ? 1 : 0, added_at.to_r]
+  end
+
   # The fallback to the customer is transitional: it serves legacy cards saved before the timezone was captured.
   def applicable_billing_timezone
     billing_timezone || contract.customer.applicable_timezone
@@ -168,11 +173,6 @@ class ContractRateCard < ApplicationRecord
     next_billing_at.present? && timestamp < next_billing_at &&
       periodic_billing_action.in?(TERMINATION_BILLING_ACTIONS) &&
       effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
-  end
-
-  # Orders the cards pricing usage from before their addition (Contract#backdated_product_filters).
-  def self.backdated_rank(billing_timing:, added_at:)
-    [(billing_timing.to_s == "advance") ? 1 : 0, added_at.to_r]
   end
 
   def backdated_rank
