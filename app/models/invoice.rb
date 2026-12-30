@@ -546,7 +546,9 @@ class Invoice < ApplicationRecord
     return contract_fees.any? if contract_fees.loaded?
     return fees.any? { it.contract_id.present? } if fees.loaded?
 
-    contract_fees.exists?
+    # Checked in Ruby on purpose: with `contract_id IS NOT NULL` in the query, PostgreSQL can pick the index on
+    # `contract_id` and read the contract fees of every organization instead of the fees of this invoice.
+    fees.pluck(:contract_id).any?
   end
 
   def recurring?

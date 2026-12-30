@@ -851,6 +851,34 @@ RSpec.describe Invoice do
       it { expect(invoice).not_to be_product_catalog }
     end
 
+    context "when only some fees of the invoice are attached to a contract" do
+      before do
+        create(:fee, invoice:, organization:)
+        contract_fee
+      end
+
+      it { expect(invoice).to be_product_catalog }
+    end
+
+    context "when the contract fee is discarded" do
+      before { contract_fee.discard! }
+
+      it { expect(invoice).not_to be_product_catalog }
+    end
+
+    context "when the fees are not loaded" do
+      before { contract_fee }
+
+      it "finds them by invoice only, without a condition on the contract" do
+        fresh_invoice = described_class.find(invoice.id)
+        queries = capture_sql { fresh_invoice.product_catalog? }
+
+        expect(queries.size).to eq(1)
+        expect(queries.first).to include('"fees"."invoice_id" =')
+        expect(queries.first).not_to include("IS NOT NULL")
+      end
+    end
+
     context "when the fees are already loaded" do
       before { contract_fee }
 

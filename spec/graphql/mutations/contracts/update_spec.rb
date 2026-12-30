@@ -57,6 +57,16 @@ RSpec.describe Mutations::Contracts::Update do
     end
   end
 
+  context "when moving the start of a contract without a plan nor a rate card to a passed date" do
+    let(:catalog_plan) { nil }
+    let(:input) { {id: contract.id, startedAt: 1.month.ago.iso8601} }
+
+    it "returns a validation error without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {appliedRateCards: ["value_is_mandatory"]})
+    end
+  end
+
   context "with a currency" do
     let(:input) { super().merge(currency: "USD") }
 

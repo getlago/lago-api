@@ -379,7 +379,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
 
     context "without a plan" do
-      let(:params) { super().except(:plan_code) }
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       it "gives the plan-less contract its own taxes" do
         expect(result).to be_success
@@ -478,11 +478,51 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   context "without a plan" do
     let(:params) { super().except(:plan_code) }
 
-    it "creates a plan-less contract with no rate cards" do
-      expect { result }.to change(Contract, :count).by(1)
+    it "refuses a contract that would start active without any rate card" do
+      expect { result }.not_to change(Contract, :count)
+      expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+    end
 
-      expect(result.contract.catalog_plan).to be_nil
-      expect(result.contract.applied_rate_cards).to be_empty
+    context "with a past start" do
+      let(:params) { super().merge(started_at: 1.month.ago.iso8601) }
+
+      it "refuses it" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+      end
+    end
+
+    context "with a blank plan code" do
+      let(:params) { super().merge(plan_code: "") }
+
+      it "refuses it as when the plan is omitted" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+      end
+    end
+
+    context "when it starts in the future" do
+      let(:params) { super().merge(started_at: 1.month.from_now.iso8601) }
+
+      it "creates a pending plan-less contract with no rate cards" do
+        expect { result }.to change(Contract, :count).by(1)
+
+        expect(result.contract).to be_pending
+        expect(result.contract.catalog_plan).to be_nil
+        expect(result.contract.applied_rate_cards).to be_empty
+      end
+    end
+
+    context "when created as a draft whose start has passed" do
+      let(:params) { super().merge(status: "draft", started_at: 1.month.ago.iso8601) }
+
+      it "creates a plan-less draft with no rate cards" do
+        expect { result }.to change(Contract, :count).by(1)
+
+        expect(result.contract).to be_draft
+        expect(result.contract.catalog_plan).to be_nil
+        expect(result.contract.applied_rate_cards).to be_empty
+      end
     end
   end
 
@@ -566,7 +606,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
 
     context "without a plan" do
-      let(:params) { super().except(:plan_code) }
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       [{}, {sync_from_plan: nil}, {sync_from_plan: false}].each do |sync_params|
         context "with #{sync_params}" do
@@ -679,7 +719,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
 
     context "without a plan" do
-      let(:params) { super().except(:plan_code) }
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       it "stores the customer's currency" do
         expect(stored_currency).to eq("EUR")
@@ -1070,6 +1110,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         external_customer_id: customer.external_id,
         external_id: "contract-1",
         code: "initial",
+        plan_code: catalog_plan.code,
         billing_entity_id: billing_entity.id,
         consolidate_invoice: false,
         purchase_order_number: "PO-42",

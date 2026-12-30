@@ -151,12 +151,23 @@ RSpec.describe Api::V2::ContractsController do
     context "without a plan" do
       let(:create_params) { super().except(:plan_code) }
 
-      it "creates a plan-less contract, without rate cards" do
-        subject
+      it "refuses a contract that would start active without any rate card" do
+        expect { subject }.not_to change(Contract, :count)
 
-        expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(plan_code: nil, sync_from_plan: false)
-        expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(json[:details]).to eq([{code: "value_is_mandatory", field: "status", meta: {}}])
+      end
+
+      context "when created as a draft" do
+        let(:create_params) { super().merge(status: "draft", started_at: "2026-10-01T00:00:00Z") }
+
+        it "creates a plan-less draft, without rate cards" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: nil, sync_from_plan: false, status: "draft")
+          expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+        end
       end
     end
 
@@ -196,7 +207,7 @@ RSpec.describe Api::V2::ContractsController do
     end
 
     context "with a currency on a plan-less contract" do
-      let(:create_params) { super().except(:plan_code).merge(currency: "USD") }
+      let(:create_params) { super().except(:plan_code).merge(currency: "USD", started_at: 1.month.from_now.iso8601) }
 
       it "creates the contract in that currency, which its rate cards must have" do
         subject
@@ -223,7 +234,7 @@ RSpec.describe Api::V2::ContractsController do
     context "without a currency nor a plan" do
       let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
       let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
-      let(:create_params) { super().except(:plan_code) }
+      let(:create_params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       it "uses the billing entity's default currency, and gives it to the customer" do
         subject
@@ -952,6 +963,18 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "when moving the start of a contract without a plan nor a rate card to a passed date" do
+      let(:catalog_plan) { nil }
+      let(:update_params) { {started_at: 1.month.ago.iso8601} }
+
+      it "refuses it, as it has no rate card to bill" do
+        expect { subject }.not_to change { contract.reload.attributes }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_mandatory", field: "applied_rate_cards", meta: {}}])
+      end
+    end
+
     context "with tax codes on an active contract" do
       let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
       let(:tax) { create(:tax, organization:) }
@@ -1343,6 +1366,17 @@ RSpec.describe Api::V2::ContractsController do
 
         expect(response).to have_http_status(:success)
         expect(json[:contract][:status]).to eq("active")
+      end
+
+      context "without a plan nor a rate card" do
+        let(:catalog_plan) { nil }
+
+        it "refuses it, as it has no rate card to bill" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_mandatory", field: "applied_rate_cards", meta: {}}])
+        end
       end
     end
 

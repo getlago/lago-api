@@ -480,6 +480,26 @@ RSpec.describe ContractRateCards::CreateService do
     end
   end
 
+  context "when a plan-less contract waiting for its first card has ended" do
+    let(:contract) do
+      create(:contract, :pending, organization:, customer:, catalog_plan: nil, started_at: 1.month.ago, ended_at:)
+    end
+    let(:ended_at) { 1.minute.ago }
+
+    it "refuses the card, which would start and bill the ended contract" do
+      expect(result.error.messages).to eq(ended_at: ["already_ended"])
+      expect(contract.applied_rate_cards).to be_empty
+    end
+
+    context "when its end is still ahead" do
+      let(:ended_at) { 1.day.from_now }
+
+      it "attaches the card" do
+        expect(result).to be_success
+      end
+    end
+  end
+
   it "takes no billing-schedule lock for a pending contract" do
     allow(Customers::LockService).to receive(:call!).and_call_original
 
