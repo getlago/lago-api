@@ -33,7 +33,7 @@ module RealtimeUsage
     end
 
     def too_large?
-      targets.size > FILTERS_PER_SCAN * MAX_SCANS
+      pricing_buckets.sum { |_charge, buckets| buckets.size } > FILTERS_PER_SCAN * MAX_SCANS
     end
 
     def rows
@@ -46,9 +46,15 @@ module RealtimeUsage
 
     attr_reader :subscription, :charges, :windows
 
+    def pricing_buckets
+      @pricing_buckets ||= charges.map do |charge|
+        [charge, Fees::ChargeService::Sources::Charge.new(charge:, boundaries: nil).pricing_buckets]
+      end
+    end
+
     def targets
-      @targets ||= charges.flat_map do |charge|
-        Fees::ChargeService::Sources::Charge.new(charge:, boundaries: nil).pricing_buckets.map do |bucket|
+      @targets ||= pricing_buckets.flat_map do |charge, buckets|
+        buckets.map do |bucket|
           Target.new(
             charge:,
             charge_filter_id: bucket.charge_filter&.id || "",
@@ -121,7 +127,8 @@ module RealtimeUsage
       group_names = Array.new(group_keys.size) { "g_#{it}" }
       positions = batch.map.with_index(1) { |target, position| "if(#{target.condition}, #{position}, 0)" }
 
-      <<~SQL.squish
+      # Not squished: the filter values and the external id are inlined, and their inner whitespace counts.
+      <<~SQL
         SELECT
           #{["position", *group_columns].join(", ")},
           count(),
@@ -141,7 +148,7 @@ module RealtimeUsage
       columns = Events::Stores::ClickhouseStore::DEDUP_KEY_COLUMNS + %w[decimal_value properties precise_total_amount_cents]
       codes = batch.map { it.charge.billable_metric.code }.uniq
 
-      <<~SQL.squish
+      <<~SQL
         SELECT #{columns.join(", ")}
         FROM events_enriched FINAL
         WHERE #{sql_condition(

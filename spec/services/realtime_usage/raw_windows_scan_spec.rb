@@ -48,11 +48,13 @@ RSpec.describe RealtimeUsage::RawWindowsScan, clickhouse: {clean_before: true} d
     )
   end
 
-  it "leaves out the events outside the windows, of other codes and of other subscriptions" do
+  it "leaves out the events outside the windows, of other codes, subscriptions and organizations" do
     create_event(timestamp: from - 1.second)
     create_event(timestamp: from + 1.hour)
     create_event(timestamp: from + 5.minutes, metric: create(:sum_billable_metric, organization:))
     create_event(timestamp: from + 5.minutes, external_subscription_id: "other")
+    # External ids are unique per organization only.
+    create_event(timestamp: from + 5.minutes, organization_id: create(:organization).id)
 
     expect(rows).to be_empty
   end
@@ -136,6 +138,61 @@ RSpec.describe RealtimeUsage::RawWindowsScan, clickhouse: {clean_before: true} d
 
       expect(rows.map { [it[:charge_filter_id], it[:units]] })
         .to match_array([[eu_filter.id, BigDecimal("2.0")], ["", BigDecimal("7.0")]])
+    end
+  end
+
+  context "with whitespace inside a filter value" do
+    let(:metric_filter) { create(:billable_metric_filter, billable_metric:, key: "model", values: ["gpt  4", "gpt 4"]) }
+    let(:double_space_filter) { create(:charge_filter, charge:) }
+
+    before do
+      create(:charge_filter_value, charge_filter: double_space_filter, values: ["gpt  4"], billable_metric_filter: metric_filter)
+    end
+
+    it "matches the value as written" do
+      create_event(timestamp: from, value: "2.0", properties: {"model" => "gpt  4"})
+      create_event(timestamp: from, value: "3.0", properties: {"model" => "gpt 4"})
+
+      expect(rows.map { [it[:charge_filter_id], it[:units]] })
+        .to match_array([[double_space_filter.id, BigDecimal("2.0")], ["", BigDecimal("3.0")]])
+    end
+  end
+
+  context "with whitespace inside the external id of the subscription" do
+    let(:subscription) { create(:subscription, organization:, customer:, plan:, external_id: "sub  1\u00A02") }
+
+    it "reads its events" do
+      create_event(timestamp: from, value: "2.0")
+
+      expect(rows.sole[:units]).to eq(BigDecimal("2.0"))
+    end
+  end
+
+  context "when asked whether the scans would be too large" do
+    subject(:too_large) { described_class.new(subscription:, charges:, windows:).too_large? }
+
+    # Two scans of one pricing bucket each.
+    before do
+      stub_const("#{described_class}::FILTERS_PER_SCAN", 1)
+      stub_const("#{described_class}::MAX_SCANS", 2)
+    end
+
+    context "with as many pricing buckets as the scans hold" do
+      let(:charges) { [charge, create(:standard_charge, plan:, billable_metric:)] }
+
+      it { is_expected.to be(false) }
+    end
+
+    context "with one pricing bucket more" do
+      # The filter adds a pricing bucket next to the charge's default one: 3 in all.
+      let(:metric_filter) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu]) }
+      let(:charges) { [charge, create(:standard_charge, plan:, billable_metric:)] }
+
+      before do
+        create(:charge_filter_value, charge_filter: create(:charge_filter, charge:), values: ["eu"], billable_metric_filter: metric_filter)
+      end
+
+      it { is_expected.to be(true) }
     end
   end
 

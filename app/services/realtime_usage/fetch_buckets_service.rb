@@ -2,8 +2,9 @@
 
 module RealtimeUsage
   # Reads the pre-aggregated usage of one subscription over one window from the ClickHouse
-  # buckets. A failed read is a service failure, which leaves the caller reading events: an
-  # unreachable ClickHouse has to make current usage slow, not broken, so the read never raises.
+  # buckets, and the parts of the window they miss from the events. A failed read is a service
+  # failure, which leaves the caller reading events: an unreachable ClickHouse has to make
+  # current usage slow, not broken, so the read never raises.
   class FetchBucketsService < BaseService
     Result = BaseResult[:usage_buckets]
 

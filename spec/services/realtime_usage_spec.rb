@@ -472,6 +472,16 @@ RSpec.describe RealtimeUsage do
       it "starts from the later of its creation and start, plus one hour" do
         expect(complete_from).to eq(started_at + 3.hours + 15.minutes) # 12:00 + 1 h + 15 min
       end
+
+      context "when it was created before its start" do
+        let(:subscription) do
+          build_stubbed(:subscription, started_at:, created_at: started_at - 2.days, start_recorded_at: nil)
+        end
+
+        it "starts from its start, plus one hour" do
+          expect(complete_from).to eq(started_at + 1.hour + 15.minutes) # 10:00 + 1 h + 15 min
+        end
+      end
     end
 
     context "when a charge was created after the change" do

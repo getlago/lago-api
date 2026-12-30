@@ -700,6 +700,28 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
 
         expect(totals.value).to eq(BigDecimal("7.0"))
       end
+
+      it "reports the read" do
+        allow(Yabeda.realtime_usage.raw_window_read_duration).to receive(:measure)
+
+        fetch
+
+        expect(Yabeda.realtime_usage.raw_window_read_duration).to have_received(:measure).with({part: "whole"}, kind_of(Numeric))
+      end
+
+      context "when the events read fails" do
+        before do
+          allow(Events::Stores::Utils::ClickhouseConnection).to receive(:connection_with_retry)
+            .and_raise(ActiveRecord::ConnectionNotEstablished)
+          allow(Sentry).to receive(:capture_exception)
+        end
+
+        it "fails rather than raising" do
+          expect(fetch).to be_failure
+          expect(fetch.error.code).to eq("usage_buckets_read_failure")
+          expect(Sentry).to have_received(:capture_exception).with(an_instance_of(ActiveRecord::ConnectionNotEstablished))
+        end
+      end
     end
 
     context "when the wall comes before the window" do
@@ -715,6 +737,16 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
         queries = capture_queries { expect(totals.value).to eq(BigDecimal("10.0")) }
 
         expect(queries.grep(/events_enriched/)).to be_empty
+      end
+
+      context "when the plan holds more filters than the scans allow" do
+        before { stub_const("RealtimeUsage::RawWindowsScan::MAX_SCANS", 0) }
+
+        it "still serves the buckets, as nothing is read from the events" do
+          create_bucket(bucket: from_datetime, units: "10.0")
+
+          expect(totals.value).to eq(BigDecimal("10.0"))
+        end
       end
     end
 
@@ -757,6 +789,43 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
         fetch
 
         expect(Yabeda.realtime_usage.raw_window_read_duration).to have_received(:measure).with({part: "tail"}, kind_of(Numeric))
+      end
+    end
+
+    context "when the subscription was terminated on a bucket wall" do
+      # Its billing period ends at the termination, as the dates service bounds it.
+      let(:terminated_at) { from_datetime + 2.days }
+      let(:to_datetime) { terminated_at }
+      let(:subscription) do
+        create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime - 1.month,
+          start_recorded_at: from_datetime - 1.month, terminated_at:)
+      end
+
+      it "reads only the buckets before it" do
+        create_bucket(bucket: from_datetime, units: "10.0")
+        create_bucket(bucket: terminated_at, units: "99.0") # holds the successor's events
+        create_event(timestamp: terminated_at - 2.minutes, value: "5.0")
+
+        queries = capture_queries { expect(totals.value).to eq(BigDecimal("10.0")) }
+
+        expect(queries.grep(/events_enriched/)).to be_empty
+      end
+    end
+
+    context "when the subscription was terminated after the window" do
+      let(:terminated_at) { to_datetime + 5.minutes }
+      let(:subscription) do
+        create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime - 1.month,
+          start_recorded_at: from_datetime - 1.month, terminated_at:)
+      end
+
+      it "reads only the buckets of the window" do
+        create_bucket(bucket: to_datetime - 15.minutes, units: "10.0")
+        create_bucket(bucket: to_datetime, units: "99.0")
+
+        queries = capture_queries { expect(totals.value).to eq(BigDecimal("10.0")) }
+
+        expect(queries.grep(/events_enriched/)).to be_empty
       end
     end
 
