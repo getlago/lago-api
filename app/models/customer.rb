@@ -111,6 +111,9 @@ class Customer < ApplicationRecord
   has_many :payment_provider_customers,
     class_name: "PaymentProviderCustomers::BaseCustomer",
     dependent: :destroy
+  has_one :default_payment_provider_customer,
+    -> { where(is_default: true) },
+    class_name: "PaymentProviderCustomers::BaseCustomer"
   has_many :payment_methods, dependent: :destroy
   has_many :payment_requests, dependent: :destroy
   has_many :quantified_events
@@ -327,21 +330,10 @@ class Customer < ApplicationRecord
   end
 
   def provider_customer
-    case payment_provider&.to_sym
-    when :stripe
-      stripe_customer
-    when :gocardless
-      gocardless_customer
-    when :cashfree
-      cashfree_customer
-    when :flutterwave
-      flutterwave_customer
-    when :adyen
-      adyen_customer
-    when :moneyhash
-      moneyhash_customer
-    when :whop
-      whop_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      default_payment_provider_customer
+    else
+      legacy_provider_customer
     end
   end
 
@@ -476,6 +468,25 @@ class Customer < ApplicationRecord
   end
 
   private
+
+  def legacy_provider_customer
+    case payment_provider&.to_sym
+    when :stripe
+      stripe_customer
+    when :gocardless
+      gocardless_customer
+    when :cashfree
+      cashfree_customer
+    when :flutterwave
+      flutterwave_customer
+    when :adyen
+      adyen_customer
+    when :moneyhash
+      moneyhash_customer
+    when :whop
+      whop_customer
+    end
+  end
 
   def ensure_slug
     return if slug.present?

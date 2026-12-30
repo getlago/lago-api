@@ -37,6 +37,14 @@ module Customers
       integration_customers_validation = IntegrationCustomers::ValidateBatchService.call(integration_customers: args[:integration_customers])
       return result.fail_with_error!(integration_customers_validation.error) unless integration_customers_validation.success?
 
+      if args.key?(:payment_provider_customers)
+        payment_provider_customers_validation = PaymentProviderCustomers::ValidateBatchService.call(payment_provider_customers: args[:payment_provider_customers])
+        return result.fail_with_error!(payment_provider_customers_validation.error) unless payment_provider_customers_validation.success?
+      else
+        payment_provider_validation = PaymentProviderCustomers::ValidateDefaultService.call(organization:, params: payment_provider_params)
+        return result.fail_with_error!(payment_provider_validation.error) unless payment_provider_validation.success?
+      end
+
       unless PaymentTerms::ValidateService.new(result, **args.slice(:payment_term, :net_payment_term)).valid?
         return result
       end
@@ -64,8 +72,6 @@ module Customers
         legal_name: args[:legal_name],
         legal_number: args[:legal_number],
         external_salesforce_id: args[:external_salesforce_id],
-        payment_provider: args[:payment_provider],
-        payment_provider_code: args[:payment_provider_code],
         currency: args[:currency],
         document_locale: billing_configuration[:document_locale],
         subscription_invoice_issuing_date_anchor: billing_configuration[:subscription_invoice_issuing_date_anchor],
@@ -93,10 +99,6 @@ module Customers
       end
 
       assign_premium_attributes(customer, args)
-
-      if api_context? && customer.payment_provider.present? && !args.key?(:payment_provider_customers)
-        customer.payment_provider_code = required_payment_provider(customer).code
-      end
 
       ActiveRecord::Base.transaction do
         customer.save!
@@ -126,30 +128,26 @@ module Customers
         args[:metadata].each { |m| create_metadata(customer:, args: m) } if args[:metadata].present?
       end
 
-      # NOTE: the payment_provider_customers array (new shape) takes precedence over the singular
-      # provider_customer (deprecated). Only fall back to the legacy path when the array is absent.
-      unless args.key?(:payment_provider_customers)
-        billing_configuration = args[:provider_customer]&.to_h&.merge(
-          payment_provider: args[:payment_provider],
-          payment_provider_code: args[:payment_provider_code]
-        )
-        create_billing_configuration(customer, billing_configuration)
-      end
-
       result.customer = customer
-
-      if args.key?(:payment_provider_customers)
-        PaymentProviderCustomers::CreateOrUpdateBatchService.call(
-          payment_provider_customers: args[:payment_provider_customers],
-          customer:
-        ).raise_if_error!
-      end
 
       IntegrationCustomers::CreateOrUpdateBatchService.call(
         integration_customers: args[:integration_customers],
         customer: result.customer,
         new_customer: true
       )
+
+      if args.key?(:payment_provider_customers)
+        PaymentProviderCustomers::CreateOrUpdateBatchService.call(
+          payment_provider_customers: args[:payment_provider_customers],
+          customer:
+        ).raise_if_error!
+      else
+        PaymentProviderCustomers::CreateOrUpdateDefaultService.call(
+          params: payment_provider_params,
+          new_customer: true,
+          customer:
+        ).raise_if_error!
+      end
 
       SendWebhookJob.perform_after_commit("customer.created", customer)
       result
@@ -193,25 +191,9 @@ module Customers
       customer.invoice_grace_period = args[:invoice_grace_period] if args.key?(:invoice_grace_period)
     end
 
-    def create_billing_configuration(customer, billing_configuration = {})
-      # Without a payment provider there is no provider customer to create, from any source.
-      return if billing_configuration.blank? || billing_configuration[:payment_provider].nil?
-
-      create_provider_customer = billing_configuration[:sync_with_provider]
-      create_provider_customer ||= billing_configuration[:provider_customer_id]
-      return unless create_provider_customer
-
-      create_or_update_provider_customer(customer, billing_configuration)
-    end
-
-    def create_or_update_provider_customer(customer, billing_configuration = {})
-      PaymentProviders::CreateCustomerFactory.new_instance(
-        provider: billing_configuration[:payment_provider] || customer.payment_provider,
-        customer:,
-        payment_provider_id: payment_provider(customer)&.id,
-        params: billing_configuration,
-        async: !(billing_configuration || {})[:sync]
-      ).call.raise_if_error!
+    def payment_provider_params
+      args.slice(:payment_provider, :payment_provider_code)
+        .merge(args[:provider_customer].to_h)
     end
   end
 end

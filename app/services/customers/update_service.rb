@@ -32,13 +32,18 @@ module Customers
       integration_customers_validation = IntegrationCustomers::ValidateBatchService.call(integration_customers: args[:integration_customers])
       return result.fail_with_error!(integration_customers_validation.error) unless integration_customers_validation.success?
 
+      if args.key?(:payment_provider_customers)
+        payment_provider_customers_validation = PaymentProviderCustomers::ValidateBatchService.call(payment_provider_customers: args[:payment_provider_customers])
+        return result.fail_with_error!(payment_provider_customers_validation.error) unless payment_provider_customers_validation.success?
+      else
+        payment_provider_validation = PaymentProviderCustomers::ValidateDefaultService.call(organization:, params: payment_provider_params)
+        return result.fail_with_error!(payment_provider_validation.error) unless payment_provider_validation.success?
+      end
+
       unless PaymentTerms::ValidateService.new(result, **args.slice(:payment_term, :net_payment_term)).valid?
         return result
       end
 
-      old_payment_provider = customer.payment_provider
-      old_provider_customer = customer.provider_customer
-      old_payment_provider_id = resolved_payment_provider_id(customer) if api_context? && old_provider_customer
       original_tax_values = customer.slice(:tax_identification_number, :zipcode, :country).symbolize_keys
       original_searchable_values = customer.slice(*Customer::SEARCHABLE_CUSTOMER_FIELDS)
       ActiveRecord::Base.transaction do
@@ -81,14 +86,6 @@ module Customers
         end
 
         assign_premium_attributes(customer, args)
-
-        customer.payment_provider = args[:payment_provider] if args.key?(:payment_provider)
-        customer.payment_provider_code = args[:payment_provider_code] if args.key?(:payment_provider_code)
-
-        if api_context? && customer.payment_provider.present? && !args.key?(:payment_provider_customers) &&
-            %i[payment_provider payment_provider_code provider_customer].any? { |key| args.key?(key) }
-          customer.payment_provider_code = required_payment_provider(customer).code
-        end
 
         customer.invoice_footer = args[:invoice_footer] if args.key?(:invoice_footer)
 
@@ -144,14 +141,6 @@ module Customers
           customer.applied_dunning_campaign = nil
         end
 
-        if old_provider_customer && payment_provider_removed?
-          old_provider_customer.discard!
-          customer.payment_provider_code = nil
-          old_provider_customer.payment_methods.find_each do |payment_method|
-            PaymentMethods::DestroyService.call(payment_method:)
-          end
-        end
-
         if customer.applied_dunning_campaign_id_changed? || customer.exclude_from_dunning_campaign_changed?
           customer.reset_dunning_campaign!
         end
@@ -204,30 +193,10 @@ module Customers
           customer:
         ).raise_if_error!
       else
-        if args.key?(:provider_customer) || args.key?(:payment_provider)
-          payment_provider = customer.payment_provider || old_payment_provider
-          create_or_update_provider_customer(customer, payment_provider, args[:provider_customer])
-        end
-
-        # Without a payment provider there is no provider customer to update, as on create.
-        if args.dig(:provider_customer, :provider_customer_id) && customer.provider_customer
-          update_result = PaymentProviderCustomers::UpdateService.call(customer)
-          update_result.raise_if_error!
-        end
-
-        # Match v1 REST cleanup without changing GraphQL provider switches: payment methods belong
-        # to one provider account, so they go when the provider or its account changes.
-        if api_context? && old_provider_customer && customer.payment_provider.present?
-          new_payment_provider_id = resolved_payment_provider_id(customer)
-          account_changed = old_payment_provider_id.present? && new_payment_provider_id.present? &&
-            old_payment_provider_id != new_payment_provider_id
-
-          if old_payment_provider != customer.payment_provider || account_changed
-            old_provider_customer.payment_methods.find_each do |payment_method|
-              PaymentMethods::DestroyService.call!(payment_method:)
-            end
-          end
-        end
+        PaymentProviderCustomers::CreateOrUpdateDefaultService.call(
+          params: payment_provider_params,
+          customer:
+        ).raise_if_error!
       end
 
       result.customer = customer
@@ -263,10 +232,6 @@ module Customers
       @billing_entity ||= organization.billing_entities.find_by!(code: args[:billing_entity_code])
     end
 
-    def payment_provider_removed?
-      args.key?(:payment_provider) && args[:payment_provider].nil?
-    end
-
     def valid_metadata_count?(metadata:)
       return true if metadata.blank?
       return true if metadata.count <= ::Metadata::CustomerMetadata::COUNT_PER_CUSTOMER
@@ -280,40 +245,16 @@ module Customers
       customer.timezone = args[:timezone] if args.key?(:timezone)
     end
 
-    def create_or_update_provider_customer(customer, payment_provider, billing_configuration = {})
-      return if payment_provider.nil?
-
-      handle_provider_customer = customer.payment_provider.present?
-      handle_provider_customer ||= (billing_configuration || {})[:provider_customer_id].present?
-      handle_provider_customer ||= customer.send(:"#{payment_provider}_customer")&.provider_customer_id.present?
-      return unless handle_provider_customer
-
-      PaymentProviders::CreateCustomerFactory.new_instance(
-        provider: payment_provider,
-        customer:,
-        payment_provider_id: payment_provider(customer)&.id,
-        params: billing_configuration,
-        async: !(billing_configuration || {})[:sync]
-      ).call.raise_if_error!
-
-      # NOTE: Create service is modifying an other instance of the provider customer
-      customer.reload
-    end
-
-    # Nil when the code cannot be resolved, so that an ambiguous legacy setup never fails the update.
-    def resolved_payment_provider_id(customer)
-      PaymentProviders::FindService.call(
-        organization_id: customer.organization_id,
-        code: customer.payment_provider_code,
-        payment_provider_type: customer.payment_provider
-      ).payment_provider&.id
-    end
-
     def applied_dunning_campaign
       return customer.applied_dunning_campaign unless args.key?(:applied_dunning_campaign_id)
       return unless args[:applied_dunning_campaign_id]
 
       organization.dunning_campaigns.find(args[:applied_dunning_campaign_id])
+    end
+
+    def payment_provider_params
+      args.slice(:payment_provider, :payment_provider_code)
+        .merge(args[:provider_customer].to_h)
     end
   end
 end

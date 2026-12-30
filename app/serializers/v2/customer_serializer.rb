@@ -7,6 +7,7 @@ module V2
     expandable :metadata, serializer: ::V2::Customers::MetadataSerializer
     expandable :taxes, serializer: ::V2::TaxSerializer
     expandable :integration_customers, serializer: ::V1::IntegrationCustomerSerializer
+    expandable :payment_provider_customers, serializer: ::V1::PaymentProviderCustomerSerializer
 
     def serialize
       payload = {

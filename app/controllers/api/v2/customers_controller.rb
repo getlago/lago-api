@@ -71,7 +71,7 @@ module Api
 
       def create
         input = input_params
-        validation = ::Customers::ValidateApiInputService.call(params: input)
+        validation = ::Customers::ValidateApiInputService.call(organization: current_organization, params: input)
         return render_error_response(validation) unless validation.success?
 
         result = ::Customers::CreateService.call(**input, organization_id: current_organization.id)
@@ -88,7 +88,7 @@ module Api
         return not_found_error(resource: "customer") unless customer
 
         input = input_params
-        validation = ::Customers::ValidateApiInputService.call(params: input)
+        validation = ::Customers::ValidateApiInputService.call(organization: current_organization, params: input)
         return render_error_response(validation) unless validation.success?
 
         result = ::Customers::UpdateService.call(customer:, args: input)
@@ -178,6 +178,15 @@ module Api
             :subsidiary_id,
             :sync_with_provider,
             :targeted_object
+          ]],
+          payment_provider_customers: [[
+            :id,
+            :code,
+            :payment_provider,
+            :payment_provider_code,
+            :provider_customer_id,
+            :sync_with_provider,
+            provider_payment_methods: []
           ]],
           metadata: [[
             :id,

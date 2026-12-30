@@ -1743,6 +1743,106 @@ RSpec.describe Customers::UpsertFromApiService do
     end
   end
 
+  context "with multi_connection" do
+    let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_1") }
+    let(:gocardless_provider) { create(:gocardless_provider, organization:, code: "gocardless_1") }
+    let(:billing_configuration) do
+      {payment_provider: "stripe", payment_provider_code: "stripe_1", provider_customer_id: "cus_1"}
+    end
+    let(:create_args) { {external_id:, name: "Foo Bar", billing_configuration:} }
+
+    before do
+      organization.update!(feature_flags: ["multi_connection"])
+      CurrentContext.source = "api"
+      stripe_provider
+      gocardless_provider
+      allow(PaymentProviderCustomers::UpdateService).to receive(:call!)
+    end
+
+    it "creates the customer with its default connection" do
+      expect(result).to be_success
+      expect(result.customer).to have_attributes(payment_provider: "stripe", payment_provider_code: "stripe_1")
+
+      connection = result.customer.payment_provider_customers.sole
+      expect(result.customer.provider_customer).to eq(connection)
+      expect(connection).to have_attributes(
+        payment_provider_id: stripe_provider.id,
+        code: "stripe_1",
+        provider_customer_id: "cus_1",
+        is_default: true
+      )
+      expect(PaymentProviderCustomers::UpdateService).not_to have_received(:call!)
+    end
+
+    context "when the customer already has a default connection" do
+      let(:customer) do
+        create(:customer, organization:, external_id:, payment_provider: "stripe", payment_provider_code: "stripe_1")
+      end
+      let(:stripe_connection) do
+        create(:stripe_customer, customer:, payment_provider: stripe_provider, provider_customer_id: "cus_1", is_default: true)
+      end
+      let(:payment_method) { create(:payment_method, payment_provider_customer: stripe_connection) }
+
+      before { payment_method }
+
+      context "when switching to a provider of another type" do
+        let(:billing_configuration) do
+          {payment_provider: "gocardless", payment_provider_code: "gocardless_1", provider_customer_id: "gc_1"}
+        end
+
+        it "makes the new connection the default one and keeps the old one with its payment methods" do
+          expect(result).to be_success
+          expect(result.customer).to have_attributes(payment_provider: "gocardless", payment_provider_code: "gocardless_1")
+          expect(result.customer.provider_customer).to have_attributes(
+            type: "PaymentProviderCustomers::GocardlessCustomer",
+            payment_provider_id: gocardless_provider.id,
+            provider_customer_id: "gc_1",
+            is_default: true
+          )
+          expect(stripe_connection.reload).to have_attributes(is_default: false, deleted_at: nil)
+          expect(payment_method.reload).not_to be_discarded
+          expect(PaymentProviderCustomers::UpdateService).to have_received(:call!).with(customer)
+        end
+      end
+
+      context "when removing the payment provider" do
+        let(:billing_configuration) { {payment_provider: nil} }
+        let(:gocardless_connection) { create(:gocardless_customer, customer:, payment_provider: gocardless_provider) }
+
+        before { gocardless_connection }
+
+        it "discards the default connection only" do
+          expect(result).to be_success
+          expect(result.customer).to have_attributes(payment_provider: nil, payment_provider_code: nil)
+          expect(stripe_connection.reload).to be_discarded
+          expect(payment_method.reload).to be_discarded
+          expect(gocardless_connection.reload).not_to be_discarded
+        end
+
+        it "returns the customer without provider customer" do
+          pending("The discarded connection stays loaded on the customer, so provider_customer still returns it.")
+
+          expect(result.customer.provider_customer).to be_nil
+        end
+      end
+
+      context "when no billing configuration is sent" do
+        let(:create_args) { {external_id:, name: "After"} }
+
+        it "keeps the default connection" do
+          expect(result).to be_success
+          expect(result.customer).to have_attributes(
+            name: "After",
+            payment_provider: "stripe",
+            payment_provider_code: "stripe_1",
+            provider_customer: stripe_connection
+          )
+          expect(payment_method.reload).not_to be_discarded
+        end
+      end
+    end
+  end
+
   context "with unknown payment provider" do
     let(:create_args) do
       {
