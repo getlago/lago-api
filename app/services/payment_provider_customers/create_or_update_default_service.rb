@@ -46,7 +46,7 @@ module PaymentProviderCustomers
     private
 
     attr_reader :customer, :params, :new_customer, :api_version, :old_connection, :new_payment_provider, :old_payment_provider_type
-    alias new_customer? new_customer
+    alias_method :new_customer?, :new_customer
 
     def multi_connection?
       customer.organization.feature_flag_enabled?(:multi_connection)
@@ -77,7 +77,7 @@ module PaymentProviderCustomers
       update_customer
 
       ActiveRecord::Base.transaction do
-        customer.payment_provider_customers.update_all(is_default: false)
+        customer.payment_provider_customers.update_all(is_default: false, updated_at: Time.current)
         upsert_provider_customer if new_payment_provider
       end
     end
@@ -97,7 +97,7 @@ module PaymentProviderCustomers
         customer.payment_provider = supported ? params[:payment_provider] : nil
       end
 
-      customer.payment_provider_code = 
+      customer.payment_provider_code =
         if new_payment_provider
           new_payment_provider.code
         elsif supported && params.key?(:payment_provider_code)

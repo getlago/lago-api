@@ -482,6 +482,62 @@ RSpec.describe Customers::CreateService do
     end
   end
 
+  context "with multi_connection" do
+    let(:create_args) do
+      {
+        external_id: SecureRandom.uuid,
+        name: "Foo Bar",
+        organization_id: organization.id,
+        payment_provider: "stripe",
+        payment_provider_code: "stripe_eu",
+        provider_customer: {provider_customer_id: "cus_12345", provider_payment_methods: %w[sepa_debit]}
+      }
+    end
+    let(:stripe_provider) { create(:stripe_provider, organization:, code: "stripe_eu") }
+
+    before do
+      organization.update!(feature_flags: ["multi_connection"])
+      stripe_provider
+      create(:stripe_provider, organization:, code: "stripe_us")
+    end
+
+    it "creates the default connection to the provider matching the code" do
+      expect(result).to be_success
+      expect(result.customer).to have_attributes(payment_provider: "stripe", payment_provider_code: "stripe_eu")
+
+      connection = result.customer.payment_provider_customers.sole
+      expect(result.customer.provider_customer).to eq(connection)
+      expect(connection).to have_attributes(
+        payment_provider_id: stripe_provider.id,
+        code: "stripe_eu",
+        provider_customer_id: "cus_12345",
+        provider_payment_methods: %w[sepa_debit],
+        is_default: true
+      )
+    end
+
+    context "without a payment provider" do
+      let(:create_args) { super().except(:payment_provider, :payment_provider_code, :provider_customer) }
+
+      it "creates the customer without connection" do
+        expect(result).to be_success
+        expect(result.customer).to have_attributes(payment_provider: nil, payment_provider_code: nil, provider_customer: nil)
+        expect(result.customer.payment_provider_customers).to be_empty
+      end
+    end
+
+    context "when the connection is invalid" do
+      let(:create_args) { super().merge(provider_customer: {provider_customer_id: "cus_12345", provider_payment_methods: %w[foo]}) }
+
+      it "returns the failure of the connection" do
+        expect(result).to be_failure
+        expect(result.error).to be_a(BaseService::ValidationFailure)
+        expect(result.error.messages.keys).to eq([:provider_payment_methods])
+        expect(SendWebhookJob).not_to have_been_enqueued.with("customer.created", anything)
+      end
+    end
+  end
+
   context "with account_type 'partner'" do
     before do
       create_args.merge!(account_type: "partner")
