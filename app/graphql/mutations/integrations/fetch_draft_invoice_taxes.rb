@@ -19,8 +19,13 @@ module Mutations
       def resolve(**args)
         customer = current_organization.customers.find_by(id: args[:customer_id])
 
+        if args[:billing_entity_id].present?
+          billing_entity = current_organization.billing_entities.find_by(id: args[:billing_entity_id])
+          return not_found_error(resource: "billing_entity") unless billing_entity
+        end
+
         result = ::TaxProviders.for_customer(customer).draft(
-          invoice: invoice(customer, args),
+          invoice: invoice(customer, billing_entity, args),
           fees: fees(args)
         )
 
@@ -74,13 +79,13 @@ module Mutations
         def taxable? = !sub_total_excluding_taxes_amount_cents.zero?
       end
 
-      def invoice(customer, args)
+      def invoice(customer, billing_entity, args)
         DraftInvoice.new(
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
           currency: args[:currency] || customer.currency,
           customer:,
           # The invoice is created for the billing entity chosen in the form, the customer's one by default.
-          billing_entity: current_organization.billing_entities.find_by(id: args[:billing_entity_id]) || customer.billing_entity
+          billing_entity: billing_entity || customer.billing_entity
         )
       end
 

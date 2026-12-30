@@ -304,11 +304,12 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
           current_organization: organization,
           permissions: required_permission,
           query: mutation,
-          variables: {input: {customerId: fonoa_customer.id, billingEntityId: billing_entity.id, currency:, fees:}}
+          variables: {input: {customerId: fonoa_customer.id, billingEntityId: billing_entity_id, currency:, fees:}}
         )
       end
 
       let(:billing_entity) { create(:billing_entity, organization:, code: "entity_de", country: "DE") }
+      let(:billing_entity_id) { billing_entity.id }
 
       it "sends that billing entity as the supplier" do
         result
@@ -316,6 +317,45 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
           JSON.parse(request.body)["supplier"].values_at("id", "country") == ["entity_de", "de"]
         }.once
+      end
+
+      context "when the billing entity id is blank" do
+        let(:billing_entity_id) { "" }
+
+        it "sends the billing entity of the customer as the supplier" do
+          result
+
+          expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+            JSON.parse(request.body)["supplier"]["id"] == fonoa_customer.billing_entity.code
+          }.once
+        end
+      end
+
+      context "when the billing entity does not exist" do
+        let(:billing_entity_id) { SecureRandom.uuid }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the billing entity belongs to another organization" do
+        let(:billing_entity) { create(:billing_entity, organization: create(:organization)) }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the billing entity is archived" do
+        let(:billing_entity) { create(:billing_entity, :archived, organization:) }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
       end
     end
 
@@ -378,6 +418,21 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["code"]).to eq("unprocessable_entity")
         expect(response["details"]).to eq("taxError" => ["validation"])
       end
+    end
+  end
+
+  context "when the billing entity of the form does not exist" do
+    it "returns a not found error without calling the provider" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, billingEntityId: SecureRandom.uuid, currency:, fees:}}
+      )
+
+      expect_not_found(result, details: {billingEntity: ["not_found"]})
+      expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
     end
   end
 
