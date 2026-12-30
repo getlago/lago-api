@@ -314,6 +314,19 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
         expect(fetch.usage_buckets).to be_nil
       end
 
+      context "when the start of a draft contract moved after the segment opened" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, started_at: Time.zone.parse("2027-01-15")) }
+
+        before do
+          contract_rate_card
+          travel_to(started_at + 1.hour) { Contracts::UpdateService.call!(contract:, params: {started_at: "2027-01-01T00:00:00Z"}) }
+        end
+
+        it "refuses the segment" do
+          expect(fetch.usage_buckets).to be_nil
+        end
+      end
+
       it "serves a segment whose contract start was written within the margin before it" do
         contract.update_column(:start_recorded_at, started_at - described_class::DIMENSION_CHANGE_MARGIN) # rubocop:disable Rails/SkipsModelValidations
 
