@@ -19,9 +19,9 @@ describe "A standalone contract waits for its first rate card" do
 
   around { |example| travel_to(Time.zone.parse("2026-01-10 09:00:00")) { example.run } }
 
-  def create_contract
+  def create_contract(**params)
     post_with_token(organization, "/api/v2/contracts", {contract: {
-      external_customer_id: customer.external_id, external_id: "standalone", code: "initial", started_at: "2026-01-15T00:00:00Z"
+      external_customer_id: customer.external_id, external_id: "standalone", code: "initial", started_at: "2026-01-15T00:00:00Z", **params
     }})
     expect(response).to have_http_status(:success)
   end
@@ -36,6 +36,7 @@ describe "A standalone contract waits for its first rate card" do
     travel_to(Time.zone.parse(time))
     perform_enqueued_jobs do
       Clock::ActivateContractsJob.perform_now
+      Clock::TerminateEndedContractsJob.perform_now
       Clock::ScheduleBillingOperationsJob.perform_now
       Clock::ProcessBillingOperationsJob.perform_now
     end
@@ -65,5 +66,20 @@ describe "A standalone contract waits for its first rate card" do
 
     expect(contract).to be_pending
     expect(Invoice.where(customer:)).to be_empty
+  end
+
+  it "is canceled when its end passes without a card, which frees its external id" do
+    put_with_token(organization, "/api/v2/contracts/standalone", {contract: {ended_at: "2026-02-01T00:00:00Z"}})
+    expect(response).to have_http_status(:success)
+
+    run_clocks("2026-01-31 23:55:00")
+    expect(contract).to be_pending
+
+    run_clocks("2026-02-01 00:05:00")
+    expect(contract.reload).to have_attributes(status: "canceled", canceled_at: Time.zone.parse("2026-02-01"))
+    expect(Invoice.where(customer:)).to be_empty
+
+    create_contract(code: "next", started_at: "2026-02-15T00:00:00Z")
+    expect(organization.contracts.pending.sole.code).to eq("next")
   end
 end

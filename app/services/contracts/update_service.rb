@@ -139,6 +139,7 @@ module Contracts
 
       previous_billing_anchor_date = contract.billing_anchor_date
       previous_started_at = contract.started_at
+      previously_due = contract.activation_due?(at: Time.current)
 
       contract.name = params[:name] if params.key?(:name)
       contract.ended_at = ended_at_in_customer_timezone if params.key?(:ended_at)
@@ -169,8 +170,8 @@ module Contracts
       start_moved = contract.started_at_changed?
 
       # ActivateService would leave it pending past its start. Removing the plan also removes its cards.
-      # Raised, as the taxes are already written.
-      if start_moved && contract.activation_due?(at: Time.current) &&
+      # One already waiting past its start can correct it. Raised, as the taxes are already written.
+      if start_moved && !previously_due && contract.activation_due?(at: Time.current) &&
           (contract.awaiting_first_rate_card? || (plan_changed && contract.catalog_plan.nil?))
         result.single_validation_failure!(field: :applied_rate_cards, error_code: "value_is_mandatory").raise_if_error!
       end

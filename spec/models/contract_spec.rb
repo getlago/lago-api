@@ -1074,6 +1074,19 @@ RSpec.describe Contract do
 
         expect(described_class.due_for_termination(timestamp)).to eq([due])
       end
+
+      it "returns the ended pending contracts without a plan nor a rate card, which never start" do
+        dates = {started_at: timestamp - 1.month, ended_at: timestamp}
+        waiting = create(:contract, :pending, catalog_plan: nil, **dates)
+        with_removed_card = create(:contract, :pending, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: with_removed_card).discard!
+        create(:contract, :pending, catalog_plan: nil, **dates, ended_at: timestamp + 1.second)
+        create(:contract, :pending, catalog_plan: create(:catalog_plan), **dates)
+        create(:contract, :draft, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: create(:contract, :pending, catalog_plan: nil, **dates))
+
+        expect(described_class.due_for_termination(timestamp)).to match_array([waiting, with_removed_card])
+      end
     end
 
     describe ".live" do

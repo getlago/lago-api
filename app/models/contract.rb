@@ -91,12 +91,14 @@ class Contract < ApplicationRecord
   # customer's local midnight. No timezone expression, so the bound stays on
   # index_contracts_on_started_at_pending. Leaves out what #awaiting_first_rate_card? holds back.
   scope :due_for_activation, ->(timestamp) {
-    cards = ContractRateCard.where(ContractRateCard.arel_table[:contract_id].eq(arel_table[:id]))
-    pending.where(started_at: ..timestamp).where(arel_table[:catalog_plan_id].not_eq(nil).or(cards.arel.exists))
+    pending.where(started_at: ..timestamp).where(arel_table[:catalog_plan_id].not_eq(nil).or(rate_cards_exist))
   }
 
-  # Active contracts whose planned end has arrived, compared as an instant like the start.
-  scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
+  # Active contracts whose planned end has arrived, compared as an instant like the start, and the
+  # pending ones still waiting for their first rate card (#awaiting_first_rate_card?), which never start.
+  scope :due_for_termination, ->(timestamp) {
+    where(ended_at: ..timestamp).merge(active.or(pending.where(catalog_plan_id: nil).where(rate_cards_exist.not)))
+  }
 
   scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
 
@@ -119,6 +121,11 @@ class Contract < ApplicationRecord
     live.where(external_id:)
       .order(Arel.sql("status = 'active' DESC, status = 'pending' DESC"), started_at: :desc, created_at: :desc)
       .first
+  end
+
+  # Correlated condition for the scopes: the contract has a rate card.
+  def self.rate_cards_exist
+    ContractRateCard.where(ContractRateCard.arel_table[:contract_id].eq(arel_table[:id])).arel.exists
   end
 
   # A signed anchor applies in every timezone. Without one, the contract

@@ -1761,6 +1761,15 @@ RSpec.describe Contracts::UpdateService do
       end
     end
 
+    context "when its start had already passed" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-09-15")) }
+
+      it "corrects the start and keeps it pending" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-09-29"))
+      end
+    end
+
     context "when moving it to another future date" do
       let(:params) { {started_at: "2026-10-20T00:00:00"} }
 
