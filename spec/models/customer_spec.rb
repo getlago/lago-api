@@ -1621,7 +1621,7 @@ RSpec.describe Customer do
     end
   end
 
-  describe "#tax_customer" do
+  describe "#legacy_tax_customer" do
     let(:customer) { create(:customer) }
 
     context "with anrok attached" do
@@ -1630,7 +1630,7 @@ RSpec.describe Customer do
       before { anrok_customer }
 
       it "returns anrok customer" do
-        expect(customer.tax_customer).to eq(anrok_customer)
+        expect(customer.legacy_tax_customer).to eq(anrok_customer)
       end
     end
 
@@ -1640,7 +1640,7 @@ RSpec.describe Customer do
       before { avalara_customer }
 
       it "returns avalara customer" do
-        expect(customer.tax_customer).to eq(avalara_customer)
+        expect(customer.legacy_tax_customer).to eq(avalara_customer)
       end
     end
 
@@ -1656,7 +1656,18 @@ RSpec.describe Customer do
 
     context "without any tax integration" do
       it "returns nil" do
-        expect(customer.tax_customer).to eq(nil)
+        expect(customer.legacy_tax_customer).to eq(nil)
+      end
+    end
+
+    context "when the tax integration is not the default" do
+      let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
+      let(:anrok_customer) { create(:anrok_customer, customer:, is_default: false) }
+
+      before { anrok_customer }
+
+      it "returns it, whatever multi_connection" do
+        expect(customer.legacy_tax_customer).to eq(anrok_customer)
       end
     end
   end

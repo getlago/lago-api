@@ -14,7 +14,7 @@ module Invoices
       return result.not_found_failure!(resource: "invoice") unless invoice
       return result if !invoice.pending? && !invoice.gated?
       return result unless invoice.tax_pending?
-      if customer.tax_customer
+      if invoice.tax_integration_customer
         Invoices::ProviderTaxes::PullTaxesAndApplyJob.perform_later(invoice:) if invoice.credit_purchase_awaiting_taxes?
         return result
       end

@@ -17,7 +17,7 @@ module CatalogWallets
       def call
         result.tax_by_fee = {}.compare_by_identity
 
-        if customer.tax_customer.present?
+        if customer.legacy_tax_customer.present?
           covered_fees.group_by(&:invoice).each do |invoice, fees|
             copies = fees.index_with { |fee| uncovered_copy(fee) }
             taxes_result = Contracts::ApplyUsageTaxesService.call(

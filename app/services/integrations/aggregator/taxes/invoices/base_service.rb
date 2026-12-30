@@ -18,6 +18,10 @@ module Integrations
 
           delegate :customer, to: :invoice, allow_nil: true
 
+          def integration_customer
+            @integration_customer ||= invoice.tax_integration_customer
+          end
+
           # NOTE: A fee with no taxable base incurs no tax, so it is left out of the request to
           #       keep the payload under the provider line-item limit (Anrok and Avalara reject
           #       payloads above 1200 items). Excluded fees are absent from the response and keep

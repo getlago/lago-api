@@ -8,7 +8,7 @@ module Invoices
       retry_on(*Integrations::Aggregator::BaseService.retryable_errors, wait: :polynomially_longer, attempts: 6)
 
       def perform(invoice:)
-        return unless invoice.customer.tax_customer
+        return unless invoice.tax_integration_customer
 
         # NOTE: We don't want to raise error here.
         #       If sync fails, invoice would be marked and retry option would be available in the UI

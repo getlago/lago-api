@@ -145,6 +145,47 @@ RSpec.describe Invoices::ComputeTaxesAndTotalsService do
         expect(invoice.reload.tax_status).to eq("pending")
       end
 
+      context "when the invoice skipped the tax connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+        before do
+          create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer: nil)
+        end
+
+        it "computes the amounts with Lago taxes instead of the customer's live tax connection" do
+          allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_call_original
+
+          expect(totals_service.call).to be_success
+          expect(Invoices::ProviderTaxes::PullTaxesAndApplyJob).not_to have_been_enqueued
+          expect(Invoices::ComputeAmountsFromFees).to have_received(:call).with(invoice:)
+        end
+      end
+
+      context "with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+
+        context "when the invoice snapshotted the tax connection" do
+          before do
+            create(:invoice_connection, invoice:, category: :tax, payment_provider_customer: nil, integration_customer:)
+          end
+
+          it "enqueues a Invoices::ProviderTaxes::PullTaxesAndApplyJob" do
+            expect { totals_service.call }
+              .to have_enqueued_job(Invoices::ProviderTaxes::PullTaxesAndApplyJob).with(invoice:)
+          end
+        end
+
+        context "when the invoice has no tax snapshot" do
+          it "computes the amounts with Lago taxes instead of the customer's default tax connection" do
+            allow(Invoices::ComputeAmountsFromFees).to receive(:call).and_call_original
+
+            expect(totals_service.call).to be_success
+            expect(Invoices::ProviderTaxes::PullTaxesAndApplyJob).not_to have_been_enqueued
+            expect(Invoices::ComputeAmountsFromFees).to have_received(:call).with(invoice:)
+          end
+        end
+      end
+
       context "when invoice is subscription_gated" do
         let(:subscription) do
           create(:subscription, :incomplete, :with_activation_rules,
