@@ -167,10 +167,6 @@ class CreditNoteProductCatalogHelper
   def contract_title(contract)
     invoice = credit_note.invoice
     purchase_order_number = invoice.purchase_order_number.presence || contract.purchase_order_number
-    [contract_name(contract), "#{I18n.t("credit_note.document_name")} #{credit_note.number}", purchase_order_number.presence].compact.join(" - ")
-  end
-
-  def contract_name(contract)
-    contract.name.presence || contract.catalog_plan&.invoice_display_name.presence || contract.catalog_plan&.name
+    [contract.invoice_name, "#{I18n.t("credit_note.document_name")} #{credit_note.number}", purchase_order_number.presence].compact.join(" - ")
   end
 end
