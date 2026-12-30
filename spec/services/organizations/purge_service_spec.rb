@@ -480,6 +480,7 @@ RSpec.describe Organizations::PurgeService do
         "events" => ->(organization) { create(:event, organization_id: organization.id) },
         "integration_customers" => ->(_) { create(:netsuite_customer) },
         "integration_mappings" => ->(_) { create(:netsuite_mapping) },
+        "invoice_connections" => ->(_) { create(:invoice_connection, :payment) },
         "invoice_settlements" => ->(_) { create(:invoice_settlement, :with_payment) },
         "roles" => ->(organization) { create(:role, organization:) }
       }
