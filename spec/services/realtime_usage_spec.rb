@@ -469,11 +469,21 @@ RSpec.describe RealtimeUsage do
         build_stubbed(:subscription, started_at:, created_at: started_at + 2.hours, start_recorded_at: nil)
       end
 
-      it "starts from the later of its creation and start, plus one hour" do
-        expect(complete_from).to eq(started_at + 3.hours + 15.minutes) # 12:00 + 1 h + 15 min
+      it "starts from its creation, which wrote its backdated start" do
+        expect(complete_from).to eq(started_at + 2.hours + 15.minutes) # 12:00 + 15 min
       end
 
-      context "when it was created before its start" do
+      context "when it started a fraction of a second after its creation" do
+        let(:subscription) do
+          build_stubbed(:subscription, started_at:, created_at: started_at - 0.5.seconds, start_recorded_at: nil)
+        end
+
+        it "starts from its creation, which wrote its start" do
+          expect(complete_from).to eq(started_at + 15.minutes) # 09:59:59.5 + 15 min, ceiled to 10:15
+        end
+      end
+
+      context "when it was activated after its creation" do
         let(:subscription) do
           build_stubbed(:subscription, started_at:, created_at: started_at - 2.days, start_recorded_at: nil)
         end

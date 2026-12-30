@@ -750,17 +750,17 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       end
     end
 
-    context "when the subscription started before the change was recorded" do
-      # created_at and started_at plus one hour plus the margin, ceiled: 01:15.
+    context "when the subscription started before its start was recorded" do
+      # Started on its creation at 00:00, plus the margin: 00:15.
       let(:subscription) do
         create(:subscription, organization:, customer:, plan:, started_at: from_datetime, created_at: from_datetime,
           start_recorded_at: nil)
       end
 
       it "reads the events up to the wall derived from its creation" do
-        create_bucket(bucket: from_datetime + 1.hour, units: "99.0")
-        create_event(timestamp: from_datetime + 70.minutes, value: "5.0")
-        create_bucket(bucket: from_datetime + 75.minutes, units: "10.0")
+        create_bucket(bucket: from_datetime, units: "99.0")
+        create_event(timestamp: from_datetime + 5.minutes, value: "5.0")
+        create_bucket(bucket: from_datetime + 15.minutes, units: "10.0")
 
         expect(totals.value).to eq(BigDecimal("15.0"))
       end
