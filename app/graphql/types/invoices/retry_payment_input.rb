@@ -7,6 +7,7 @@ module Types
 
       description "Retry payment input arguments"
 
+      argument :connection_code, String, required: false
       argument :id, ID, required: true
       argument :payment_method, Types::PaymentMethods::ReferenceInput, required: false
     end
