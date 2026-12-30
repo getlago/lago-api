@@ -74,6 +74,23 @@ module LagoApi
 
       "#{uri.scheme}://#{uri.host&.downcase}#{port}"
     end
+
+    def self.http_url?(url)
+      uri = URI.parse(url)
+
+      uri.is_a?(URI::HTTP) && uri.host.present?
+    rescue URI::InvalidURIError
+      false
+    end
+
+    # The origins of a comma-separated list of URLs, read from the environment variable `name`.
+    def self.origins_of(urls, name:)
+      urls.to_s.split(",").map(&:strip).compact_blank.map do |url|
+        raise ArgumentError, "#{name} must list http(s) URLs with a host; got #{url.inspect}" unless http_url?(url)
+
+        origin_of(url)
+      end
+    end
   end
 end
 
