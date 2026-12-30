@@ -23,11 +23,15 @@ RSpec.describe Auth::Okta::AuthorizeService do
     context "when caching the state" do
       before { allow(Rails.cache).to receive(:write).and_call_original }
 
-      it "caches the email in a Hash under the state for 90 seconds" do
+      it "caches the email and the integration id in a Hash under the state for 90 seconds" do
         result = service.call
         state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
 
-        expect(Rails.cache).to have_received(:write).with(state, {"email" => email}, expires_in: 90.seconds)
+        expect(Rails.cache).to have_received(:write).with(
+          state,
+          {"email" => email, "integration_id" => okta_integration.id},
+          expires_in: 90.seconds
+        )
       end
     end
 

@@ -34,6 +34,7 @@ module Auth
           ::Integrations::EntraIdIntegration.with_domain(email_domain).order(:created_at).first
 
         raise ValidationError, "domain_not_configured" if entra_id_integration.blank?
+        raise ValidationError, "state_not_found" unless sso_state_issued_for?(entra_id_integration)
 
         result.entra_id_integration = entra_id_integration
       end

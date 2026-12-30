@@ -26,6 +26,7 @@ module Auth
           .first
 
         raise ValidationError, "domain_not_configured" if okta_integration.blank?
+        raise ValidationError, "state_not_found" unless sso_state_issued_for?(okta_integration)
 
         result.okta_integration = okta_integration
       end

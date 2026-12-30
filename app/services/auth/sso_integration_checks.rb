@@ -8,6 +8,9 @@ module Auth
     # Set by `consume_sso_state` when the state holds a PKCE verifier. Kept off `result`, as it is a secret.
     attr_reader :sso_code_verifier
 
+    # Set by `consume_sso_state` when the state holds the id of the integration it was issued for.
+    attr_reader :sso_state_integration_id
+
     # Whether the state has the format issued by the authorize services. The encoding comes first: matching a
     # string with an invalid one raises.
     def valid_state_format?
@@ -16,7 +19,7 @@ module Auth
 
     # Caches the state that `consume_sso_state` reads.
     def store_sso_state(state, email:)
-      Rails.cache.write(state, {"email" => email}, expires_in: 90.seconds)
+      Rails.cache.write(state, {"email" => email, "integration_id" => sso_integration.id}, expires_in: 90.seconds)
     end
 
     # Two callbacks can read the same state, but only one deletes it: the delete decides which one continues.
@@ -28,7 +31,15 @@ module Auth
       code_verifier = value["code_verifier"] if value.is_a?(Hash)
       @sso_code_verifier = code_verifier.presence if code_verifier.is_a?(String)
 
+      @sso_state_integration_id = value["integration_id"] if value.is_a?(Hash)
+
       sso_state_email(value)
+    end
+
+    # The callback finds the integration again from the email: it must be the one that authorize used. A state
+    # written by an older version has no integration id.
+    def sso_state_issued_for?(integration)
+      sso_state_integration_id.nil? || sso_state_integration_id == integration.id
     end
 
     # The cached SSO state is either a bare email String (old shape) or a Hash with an "email" key (new shape).

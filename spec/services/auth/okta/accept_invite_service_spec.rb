@@ -117,6 +117,53 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
         expect(decoded["sso_organization_id"]).to eq(okta_integration.organization_id)
         expect(decoded["sso_issuer"]).to eq(okta_integration.sso_issuer)
       end
+
+      context "when the state has no integration_id" do
+        let(:cached_state) { {"email" => "foo@bar.com"} }
+
+        it "accepts the invite" do
+          result = service.call
+
+          expect(result).to be_success
+          expect(result.user.email).to eq("foo@bar.com")
+          expect(invite.reload).to be_accepted
+        end
+      end
+
+      context "when the state was issued for another integration" do
+        let(:cached_state) { {"email" => "foo@bar.com", "integration_id" => create(:okta_integration, domain: "other.com").id} }
+
+        it "returns state_not_found without calling the identity provider" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+          expect(lago_http_client).not_to have_received(:post_url_encoded)
+          expect(lago_http_client).not_to have_received(:get)
+          expect(Rails.cache.exist?(state)).to be(false)
+          expect(invite.reload).to be_pending
+        end
+      end
+
+      context "when the state was issued by the Entra ID authorize service" do
+        let(:state) { Rack::Utils.parse_query(URI.parse(authorize_result.url).query)["state"] }
+        let(:authorize_result) do
+          create(:entra_id_integration, domain: "bar.com")
+          Auth::EntraId::AuthorizeService.call(email: "foo@bar.com", invite_token:)
+        end
+        let(:cached_state) { Rails.cache.read(state) }
+
+        it "returns state_not_found without calling the identity provider" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+          expect(lago_http_client).not_to have_received(:post_url_encoded)
+          expect(lago_http_client).not_to have_received(:get)
+          expect(Rails.cache.exist?(state)).to be(false)
+          expect(invite.reload).to be_pending
+        end
+      end
     end
 
     context "when the state was already used" do
