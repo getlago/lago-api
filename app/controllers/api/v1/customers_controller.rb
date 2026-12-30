@@ -104,15 +104,22 @@ module Api
 
       def checkout_url
         customer = current_organization.customers.find_by(external_id: params[:customer_external_id])
+        return not_found_error(resource: "customer") unless customer
 
-        result = ::Customers::GenerateCheckoutUrlService.call(customer:)
+        if customer.organization.feature_flag_enabled?(:multi_connection) && params[:code].present?
+          payment_provider_customer = customer.payment_connection(params[:code])
+          return not_found_error(resource: "payment_provider_customer") unless payment_provider_customer
+        end
+
+        result = ::Customers::GenerateCheckoutUrlService.call(customer:, payment_provider_customer:)
 
         if result.success?
           render(
             json: ::V1::PaymentProviders::CustomerCheckoutSerializer.new(
               customer,
               root_name: "customer",
-              checkout_url: result.checkout_url
+              checkout_url: result.checkout_url,
+              payment_provider: result.payment_provider
             )
           )
         else
