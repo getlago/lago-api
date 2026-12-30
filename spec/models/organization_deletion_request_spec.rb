@@ -222,6 +222,18 @@ RSpec.describe OrganizationDeletionRequest do
         expect(deletion_request.hold_reason).to eq("refund_pending")
       end
 
+      context "when CS Admin waived it" do
+        before { deletion_request.refund_hold_waived_at = Time.current }
+
+        it { expect(deletion_request.hold_reason).to be_nil }
+
+        it "is still held by what comes after the refund" do
+          create(:payment, organization:, payable_payment_status: :processing)
+
+          expect(deletion_request.hold_reason).to eq("payment_pending")
+        end
+      end
+
       context "when it has reached the provider" do
         before { create(:refund, organization:, credit_note:, payment: invoice.payments.sole, payment_provider:) }
 

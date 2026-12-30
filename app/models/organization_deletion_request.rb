@@ -25,6 +25,7 @@ class OrganizationDeletionRequest < ApplicationRecord
   # What holds the purge back, if anything: the terminations, their final invoices, the refunds and the payments must
   # settle first, as the purge would delete them midway. Draft invoices do not hold it, nor do failed ones, whose taxes
   # the provider rejected and which nobody can fix once the organization is closed: they are deleted with the rest.
+  # An unsent refund holds it until CS Admin waives it (`refund_hold_waived_at`), as its job may never send it.
   def hold_reason
     organization_ids = [organization_id, *Organization.where(production_organization_id: organization_id).ids]
 
@@ -36,7 +37,7 @@ class OrganizationDeletionRequest < ApplicationRecord
       "invoice_generating"
     elsif Invoice.where(organization_id: organization_ids, status: :pending).without_paused_billing.exists?
       "invoice_pending"
-    elsif refund_unsent?(organization_ids)
+    elsif refund_hold_waived_at.nil? && refund_unsent?(organization_ids)
       "refund_pending"
     elsif Payment.where(organization_id: organization_ids, payable_payment_status: PENDING_PAYMENT_STATUSES).exists?
       "payment_pending"
@@ -94,21 +95,22 @@ end
 # Table name: organization_deletion_requests
 # Database name: primary
 #
-#  id                   :uuid             not null, primary key
-#  attempts             :integer          default(0), not null
-#  deleted_counts       :jsonb            not null
-#  failed_at            :datetime
-#  last_error           :jsonb
-#  purge_at             :datetime         not null
-#  purged_at            :datetime
-#  reason               :text             not null
-#  started_at           :datetime
-#  status               :enum             default("pending"), not null
-#  versions_cursors     :jsonb            not null
-#  created_at           :datetime         not null
-#  updated_at           :datetime         not null
-#  organization_id      :uuid             not null
-#  requested_by_user_id :uuid
+#  id                    :uuid             not null, primary key
+#  attempts              :integer          default(0), not null
+#  deleted_counts        :jsonb            not null
+#  failed_at             :datetime
+#  last_error            :jsonb
+#  purge_at              :datetime         not null
+#  purged_at             :datetime
+#  reason                :text             not null
+#  refund_hold_waived_at :datetime
+#  started_at            :datetime
+#  status                :enum             default("pending"), not null
+#  versions_cursors      :jsonb            not null
+#  created_at            :datetime         not null
+#  updated_at            :datetime         not null
+#  organization_id       :uuid             not null
+#  requested_by_user_id  :uuid
 #
 # Indexes
 #
