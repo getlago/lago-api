@@ -61,7 +61,7 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
       expect(request).to have_been_requested.once
     end
 
-    it "caches the document for 24 hours, for every instance" do
+    it "caches the document for 1 hour, for every instance" do
       request = stub_document(discovery_url, discovery_document)
 
       freeze_time do
@@ -69,11 +69,11 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
         2.times { expect(described_class.new(integration).discovery(discovery_url)).to eq(discovery_document) }
         expect(request).to have_been_requested.once
 
-        travel_to(cached_at + 24.hours - 1.second)
+        travel_to(cached_at + 1.hour - 1.second)
         expect(described_class.new(integration).discovery(discovery_url)).to eq(discovery_document)
         expect(request).to have_been_requested.once
 
-        travel_to(cached_at + 24.hours + 1.second)
+        travel_to(cached_at + 1.hour + 1.second)
         expect(described_class.new(integration).discovery(discovery_url)).to eq(discovery_document)
         expect(request).to have_been_requested.twice
       end

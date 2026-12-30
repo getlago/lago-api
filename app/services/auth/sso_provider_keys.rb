@@ -9,7 +9,9 @@ module Auth
     # Seconds, for all the requests of one callback.
     REQUESTS_TIME_LIMIT = 2
     CONNECTION_TIMEOUT = 1
-    CACHE_DURATION = 24.hours
+    # Shorter than for the keys: a new kid triggers a request for the keys, but nothing does it for a new issuer.
+    DISCOVERY_CACHE_DURATION = 1.hour
+    KEYS_CACHE_DURATION = 24.hours
     REFETCH_INTERVAL = 1.minute
 
     DISCOVERY_CACHE_PREFIX = "sso_provider_discovery/v1"
@@ -75,7 +77,7 @@ module Auth
       discovery = sso_provider_request("discovery") { discovery_fields(get_document(url)) }
       return if discovery.nil?
 
-      Rails.cache.write(cache_key(DISCOVERY_CACHE_PREFIX, url), discovery, expires_in: CACHE_DURATION)
+      Rails.cache.write(cache_key(DISCOVERY_CACHE_PREFIX, url), discovery, expires_in: DISCOVERY_CACHE_DURATION)
       discovery
     end
 
@@ -83,7 +85,7 @@ module Auth
       document = sso_provider_request("keys") { {"keys" => usable_keys(get_document(url))} }
       return if document.nil?
 
-      Rails.cache.write(cache_key(KEYS_CACHE_PREFIX, url), document["keys"], expires_in: CACHE_DURATION)
+      Rails.cache.write(cache_key(KEYS_CACHE_PREFIX, url), document["keys"], expires_in: KEYS_CACHE_DURATION)
       document["keys"]
     end
 
