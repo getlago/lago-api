@@ -7,6 +7,8 @@ module PaymentProviders
     include SettingsStorable
     include Discard::Model
 
+    REFUSAL_STATUSES = [].freeze
+
     self.discard_column = :deleted_at
 
     self.table_name = "payment_providers"
@@ -29,6 +31,11 @@ module PaymentProviders
 
     validates :code, uniqueness: {conditions: -> { kept }, scope: :organization_id}
     validates :name, presence: true
+
+    # Cancellations, expired links and chargebacks can fail a payment without a refusal.
+    def refused_status?(status)
+      self.class::REFUSAL_STATUSES.include?(status)
+    end
 
     def determine_payment_status(payment_status)
       return :processing if self.class::PROCESSING_STATUSES.include?(payment_status)

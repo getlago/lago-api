@@ -30,7 +30,8 @@ module Invoices
 
           Invoices::ProviderTaxes::RecordTaxErrorService.call!(invoice:, code: error_code, message: error_message)
           record_customer_tax_error if record_customer_tax_error?
-          invoice.update!(status: :closed, tax_status: :failed)
+          # A purchase finalized before its payment stays visible, for the customer to retry its taxes.
+          invoice.update!(status: wallet_transaction.finalizes_before_payment? ? :failed : :closed, tax_status: :failed)
           CatalogWallets::Ledger::FailService.call!(wallet_transaction:)
           deliver_tax_error_webhook if notify_customer
         end

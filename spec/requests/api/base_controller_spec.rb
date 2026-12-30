@@ -125,6 +125,77 @@ RSpec.describe Api::BaseController, type: :controller do
     end
   end
 
+  describe "#refuse_inactive_organization with a deactivated organization" do
+    include_context "with self-serve enabled"
+
+    let(:production) { create(:organization, :deactivated, deactivation_reason:, deactivation_note: "Note") }
+    let(:deactivation_reason) { "payment_overdue" }
+    let(:api_key) { create(:api_key, organization: production) }
+
+    before { request.headers["Authorization"] = "Bearer #{api_key.value}" }
+
+    it "refuses the request without the reason" do
+      get :index
+
+      expect(response).to have_http_status(:forbidden)
+      expect(JSON.parse(response.body))
+        .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_deactivated")
+    end
+
+    context "when it is also pending deletion" do
+      before { production.update!(deletion_requested_at: Time.current) }
+
+      it "answers the pending deletion code first" do
+        get :index
+
+        expect(response).to have_http_status(:forbidden)
+        expect(JSON.parse(response.body))
+          .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_pending_deletion")
+      end
+    end
+
+    context "with self-serve disabled" do
+      let(:self_serve_env) { super().merge("LAGO_SELF_SERVE_ENABLED" => "false") }
+
+      it "lets the request through, as the organization counts as active" do
+        get :index
+
+        expect(response).to have_http_status(:success)
+      end
+    end
+
+    context "with its sandbox" do
+      let(:sandbox) { create(:organization, :sandbox, production_organization: production) }
+      let(:api_key) { create(:api_key, organization: sandbox) }
+
+      %w[payment_overdue customer_request other].each do |reason|
+        context "when deactivated for #{reason}" do
+          let(:deactivation_reason) { reason }
+
+          it "lets the request through" do
+            get :index
+
+            expect(response).to have_http_status(:success)
+          end
+        end
+      end
+
+      Organization::SANDBOX_LOCKING_DEACTIVATION_REASONS.each do |reason|
+        context "when deactivated for #{reason}" do
+          let(:deactivation_reason) { reason }
+
+          it "refuses the request without the reason" do
+            get :index
+
+            expect(response).to have_http_status(:forbidden)
+            expect(JSON.parse(response.body))
+              .to eq("status" => 403, "error" => "Forbidden", "code" => "organization_deactivated")
+          end
+        end
+      end
+    end
+  end
+
   describe "#track_api_key_usage", cache: :memory do
     let(:api_key) { create(:api_key) }
     let(:cache_key) { "api_key_last_used_#{api_key.id}" }

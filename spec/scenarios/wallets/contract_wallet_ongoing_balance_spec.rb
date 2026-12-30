@@ -43,6 +43,7 @@ describe "Contract wallet ongoing balance" do
   let(:customer) { organization.customers.find_by!(external_id: "cw-customer") }
   let(:contract) { organization.contracts.find_by!(external_id: "cw-contract") }
   let(:wallet) { contract.wallets.sole }
+  let(:wallet_attributes) { {} }
   let(:customer_params) { {external_id: "cw-customer", email: "cw@example.com", timezone: "UTC", currency: "USD"} }
   let(:january) { Time.zone.parse("2027-01-01") }
   let(:february) { Time.zone.parse("2027-02-01") }
@@ -69,7 +70,7 @@ describe "Contract wallet ongoing balance" do
     create_rate_card("cw-card")
     create_plan_with_card("cw-plan", "cw-card")
     create_contract("cw-contract", "cw-plan")
-    create_contract_wallet("cw-contract")
+    create_contract_wallet("cw-contract", **wallet_attributes)
   end
 
   def create_rate_card(code)
@@ -558,22 +559,28 @@ describe "Contract wallet ongoing balance" do
         .to have_been_made.once
     end
 
-    it "tops the wallet up again an hour after its charge fails" do
+    it "waits for the next balance change after its charge fails, and tops up once the pause is over" do
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(customer.invoices.credit_purchase.sole, failed_at)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
       expect(customer.invoices.credit_purchase.sole).to have_attributes(status: "closed")
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
 
-      travel_to(failed_at + 59.minutes) { perform_enqueued_jobs(at: Time.current) }
+      create_usage("cw-contract", failed_at + 30.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 35.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+
+      run_wallet_refresh_clock(failed_at + 61.minutes)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
 
-      travel_to(failed_at + 1.hour) do
-        perform_enqueued_jobs(at: Time.current)
-        perform_all_enqueued_jobs
-      end
+      create_usage("cw-contract", failed_at + 90.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 95.minutes)
 
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 0) # 10_000 - 10_000
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(customer.invoices.credit_purchase.order(:created_at).pluck(:status, :total_amount_cents))
         .to eq([["closed", 4_500], ["open", 4_500]])
@@ -624,26 +631,113 @@ describe "Contract wallet ongoing balance" do
       expect(automatic_top_ups.pluck(:status)).to eq(%w[settled])
     end
 
-    it "tops the wallet up again an hour after its charge fails" do
+    it "waits for the next balance change after its charge fails, and tops up once the pause is over" do
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(purchase_invoices.sole, failed_at)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
       expect(wallet.reload.balance_cents).to eq(10_000)
       expect(purchase_invoices.sole).to have_attributes(status: "finalized", payment_status: "failed")
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
 
-      travel_to(failed_at + 59.minutes) { perform_enqueued_jobs(at: Time.current) }
+      create_usage("cw-contract", failed_at + 30.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 35.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
+
+      run_wallet_refresh_clock(failed_at + 61.minutes)
 
       expect(automatic_top_ups.pluck(:status)).to eq(%w[failed])
 
-      travel_to(failed_at + 1.hour) do
-        perform_enqueued_jobs(at: Time.current)
-        perform_all_enqueued_jobs
-      end
+      create_usage("cw-contract", failed_at + 90.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 95.minutes)
 
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 0) # 10_000 - 10_000
       expect(automatic_top_ups.pluck(:status)).to match_array(%w[failed pending])
       expect(purchase_invoices.pluck(:status, :total_amount_cents)).to eq([["finalized", 4_500], ["finalized", 4_500]])
       expect(a_request(:post, payment_intents_url)).to have_been_made.twice
+    end
+  end
+
+  context "with a paid automatic top-up and no payment provider", :premium do
+    let(:invoice_requires_successful_payment) { true }
+
+    before do
+      create_paid_credit_allocation(invoice_requires_successful_payment:)
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "keeps one pending allocation with a hidden invoice and no spendable purchased credits" do
+      invoice = customer.invoices.credit_purchase.sole
+      expect(invoice).to have_attributes(status: "open", payment_status: "pending", total_amount_cents: 4_500)
+      expect(invoice.payments).to be_empty
+      get_with_token(organization, "/api/v2/invoices/#{invoice.id}")
+      expect(response).to have_http_status(:not_found)
+      expect(automatic_top_ups.sole).to include(
+        status: "pending", invoice_requires_successful_payment: true, remaining_credit_amount_cents: 0, lago_invoice_id: nil
+      )
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
+
+      create_usage("cw-contract", Time.zone.parse("2027-01-12 12:00:00"), 50)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-12 12:05:00"))
+
+      # Still below the 5_000 threshold even after counting the 6_000 pending credits.
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: -3_000) # 10_000 - 13_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending])
+      expect(customer.invoices.credit_purchase.sole).to eq(invoice)
+    end
+
+    context "when the invoice can finalize before payment" do
+      let(:invoice_requires_successful_payment) { false }
+
+      it "keeps the invoice visible and the purchased credits unspendable" do
+        invoice = customer.invoices.credit_purchase.sole
+        invoice_json = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}") }[:invoice]
+
+        expect(invoice_json).to include(status: "finalized", payment_status: "pending")
+        expect(automatic_top_ups.sole).to include(status: "pending", remaining_credit_amount_cents: 0, lago_invoice_id: invoice.id)
+        expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
+      end
+    end
+  end
+
+  context "with a tax-on-purchase automatic top-up, Anrok, and no payment provider", :premium do
+    let(:wallet_attributes) { {tax_application: "tax_on_purchase"} }
+    let(:tax_integration) { create(:anrok_integration, organization:) }
+
+    before do
+      create(:anrok_customer, integration: tax_integration, customer:)
+      create(
+        :anrok_collection_mapping,
+        integration: tax_integration,
+        organization:,
+        mapping_type: :prepaid_credit,
+        settings: {external_id: "prepaid-credit"}
+      )
+      stub_nango_action(anrok_draft_taxes_answer(rate: 0.1))
+      create_paid_credit_allocation
+      fund_wallet(january + 1.hour, "100")
+      create_usage("cw-contract", Time.zone.parse("2027-01-10 12:00:00"), 80)
+      run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
+    end
+
+    it "applies Anrok taxes without exposing the invoice or releasing the purchased credits" do
+      invoice = customer.invoices.credit_purchase.sole
+      expect(invoice).to have_attributes(
+        status: "open", payment_status: "pending", tax_status: "succeeded",
+        taxes_amount_cents: 450, total_amount_cents: 4_950 # 4_500 + 10% Anrok tax
+      )
+      expect(invoice.payments).to be_empty
+
+      get_with_token(organization, "/api/v2/invoices/#{invoice.id}")
+      expect(response).to have_http_status(:not_found)
+      expect(automatic_top_ups.sole).to include(
+        status: "pending", invoice_requires_successful_payment: true, remaining_credit_amount_cents: 0, lago_invoice_id: nil
+      )
+      expect(fetch_contract_wallet).to include(balance_cents: 10_000, ongoing_balance_cents: 2_000) # 10_000 - 8_000
     end
   end
 
@@ -659,17 +753,26 @@ describe "Contract wallet ongoing balance" do
       run_wallet_refresh_clock(Time.zone.parse("2027-01-10 12:05:00"))
     end
 
-    it "creates the automatic top-up as soon as the charge of the paid top-up fails" do
+    it "waits for the next balance change after the charge of the paid top-up fails" do
       expect(fetch_contract_wallet).to include(ongoing_balance_cents: 2_000) # 10_000 - 8_000
       expect(automatic_top_ups).to be_empty # 2_000 + 5_000 pending = 7_000, above 5_000
 
       failed_at = Time.zone.parse("2027-01-10 13:00:00")
       fail_purchase_charge(top_up_invoice, failed_at)
+
+      expect(CatalogWallets::ThresholdTopUp::CreateJob).not_to have_been_enqueued
+
       travel_to(failed_at) { perform_all_enqueued_jobs }
 
       expect(fetch_contract_wallet_transactions.find { it[:reason] == "top_up" && it[:purchase_amount_cents] == 4_500 })
         .to include(status: "failed")
-      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending]) # 2_000 + 0 pending, at or below 5_000
+      expect(automatic_top_ups).to be_empty # 2_000 + 0 pending is at or below 5_000, but nothing rechecked it
+
+      create_usage("cw-contract", failed_at + 10.minutes, 10)
+      run_wallet_refresh_clock(failed_at + 15.minutes)
+
+      expect(fetch_contract_wallet).to include(ongoing_balance_cents: 1_000) # 10_000 - 9_000
+      expect(automatic_top_ups.pluck(:status)).to eq(%w[pending])
       expect(customer.invoices.credit_purchase.order(:created_at).pluck(:status)).to eq(%w[closed open])
     end
   end

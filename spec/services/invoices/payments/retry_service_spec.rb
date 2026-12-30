@@ -16,6 +16,20 @@ RSpec.describe Invoices::Payments::RetryService do
       end.to have_enqueued_job(Invoices::Payments::CreateJob).with(invoice:, payment_provider: payment_provider.to_sym, payment_method_params: {})
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:customer) { create(:customer, organization: create(:organization, :deactivated), payment_provider:) }
+
+      it "refuses the retry without enqueuing a payment" do
+        result = nil
+
+        expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        expect(result.error.code).to eq("organization_deactivated")
+      end
+    end
+
     context "with gocardless payment provider" do
       let(:payment_provider) { "gocardless" }
 
@@ -82,6 +96,39 @@ RSpec.describe Invoices::Payments::RetryService do
         expect(result).not_to be_success
         expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
         expect(result.error.code).to eq("invalid_status")
+      end
+    end
+
+    context "when the invoice is a failed credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, customer:, status: "failed", tax_status: "failed", total_amount_cents: 0, organization: customer.organization)
+      end
+
+      it "refuses it without requesting a payment" do
+        result = nil
+
+        expect { result = retry_service.call }.not_to have_enqueued_job(Invoices::Payments::CreateJob)
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::MethodNotAllowedFailure)
+        expect(result.error.code).to eq("invalid_status")
+      end
+    end
+
+    context "when the invoice is a finalized credit purchase" do
+      let(:invoice) do
+        create(:invoice, :credit_purchase, customer:, status: "finalized", payment_status: "failed", organization: customer.organization)
+      end
+
+      it "requests the payment" do
+        expect { retry_service.call }.to have_enqueued_job(Invoices::Payments::CreateJob)
+      end
+    end
+
+    context "when the invoice is a failed subscription invoice" do
+      let(:invoice) { create(:invoice, :subscription, customer:, status: "failed", organization: customer.organization) }
+
+      it "requests the payment as before" do
+        expect { retry_service.call }.to have_enqueued_job(Invoices::Payments::CreateJob)
       end
     end
 

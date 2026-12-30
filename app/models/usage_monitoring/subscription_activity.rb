@@ -2,6 +2,8 @@
 
 module UsageMonitoring
   class SubscriptionActivity < ApplicationRecord
+    include BillingPausable
+
     belongs_to :organization
     belongs_to :subscription
   end

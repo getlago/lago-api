@@ -4,6 +4,7 @@ require "rails_helper"
 
 describe "Override the entitlements of a contract through API v2" do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let(:started_at) { Time.current }
 
   before do
     create_or_update_customer({external_id: "cust", currency: "USD"})
@@ -18,7 +19,7 @@ describe "Override the entitlements of a contract through API v2" do
 
     api_call do
       post_with_token(organization, "/api/v2/contracts", {contract: {
-        external_id: "ctr", code: "default", external_customer_id: "cust", plan_code: "pro", started_at: Time.current.iso8601
+        external_id: "ctr", code: "default", external_customer_id: "cust", plan_code: "pro", started_at: started_at.iso8601
       }})
     end
   end
@@ -54,6 +55,10 @@ describe "Override the entitlements of a contract through API v2" do
 
   def remove_contract_feature(code)
     api_call { delete_with_token(organization, "/api/v2/contracts/ctr/entitlements/#{code}") }
+  end
+
+  def update_contract(params)
+    api_call { put_with_token(organization, "/api/v2/contracts/ctr", {contract: params}) }
   end
 
   # Each effective entitlement of the contract: {feature => [feature source, {privilege => [value, plan value, source]}]}.
@@ -136,5 +141,31 @@ describe "Override the entitlements of a contract through API v2" do
     remove_contract_feature("storage")
     expect(contract_entitlements.keys).to match_array(%w[seats sso])
     expect(plan_values).to eq(plan_only.merge("seats" => {"max" => 20, "admins" => 4}))
+  end
+
+  context "when the contract has not started" do
+    let(:started_at) { 1.month.from_now }
+
+    it "keeps its entitlements while it does not follow its plan, and takes the plan's once it follows it again" do
+      set_contract_value("seats", "max", 50)
+      remove_contract_feature("sso")
+
+      # The contract gets its own copy of what it had: nothing it grants changes.
+      update_contract({sync_from_plan: false})
+      own_seats = {"seats" => ["contract", {"max" => [50, nil, "contract"], "admins" => [2, nil, "contract"]}]}
+      expect(contract_entitlements).to eq(own_seats)
+
+      # A plan change doesn't reach it.
+      set_plan_value("seats", "max", 20)
+      set_plan_value("seats", "admins", 4)
+      expect(contract_entitlements).to eq(own_seats)
+
+      # Following the plan again drops the overrides and the removal.
+      update_contract({sync_from_plan: true})
+      expect(contract_entitlements).to eq(
+        "seats" => ["plan", {"max" => [20, 20, "plan"], "admins" => [4, 4, "plan"]}],
+        "sso" => ["plan", {"domains" => ["a.com", "a.com", "plan"]}]
+      )
+    end
   end
 end

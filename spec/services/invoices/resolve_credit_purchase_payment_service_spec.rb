@@ -5,7 +5,7 @@ require "rails_helper"
 describe Invoices::ResolveCreditPurchasePaymentService do
   subject(:result) { described_class.call(invoice:, payment_status: outcome) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { create(:customer, organization:) }
   let(:wallet) { create(:catalog_wallet, organization:, customer:, balance_cents: 5_000) }
   let(:outcome) { :succeeded }
@@ -20,6 +20,7 @@ describe Invoices::ResolveCreditPurchasePaymentService do
       customer:,
       status: invoice_status,
       payment_status:,
+      credit_purchase_payment_refused: payment_status == :failed,
       tax_status:,
       issuing_date: Date.new(2026, 11, 29),
       payment_due_date: Date.new(2026, 12, 9),
@@ -83,6 +84,13 @@ describe Invoices::ResolveCreditPurchasePaymentService do
         failed_at: nil,
         remaining_credit_amount_cents: 10_000
       )
+    end
+
+    it "reports the settled entry with its newly visible invoice" do
+      perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+      webhook = organization.webhooks.where(webhook_type: "contract_wallet_transaction.updated").sole
+      expect(webhook.payload.dig("contract_wallet_transaction", "lago_invoice_id")).to eq(invoice.id)
     end
 
     it "sends invoice.paid_credit_added once the transaction commits" do
@@ -204,8 +212,15 @@ describe Invoices::ResolveCreditPurchasePaymentService do
       expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current, settled_at: nil)
     end
 
-    it "sends no webhook" do
-      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+    it "reports both the status change and the payment failure without exposing the invoice" do
+      perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+      expect(organization.webhooks.pluck(:webhook_type)).to contain_exactly(
+        "contract_wallet_transaction.updated", "contract_wallet_transaction.payment_failure"
+      )
+      organization.webhooks.each do |webhook|
+        expect(webhook.payload.fetch("contract_wallet_transaction").fetch("lago_invoice_id")).to be_nil
+      end
     end
 
     context "when the payment succeeded since" do
@@ -267,8 +282,10 @@ describe Invoices::ResolveCreditPurchasePaymentService do
       it "fails the entry and leaves the invoice finalized" do
         expect { result }.to not_change { wallet.reload.balance_cents }.from(5_000)
           .and not_change { invoice.reload.attributes }
-          .and not_have_enqueued_job(SendWebhookJob)
+          .and have_enqueued_job(SendWebhookJob).with("contract_wallet_transaction.updated", wallet_transaction, anything)
+          .and have_enqueued_job(SendWebhookJob).with("contract_wallet_transaction.payment_failure", wallet_transaction, anything)
 
+        expect(SendWebhookJob).to have_been_enqueued.twice
         expect(result).to be_success
         expect(invoice).to have_attributes(status: "finalized", payment_status: "failed")
         expect(wallet_transaction.reload).to have_attributes(status: "failed", failed_at: Time.current, settled_at: nil)

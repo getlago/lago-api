@@ -32,12 +32,14 @@ module Types
       field :billing_entity_id, ID, null: true
       field :consolidate_invoice, Boolean, null: false
       field :currency, Types::CurrencyEnum, null: false,
-        description: "The currency fees bill in: the plan's when there is one, otherwise the customer's, falling back to the organization default"
+        description: "The currency fees bill in, set at creation: the plan's when there is one, otherwise the requested one or the customer's"
       field :payment_method, Types::PaymentMethods::Object, null: true
       field :payment_method_type, Types::PaymentMethods::MethodTypeEnum, null: false
       field :purchase_order_number, String, null: true
       field :selected_invoice_custom_sections, [Types::InvoiceCustomSections::Object], null: true
       field :skip_invoice_custom_sections, Boolean, null: false
+      field :taxes, [Types::Taxes::Object], null: false,
+        description: "The contract's own taxes, which its fees take before its plan's"
 
       field :customer, Types::Customers::Object, null: false
       # Nullable by design: a plan-less contract prices through directly
@@ -74,9 +76,11 @@ module Types
         dataloader.with(Sources::ContractAppliedRateCards).load(object.id)
       end
 
-      # Mirrors Contract#currency's fallback, batched so a list of contracts doesn't query
-      # the plan, customer and organization one by one.
+      # Mirrors Contract#currency, its fallback batched so a list of contracts without a stored currency
+      # doesn't query the plan, customer and organization one by one.
       def currency
+        return object[:currency] if object[:currency]
+
         catalog_plan = dataloader.with(Sources::ActiveRecordAssociation, :catalog_plan).load(object)
         return catalog_plan.currency if catalog_plan
 
@@ -85,6 +89,13 @@ module Types
 
         organization = dataloader.with(Sources::ActiveRecordAssociation, :organization).load(object)
         organization.default_currency
+      end
+
+      # Latest linked first, as the REST API lists them. Both reads are batched across a list of contracts.
+      def taxes
+        links = dataloader.with(Sources::ActiveRecordAssociation, :applied_taxes).load(object)
+        links = links.sort_by { [it.created_at, it.id] }.reverse
+        dataloader.with(Sources::ActiveRecordAssociation, :tax).load_all(links).compact
       end
 
       def applied_rate_cards_count

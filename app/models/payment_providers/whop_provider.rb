@@ -24,6 +24,7 @@ module PaymentProviders
     PROCESSING_STATUSES = %w[draft open pending authorized].freeze
     SUCCESS_STATUSES = %w[paid].freeze
     FAILED_STATUSES = %w[failed canceled blocked price_too_low uncollectible unresolved void requires_action].freeze
+    REFUSAL_STATUSES = %w[failed blocked uncollectible requires_action].freeze
 
     # Whop leaves a declined payment `open` and says what happened in its substatus.
     FAILED_SUBSTATUSES = %w[failed canceled blocked price_too_low uncollectible unresolved].freeze

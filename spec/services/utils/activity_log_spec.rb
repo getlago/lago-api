@@ -808,9 +808,12 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
             )
           end
 
-          before { create(:contract_rate_card, organization:, contract:) }
+          before do
+            create(:contract_rate_card, organization:, contract:)
+            create(:contract_applied_tax, organization:, contract:, tax: vat, created_at: 2.minutes.ago)
+          end
 
-          it "serializes the contract, without the count of its rate cards" do
+          it "serializes the contract with its taxes, without the count of its rate cards" do
             produce
 
             expect(produced_payload[:activity_object]).to eq(
@@ -822,6 +825,7 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               name: "Acme 2023",
               plan_code: nil,
               sync_from_plan: false,
+              currency: "EUR",
               status: "active",
               consolidate_invoice: true,
               purchase_order_number: "PO-42",
@@ -833,8 +837,27 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               canceled_at: nil,
               skip_invoice_custom_sections: false,
               created_at: timestamp,
-              updated_at: timestamp
+              updated_at: timestamp,
+              taxes: [vat_v2_payload]
             )
+          end
+
+          context "when its taxes change" do
+            subject(:produce) do
+              activity_log.produce(contract, "contract.updated") do
+                # Listed by their links, the latest first.
+                create(:contract_applied_tax, organization:, contract:, tax: gst, created_at: 1.minute.ago)
+                BaseService::Result.new
+              end
+            end
+
+            it "logs the taxes as the only change" do
+              produce
+
+              expect(produced_payload[:activity_object_changes]).to eq(
+                taxes: [[vat_v2_payload], [gst_v2_payload, vat_v2_payload]]
+              )
+            end
           end
         end
 
@@ -842,13 +865,43 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
           let(:record) { create(:invoice, organization:, customer: create(:customer, organization:), invoice_type: :contract) }
           let(:activity_type) { "invoice.created" }
 
-          it "serializes the v2 body its webhooks send" do
+          it "serializes the v2 body its webhooks send, with its applied wallet credits" do
             produce
 
-            expected = V2::InvoiceSerializer.new(record, includes: V2::InvoiceSerializer.webhook_includes).serialize
+            webhook_body = V2::InvoiceSerializer.new(record, webhook: true).serialize
+            expect(webhook_body).not_to include(:applied_wallet_credits)
+            expected = webhook_body.merge(applied_wallet_credits: [])
             expect(produced_payload[:activity_object]).to eq(JSON.parse(expected.to_json, symbolize_names: true))
             expect(produced_payload[:activity_object]).to include(:contracts)
             expect(produced_payload[:activity_object]).not_to include(:subscriptions, :billing_periods, :fees)
+          end
+
+          context "when a contract wallet paid it" do
+            let(:wallet) do
+              create(:catalog_wallet, organization:, customer: record.customer, code: "api_credits", tax_application: :tax_on_consumption)
+            end
+            let(:debit) { create(:catalog_wallet_transaction, :invoice_application, organization:, invoice: record, catalog_wallet: wallet) }
+
+            before do
+              {0 => 1_250, 5_000 => 4_000}.each do |purchase_amount_cents, credit_amount_cents|
+                funding = create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, purchase_amount_cents:)
+                create(:catalog_wallet_consumption, organization:, inbound_transaction: funding, outbound_transaction: debit, fee: nil,
+                  credit_amount_cents:)
+              end
+            end
+
+            it "splits the applied credits between free and purchased" do
+              produce
+
+              expect(produced_payload[:activity_object][:applied_wallet_credits]).to eq([{
+                lago_wallet_id: wallet.id,
+                wallet_code: "api_credits",
+                tax_application: "tax_on_consumption",
+                free_credit_amount: "12.50",
+                purchased_credit_amount: "40.00",
+                total_credit_amount: "52.50"
+              }])
+            end
           end
         end
 
@@ -965,12 +1018,13 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
                   unit_amount_cents: 80,
                   precise_unit_amount_cents: "80.0",
                   amount_cents: 8_000,
-                  wallet_credit_before_tax_amount_cents: 0,
-                  wallet_credit_after_tax_amount_cents: 0,
+                  wallet_credits_before_tax_amount_cents: 0,
+                  wallet_credits_after_tax_amount_cents: 0,
                   sub_total_excluding_taxes_amount_cents: 8_000,
                   taxes_amount_cents: 0,
+                  sub_total_including_taxes_amount_cents: 8_000,
+                  credit_notes_amount_cents: 0,
                   total_amount_cents: 8_000,
-                  total_after_credits_amount_cents: 8_000,
                   amount_details: {},
                   pricing_unit_details: nil,
                   payment_status: "pending",
@@ -1026,6 +1080,8 @@ RSpec.describe Utils::ActivityLog, :capture_kafka_messages do
               product_code: "api",
               product_filter_code: nil,
               units: nil,
+              scheduled_units: nil,
+              scheduled_units_effective_at: nil,
               effective_date: "2023-03-22",
               billing_anchor_date: "2023-03-22",
               billing_scope: "cycle",

@@ -8,6 +8,7 @@ module Billing
         rates:, terms:, phases:, starts_at:, anchor_date:, timezone:,
         ends_at: nil, termination_billing_at: nil, billable_metric: nil
       )
+        @timezone = timezone
         @billable_metric = billable_metric
         @terms = terms
         @ends_at = ends_at
@@ -63,9 +64,15 @@ module Billing
         end
       end
 
+      # Skip the whole effective date in the card's billing timezone, including DST changes.
+      def next_segment_start(after_date:)
+        from = after_date.next_day.in_time_zone(timezone)
+        obligations(from:).lazy.flat_map(&:segments).find { it.started_at >= from }&.started_at
+      end
+
       private
 
-      attr_reader :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
+      attr_reader :timezone, :terms, :walker, :ends_at, :termination_billing_at, :billable_metric
 
       def first_priced_instant(from)
         [from, walker.ordered_rates.first.effective_from].compact.max

@@ -51,6 +51,22 @@ RSpec.describe Mutations::Invoices::Update do
     expect(result_data["metadata"][0]["key"]).to eq("test-key")
   end
 
+  context "when marking a credit purchase as failed" do
+    let(:invoice) { create(:invoice, :credit_purchase, organization:, status: :finalized) }
+
+    it "uses the same two arguments as existing purchase jobs" do
+      expect do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {id: invoice.id, paymentStatus: "failed"}}
+        )
+      end.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+    end
+  end
+
   context "when the invoice is a credit purchase hidden until its payment" do
     let(:invoice) { create(:invoice, :credit_purchase, :open, organization:) }
 

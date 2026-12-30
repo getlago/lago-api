@@ -110,6 +110,7 @@ RSpec.describe Mutations::QuoteVersions::Approve do
         :with_subscription_creation_billing_items,
         quote:,
         organization: membership.organization,
+        plan_start_date: "2026-01-01",
         plan_end_date: "2027-01-01"
       )
     end
@@ -117,6 +118,8 @@ RSpec.describe Mutations::QuoteVersions::Approve do
     # The signing window has to close strictly before the deal expires, so the plan's own ending day
     # is already too late.
     let(:input) { {id: quote_version.id, expiresAt: Time.utc(2027, 1, 1).end_of_day.iso8601} }
+
+    before { travel_to(Time.zone.parse("2026-06-01T00:00:00")) }
 
     it "returns a validation error" do
       result = execute_graphql(

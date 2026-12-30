@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Customer < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Sequenced
   include Currencies
@@ -150,6 +151,7 @@ class Customer < ApplicationRecord
   has_one :netsuite_customer, class_name: "IntegrationCustomers::NetsuiteCustomer"
   has_one :anrok_customer, class_name: "IntegrationCustomers::AnrokCustomer"
   has_one :avalara_customer, class_name: "IntegrationCustomers::AvalaraCustomer"
+  has_one :fonoa_customer, class_name: "IntegrationCustomers::FonoaCustomer"
   has_one :xero_customer, class_name: "IntegrationCustomers::XeroCustomer"
   has_one :quickbooks_customer, class_name: "IntegrationCustomers::QuickbooksCustomer"
   has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
@@ -174,9 +176,9 @@ class Customer < ApplicationRecord
   }
   scope :with_active_wallets, -> { joins(:wallets).where(wallets: {status: :active}) }
 
-  scope :with_due_periodic_operations, ->(timestamp) {
+  scope :with_due_billing_operations, ->(timestamp, operations: BillingOperation.processable) {
     joins(contracts: {applied_rate_cards: :billing_operations})
-      .merge(BillingOperation.due_for_processing(timestamp).where(action_type: BillingOperation::PERIODIC_ACTIONS.keys))
+      .merge(operations.due_for_processing(timestamp))
       .merge(Contract.eligible_for_billing(timestamp))
       .where("contracts.organization_id = customers.organization_id AND contract_rate_cards.organization_id = customers.organization_id")
       .where("billing_operations.organization_id = customers.organization_id AND billing_operations.customer_id = customers.id")
@@ -421,7 +423,7 @@ class Customer < ApplicationRecord
   end
 
   def tax_customer
-    anrok_customer || avalara_customer
+    anrok_customer || avalara_customer || fonoa_customer
   end
 
   def payment_connection(code = nil)

@@ -12,6 +12,13 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
   let(:subscription) { create(:subscription, customer:, organization:) }
   let(:timestamp) { Time.current.beginning_of_hour - 1.hour }
 
+  # An abort the example does not expect would stop the whole RSpec run instead of failing one example
+  around do |example|
+    example.run
+  rescue SystemExit => e
+    raise "Unexpected abort: #{e.message}"
+  end
+
   before do
     Rake.application.rake_require("tasks/recipes/clickhouse")
     Rake::Task.define_task(:environment)
@@ -199,7 +206,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
       context "when the organization's flags change while the task runs" do
         let(:second_deletion_answer) { "y" }
-        let(:flag_set_before_switch) { "persisted_recurring_values" }
+        let(:flag_set_before_switch) { "charge_filters_single_scan" }
 
         before do
           answers = [organization.id, "y", ""]
@@ -208,7 +215,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
             next "#{answers.shift}\n" if answers.any?
 
             if Organization.find(organization.id).clickhouse_events_store?
-              Organization.find(organization.id).enable_feature_flag!(:recurring_aggregation_snapshots)
+              Organization.find(organization.id).enable_feature_flag!(:incremental_charge_cache)
               next "#{second_deletion_answer}\n"
             end
 
@@ -220,7 +227,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
         it "keeps the flags set by others" do
           task.invoke
 
-          expect(organization.reload.feature_flags).to match_array(%w[persisted_recurring_values recurring_aggregation_snapshots])
+          expect(organization.reload.feature_flags).to match_array(%w[charge_filters_single_scan incremental_charge_cache])
         end
 
         context "when the opt-out is set before the switch" do
@@ -229,7 +236,7 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
           it "keeps it opted out" do
             task.invoke
 
-            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots])
+            expect(organization.reload.feature_flags).to match_array(%w[skip_recurring_aggregation_snapshots incremental_charge_cache])
           end
         end
       end
@@ -349,6 +356,8 @@ RSpec.describe "recipes:clickhouse:enable_clickhouse_events_store", clickhouse: 
 
     context "when PG and CH usage totals diverge but events were received in the last minute" do
       before do
+        # The task counts events up to the start of the hour: the recent one must be after it
+        travel_to(Time.current.beginning_of_hour + 30.minutes)
         create(:event,
           organization_id: organization.id,
           subscription:,

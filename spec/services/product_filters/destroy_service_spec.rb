@@ -8,8 +8,6 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:product_filter) { create(:product_filter, :with_values, organization:) }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the filter and its values" do
     value_ids = product_filter.values.ids
     expect(result).to be_success
@@ -19,12 +17,12 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
 
   it "produces an activity log with legacy arguments" do
     result
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
   end
 
   it "publishes product_filter.deleted without webhook options" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("product_filter.deleted", product_filter)
-    expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
   end
 
   it "delivers legacy serialization after deleting values and scoped cards", transaction: false do
@@ -50,7 +48,7 @@ RSpec.describe ProductFilters::DestroyService, :capture_kafka_messages do
     it "deletes and publishes the filter event" do
       expect { result }.to have_enqueued_job(SendWebhookJob).with("product_filter.deleted", product_filter, any_args)
       expect(result).to be_success
-      expect(Utils::ActivityLog).to have_received(:produce).with(product_filter, "product_filter.deleted", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("product_filter.deleted").with(product_filter).after_commit
     end
   end
 

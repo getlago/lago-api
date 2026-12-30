@@ -153,6 +153,57 @@ RSpec.describe ApiKeys::CacheService, cache: :redis do
         end
       end
 
+      context "with the key of a sandbox" do
+        include_context "with self-serve enabled"
+
+        let(:production) { create(:organization, :self_serve) }
+        let(:sandbox) { create(:organization, :self_serve, :sandbox, production_organization: production) }
+        let(:api_key) { create(:api_key, organization: sandbox) }
+        let(:actor) { create(:user) }
+
+        def queries_of(&)
+          queries = []
+          callback = ->(*, payload) { queries << payload[:sql] unless %w[SCHEMA TRANSACTION].include?(payload[:name]) }
+          ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &)
+          queries
+        end
+
+        def cached_lock
+          described_class.call(auth_token, with_cache: true).last.sandbox_locked?
+        end
+
+        before { api_key }
+
+        it "answers whether it is locked without any query once cached" do
+          expect(cached_lock).to be(false)
+
+          expect(queries_of { expect(cached_lock).to be(false) }).to be_empty
+        end
+
+        it "follows the deactivation and the reactivation of its production organization" do
+          expect(cached_lock).to be(false)
+
+          Organizations::DeactivateService.call!(organization: production, actor:, reason: "fraud", note: "Note")
+          expect(cached_lock).to be(true)
+
+          # Caches the locked copy, once the marker left by the deactivation is gone.
+          Rails.cache.delete(cache_service.cache_key)
+          expect(cached_lock).to be(true)
+          expect(queries_of { expect(cached_lock).to be(true) }).to be_empty
+
+          Organizations::ReactivateService.call!(organization: production.reload, actor:, note: "Cleared")
+          expect(cached_lock).to be(false)
+        end
+
+        it "reads an entry written without the lock from the database, and caches it again with it" do
+          Rails.cache.write(cache_service.cache_key,
+            {api_key: api_key.attributes, organization: api_key.organization.attributes}.to_json)
+
+          expect(cached_lock).to be(false)
+          expect(JSON.parse(Rails.cache.read(cache_service.cache_key))).to include("sandbox_locked" => false)
+        end
+      end
+
       context "with an entry whose organization is null" do
         before do
           Rails.cache.write(cache_service.cache_key, {api_key: api_key.attributes, organization: nil}.to_json)

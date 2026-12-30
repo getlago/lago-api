@@ -8,6 +8,10 @@ RSpec.describe Contract do
   it_behaves_like "paper_trail traceable"
   it_behaves_like "a model with a purchase order number"
 
+  it_behaves_like "a connection-resolvable billing object" do
+    let(:resolvable) { create(:contract) }
+  end
+
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:status)
@@ -43,6 +47,7 @@ RSpec.describe Contract do
       expect(contract).to belong_to(:billing_entity).optional
       expect(contract).to belong_to(:payment_method).optional
       expect(contract).to have_many(:applied_rate_cards).class_name("ContractRateCard")
+      expect(contract).to have_many(:billing_object_connections).dependent(:destroy)
       expect(contract).to have_many(:wallets).class_name("CatalogWallet")
       expect(contract).to have_many(:daily_usages)
       expect(contract).to have_many(:fees)
@@ -51,6 +56,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
+      expect(contract).to have_many(:applied_taxes).class_name("Contract::AppliedTax").dependent(:destroy)
+      expect(contract).to have_many(:taxes).through(:applied_taxes)
       expect(contract).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
         .with_foreign_key(:contract_external_id).with_primary_key(:external_id)
       expect(contract).to have_one(:contract_activity).class_name("UsageMonitoring::ContractActivity")
@@ -84,6 +91,23 @@ RSpec.describe Contract do
     it do
       expect(subject).to validate_presence_of(:external_id)
       expect(subject).to validate_presence_of(:code).on(:create)
+    end
+
+    describe "currency validation" do
+      it "accepts a known currency and refuses another one" do
+        expect(build(:contract, currency: "USD")).to be_valid
+
+        contract = build(:contract, currency: "XXX")
+        expect(contract).not_to be_valid
+        expect(contract.errors.messages[:currency]).to eq(["value_is_invalid"])
+      end
+
+      it "accepts a contract stored without a currency" do
+        contract = create(:contract, currency: nil)
+
+        expect(contract.update(name: "Renamed")).to be(true)
+        expect(contract.reload.read_attribute(:currency)).to be_nil
+      end
     end
 
     describe "code validation" do
@@ -523,9 +547,15 @@ RSpec.describe Contract do
     end
 
     it "ignores a pending operation that is never processed" do
-      create_operation(action_type: "reconcile_advance_coverage")
+      create_operation(action_type: "reconcile_advance_coverage", reason: :rate_change)
 
       expect(contract.billing_finished?).to be(true)
+    end
+
+    it "waits for pending termination adjustments" do
+      create_operation(action_type: "reconcile_advance_coverage", reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(false)
     end
 
     it "is false while a draft or generating invoice can still be computed again" do
@@ -562,33 +592,83 @@ RSpec.describe Contract do
   end
 
   describe "#sync_from_plan?" do
-    it "is true for a contract with a plan" do
-      expect(build_stubbed(:contract, catalog_plan: build_stubbed(:catalog_plan)).sync_from_plan?).to be(true)
+    let(:catalog_plan) { build_stubbed(:catalog_plan) }
+
+    # Null is a contract created by a version older than the column.
+    [true, nil].each do |sync_from_plan|
+      it "is true for a contract with a plan and #{sync_from_plan.inspect}, which reads its plan" do
+        contract = build_stubbed(:contract, catalog_plan:, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: true, synced_plan: catalog_plan, synced_plan_id: catalog_plan.id)
+      end
     end
 
-    it "is false for a plan-less contract" do
-      expect(build_stubbed(:contract, catalog_plan: nil).sync_from_plan?).to be(false)
+    it "is false for a contract that doesn't follow its plan" do
+      contract = build_stubbed(:contract, catalog_plan:, sync_from_plan: false)
+
+      expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+    end
+
+    [true, false, nil].each do |sync_from_plan|
+      it "is false for a plan-less contract with #{sync_from_plan.inspect}" do
+        contract = build_stubbed(:contract, catalog_plan: nil, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+      end
+    end
+  end
+
+  describe "sync scopes" do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:synced) { [true, nil].map { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: it) } }
+    let(:not_synced) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:plan_less) { [false, nil].map { create(:contract, organization:, customer:, sync_from_plan: it) } }
+
+    before { [synced, not_synced, plan_less] }
+
+    describe ".synced_from_plan" do
+      it { expect(described_class.synced_from_plan).to match_array(synced) }
+    end
+
+    describe ".not_synced_from_plan" do
+      it { expect(described_class.not_synced_from_plan).to match_array([not_synced, *plan_less]) }
     end
   end
 
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
 
-    it "prefers the plan currency over the customer currency" do
-      catalog_plan = create(:catalog_plan, organization:, currency: "EUR")
-      expect(build(:contract, organization:, customer:, catalog_plan:).currency).to eq("EUR")
+    it "reads the stored currency before the plan's and the customer's" do
+      expect(build(:contract, organization:, customer:, catalog_plan:, currency: "GBP").currency).to eq("GBP")
     end
 
-    it "uses the customer currency for a plan-less contract" do
-      expect(build(:contract, organization:, customer:, catalog_plan: nil).currency).to eq("USD")
+    it "keeps the stored currency when the customer's changes" do
+      contract = create(:contract, organization:, customer:, currency: "USD")
+
+      customer.update!(currency: "EUR")
+
+      expect(described_class.find(contract.id).currency).to eq("USD")
     end
 
-    it "falls back to the organization default when the customer has none" do
-      no_currency = create(:customer, organization:, currency: nil)
-      contract = build(:contract, organization:, customer: no_currency, catalog_plan: nil)
+    context "without a stored currency" do
+      it "prefers the plan currency over the customer currency" do
+        expect(build(:contract, organization:, customer:, catalog_plan:, currency: nil).currency).to eq("EUR")
+      end
 
-      expect(contract.currency).to eq(organization.default_currency)
+      it "uses the customer currency for a plan-less contract" do
+        expect(build(:contract, organization:, customer:, currency: nil).currency).to eq("USD")
+      end
+
+      it "falls back to the organization default when the customer has none" do
+        no_currency = create(:customer, organization:, currency: nil)
+        contract = build(:contract, organization:, customer: no_currency, currency: nil)
+
+        expect(contract.currency).to eq(organization.default_currency)
+      end
     end
   end
 

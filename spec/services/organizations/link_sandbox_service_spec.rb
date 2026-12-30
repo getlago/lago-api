@@ -172,6 +172,19 @@ RSpec.describe Organizations::LinkSandboxService do
       expect(result).to be_success
     end
 
+    it "refuses a target with a production Fonoa integration" do
+      create(:fonoa_integration, organization: target, settings: {environment: "production", lookup_enabled: false})
+
+      expect(refusal).to eq("sandbox_has_production_fonoa_integration")
+      expect(target.reload).to be_production
+    end
+
+    it "links a target whose Fonoa integration uses the test environment" do
+      create(:fonoa_integration, organization: target)
+
+      expect(result).to be_success
+    end
+
     it "refuses a target with its own SSO integration" do
       create(:okta_integration, organization: target)
 

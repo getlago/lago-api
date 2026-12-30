@@ -399,7 +399,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     shared_examples "a refused remove" do
@@ -456,13 +455,11 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     it "produces one plan_entitlement.deleted activity log and no plan.updated" do
       request
 
-      expect(Utils::ActivityLog).to have_received(:produce)
-        .with(
-          entitlement, "plan_entitlement.deleted", after_commit: true,
-          changes: {"values" => [[{privilege_code: "max", value: 30}], nil]},
-          activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 30}])
-        ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.deleted").with(entitlement).after_commit.with_options(
+        changes: {"values" => [[{privilege_code: "max", value: 30}], nil]},
+        activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 30}])
+      ).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "with a feature code containing a dot" do
@@ -640,7 +637,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
       expect(entitlement.reload).not_to be_discarded
       expect(value.reload).to have_attributes(value: "30", deleted_at: nil)
       # The plan update wraps itself in a log of its record, which logs nothing when no plan is found.
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(be_present, any_args)
+      expect(Utils::ActivityLog).not_to have_produced
     end
   end
 
@@ -651,7 +648,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     before do
       value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "answers the missing plan parameter of the plan update" do
@@ -671,7 +667,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     before do
       value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     it "reads the path as an unknown feature code" do
@@ -688,7 +683,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
     before do
       value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     %i[put patch].each do |http_method|
@@ -737,7 +731,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       privilege
       entitlement
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     include_examples "requires API permission", "plan", "write"
@@ -788,12 +781,11 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
         end
 
         expect(response).to have_http_status(:success)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(
           changes: {"values" => [[], [{privilege_code: "max", value: 60}]]},
           activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max", value: 60}])
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
         expect(entitlement.reload.updated_at).to be > entitlement.created_at
       end
 
@@ -809,7 +801,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
           expect(response).to have_http_status(:success)
           expect(json).to eq(plan_entitlement: entitlement_json(entitlement, [{privilege_code: "max", value: 60}]))
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
     end
@@ -1036,7 +1028,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       value
       other_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     include_examples "requires API permission", "plan", "write"
@@ -1065,8 +1056,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           .with("plan_entitlement.updated", entitlement).exactly(:once)
 
         expect(response).to have_http_status(:success)
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(
           changes: {
             "values" => [
               match_array([{privilege_code: "max", value: 60}, {privilege_code: "label", value: "gold"}]),
@@ -1075,7 +1065,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
           },
           activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "label", value: "gold"}])
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
 
@@ -1273,7 +1263,6 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
     before do
       provider
       seats_value
-      allow(Utils::ActivityLog).to receive(:produce).and_call_original
     end
 
     shared_examples "a refused grant" do |status, body|
@@ -1673,12 +1662,11 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", granted("sso"))
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          granted("sso"), "plan_entitlement.created", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(granted("sso")).after_commit.with_options(
           changes: {"values" => [nil, [{privilege_code: "provider", value: "okta"}]]},
           activity_object: hash_including(lago_id: granted("sso").id, values: [{privilege_code: "provider", value: "okta"}])
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when the grant is refused" do
@@ -1689,7 +1677,7 @@ RSpec.describe Api::V2::Plans::EntitlementsController do
 
           expect(response).to have_http_status(:unprocessable_content)
           # The activity log of the first grant only.
-          expect(Utils::ActivityLog).to have_received(:produce).once
+          expect(Utils::ActivityLog).to have_produced.once
         end
       end
     end

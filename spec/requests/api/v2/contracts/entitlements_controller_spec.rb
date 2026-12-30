@@ -1008,12 +1008,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         .with("contract_entitlement.created", contract, {contract_entitlement: granted_render})
 
       expect(SendWebhookJob).to have_been_enqueued.once
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        contract, "contract_entitlement.created", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.created").with(contract).after_commit.with_options(
         activity_object: granted_render,
         changes: {"values" => [nil, granted_render[:values]]}
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "without the product catalog", product_catalog: false do
@@ -1096,12 +1095,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         .with("contract_entitlement.deleted", contract, {contract_entitlement: render})
 
       expect(SendWebhookJob).to have_been_enqueued.once
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        contract, "contract_entitlement.deleted", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.deleted").with(contract).after_commit.with_options(
         activity_object: render,
         changes: {"values" => [render[:values], nil]}
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "when a POST grants the feature again" do
@@ -1423,12 +1421,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         .with("contract_entitlement.updated", contract, {contract_entitlement: pinned})
 
       expect(SendWebhookJob).to have_been_enqueued.once
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        contract, "contract_entitlement.updated", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
         activity_object: pinned,
         changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], pinned[:values]]}
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "when the same value was already pinned" do
@@ -1439,7 +1436,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
 
         expect(response).to have_http_status(:success)
         expect(json).to eq(contract_entitlement: seats([{privilege_code: "max", value: 50, plan_value: 50, source: "contract"}]))
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
 
@@ -1470,7 +1467,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(response).to be_v2_not_found_error("privilege")
-          expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+          expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
         end
       end
 
@@ -1509,12 +1506,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
           .with("contract_entitlement.updated", contract, {contract_entitlement: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}])})
 
         expect(SendWebhookJob).to have_been_enqueued.once
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          contract, "contract_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
           activity_object: seats([{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]),
           changes: {"values" => [[{privilege_code: "max", value: 50, plan_value: 50, source: "plan"}], [{privilege_code: "max", value: nil, plan_value: 50, source: "contract"}]]}
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
     end
 
@@ -1758,7 +1754,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect(json).to eq(body)
         expect(contract_value.reload).not_to be_discarded
         expect(SendWebhookJob).not_to have_been_enqueued
-        expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -1791,7 +1787,7 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         expect { request }.not_to have_enqueued_job(SendWebhookJob)
 
         expect(response).to be_v2_not_found_error("entitlement_value")
-        expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+        expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.once
       end
     end
 
@@ -1833,12 +1829,11 @@ RSpec.describe Api::V2::Contracts::EntitlementsController do
         .with("contract_entitlement.updated", contract, {contract_entitlement: seats([plan_value])})
 
       expect(SendWebhookJob).to have_been_enqueued.once
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        contract, "contract_entitlement.updated", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("contract_entitlement.updated").with(contract).after_commit.with_options(
         activity_object: seats([plan_value]),
         changes: {"values" => [[pinned_value], [plan_value]]}
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).with(anything, /\Acontract_entitlement\./, any_args).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
 
     context "with a feature that only the contract grants, whose feature and privilege codes contain a dot" do

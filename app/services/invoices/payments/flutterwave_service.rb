@@ -166,6 +166,7 @@ module Invoices
         end
 
         result = Invoices::UpdateService.call(
+          provider_update: true,
           invoice:,
           params:,
           webhook_notification: deliver_webhook

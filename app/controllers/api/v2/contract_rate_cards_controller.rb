@@ -72,7 +72,7 @@ module Api
         )
 
         if result.success?
-          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, {rate_card: [:product, :product_filter]}, :terms))
+          render_applied_rate_cards(result.contract_rate_cards.includes(:contract, rate_card: [:product, :product_filter]))
         else
           render_error_response(result)
         end
@@ -114,7 +114,7 @@ module Api
       end
 
       def update_params
-        params.require(:applied_rate_card).permit(:units, :billing_anchor_date, :billing_scope)
+        params.require(:applied_rate_card).permit(:units, :billing_anchor_date, :billing_scope, :apply_units)
       end
 
       def resource_name
