@@ -57,12 +57,17 @@ module Events
           windows&.find { |from, to| from <= at && (to.nil? || at < to) }
         end
 
-        # The instants the filter's rank changes at, none when it keeps one rank over the segment.
+        # The instants the filter's rank changes at after the segment's start, none when it keeps one rank.
+        # Runs for each pair of filters compared, so it builds no intermediate arrays.
         def rank_changes(filter)
-          [billing_segment.priced_product_filters, billing_segment.backdated_product_filters].flat_map do |filters|
-            windows = (filters[filter.id] || []).map { it.first(2) }
-            (windows == [[billing_segment.started_at, nil]]) ? [] : windows.flatten.compact
+          changes = []
+          [billing_segment.priced_product_filters, billing_segment.backdated_product_filters].each do |filters|
+            filters[filter.id]&.each do |from, to|
+              changes << from if from > billing_segment.started_at
+              changes << to if to
+            end
           end
+          changes
         end
 
         # Aggregations pricing each event on its own, so their events can be split at an instant.

@@ -412,6 +412,17 @@ RSpec.describe BillingSegment do
       expect(segment_for(eu_card, period: [Time.utc(2026, 10, 1), Time.utc(2026, 11, 1)]).backdated_product_filters).to eq({})
     end
 
+    it "shares the contract's hashes across its segments when their own windows are already in them" do
+      added_at = Time.utc(2026, 9, 5)
+      segments = [eu_filter, us_filter].map { card_added(it, at: added_at) }.map { segment_for(it) }
+
+      expect(segments.first.backdated_product_filters.keys).to contain_exactly(eu_filter.id, us_filter.id)
+      expect(segments.first.backdated_product_filters).to equal(segments.last.backdated_product_filters)
+      # Neither card prices its filter in August, so there is none to leave out.
+      expect(segments.first.priced_product_filters).to eq({})
+      expect(segments.first.priced_product_filters).to equal(segments.last.priced_product_filters)
+    end
+
     it "changes the segment's pricing only when it starts or ends inside it" do
       eu_card = card_added(eu_filter, at: nil)
       card_added(us_filter, at: Time.utc(2026, 9, 5))

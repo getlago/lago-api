@@ -94,14 +94,15 @@ class BillingSegment
       priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
       own_filter_id = contract_rate_card.rate_card.product_filter_id
       own_from = [started_at, contract_rate_card.added_to_active_contract_at].compact.max
-      own_windows = [[own_from, nil]].freeze
+      own_windows = [[own_from, nil]].freeze if own_from <= ended_at
 
+      # A product can have a segment per filter: they share the contract's hash unless theirs differs.
       if own_filter_id.nil? || priced[own_filter_id] == own_windows
         priced
-      elsif own_from > ended_at
-        priced.except(own_filter_id).freeze
-      else
+      elsif own_windows
         priced.merge(own_filter_id => own_windows).freeze
+      else
+        priced.except(own_filter_id).freeze
       end
     end
   end
@@ -116,8 +117,8 @@ class BillingSegment
       added_at = contract_rate_card.added_to_active_contract_at
 
       if own_filter_id && added_at && added_at > started_at
-        own_window = [started_at, (added_at if added_at <= ended_at), contract_rate_card.backdated_rank]
-        backdated.merge(own_filter_id => [own_window].freeze).freeze
+        own_windows = [[started_at, (added_at if added_at <= ended_at), contract_rate_card.backdated_rank]].freeze
+        (backdated[own_filter_id] == own_windows) ? backdated : backdated.merge(own_filter_id => own_windows).freeze
       else
         backdated
       end
