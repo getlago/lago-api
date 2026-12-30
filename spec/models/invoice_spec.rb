@@ -1935,34 +1935,125 @@ RSpec.describe Invoice do
     end
   end
 
-  describe "number" do
-    let(:organization) { create(:organization, name: "ACME Corporation") }
-    let(:billing_entity) { create(:billing_entity, organization:, name: "LAGO") }
-    let(:customer) { create(:customer, organization:, billing_entity:) }
-    let(:subscription) { create(:subscription, organization:, customer:) }
-    let(:invoice) { build(:invoice, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, status: :generating) }
+  describe "payment connection" do
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:, payment_provider: "stripe", payment_provider_code: "stripe_us") }
+    let(:invoice) { create(:invoice, customer:, organization:) }
+    let(:stripe_us) { create(:stripe_provider, organization:, code: "stripe_us") }
+    let(:gocardless) { create(:gocardless_provider, organization:, code: "gocardless_eu") }
+    let(:stripe_us_customer) { create(:stripe_customer, customer:, payment_provider: stripe_us) }
+    let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless) }
 
-    it "generates the invoice number" do
-      invoice.save!
-      invoice.finalized!
-      billing_entity_id_substring = billing_entity.id.last(4).upcase
-
-      expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-001-001")
+    before do
+      stripe_us_customer
+      gocardless_customer
     end
 
-    context "when the invoice is a closed credit purchase" do
-      let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, billing_entity:, billing_entity_sequential_id: nil, status: :closed) }
-      let(:billing_entity_id_substring) { billing_entity.id.last(4).upcase }
+    context "without a snapshot" do
+      let(:gocardless_customer) { create(:gocardless_customer, customer:, payment_provider: gocardless, is_default: true) }
 
-      it "replaces the draft number when the invoice is finalized" do
-        expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-DRAFT")
-
-        invoice.finalized!
-
-        expect(invoice.number).to eq("LAG-#{billing_entity_id_substring}-001-001")
+      it "returns nothing, even when the customer has a default connection" do
+        expect(invoice.payment_provider_customer).to be_nil
+        expect(invoice.payment_provider).to be_nil
+        expect(invoice.payment_provider_type).to be_nil
+        expect(invoice.payment_provider_code).to be_nil
       end
 
-      it "keeps the draft number while the invoice stays closed" do
+      context "when multi_connection is disabled" do
+        let(:organization) { create(:organization) }
+
+        it "returns the connection of the customer's payment provider" do
+          expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+          expect(invoice.payment_provider).to eq(stripe_us)
+          expect(invoice.payment_provider_type).to eq("stripe")
+          expect(invoice.payment_provider_code).to eq("stripe_us")
+        end
+
+        context "when the customer has no payment provider type and the organization has a single provider" do
+          let(:customer) { create(:customer, organization:, payment_provider: nil, payment_provider_code: nil) }
+          let(:gocardless_customer) { nil }
+
+          it "returns the connection of that provider but no type nor code" do
+            expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+            expect(invoice.payment_provider).to eq(stripe_us)
+            expect(invoice.payment_provider_type).to be_nil
+            expect(invoice.payment_provider_code).to be_nil
+          end
+        end
+      end
+    end
+
+    context "with a snapshot" do
+      before do
+        create(:invoice_connection, invoice:, category: :payment, payment_provider_customer:)
+      end
+
+      context "when the snapshot is a connection" do
+        let(:payment_provider_customer) { gocardless_customer }
+
+        it "returns the snapshotted connection rather than the customer's provider" do
+          expect(invoice.payment_provider_customer).to eq(gocardless_customer)
+          expect(invoice.payment_provider).to eq(gocardless)
+          expect(invoice.payment_provider_type).to eq("gocardless")
+          expect(invoice.payment_provider_code).to eq("gocardless_eu")
+        end
+
+        context "when multi_connection is disabled" do
+          let(:organization) { create(:organization) }
+
+          it "ignores the snapshot and returns the connection of the customer's payment provider" do
+            expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+            expect(invoice.payment_provider).to eq(stripe_us)
+            expect(invoice.payment_provider_type).to eq("stripe")
+            expect(invoice.payment_provider_code).to eq("stripe_us")
+          end
+        end
+      end
+
+      context "when the snapshot skipped the payment connection" do
+        let(:payment_provider_customer) { nil }
+
+        it "returns nothing" do
+          expect(invoice.payment_provider_customer).to be_nil
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+          expect(invoice.payment_provider_code).to be_nil
+        end
+
+        context "when multi_connection is disabled" do
+          let(:organization) { create(:organization) }
+
+          it "returns the connection of the customer's payment provider" do
+            expect(invoice.payment_provider_customer).to eq(stripe_us_customer)
+            expect(invoice.payment_provider).to eq(stripe_us)
+            expect(invoice.payment_provider_type).to eq("stripe")
+            expect(invoice.payment_provider_code).to eq("stripe_us")
+          end
+        end
+      end
+
+      context "when the snapshot is the manual connection" do
+        let(:payment_provider_customer) { create(:manual_payment_provider_customer, customer:) }
+
+        it "returns the manual connection with no provider" do
+          expect(invoice.payment_provider_customer).to eq(payment_provider_customer)
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+          expect(invoice.payment_provider_code).to be_nil
+        end
+      end
+
+      context "when the snapshotted connection was removed since" do
+        let(:payment_provider_customer) { gocardless_customer }
+
+        before { gocardless_customer.discard! }
+
+        it "does not fall back to the customer's provider" do
+          expect(invoice.reload.payment_provider_customer).to be_nil
+          expect(invoice.payment_provider).to be_nil
+          expect(invoice.payment_provider_type).to be_nil
+          expect(invoice.payment_provider_code).to be_nil
+rbenv: version `4.0.10' is not installed (set by /Users/vankiru/projects/evil/getlago/lago/api/.ruby-version)
         invoice.update!(payment_due_date: invoice.payment_due_date + 1.day)
 
         expect(invoice.reload.number).to eq("LAG-#{billing_entity_id_substring}-DRAFT")

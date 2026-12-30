@@ -124,6 +124,35 @@ RSpec.describe PaymentRequests::Payments::FlutterwaveService do
         expect(result.payable).to eq(payment_request)
       end
 
+      context "when the invoices snapshotted another connection with multi_connection" do
+        let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "flutterwave", payment_provider_code: flutterwave_provider.code)
+        end
+        let(:other_provider) { create(:flutterwave_provider, organization:, code: "flutterwave_2") }
+        let(:flutterwave_customer) { create(:flutterwave_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          [invoice].each do |invoice|
+            create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: flutterwave_customer)
+          end
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            status: :succeeded,
+            flutterwave_payment:
+          )
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: flutterwave_customer.id
+          )
+        end
+      end
+
       it "increments payment attempts on the payment request" do
         expect {
           described_class.call(

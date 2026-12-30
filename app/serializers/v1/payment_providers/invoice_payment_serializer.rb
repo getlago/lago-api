@@ -7,7 +7,7 @@ module V1
         {
           lago_customer_id: model.customer&.id,
           external_customer_id: model.customer&.external_id,
-          payment_provider: model.customer&.payment_provider,
+          payment_provider: model.payment_provider_type,
           lago_invoice_id: model.id,
           payment_url: options[:payment_url]
         }

@@ -39,6 +39,25 @@ RSpec.describe PaymentProviders::Moneyhash::Payments::CreateService do
           payable_payment_status: "succeeded"
         )
       end
+
+      context "when the invoice's provider changed after the payment was created" do
+        let(:organization) { create(:organization) }
+        let(:other_provider) { create(:moneyhash_provider, organization:) }
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "moneyhash", payment_provider_code: other_provider.code)
+        end
+
+        before { moneyhash_provider }
+
+        it "charges the payment's provider customer with the key of its own provider" do
+          described_class.call(payment:, reference:, metadata:)
+
+          expect(lago_client).to have_received(:post_with_response).with(
+            hash_including(flow_id: moneyhash_provider.flow_id, customer: moneyhash_customer.provider_customer_id),
+            hash_including("x-Api-Key" => moneyhash_provider.api_key)
+          )
+        end
+      end
     end
 
     context "when payment fails" do

@@ -64,6 +64,33 @@ RSpec.describe Invoices::Payments::FlutterwaveService do
         expect(payment.amount_currency).to eq("USD")
       end
 
+      context "when the invoice snapshotted another connection with multi_connection" do
+        let(:customer) do
+          create(:customer, organization:, payment_provider: "flutterwave", payment_provider_code: flutterwave_provider.code)
+        end
+        let(:other_provider) { create(:flutterwave_provider, organization:, code: "flutterwave_2") }
+        let(:flutterwave_customer) { create(:flutterwave_customer, customer:, payment_provider: other_provider) }
+
+        before do
+          organization.enable_feature_flag!(:multi_connection)
+          create(:invoice_connection, invoice:, category: :payment, payment_provider_customer: flutterwave_customer)
+        end
+
+        it "records the payment against the provider and connection of the snapshot" do
+          result = described_class.call(
+            :update_payment_status,
+            organization_id: organization.id,
+            status: :succeeded,
+            flutterwave_payment:
+          )
+
+          expect(result.payment).to have_attributes(
+            payment_provider_id: other_provider.id,
+            payment_provider_customer_id: flutterwave_customer.id
+          )
+        end
+      end
+
       it "enqueues a SendWebhookJob for payment.succeeded" do
         expect do
           described_class.call(

@@ -73,6 +73,46 @@ class PaymentRequest < ApplicationRecord
   def accounting_integration
     accounting_integration_customer&.integration
   end
+
+  # With multi_connection, a payment request is collected through the payment connection of its invoices,
+  # read from the first one. Without it, through the customer's legacy provider, as before the snapshots.
+  def payment_provider_customer
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_customer
+    else
+      customer.legacy_payment_provider_customer
+    end
+  end
+
+  def payment_provider
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider
+    else
+      customer.legacy_payment_provider
+    end
+  end
+
+  def payment_provider_type
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_type
+    else
+      customer.payment_provider
+    end
+  end
+
+  def payment_provider_code
+    if organization.feature_flag_enabled?(:multi_connection)
+      connection_invoice.payment_provider_code
+    else
+      customer.payment_provider_code
+    end
+  end
+
+  private
+
+  def connection_invoice
+    @connection_invoice ||= invoices.first
+  end
 end
 
 # == Schema Information
