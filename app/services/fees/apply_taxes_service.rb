@@ -5,12 +5,13 @@ module Fees
     Result = BaseResult[:applied_taxes]
 
     # A caller billing a batch passes the contract and plan whose taxes it preloaded.
-    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, contract: nil)
+    def initialize(fee:, tax_codes: nil, customer: nil, plan: nil, contract: nil, charge_taxes_cache: nil)
       @fee = fee
       @tax_codes = tax_codes
       @customer = customer || fee.invoice&.customer || fee.subscription.customer
       @plan = plan || fee.subscription&.plan
       @contract = contract
+      @charge_taxes_cache = charge_taxes_cache
 
       super
     end
@@ -61,11 +62,20 @@ module Fees
 
     private
 
-    attr_reader :fee, :tax_codes, :customer, :plan, :contract
+    attr_reader :fee, :tax_codes, :customer, :plan, :contract, :charge_taxes_cache
 
     def applicable_taxes
-      # organization.taxes - are all taxes created on the organization
       return customer.organization.taxes.where(code: tax_codes) if tax_codes
+
+      if charge_taxes_cache && fee.charge? && fee.charge_id
+        # The cache is shared only by fees for the same customer and plan.
+        charge_taxes_cache[fee.charge_id] ||= resolve_applicable_taxes.to_a
+      else
+        resolve_applicable_taxes
+      end
+    end
+
+    def resolve_applicable_taxes
       return product_taxes if fee.product?
       return purchase_taxes if fee.credit_purchase?
       return fee.add_on.taxes if fee.add_on? && fee.add_on.taxes.any?
