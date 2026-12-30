@@ -49,7 +49,7 @@ module Integrations
 
         def quickbooks?
           payment = arguments.first[:payment]
-          payment&.customer&.integration_customers&.accounting_kind&.first&.integration&.provider_key == "quickbooks"
+          payment&.payable&.accounting_integration&.provider_key == "quickbooks"
         end
       end
     end

@@ -84,7 +84,7 @@ module Types
           .where(integration: {type: ::Integrations::BaseIntegration::INTEGRATION_ACCOUNTING_TYPES})
           .where(syncable_type: "CreditNote")
           .pluck(:resource_type)
-        accounting_integration = object.customer.integration_customers.accounting_kind.first&.integration
+        accounting_integration = object.invoice.accounting_integration
         expected_types = accounting_integration.is_a?(::Integrations::QuickbooksIntegration) ? object.quickbooks_resource_types : %w[credit_note]
 
         (expected_types - linked_types).any?
@@ -117,7 +117,7 @@ module Types
       # The credit memo, or the QuickBooks refund receipt of a credit note that only refunds.
       def external_integration_resource
         @external_integration_resource ||= begin
-          integration_customer = object.customer&.integration_customers&.accounting_kind&.first
+          integration_customer = object.invoice&.accounting_integration_customer
 
           if integration_customer
             resources = IntegrationResource.where(integration: integration_customer.integration, syncable: object)

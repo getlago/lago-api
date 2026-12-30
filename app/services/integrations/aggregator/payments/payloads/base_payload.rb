@@ -48,7 +48,7 @@ module Integrations
           end
 
           def integration_customer
-            @integration_customer ||= invoice.customer&.integration_customers&.accounting_kind&.first
+            @integration_customer ||= invoice.accounting_integration_customer
           end
         end
       end

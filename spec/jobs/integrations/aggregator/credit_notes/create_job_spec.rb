@@ -44,6 +44,29 @@ RSpec.describe Integrations::Aggregator::CreditNotes::CreateJob do
     end
   end
 
+  context "when the invoice is synced to QuickBooks while the customer default is Xero" do
+    let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+    let(:customer) { create(:customer, organization:) }
+    let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, customer:, organization:)) }
+
+    before do
+      create(:xero_customer, customer:, integration: create(:xero_integration, organization:))
+      quickbooks_customer = create(:quickbooks_customer, customer:, integration: create(:quickbooks_integration, organization:), is_default: false)
+      create(:invoice_connection, invoice: credit_note.invoice, category: :accounting, payment_provider_customer: nil, integration_customer: quickbooks_customer)
+    end
+
+    it "retries a server error at least 6 minutes later" do
+      allow(Integrations::Aggregator::CreditNotes::CreateService).to receive(:call)
+        .and_raise(LagoHttpClient::HttpError.new(502, "{}", nil))
+
+      freeze_time do
+        described_class.perform_now(credit_note:)
+
+        expect(retry_at).to be_between(6.minutes.from_now.to_f, 7.minutes.from_now.to_f)
+      end
+    end
+  end
+
   context "when the customer syncs to Xero" do
     before { create(:xero_customer, customer:, integration: create(:xero_integration, organization: customer.organization)) }
 

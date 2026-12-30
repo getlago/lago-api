@@ -156,7 +156,7 @@ RSpec.describe Resolvers::InvoiceResolver do
     GQL
   end
 
-  let_it_be(:organization) { create_default(:organization) }
+  let_it_be(:organization, refind: true) { create_default(:organization) }
   let_it_be(:billable_metric) { create_default(:billable_metric) }
   let_it_be(:add_on) { create_default(:add_on) }
   let_it_be(:plan) { create_default(:plan) }
@@ -603,13 +603,14 @@ RSpec.describe Resolvers::InvoiceResolver do
     end
   end
 
-  context "with CRM integrations" do
+  context "with integrations" do
     let(:query) do
       <<~GQL
         query($id: ID!) {
           invoice(id: $id) {
             externalHubspotIntegrationId
             externalSalesforceIntegrationId
+            externalIntegrationId
           }
         }
       GQL
@@ -617,28 +618,38 @@ RSpec.describe Resolvers::InvoiceResolver do
     let(:hubspot_customer) { create(:hubspot_customer, customer:) }
     let(:salesforce_customer) { create(:salesforce_customer, customer:, is_default: false) }
 
+    let(:link_ids) { [SecureRandom.uuid, SecureRandom.uuid].sort }
+    let(:created_at) { Time.zone.now }
+    let(:netsuite_customer) { create(:netsuite_customer, id: link_ids.last, customer:, created_at:) }
+    let(:xero_customer) { create(:xero_customer, id: link_ids.first, customer:, is_default: false, created_at:) }
+
     before do
       create(:integration_resource, integration: hubspot_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "hubspot-id")
       create(:integration_resource, integration: salesforce_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "salesforce-id")
+
+      create(:integration_resource, integration: netsuite_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "netsuite-id")
+      create(:integration_resource, integration: xero_customer.integration, syncable: invoice, resource_type: :invoice, external_id: "xero-id")
     end
 
     context "when multi_connection is disabled" do
       before do
         create(:invoice_connection, invoice:, category: "crm", integration_customer: hubspot_customer)
+        create(:invoice_connection, invoice:, category: "accounting", integration_customer: xero_customer)
       end
 
-      it "returns the external id of each CRM" do
+      it "returns the external id of each customer's first connection" do
         response = execute_query(query:, variables: {id: invoice.id})
 
         expect(response.dig("data", "invoice")).to eq(
           "externalHubspotIntegrationId" => "hubspot-id",
-          "externalSalesforceIntegrationId" => "salesforce-id"
+          "externalSalesforceIntegrationId" => "salesforce-id",
+          "externalIntegrationId" => "xero-id"
         )
       end
     end
 
     context "with multi_connection enabled" do
-      let(:organization) { create(:organization, feature_flags: ["multi_connection"]) }
+      before { organization.enable_feature_flag!(:multi_connection) }
 
       context "when the invoice snapshotted the hubspot connection" do
         before do
@@ -648,7 +659,7 @@ RSpec.describe Resolvers::InvoiceResolver do
         it "returns only the hubspot external id" do
           response = execute_query(query:, variables: {id: invoice.id})
 
-          expect(response.dig("data", "invoice")).to eq(
+          expect(response.dig("data", "invoice")).to include(
             "externalHubspotIntegrationId" => "hubspot-id",
             "externalSalesforceIntegrationId" => nil
           )
@@ -663,10 +674,20 @@ RSpec.describe Resolvers::InvoiceResolver do
         it "returns only the salesforce external id" do
           response = execute_query(query:, variables: {id: invoice.id})
 
-          expect(response.dig("data", "invoice")).to eq(
+          expect(response.dig("data", "invoice")).to include(
             "externalHubspotIntegrationId" => nil,
             "externalSalesforceIntegrationId" => "salesforce-id"
           )
+        end
+      end
+
+      context "when the invoice snapshotted the xero connection" do
+        before { create(:invoice_connection, invoice:, category: :accounting, payment_provider_customer: nil, integration_customer: xero_customer) }
+
+        it "returns the external id of the snapshotted connection" do
+          response = execute_query(query:, variables: {id: invoice.id})
+
+          expect(response.dig("data", "invoice")).to include("externalIntegrationId" => "xero-id")
         end
       end
     end
