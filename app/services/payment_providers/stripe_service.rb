@@ -24,6 +24,15 @@ module PaymentProviders
         )
       end
 
+      # Stripe gets the invoices of the product catalog only. An option that is already on stays as it is,
+      # so its provider can still be edited after the flag is gone.
+      turns_invoice_in_stripe_on = args.key?(:invoice_in_stripe) &&
+        ActiveModel::Type::Boolean.new.cast(args[:invoice_in_stripe]) &&
+        !stripe_provider.invoice_in_stripe
+      if turns_invoice_in_stripe_on && !stripe_provider.organization&.product_catalog_enabled?
+        return result.forbidden_failure!(code: "feature_unavailable")
+      end
+
       is_new = stripe_provider.new_record?
       old_code = stripe_provider.code
       consent_before = stripe_provider.require_terms_of_service_consent
