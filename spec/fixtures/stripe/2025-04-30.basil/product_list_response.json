@@ -1,0 +1,116 @@
+{
+  "data": [
+    {
+      "active": true,
+      "attributes": [],
+      "created": 1798643506,
+      "default_price": null,
+      "description": null,
+      "id": "prod_005",
+      "images": [],
+      "livemode": false,
+      "marketing_features": [],
+      "metadata": {
+        "lago_capture": "20261230T151144Z"
+      },
+      "name": "Capture telephony top-up",
+      "object": "product",
+      "package_dimensions": null,
+      "shippable": null,
+      "statement_descriptor": null,
+      "tax_code": "txcd_10000000",
+      "tax_details": {
+        "performance_location": null,
+        "tax_code": "txcd_10000000"
+      },
+      "type": "service",
+      "unit_label": null,
+      "updated": 1798643506,
+      "url": null
+    },
+    {
+      "active": true,
+      "attributes": [],
+      "created": 1798643505,
+      "default_price": null,
+      "description": null,
+      "id": "prod_003",
+      "images": [],
+      "livemode": false,
+      "marketing_features": [],
+      "metadata": {
+        "lago_capture": "20261230T151144Z"
+      },
+      "name": "Capture platform fee",
+      "object": "product",
+      "package_dimensions": null,
+      "shippable": null,
+      "statement_descriptor": null,
+      "tax_code": null,
+      "tax_details": null,
+      "type": "service",
+      "unit_label": null,
+      "updated": 1798643505,
+      "url": null
+    },
+    {
+      "active": true,
+      "attributes": [],
+      "created": 1798643505,
+      "default_price": null,
+      "description": null,
+      "id": "prod_002",
+      "images": [],
+      "livemode": false,
+      "marketing_features": [],
+      "metadata": {
+        "lago_capture": "20261230T151144Z"
+      },
+      "name": "Capture AI credits",
+      "object": "product",
+      "package_dimensions": null,
+      "shippable": null,
+      "statement_descriptor": null,
+      "tax_code": "txcd_10103001",
+      "tax_details": {
+        "performance_location": null,
+        "tax_code": "txcd_10103001"
+      },
+      "type": "service",
+      "unit_label": null,
+      "updated": 1798643505,
+      "url": null
+    },
+    {
+      "active": true,
+      "attributes": [],
+      "created": 1798643504,
+      "default_price": null,
+      "description": null,
+      "id": "prod_001",
+      "images": [],
+      "livemode": false,
+      "marketing_features": [],
+      "metadata": {
+        "lago_capture": "20261230T151144Z"
+      },
+      "name": "Capture telephony usage",
+      "object": "product",
+      "package_dimensions": null,
+      "shippable": null,
+      "statement_descriptor": null,
+      "tax_code": "txcd_10000000",
+      "tax_details": {
+        "performance_location": null,
+        "tax_code": "txcd_10000000"
+      },
+      "type": "service",
+      "unit_label": null,
+      "updated": 1798643504,
+      "url": null
+    }
+  ],
+  "has_more": false,
+  "object": "list",
+  "url": "/v1/products"
+}
