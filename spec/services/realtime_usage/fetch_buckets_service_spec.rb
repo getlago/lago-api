@@ -486,7 +486,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     # 00:20 plus the 15 min margin, ceiled to the next wall.
     let(:subscription) do
       create(:subscription, organization:, customer:, plan:, started_at: from_datetime, created_at: from_datetime,
-        usage_dimensions_changed_at: from_datetime + 20.minutes)
+        start_recorded_at: from_datetime + 20.minutes)
     end
     let(:complete_from) { from_datetime + 45.minutes }
 
@@ -631,7 +631,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     context "when the plan was overridden during the window" do
       # The override copied the charges at 00:20, so the wall stays at 00:45 for a subscription started long before.
       let(:subscription) do
-        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, usage_dimensions_changed_at: 3.months.ago)
+        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, start_recorded_at: 3.months.ago)
       end
       let(:parent_plan) { create(:plan, organization:) }
       let(:parent_charge) { create(:standard_charge, plan: parent_plan, billable_metric:, created_at: 3.months.ago) }
@@ -650,7 +650,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     context "when a charge was added during the window" do
       # The pipeline learned of the subscription long ago, but of the added charge at 00:20.
       let(:subscription) do
-        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, usage_dimensions_changed_at: 3.months.ago)
+        create(:subscription, organization:, customer:, plan:, started_at: 3.months.ago, start_recorded_at: 3.months.ago)
       end
       let(:added_metric) { create(:sum_billable_metric, organization:) }
       let(:added_charge) { create(:standard_charge, plan:, billable_metric: added_metric, created_at: from_datetime + 20.minutes) }
@@ -690,7 +690,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
 
     context "when the wall comes after the window" do
       let(:subscription) do
-        create(:subscription, organization:, customer:, plan:, started_at: from_datetime, usage_dimensions_changed_at: to_datetime)
+        create(:subscription, organization:, customer:, plan:, started_at: from_datetime, start_recorded_at: to_datetime)
       end
 
       it "reads the whole window from the events" do
@@ -705,7 +705,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
     context "when the wall comes before the window" do
       let(:subscription) do
         create(:subscription, organization:, customer:, plan:, started_at: from_datetime - 1.month,
-          usage_dimensions_changed_at: from_datetime - 1.month)
+          start_recorded_at: from_datetime - 1.month)
       end
 
       it "reads only the buckets" do
@@ -722,7 +722,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       # created_at and started_at plus one hour plus the margin, ceiled: 01:15.
       let(:subscription) do
         create(:subscription, organization:, customer:, plan:, started_at: from_datetime, created_at: from_datetime,
-          usage_dimensions_changed_at: nil)
+          start_recorded_at: nil)
       end
 
       it "reads the events up to the wall derived from its creation" do
@@ -738,7 +738,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       let(:terminated_at) { from_datetime + 2.days + 5.minutes }
       let(:subscription) do
         create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime - 1.month,
-          usage_dimensions_changed_at: from_datetime - 1.month, terminated_at:)
+          start_recorded_at: from_datetime - 1.month, terminated_at:)
       end
 
       it "reads that bucket from the events, up to the termination" do
@@ -764,7 +764,7 @@ RSpec.describe RealtimeUsage::FetchBucketsService, clickhouse: {clean_before: tr
       let(:terminated_at) { from_datetime + 2.days + 5.minutes }
       let(:subscription) do
         create(:subscription, :terminated, organization:, customer:, plan:, started_at: from_datetime,
-          created_at: from_datetime, usage_dimensions_changed_at: from_datetime + 20.minutes, terminated_at:)
+          created_at: from_datetime, start_recorded_at: from_datetime + 20.minutes, terminated_at:)
       end
 
       it "reads both ends from the events and the buckets between them" do

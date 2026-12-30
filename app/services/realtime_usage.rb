@@ -11,9 +11,9 @@ module RealtimeUsage
   # moment it processes it. The margin covers the replication lag of a change made just before.
   DIMENSION_CHANGE_MARGIN = 15.minutes
 
-  # Subscriptions started before usage_dimensions_changed_at was recorded: the longest delay measured
+  # Subscriptions started before start_recorded_at existed: the longest delay measured
   # between started_at and its write.
-  UNRECORDED_DIMENSION_CHANGE_DELAY = 1.hour
+  UNRECORDED_START_DELAY = 1.hour
 
   # What the ClickHouse driver raises on a connection it cannot use, plus the two errors the
   # retry helper and the row mapping raise on their own.
@@ -166,9 +166,9 @@ module RealtimeUsage
     # later shows in the charge's created_at. Filter edits only move events between buckets of a charge,
     # the drift the buckets accept.
     def buckets_complete_from(subscription, charges)
-      started_known_at = subscription.usage_dimensions_changed_at ||
-        ([subscription.created_at, subscription.started_at].compact.max + UNRECORDED_DIMENSION_CHANGE_DELAY)
-      changed_at = [started_known_at, *charges.map(&:created_at)].max
+      start_recorded_at = subscription.start_recorded_at ||
+        ([subscription.created_at, subscription.started_at].compact.max + UNRECORDED_START_DELAY)
+      changed_at = [start_recorded_at, *charges.map(&:created_at)].max
 
       ceil_to_bucket(changed_at + DIMENSION_CHANGE_MARGIN)
     end

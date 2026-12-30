@@ -449,7 +449,7 @@ RSpec.describe RealtimeUsage do
     let(:started_at) { Time.zone.parse("2026-12-01 10:00:00") }
     let(:charges) { [build_stubbed(:standard_charge, created_at: started_at - 1.month)] }
     let(:subscription) do
-      build_stubbed(:subscription, started_at:, created_at: started_at, usage_dimensions_changed_at: started_at + 20.minutes)
+      build_stubbed(:subscription, started_at:, created_at: started_at, start_recorded_at: started_at + 20.minutes)
     end
 
     it "ceils the change plus the margin to the next wall" do
@@ -458,7 +458,7 @@ RSpec.describe RealtimeUsage do
 
     context "when the change plus the margin lands on a wall" do
       let(:subscription) do
-        build_stubbed(:subscription, started_at:, created_at: started_at, usage_dimensions_changed_at: started_at + 15.minutes)
+        build_stubbed(:subscription, started_at:, created_at: started_at, start_recorded_at: started_at + 15.minutes)
       end
 
       it { is_expected.to eq(started_at + 30.minutes) }
@@ -466,7 +466,7 @@ RSpec.describe RealtimeUsage do
 
     context "when the change was not recorded" do
       let(:subscription) do
-        build_stubbed(:subscription, started_at:, created_at: started_at + 2.hours, usage_dimensions_changed_at: nil)
+        build_stubbed(:subscription, started_at:, created_at: started_at + 2.hours, start_recorded_at: nil)
       end
 
       it "starts from the later of its creation and start, plus one hour" do
