@@ -91,11 +91,10 @@ RSpec.describe PaymentProviders::Gocardless::Customers::CreateService do
 
       context "when sync with provider is blank" do
         let(:sync_with_provider) { nil }
-        let(:provider) { create(:gocardless_provider, organization: customer.organization) }
 
         context "when provider customer exists" do
           before do
-            create(:gocardless_customer, customer:, payment_provider_id: provider.id)
+            create(:gocardless_customer, customer:, payment_provider_id:)
           end
 
           it "generates checkout url" do
@@ -106,6 +105,22 @@ RSpec.describe PaymentProviders::Gocardless::Customers::CreateService do
           it "does not create customer" do
             create_service.call
             expect(create_service).not_to have_received(:create_customer_on_provider_service)
+          end
+        end
+
+        context "when the customer only has a connection to another gocardless provider", skip: "Needs payment_provider_customers unique on (customer_id, payment_provider_id) instead of (customer_id, type)." do
+          let(:customer) { create(:customer, organization: create(:organization, feature_flags: ["multi_connection"])) }
+          let(:other_provider) { create(:gocardless_provider, organization: customer.organization) }
+          let(:other_connection) do
+            create(:gocardless_customer, customer:, payment_provider: other_provider, provider_customer_id: "other_id")
+          end
+
+          before { other_connection }
+
+          it "does not update it" do
+            create_service.call
+
+            expect(other_connection.reload.provider_customer_id).to eq("other_id")
           end
         end
 
