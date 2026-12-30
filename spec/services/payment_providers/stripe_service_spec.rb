@@ -365,15 +365,19 @@ RSpec.describe PaymentProviders::StripeService do
       end
     end
 
-    it "creates the invoicing integration of a connection created with invoice in Stripe" do
-      result = stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:, invoice_in_stripe: true)
+    context "when a connection is created with invoice in Stripe" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
 
-      expect(Integrations::StripeInvoicingIntegration.sole).to have_attributes(
-        organization_id: organization.id,
-        code: "stripe-invoicing-#{result.stripe_provider.id}",
-        name:,
-        payment_provider_id: result.stripe_provider.id
-      )
+      it "creates its invoicing integration" do
+        result = stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:, invoice_in_stripe: true)
+
+        expect(Integrations::StripeInvoicingIntegration.sole).to have_attributes(
+          organization_id: organization.id,
+          code: "stripe-invoicing-#{result.stripe_provider.id}",
+          name:,
+          payment_provider_id: result.stripe_provider.id
+        )
+      end
     end
 
     it "creates no invoicing integration for a connection created without invoice in Stripe" do
@@ -383,6 +387,7 @@ RSpec.describe PaymentProviders::StripeService do
     end
 
     context "with the invoicing integration of an existing provider" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
       let(:stripe_provider) { create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456") }
       let(:other_connection) { create(:stripe_provider, organization:) }
       let(:other_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
@@ -525,6 +530,7 @@ RSpec.describe PaymentProviders::StripeService do
           expect(result.error.code).to eq("feature_unavailable")
           expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: false, name:)
           expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+          expect(Integrations::StripeInvoicingIntegration.count).to eq(0)
         end
 
         it "accepts the option sent off, as a form that hides it does" do
