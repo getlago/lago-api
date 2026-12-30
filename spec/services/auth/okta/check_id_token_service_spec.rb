@@ -215,10 +215,12 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
     end
 
     context "when the published key is not valid base64url" do
-      let(:published_keys) { [sso_public_jwk(sso_signing_key, kid: "key-1").merge("n" => "a")] }
+      let(:published_keys) do
+        [sso_public_jwk(sso_signing_key, kid: "key-1").merge("n" => "a"), sso_public_jwk(other_key, kid: "key-2")]
+      end
 
-      it "refuses the token" do
-        expect_refused("signature")
+      it "ignores the key and refuses the token" do
+        expect_refused("unknown_key")
       end
     end
 

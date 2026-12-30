@@ -9,8 +9,8 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
   let(:discovery_url) { "https://idp.example.com/tenant/.well-known/openid-configuration?appid=client-id" }
   let(:keys_url) { "https://idp.example.com/tenant/keys?appid=client-id" }
   let(:discovery_document) { {"issuer" => "https://idp.example.com/tenant", "jwks_uri" => keys_url} }
-  let(:signing_key) { {"kid" => "key-1", "kty" => "RSA", "n" => "modulus-1", "e" => "AQAB", "use" => "sig"} }
-  let(:rotated_key) { {"kid" => "key-2", "kty" => "RSA", "n" => "modulus-2", "e" => "AQAB", "use" => "sig"} }
+  let(:signing_key) { {"kid" => "key-1", "kty" => "RSA", "n" => encoded_number(2048), "e" => "AQAB", "use" => "sig"} }
+  let(:rotated_key) { {"kid" => "key-2", "kty" => "RSA", "n" => encoded_number(2048, offset: 2), "e" => "AQAB", "use" => "sig"} }
 
   before { allow(Rails.logger).to receive(:warn) }
 
@@ -28,6 +28,11 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
 
   def stub_document(url, document)
     stub_request(:get, url).to_return(status: 200, body: document.to_json)
+  end
+
+  # A number of exactly this many bits, as a JWK holds it.
+  def encoded_number(bits, offset: 1)
+    Base64.urlsafe_encode64(OpenSSL::BN.new(((1 << (bits - 1)) + offset).to_s).to_s(2), padding: false)
   end
 
   def elapsed_time
@@ -161,7 +166,7 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
 
     it "caches each url apart" do
       other_url = keys_url.sub("client-id", "other-id")
-      other_key = signing_key.merge("n" => "other-modulus")
+      other_key = signing_key.merge("n" => encoded_number(2048, offset: 3))
       stub_document(keys_url, {"keys" => [signing_key]})
       stub_document(other_url, {"keys" => [other_key]})
 
@@ -183,7 +188,10 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
       "a key without an exponent" => {"e" => nil},
       "a key with a kid that is not a string" => {"kid" => 1},
       "a key of another type" => {"kty" => "EC"},
-      "an encryption key" => {"use" => "enc"}
+      "an encryption key" => {"use" => "enc"},
+      "a key with a modulus that is not valid base64url" => {"n" => "a"},
+      "a key with an exponent that is not valid base64url" => {"e" => "a"},
+      "a key with an empty exponent" => {"e" => ""}
     }.each do |description, entry|
       it "ignores #{description}, and refuses a document that has nothing else" do
         unusable_key = entry.is_a?(Hash) ? rotated_key.merge(entry) : entry
@@ -199,6 +207,52 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
         expect(provider_keys.signing_keys(keys_url, kid: unusable_key["kid"])).to eq([])
         expect(request).to have_been_requested.times(3)
       end
+    end
+
+    [["n", 2048], ["n", 4096], ["e", 32]].each do |field, bits|
+      it "accepts a key with #{bits} bits in #{field}" do
+        key = signing_key.merge(field => encoded_number(bits))
+        stub_document(keys_url, {"keys" => [key]})
+
+        expect(provider_keys.signing_keys(keys_url, kid: "key-1")).to eq([key])
+      end
+    end
+
+    [["n", 2047], ["n", 4097], ["e", 33]].each do |field, bits|
+      it "ignores a key with #{bits} bits in #{field}" do
+        stub_document(keys_url, {"keys" => [signing_key.merge(field => encoded_number(bits)), rotated_key]})
+
+        expect(provider_keys.signing_keys(keys_url, kid: "key-1")).to eq([])
+        expect(provider_keys.signing_keys(keys_url, kid: "key-2")).to eq([rotated_key])
+      end
+    end
+
+    it "accepts a document with 100 keys" do
+      other_keys = Array.new(99) { |index| rotated_key.merge("kid" => "other-#{index}") }
+      stub_document(keys_url, {"keys" => [*other_keys, signing_key]})
+
+      expect(provider_keys.signing_keys(keys_url, kid: "key-1")).to eq([signing_key])
+    end
+
+    it "refuses a document with more than 100 keys, unusable ones included, and does not cache it" do
+      unusable_keys = Array.new(100) { |index| rotated_key.merge("kid" => "other-#{index}", "kty" => "EC") }
+      request = stub_document(keys_url, {"keys" => [signing_key, *unusable_keys]})
+
+      2.times { expect(described_class.new(integration).signing_keys(keys_url, kid: "key-1")).to be_nil }
+
+      expect(request).to have_been_requested.twice
+      expect(Rails.logger).to have_received(:warn).twice.with(failure_log("keys", error_class: "JSON::ParserError"))
+    end
+
+    it "keeps and caches the first 10 keys of each kid" do
+      same_kid_keys = Array.new(11) { |index| signing_key.merge("n" => encoded_number(2048, offset: index)) }
+      request = stub_document(keys_url, {"keys" => [*same_kid_keys, rotated_key]})
+
+      2.times do
+        expect(described_class.new(integration).signing_keys(keys_url, kid: "key-1")).to eq(same_kid_keys.first(10))
+      end
+      expect(provider_keys.signing_keys(keys_url, kid: "key-2")).to eq([rotated_key])
+      expect(request).to have_been_requested.once
     end
 
     [{}, {"keys" => nil}, {"keys" => {"kid" => "key-1"}}, {"keys" => []}].each do |document|

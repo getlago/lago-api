@@ -20,6 +20,12 @@ module Auth
     KEY_FIELDS = %w[kid kty n e use issuer].freeze
     REQUIRED_KEY_FIELDS = %w[kid n e].freeze
 
+    # Well above what a provider publishes. They bound the cached keys and the signature checks of a callback.
+    MAX_KEYS = 100
+    MAX_KEYS_PER_KID = 10
+    MODULUS_BITS = 2048..4096
+    EXPONENT_BITS = 1..32
+
     def initialize(sso_integration)
       @sso_integration = sso_integration
     end
@@ -91,14 +97,15 @@ module Auth
 
     def usable_keys(document)
       keys = document["keys"]
-      raise JSON::ParserError unless keys.is_a?(Array)
+      raise JSON::ParserError unless keys.is_a?(Array) && keys.size <= MAX_KEYS
 
       keys = keys.select { |key| usable_key?(key) }
 
       if keys.empty?
         raise JSON::ParserError
       else
-        keys.map { |key| key.slice(*KEY_FIELDS) }
+        keys_by_kid = keys.map { |key| key.slice(*KEY_FIELDS) }.group_by { |key| key["kid"] }
+        keys_by_kid.values.flat_map { |same_kid_keys| same_kid_keys.first(MAX_KEYS_PER_KID) }
       end
     end
 
@@ -106,7 +113,16 @@ module Auth
       key.is_a?(Hash) &&
         REQUIRED_KEY_FIELDS.all? { |name| key[name].is_a?(String) } &&
         key["kty"] == "RSA" &&
-        [nil, "sig"].include?(key["use"])
+        [nil, "sig"].include?(key["use"]) &&
+        MODULUS_BITS.cover?(bit_length(key["n"])) &&
+        EXPONENT_BITS.cover?(bit_length(key["e"]))
+    end
+
+    # Returns 0 for a value that is not valid base64url.
+    def bit_length(value)
+      OpenSSL::BN.new(Base64.urlsafe_decode64(value), 2).num_bits
+    rescue ArgumentError
+      0
     end
 
     def get_document(url)
