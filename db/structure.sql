@@ -3892,7 +3892,8 @@ CREATE TABLE public.contracts (
     code character varying,
     awaiting_wallet_refresh boolean DEFAULT false NOT NULL,
     currency character varying,
-    sync_from_plan boolean
+    sync_from_plan boolean,
+    start_recorded_at timestamp(6) without time zone
 );
 
 
@@ -20241,6 +20242,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261230164643'),
 ('20261230092438'),
 ('20261228160000'),
 ('20261223170512'),

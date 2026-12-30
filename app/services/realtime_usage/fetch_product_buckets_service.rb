@@ -92,12 +92,13 @@ module RealtimeUsage
       changed_at.present? && changed_at > segment.started_at - DIMENSION_CHANGE_MARGIN
     end
 
-    # Per product, the latest change to what the pipeline matched its events with: the contract
-    # gaining the product (its first live card), the product, its metric, and their filters. A card
-    # added for a product the contract already had changes nothing: rows have no card. Of the product
-    # and its metric only a discard counts: the pipeline reads the product's metric and type, set once,
-    # and the metric's code, aggregation type, field name, expression and recurring flag, which
-    # BillableMetrics::UpdateService leaves unchanged while a product uses the metric.
+    # Per product, the latest change to what the pipeline matched its events with: the contract's start
+    # written (Contract#start_written_at), the contract gaining the product (its first live card), the
+    # product, its metric, and their filters. A card added for a product the contract already had
+    # changes nothing: rows have no card. Of the product and its metric only a discard counts: the
+    # pipeline reads the product's metric and type, set once, and the metric's code, aggregation type,
+    # field name, expression and recurring flag, which BillableMetrics::UpdateService leaves unchanged
+    # while a product uses the metric.
     def dimensions_changed_at
       @dimensions_changed_at ||= begin
         products = billing_segments.map { it.contract_rate_card.rate_card.product }.uniq
@@ -127,6 +128,7 @@ module RealtimeUsage
           [
             product.id,
             [
+              contract.start_written_at,
               first_cards[product.id],
               product.deleted_at,
               product.billable_metric.deleted_at,

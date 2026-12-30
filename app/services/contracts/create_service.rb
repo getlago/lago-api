@@ -102,6 +102,7 @@ module Contracts
             name: params[:name],
             billing_anchor_date: params[:billing_anchor_date],
             started_at:,
+            start_recorded_at: Time.current,
             ended_at: ended_at_in_customer_timezone,
             status: draft? ? :draft : :pending
           )

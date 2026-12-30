@@ -168,6 +168,7 @@ module Contracts
       # Read before saving: attaching invoice sections saves the contract again,
       # which resets its saved changes.
       start_moved = contract.started_at_changed?
+      contract.start_recorded_at = Time.current if start_moved
 
       # ActivateService would leave it pending past its start. Removing the plan also removes its cards.
       # One already waiting past its start can correct it. Raised, as the taxes are already written.

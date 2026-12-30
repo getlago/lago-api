@@ -1382,6 +1382,56 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  describe "start_recorded_at" do
+    let(:recorded_at) { Time.zone.parse("2026-09-01") }
+    let(:contract) do
+      create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15"), start_recorded_at: recorded_at)
+    end
+
+    before { travel_to(Time.zone.parse("2026-09-30T12:00:00Z")) }
+
+    {"later" => "2026-11-01T00:00:00", "earlier" => "2026-10-01T00:00:00"}.each do |direction, started_at|
+      context "when the start moves #{direction}" do
+        let(:params) { {started_at:} }
+
+        it "records the move as the start's write" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(started_at: Time.zone.parse(started_at), start_recorded_at: Time.current)
+        end
+      end
+    end
+
+    context "when the stored start is resent" do
+      let(:params) { {name: "Renamed", started_at: "2026-10-15T00:00:00"} }
+
+      it "keeps the recorded write" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(name: "Renamed", start_recorded_at: recorded_at)
+      end
+    end
+
+    context "when another field changes" do
+      let(:params) { {name: "Renamed", billing_anchor_date: "2026-11-01"} }
+
+      it "keeps the recorded write" do
+        expect(result).to be_success
+        expect(contract.reload.start_recorded_at).to eq(recorded_at)
+      end
+    end
+
+    context "when the move is refused on an active contract" do
+      let(:contract) do
+        create(:contract, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-09-15"), start_recorded_at: recorded_at)
+      end
+      let(:params) { {started_at: "2026-09-10T00:00:00"} }
+
+      it "keeps the recorded write" do
+        expect(result.error.messages[:contract]).to eq(["contract_locked"])
+        expect(contract.reload.start_recorded_at).to eq(recorded_at)
+      end
+    end
+  end
+
   context "when moving the start of a pending contract" do
     let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
     let(:activation_product) { create(:product, :fixed, organization:) }
