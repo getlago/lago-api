@@ -44,8 +44,8 @@ module Auth
       nil
     end
 
-    # `error` for OAuth, `error.code` for Microsoft Graph, `errorCode` for Okta. The format keeps out an email or a
-    # token that a provider would place there.
+    # `error` for OAuth, `error.code` for Microsoft Graph, `errorCode` for Okta. The format keeps out
+    # emails and long values. It does not guarantee that a short opaque value is never logged.
     def provider_error_code(body)
       data = JSON.parse(body.to_s)
       return unless data.is_a?(Hash)
