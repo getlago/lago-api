@@ -9,6 +9,7 @@ module Api
         def create
           if customer.organization.feature_flag_enabled?(:multi_connection) && params[:code].present?
             payment_provider_customer = customer.payment_connection(params[:code])
+            return not_found_error(resource: "payment_provider_customer") unless payment_provider_customer
           end
 
           result = ::Customers::GenerateCheckoutUrlService.call(customer:, payment_provider_customer:)

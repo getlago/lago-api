@@ -27,7 +27,7 @@ module Customers
       return result.fail_with_error!(url_result.error) unless url_result.success?
 
       result.checkout_url = url_result.checkout_url
-      result.payment_provider = provider_customer.payment_provider
+      result.payment_provider = provider_customer.payment_provider if multi_connection?
       result
     # The provider services raise these for the checkout URL jobs, which retry on them. A request
     # answers them at once.
@@ -45,12 +45,16 @@ module Customers
 
     def provider_customer
       @provider_customer ||=
-        if customer.organization.feature_flag_enabled?(:multi_connection)
+        if multi_connection?
           connection = payment_provider_customer || customer.payment_connection
           connection unless connection&.manual?
         else
           customer.provider_customer
         end
+    end
+
+    def multi_connection?
+      customer.organization.feature_flag_enabled?(:multi_connection)
     end
   end
 end
