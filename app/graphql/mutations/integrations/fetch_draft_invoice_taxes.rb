@@ -77,7 +77,7 @@ module Mutations
       def invoice(customer, args)
         DraftInvoice.new(
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
-          currency: args[:currency],
+          currency: args[:currency] || customer.currency,
           customer:,
           # The invoice is created for the billing entity chosen in the form, the customer's one by default.
           billing_entity: current_organization.billing_entities.find_by(id: args[:billing_entity_id]) || customer.billing_entity

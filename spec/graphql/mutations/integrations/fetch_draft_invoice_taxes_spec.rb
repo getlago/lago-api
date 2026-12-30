@@ -319,6 +319,29 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       end
     end
 
+    context "when the form has no currency" do
+      subject(:result) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {customerId: fonoa_customer.id, fees:}}
+        )
+      end
+
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: "USD") }
+
+      it "fetches the taxes in the currency of the customer" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "USD"
+        }.once
+      end
+    end
+
     context "when a fee has no display name" do
       before { fees.first.delete(:invoiceDisplayName) }
 
