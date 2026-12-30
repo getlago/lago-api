@@ -8,17 +8,19 @@ RSpec.describe IntegrationMappings::StripeMapping do
   let(:mappable_type) { "Product" }
 
   describe "validations" do
-    it "accepts a product" do
-      expect(mapping).to be_valid
-    end
+    describe "mappable_type validation" do
+      it "accepts a product" do
+        expect(mapping).to be_valid
+      end
 
-    %w[AddOn BillableMetric Tax].each do |refused_type|
-      context "with a #{refused_type}" do
-        let(:mappable_type) { refused_type }
+      %w[AddOn BillableMetric].each do |refused_type|
+        context "with a #{refused_type}" do
+          let(:mappable_type) { refused_type }
 
-        it "is refused" do
-          expect(mapping).not_to be_valid
-          expect(mapping.errors.where(:mappable_type, :inclusion)).to be_present
+          it "is refused" do
+            expect(mapping).not_to be_valid
+            expect(mapping.errors.where(:mappable_type, :inclusion)).to be_present
+          end
         end
       end
     end

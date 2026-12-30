@@ -10,23 +10,25 @@ RSpec.describe Integrations::StripeInvoicingIntegration do
 
   let(:connection) { stripe_provider }
 
-  describe "validations" do
-    it { is_expected.to validate_presence_of(:payment_provider_id) }
+  describe "Scopes" do
+    describe ".for_payment_provider" do
+      let(:other_connection) { create(:stripe_provider, organization:) }
+      let(:other_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
+
+      before do
+        integration.save!
+        other_integration
+      end
+
+      it "returns the row of that connection only" do
+        expect(described_class.for_payment_provider(stripe_provider)).to eq([integration])
+        expect(described_class.for_payment_provider(other_connection)).to eq([other_integration])
+      end
+    end
   end
 
-  describe ".for_payment_provider" do
-    let(:other_connection) { create(:stripe_provider, organization:) }
-    let(:other_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
-
-    before do
-      integration.save!
-      other_integration
-    end
-
-    it "returns the row of that connection only" do
-      expect(described_class.for_payment_provider(stripe_provider)).to eq([integration])
-      expect(described_class.for_payment_provider(other_connection)).to eq([other_integration])
-    end
+  describe "validations" do
+    it { is_expected.to validate_presence_of(:payment_provider_id) }
   end
 
   describe "#stripe_provider" do

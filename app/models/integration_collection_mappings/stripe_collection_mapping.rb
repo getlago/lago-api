@@ -5,7 +5,7 @@ module IntegrationCollectionMappings
     # The credits of an invoice, each sent to Stripe on a product of its own.
     SUPPORTED_MAPPING_TYPES = %w[prepaid_credit coupon credit_note].freeze
 
-    validates :mapping_type, inclusion: {in: SUPPORTED_MAPPING_TYPES}, allow_nil: true
+    validates :mapping_type, inclusion: {in: SUPPORTED_MAPPING_TYPES}
   end
 end
 
