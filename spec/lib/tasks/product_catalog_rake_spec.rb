@@ -6,7 +6,7 @@ require "rake"
 RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
   let(:task) { Rake::Task["product_catalog:reset"] }
 
-  let(:organization) { create(:organization, name: "Acme sandbox") }
+  let(:organization) { create(:organization, :sandbox, name: "Acme sandbox") }
   let(:customer) { create(:customer, organization:) }
 
   let(:billable_metric) { create(:billable_metric, organization:, code: "seats") }
@@ -36,6 +36,16 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
     create(:rate_phase, :contract_level, organization:, contract_rate_card:, rate_override_id: contract_override.id)
   end
   let(:contract_alert) { create(:contract_usage_units_alert, organization:, contract_external_id: contract.external_id, product:) }
+  let(:contract_entitlement) { create(:entitlement, :contract, organization:, feature:, contract:) }
+  let(:feature_removal) { create(:subscription_feature_removal, :contract, organization:, feature:, contract:) }
+
+  let(:metric_alert) do
+    create(:billable_metric_current_usage_units_alert, organization:, billable_metric:, subscription_external_id: "sub-1")
+  end
+  let(:plan_wallet_alert) { create(:plan_wallet_alert, organization:, plan_wallet:) }
+  let(:plan_wallet_threshold) { create(:catalog_wallet_alert_threshold, :template, plan_wallet_alert:) }
+  let(:contract_amount_alert) { create(:contract_usage_amount_alert, organization:, contract_external_id: contract.external_id) }
+  let(:lifetime_alert) { create(:lifetime_usage_amount_alert, organization:, subscription_external_id: "sub-1") }
   let(:invoice) { create(:invoice, organization:, customer:, invoice_type: :contract) }
   let(:fee) do
     create(:product_fee, organization:, invoice:, subscription: nil, contract:, contract_rate_card:, rate_card_rate: rate, product_filter:)
@@ -45,17 +55,35 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
   let(:nested) do
     [
       plan_rate_card, plan_override, plan_phase, plan_wallet, credit_allocation, rate, metric_filter, privilege,
-      entitlement, entitlement_value, contract_alert
+      entitlement, entitlement_value, contract_entitlement, feature_removal, contract_alert, metric_alert
     ]
   end
-  let(:history) { [customer, contract, contract_rate_card, contract_override, contract_phase, filter_value, invoice, fee] }
+  # Deleted for good, as the services that delete an alert do
+  let(:erased) { [*contract_alert.thresholds, *metric_alert.thresholds, plan_wallet_alert, plan_wallet_threshold] }
+  let(:history) do
+    [
+      customer, contract, contract_rate_card, contract_override, contract_phase, filter_value, invoice, fee,
+      contract_amount_alert, *contract_amount_alert.thresholds, lifetime_alert, *lifetime_alert.thresholds
+    ]
+  end
 
+  # Its live contract and v1 plan would block a reset of its own
+  let(:other_organization) { create(:organization) }
   let(:other_catalog) do
-    other_organization = create(:organization)
     [
       create(:catalog_plan, organization: other_organization, code: "pro"),
       create(:rate_card, organization: other_organization, code: "seats-card"),
-      create(:feature, organization: other_organization, code: "sso")
+      create(:feature, organization: other_organization, code: "sso"),
+      create(:plan, organization: other_organization),
+      create(:contract, organization: other_organization, customer: create(:customer, organization: other_organization), status: :active)
+    ]
+  end
+  let(:other_alerts) do
+    contract_alert = create(:contract_usage_units_alert, organization: other_organization)
+    metric_alert = create(:billable_metric_current_usage_units_alert, organization: other_organization)
+    [
+      contract_alert, *contract_alert.thresholds, metric_alert, *metric_alert.thresholds,
+      create(:plan_wallet_alert, organization: other_organization)
     ]
   end
 
@@ -66,8 +94,10 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
 
     catalog
     nested
+    erased
     history
     other_catalog
+    other_alerts
     # Billing clears the clock of a card once nothing is left to bill
     contract_rate_card.update!(next_billing_at: nil)
 
@@ -78,6 +108,10 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
     records.map { |record| record.class.unscoped.where(id: record.id).pick(:deleted_at) }
   end
 
+  def remaining(records)
+    records.select { |record| record.class.exists?(record.id) }
+  end
+
   def render_fee
     V2::FeeSerializer.new(Fee.find(fee.id)).serialize
   end
@@ -85,7 +119,7 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
   it "lists what it would delete and deletes nothing" do
     expect { task.invoke }.to output(
       a_string_including(
-        "Acme sandbox (#{organization.id}) [DRY RUN]",
+        "Acme sandbox (#{organization.id}, sandbox) [DRY RUN]",
         "plan code=pro id=#{catalog_plan.id}",
         "rate_card code=seats-card id=#{rate_card.id}",
         "product code=seats-product id=#{product.id}",
@@ -97,6 +131,7 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
     ).to_stdout
 
     expect(deleted_ats(catalog + nested)).to all(be_nil)
+    expect(remaining(erased)).to eq(erased)
   end
 
   context "without a known organization" do
@@ -119,7 +154,8 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
       ).to_stdout
 
       expect(deleted_ats(catalog + nested)).to all(be_present)
-      expect(deleted_ats(other_catalog)).to all(be_nil)
+      expect(remaining(erased)).to be_empty
+      expect(remaining(other_catalog + other_alerts)).to eq(other_catalog + other_alerts)
     end
 
     it "keeps the contracts and invoices, which render as before" do
@@ -175,6 +211,25 @@ RSpec.describe "product_catalog:reset" do # rubocop:disable RSpec/DescribeClass
         expect { expect { task.invoke }.to raise_error(SystemExit).and output(/Nothing deleted/).to_stderr }
           .to output(message).to_stdout
         expect(deleted_ats(catalog + nested)).to all(be_nil)
+        expect(remaining(erased)).to eq(erased)
+      end
+    end
+
+    context "when the organization is not marked as a sandbox" do
+      let(:organization) { create(:organization, name: "Acme sandbox") }
+
+      it "deletes nothing" do
+        expect { task.invoke }.to raise_error(SystemExit).and output(/not marked as a sandbox/).to_stderr
+        expect(deleted_ats(catalog)).to all(be_nil)
+      end
+
+      context "with ALLOW_PRODUCTION" do
+        before { ENV["ALLOW_PRODUCTION"] = "true" }
+
+        it "deletes the catalog" do
+          expect { task.invoke }.to output(/production\) \[LIVE\].*Done \[LIVE\]/m).to_stdout
+          expect(deleted_ats(catalog)).to all(be_present)
+        end
       end
     end
 

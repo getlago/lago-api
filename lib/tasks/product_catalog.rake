@@ -4,11 +4,12 @@
 # same codes: v2 plans, rate cards, products with their filters, billable metrics and features.
 #
 # The API refuses to delete what a contract used, even a terminated one. This task does it once every contract is
-# over and billed, and stops otherwise. No row is erased: customers, contracts and invoices stay, and still read the
-# plans and rate cards they were billed with. The entitlements of the contracts go with their features, as when a
-# feature is deleted. Product categories stay. No webhook is sent.
+# over and billed, and stops otherwise. Customers, contracts and invoices stay, and still read the plans and rate cards
+# they were billed with. The entitlements of the contracts go with their features, as when a feature is deleted. Only
+# alert thresholds and plan wallet alerts are erased. Product categories stay. No webhook is sent.
 #
-# It can run again after each test cycle. No one should use the organization while it runs.
+# It can run again after each test cycle. No one should use the organization while it runs. The next contracts need new
+# external ids: the terminated contracts keep their codes, and the events sent to them would be billed again.
 #
 # Usage:
 #   # 1. Preview (no writes):
@@ -16,6 +17,8 @@
 #
 #   # 2. Apply. ORGANIZATION_NAME must be the exact name shown by the preview:
 #   lago exec api bundle exec rails product_catalog:reset ORGANIZATION_ID=<uuid> ORGANIZATION_NAME="<name>" DRY_RUN=false
+#
+#   A test organization that is not marked as a sandbox also needs ALLOW_PRODUCTION=true.
 class ProductCatalogReset
   Report = Data.define(:blockers, :records)
 
@@ -77,6 +80,7 @@ class ProductCatalogReset
   end
 
   def discard_catalog
+    delete_alerts
     plan_phases = kept(RatePhase).where.not(plan_rate_card_id: nil)
 
     [
@@ -89,13 +93,28 @@ class ProductCatalogReset
       kept(Entitlement::Entitlement),
       kept(Entitlement::SubscriptionFeatureRemoval),
       kept(Entitlement::Privilege),
-      kept(UsageMonitoring::ContractAlert).where.not(product_id: nil),
-      kept(UsageMonitoring::Alert).where.not(billable_metric_id: nil),
       kept(RateCardRate),
       # Not the values of the product filters: the fees of past invoices still show them.
       kept(BillableMetricFilter),
       *LISTED.values.map { kept(it.constantize) }
     ].each { discard(it) }
+  end
+
+  # As when a product, a metric or a plan wallet is deleted: the thresholds are erased, and so are the plan wallet alerts.
+  def delete_alerts
+    contract_alerts = kept(UsageMonitoring::ContractAlert).where.not(product_id: nil)
+    metric_alerts = kept(UsageMonitoring::Alert).where.not(billable_metric_id: nil)
+
+    # Alert rows first, in a stable order, or this deadlocks against evaluation and edits.
+    contract_alert_ids = contract_alerts.order(:id).lock.pluck(:id)
+    metric_alert_ids = metric_alerts.order(:id).lock.pluck(:id)
+
+    UsageMonitoring::ContractAlertThreshold.where(contract_alert_id: contract_alert_ids).delete_all
+    UsageMonitoring::AlertThreshold.where(usage_monitoring_alert_id: metric_alert_ids).delete_all
+    discard(contract_alerts.where(id: contract_alert_ids))
+    discard(metric_alerts.where(id: metric_alert_ids))
+
+    UsageMonitoring::CatalogWalletAlerts::DeleteAllService.call!(plan_wallets: kept(PlanWallet))
   end
 
   def discard(relation)
@@ -113,7 +132,8 @@ end
 
 namespace :product_catalog do
   desc "Soft-delete the v2 plans, rate cards, products, billable metrics and features of the test organization " \
-    "ORGANIZATION_ID, once all its contracts are over. Dry run unless DRY_RUN=false, which needs ORGANIZATION_NAME."
+    "ORGANIZATION_ID, once all its contracts are over. Dry run unless DRY_RUN=false, which needs ORGANIZATION_NAME, " \
+    "and ALLOW_PRODUCTION=true for an organization that is not a sandbox."
   task reset: :environment do
     dry_run = ENV.fetch("DRY_RUN", "true") != "false"
     mode = dry_run ? "DRY RUN" : "LIVE"
@@ -123,8 +143,11 @@ namespace :product_catalog do
     unless dry_run || ENV["ORGANIZATION_NAME"] == organization.name
       abort "ORGANIZATION_NAME must be the name of the organization to reset: #{organization.name}"
     end
+    unless dry_run || organization.sandbox? || ENV["ALLOW_PRODUCTION"] == "true"
+      abort "#{organization.name} is not marked as a sandbox. If it only holds test data, add ALLOW_PRODUCTION=true."
+    end
 
-    puts "Resetting the product catalog of #{organization.name} (#{organization.id}) [#{mode}]..."
+    puts "Resetting the product catalog of #{organization.name} (#{organization.id}, #{organization.environment}) [#{mode}]..."
 
     report = ProductCatalogReset.call(organization:, dry_run:)
 
