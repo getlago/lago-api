@@ -321,12 +321,14 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
 
       context "when the billing entity id is blank" do
         let(:billing_entity_id) { "" }
+        let(:customer_billing_entity) { create(:billing_entity, organization:, code: "entity_it", country: "IT") }
+        let(:fonoa_customer) { create(:customer, organization:, country: "FR", billing_entity: customer_billing_entity) }
 
         it "sends the billing entity of the customer as the supplier" do
           result
 
           expect(WebMock).to have_requested(:post, calculations_url).with { |request|
-            JSON.parse(request.body)["supplier"]["id"] == fonoa_customer.billing_entity.code
+            JSON.parse(request.body)["supplier"].values_at("id", "country") == ["entity_it", "it"]
           }.once
         end
       end
@@ -378,6 +380,19 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
           JSON.parse(request.body)["transaction"]["currency"] == "USD"
+        }.once
+      end
+    end
+
+    context "when the form names a currency other than the customer's" do
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: "USD") }
+
+      it "fetches the taxes in the currency of the form" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "EUR"
         }.once
       end
     end
