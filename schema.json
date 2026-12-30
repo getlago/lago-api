@@ -14905,6 +14905,18 @@
               "deprecationReason": null
             },
             {
+              "name": "creditAllocationDeletedAt",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "SCALAR",
+                "name": "ISO8601DateTime",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "creditAllocationId",
               "description": null,
               "args": [],
@@ -42412,12 +42424,6 @@
               "deprecationReason": null
             },
             {
-              "name": "persisted_recurring_values",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
               "name": "skip_recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
@@ -42473,12 +42479,6 @@
             },
             {
               "name": "sso_cross_organization_sessions",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
-              "name": "recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
