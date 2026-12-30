@@ -70,6 +70,16 @@ RSpec.describe BillingOperations::ProcessPendingService do
       Organization.find(organization.id).update!(deletion_requested_at: next_cycle - 5.minutes)
     end
 
+    it "leaves the saved increase pending when recovery finds the invoice already finalized" do
+      recovery = described_class.call!(customer:, timestamp:, recovery_only: true)
+
+      expect(recovery.invoices).to be_empty
+      expect(recovery.has_more_operations).to be(false)
+      expect(customer.invoices.ids).to eq([periodic.reload.invoice_id])
+      expect(change.reload.processed_at).to be_nil
+      expect(card.reload.next_billing_at).to eq(next_cycle)
+    end
+
     it "bills the saved increase without starting a new prepaid cycle" do
       expect(result).to be_success
       expect(result.invoices.sole.fees.sole.units).to eq(2)

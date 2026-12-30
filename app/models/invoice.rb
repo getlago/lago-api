@@ -1089,6 +1089,7 @@ end
 #  idx_on_organization_id_organization_sequential_id_2387146f54    (organization_id,organization_sequential_id DESC)
 #  index_invoices_by_cursor                                        (organization_id,issuing_date DESC,created_at DESC,id)
 #  index_invoices_on_customer_billing_entity_sequential            (customer_id,billing_entity_id,sequential_id) UNIQUE
+#  index_invoices_on_generating_contract_recovery                  (created_at,id) WHERE ((status = 3) AND (invoice_type = ANY (ARRAY[4, 6])))
 #  index_invoices_on_number                                        (number)
 #  index_invoices_on_organization_id_and_created_at                (organization_id,created_at)
 #  index_invoices_on_organization_id_and_customer_id               (customer_id,organization_id)

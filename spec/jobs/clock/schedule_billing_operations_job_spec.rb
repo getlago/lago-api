@@ -67,6 +67,14 @@ describe Clock::ScheduleBillingOperationsJob, job: true do
         expect { perform_job }.to have_enqueued_job(BillingOperations::ScheduleJob).with(customer.id).once
         expect(BillingOperations::ScheduleJob).to have_been_enqueued.with(closed_customer.id).once
       end
+
+      context "when the same customer still has an active contract" do
+        before { create(:contract, organization: closed_organization, customer: closed_customer) }
+
+        it "skips the customer until all contracts have ended" do
+          expect { perform_job }.not_to have_enqueued_job(BillingOperations::ScheduleJob).with(closed_customer.id)
+        end
+      end
     end
   end
 

@@ -147,6 +147,12 @@ module Clockwork
       .perform_later
   end
 
+  every(1.hour, "schedule:retry_generating_contract_invoices", at: "*:32") do
+    Clock::RetryGeneratingContractInvoicesJob
+      .set(sentry: {"slug" => "lago_retry_generating_contract_invoices", "cron" => "32 */1 * * *"})
+      .perform_later
+  end
+
   every(1.hour, "schedule:finalize_invoices", at: "*:20") do
     Clock::FinalizeInvoicesJob
       .set(sentry: {"slug" => "lago_finalize_invoices", "cron" => "20 */1 * * *"})
