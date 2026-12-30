@@ -218,9 +218,8 @@ module UsageAttributions
         period_to = dates_service.charges_to_datetime
 
         if period_to - period_from > MAX_CUSTOM_WINDOW
-          today = reference_time.in_time_zone(subscription.customer.applicable_timezone).beginning_of_day
-          period_from = [period_from, today - MAX_CUSTOM_WINDOW].max
-          period_to = [period_to, today.end_of_day].min
+          period_from = [period_from, last_day - MAX_CUSTOM_WINDOW].max
+          period_to = [period_to, last_day.end_of_day].min
         end
 
         [period_from, period_to]
@@ -231,10 +230,16 @@ module UsageAttributions
       @dates_service ||= Subscriptions::DatesService.new_instance(subscription, reference_time, current_usage: true)
     end
 
-    # A subscription terminated right when a period starts has no usage in it: the second before
-    # belongs to its last period.
+    # Scheduled endings and downgrades terminate the subscription some minutes after its last period, so
+    # one terminated on the first day of a period defaults to the period that just ended.
     def reference_time
-      @reference_time ||= subscription.terminated? ? subscription.terminated_at - 1.second : Time.current
+      subscription.terminated? ? [last_day - 1.second, subscription.started_at].max : Time.current
+    end
+
+    # Today, or the termination day of a terminated subscription, in the customer's timezone.
+    def last_day
+      @last_day ||= (subscription.terminated? ? subscription.terminated_at : Time.current)
+        .in_time_zone(subscription.customer.applicable_timezone).beginning_of_day
     end
 
     def currency

@@ -519,6 +519,32 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: true d
             from_datetime: "2026-09-12T00:00:00Z",
             to_datetime: "2026-09-30T23:59:59Z"
           )
+          expect(json[:attributed_usage][:totals]).to include(events_count: 0)
+        end
+
+        context "when it is terminated too" do
+          before { new_subscription.update!(status: :terminated, terminated_at: Time.zone.parse("2026-09-14")) }
+
+          it "returns the usage of the last terminated subscription by default" do
+            subject
+
+            expect(json[:attributed_usage]).to include(
+              lago_subscription_id: new_subscription.id,
+              from_datetime: "2026-09-12T00:00:00Z",
+              to_datetime: "2026-09-14T00:00:00Z"
+            )
+          end
+
+          context "with a window before the change" do
+            let(:params) { super().merge(from_datetime: "2026-09-10T00:00:00Z", to_datetime: "2026-09-11T00:00:00Z") }
+
+            it "returns the usage of the first subscription" do
+              subject
+
+              expect(json[:attributed_usage]).to include(lago_subscription_id: subscription.id)
+              expect(json[:attributed_usage][:totals]).to include(events_count: 5)
+            end
+          end
         end
 
         context "with a window before the change" do
@@ -553,6 +579,7 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: true d
               from_datetime: "2026-09-12T00:00:00Z",
               to_datetime: "2026-09-14T00:00:00Z"
             )
+            expect(json[:attributed_usage][:totals]).to include(events_count: 0)
           end
         end
 

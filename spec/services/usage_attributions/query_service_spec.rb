@@ -638,6 +638,26 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: true do
       end
     end
 
+    context "when terminated by a clock some minutes after the end of a period" do
+      let(:terminated_at) { Time.zone.parse("2026-09-01 00:05:00") }
+
+      it "defaults to the period that just ended" do
+        expect(summary(result.rows)).to eq([["eng", 49_950, 1]])
+        expect(result.from_datetime).to eq(started_at)
+        expect(result.to_datetime).to eq(Time.zone.parse("2026-08-31").end_of_day)
+      end
+    end
+
+    context "when started and terminated on the first day of a period" do
+      let(:started_at) { Time.zone.parse("2026-09-01 10:00:00") }
+      let(:terminated_at) { Time.zone.parse("2026-09-01 15:00:00") }
+
+      it "defaults to the lifetime of the subscription" do
+        expect(result.from_datetime).to eq(started_at)
+        expect(result.to_datetime).to eq(terminated_at)
+      end
+    end
+
     context "with a quarterly plan" do
       let(:plan) { create(:plan, organization:, interval: :quarterly, amount_currency: "EUR") }
       let(:started_at) { Time.zone.parse("2026-01-01") }
@@ -652,6 +672,25 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: true do
 
         it "starts the window with the period" do
           expect(result.from_datetime).to eq(Time.zone.parse("2026-07-01"))
+          expect(result.to_datetime).to eq(terminated_at)
+        end
+      end
+
+      context "when terminated by a clock some minutes after the end of a period" do
+        let(:terminated_at) { Time.zone.parse("2026-07-01 00:05:00") }
+
+        it "defaults to the last days of the period that just ended" do
+          expect(result.from_datetime).to eq(Time.zone.parse("2026-05-31"))
+          expect(result.to_datetime).to eq(Time.zone.parse("2026-06-30").end_of_day)
+        end
+      end
+
+      context "when the termination day differs in the customer timezone" do
+        let(:customer) { create(:customer, organization:, timezone: "America/New_York") }
+        let(:terminated_at) { Time.zone.parse("2026-08-25 02:00:00") }
+
+        it "counts back from the termination day of the customer" do
+          expect(result.from_datetime).to eq(Time.zone.parse("2026-07-24 04:00:00")) # 31 days before August 24
           expect(result.to_datetime).to eq(terminated_at)
         end
       end
