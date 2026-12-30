@@ -27,11 +27,21 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
 
     context "when the customer is nil" do
       let(:customer) { nil }
-      let(:params) { {connections: {payment: {code: "stripe_us"}}} }
+      let(:params) { {connections: {tax: {behavior: "skip"}}} }
 
-      it "returns no connections" do
-        expect(result).to be_success
-        expect(result.connections).to eq({})
+      it "fails with customer not found" do
+        expect { subject }.to raise_error(BaseService::NotFoundFailure) do |error|
+          expect(error.error_code).to eq("customer_not_found")
+        end
+      end
+
+      context "when connections are empty" do
+        let(:params) { {connections: {}} }
+
+        it "returns no connections" do
+          expect(result).to be_success
+          expect(result.connections).to eq({})
+        end
       end
     end
 
@@ -65,6 +75,22 @@ RSpec.describe BillingObjectConnections::ResolveConnectionsService do
           it "resolves the integration customer" do
             expect(result.connections).to eq({
               "accounting" => {behavior: "specific", code: "netsuite_main", connection: netsuite_connection}
+            })
+          end
+        end
+
+        context "with the integration code of a Fonoa link" do
+          # A customer of its own: the shared one may hold a cached list of its integration customers.
+          let(:customer) { create(:customer, organization:) }
+          let(:params) { {connections: {tax: {code: "fonoa_main"}}} }
+          let(:fonoa_integration) { create(:fonoa_integration, organization:, code: "fonoa_main") }
+          let(:fonoa_connection) { create(:fonoa_customer, customer:, integration: fonoa_integration) }
+
+          before { fonoa_connection }
+
+          it "resolves the Fonoa link" do
+            expect(result.connections).to eq({
+              "tax" => {behavior: "specific", code: "fonoa_main", connection: fonoa_connection}
             })
           end
         end

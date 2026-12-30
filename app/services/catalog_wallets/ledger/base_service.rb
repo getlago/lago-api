@@ -15,11 +15,17 @@ module CatalogWallets
         end
       end
 
-      def move_balance(wallet, by:)
+      def move_balance(wallet, by:, webhook_subscription_cache: {})
         wallet.balance_cents += by
         wallet.save!
+        CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", wallet, webhook_subscription_cache:)
 
-        after_commit { CatalogWallets::ThresholdTopUpService.call(wallet:) }
+        # After commit, so the contract row stays out of the ledger lock order. The refresh runs the threshold check.
+        after_commit do
+          if wallet.organization.catalog_wallets_enabled? && wallet.contract.flag_wallets_for_refresh
+            CatalogWallets::RefreshJob.perform_later(wallet.contract, wallet_ids: [wallet.id])
+          end
+        end
       end
     end
   end

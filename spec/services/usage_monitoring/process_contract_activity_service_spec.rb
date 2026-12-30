@@ -39,6 +39,19 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
     allow(Contracts::CurrentUsageService).to receive(:call!).and_call_original
   end
 
+  context "when the organization was deactivated after the activity was enqueued" do
+    include_context "with self-serve enabled"
+
+    before { organization.update!(activation_status: :deactivated, deactivation_reason: "payment_overdue", deactivated_at: Time.current) }
+
+    it "computes nothing and leaves the activity to the sweep" do
+      expect(result).to be_success
+
+      expect(Contracts::CurrentUsageService).not_to have_received(:call!)
+      expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+    end
+  end
+
   # The start of a window, as the alert stores it in the customer's timezone
   def window(started_at, value)
     {"started_at" => Time.zone.parse(started_at).strftime("%Y-%m-%dT%H:%M:%S.%6N"), "value" => BigDecimal(value).to_s("F")}
@@ -129,6 +142,7 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
     before do
       ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = "product_events_raw"
       organization.update!(clickhouse_events_store: true, feature_flags:)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       # Set up before the segment opened on Feb 1, so nothing sends it back to the events.
       contract.applied_rate_cards.update_all(created_at: Time.zone.parse("2027-01-15")) # rubocop:disable Rails/SkipsModelValidations
       # The bucket disagrees with the 2 February events: the value tells which one the alert read.

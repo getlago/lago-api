@@ -517,6 +517,11 @@ describe Clock::SubscriptionsToBeTerminatedJob, job: true do
 
       it "uses the partial index on ending_at for the subscription lookup" do
         create(:subscription, customer:, organization:, ending_at: ending_at_15_days)
+        # Without rows outside the partial index, both partial indexes on active subscriptions
+        # cost the same and the planner picks one by their size, which earlier specs change.
+        other_plan = create(:plan, organization:)
+        create_list(:subscription, 20, customer:, organization:, plan: other_plan, ending_at: nil)
+        ActiveRecord::Base.connection.execute("ANALYZE subscriptions")
 
         plan = travel_to(current_date) do
           Subscription

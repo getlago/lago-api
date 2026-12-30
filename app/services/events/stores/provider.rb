@@ -76,6 +76,7 @@ module Events
         @may_precompute = serve_current_usage_from_buckets &&
           whole_charge_read? &&
           RealtimeUsage.enabled?(organization) &&
+          RealtimeUsage.covers?(organization, boundaries&.charges_from_datetime) &&
           !product_events?
       end
 
@@ -172,6 +173,7 @@ module Events
         segment = metered_item.billing_segment
         return false unless billing_segments.include?(segment)
         return false unless boundaries[:from_datetime] == segment.started_at && boundaries[:to_datetime] == segment.ended_at
+        return false unless RealtimeUsage.covers?(organization, segment.started_at)
 
         RealtimeUsage.supported_billing_segment?(metered_item)
       end

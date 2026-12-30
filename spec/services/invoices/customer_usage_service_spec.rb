@@ -1478,6 +1478,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       create(:tax, :applied_to_billing_entity, organization:, rate: 0)
       charge
       events
@@ -1496,6 +1497,14 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       usage = usage_service.call.usage
 
       expect(usage.fees.first).to have_attributes(units: 5, events_count: 5)
+    end
+
+    context "when the window opened before the buckets cover it" do
+      before { organization.update!(realtime_usage_serving_starts_at: Time.current) }
+
+      it "counts the events" do
+        expect(usage_service.call.usage.fees.first).to have_attributes(units: 2, events_count: 2)
+      end
     end
 
     context "when the bucket read fails" do
@@ -1840,6 +1849,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       event_values.each do |at, value|
@@ -1918,6 +1928,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       event_values.each do |at, value|
@@ -2008,6 +2019,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       events.each do |at, (value, precise_total_amount_cents)|
@@ -2088,6 +2100,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true, premium_integrations: ["events_targeting_wallets"])
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       events.each do |event|
@@ -2216,6 +2229,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     before do
       organization.update!(clickhouse_events_store: true)
       organization.enable_feature_flag!(:realtime_usage)
+      organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
       charge
 
       group_events.each do |group_event|

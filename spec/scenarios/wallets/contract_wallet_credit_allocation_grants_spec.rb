@@ -90,17 +90,14 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       end
     end
 
-    # Stand-in until the credit allocation API exists: the factory creates the plan wallet credit allocation.
-    create(
-      :plan_wallet_credit_allocation,
-      organization:,
-      plan_wallet: PlanWallet.where(organization:).find_by!(code: "grants"),
-      product: organization.products.find_by!(code: "grants-product"),
-      code: "monthly-grant",
-      credit_amount_cents: 10_000,
-      billing_cycles:
-    )
+    api_call do
+      post_with_token(organization, "/api/v2/plans/grants-plan/wallets/grants/credit_allocations", {credit_allocation: {
+        code: "monthly-grant", trigger: "billing_cycle", product_code: "grants-product", credit_amount: "100",
+        priority: 50, billing_cycles:
+      }})
+    end
     if allocation_on_unpriced_product
+      # The API refuses an allocation on a product the plan doesn't price yet.
       create(
         :plan_wallet_credit_allocation,
         organization:,
@@ -142,10 +139,14 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
       .pluck(:source_cycle_started_at)
   end
 
+  def month_starts(months)
+    months.map { Time.zone.local(2027, it, 1) }
+  end
+
   def grant_entry
     {
       direction: "inbound", status: "settled", reason: "credit_allocation", allocation_type: "billing_cycle",
-      credit_allocation_code: "monthly-grant", credit_amount_cents: 10_000
+      credit_allocation_code: "monthly-grant", invoice_requires_successful_payment: nil, credit_amount_cents: 10_000
     }
   end
 
@@ -233,6 +234,37 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
     end
   end
 
+  # The cycles keep the timezone the rate card was created in. May starts at 2027-05-01 00:00 UTC, while in the
+  # customer's new timezone it would start on 30 April, at 23:00 UTC for Lisbon or 15:00 UTC for Tokyo.
+  {
+    "Europe/Lisbon" => "2027-04-30 23:00",
+    "Asia/Tokyo" => "2027-04-30 15:00"
+  }.each do |new_timezone, new_local_midnight|
+    context "when the customer moves to #{new_timezone} after the April grant", :premium do
+      before do
+        tick(Time.zone.parse("2027-04-01 00:12"))
+        travel_to(Time.zone.parse("2027-04-20 12:00")) do
+          create_or_update_customer({external_id: "grants-customer", timezone: new_timezone})
+        end
+      end
+
+      it "grants May once, when it starts in the card's timezone" do
+        expect(customer.applicable_timezone).to eq(new_timezone)
+
+        tick(Time.zone.parse(new_local_midnight) + 12.minutes)
+
+        expect(granted_cycles).to eq(month_starts(1..4))
+
+        tick(Time.zone.parse("2027-05-01 00:12"))
+        tick(Time.zone.parse("2027-05-01 01:12"))
+
+        expect(granted_cycles).to eq(month_starts(1..5))
+        expect(wallet_json[:balance_cents]).to eq(5 * 10_000)
+        expect(CatalogWalletCreditAllocation.where(organization:).sole.next_grant_at).to eq(Time.zone.parse("2027-06-01"))
+      end
+    end
+  end
+
   context "with the billing run on the first of February" do
     it "settles the February grant before the arrears invoice" do
       travel_to(Time.zone.parse("2027-01-15 12:00")) do
@@ -285,7 +317,7 @@ describe "Contract wallet billing cycle credit allocations granted by the clock"
         [grant_entry] * 3 + [
           {
             direction: "outbound", status: "settled", reason: "invoice_application", allocation_type: nil,
-            credit_allocation_code: nil, credit_amount_cents: 250 * 100
+            credit_allocation_code: nil, invoice_requires_successful_payment: nil, credit_amount_cents: 250 * 100
           }
         ]
       )

@@ -9,11 +9,6 @@ module ContractWallets
     # The code addresses the wallet, and its credit was bought in its currency under its tax mode.
     IMMUTABLE_ATTRIBUTES = %i[code currency tax_application].freeze
 
-    activity_loggable(
-      action: "contract_wallet.updated",
-      record: -> { contract_wallet }
-    )
-
     def initialize(contract_wallet:, params:)
       @contract_wallet = contract_wallet
       @params = params.to_h.with_indifferent_access
@@ -36,19 +31,22 @@ module ContractWallets
       contract.with_lock("FOR NO KEY UPDATE") do
         return result.forbidden_failure!(code: "contract_not_live") unless Contract::LIVE_STATUSES.include?(contract.status)
 
-        contract_wallet.lock!
+        lock_wallet_for_update!(contract_wallet)
         return result.not_found_failure!(resource: "contract_wallet") if contract_wallet.discarded?
 
-        contract_wallet.assign_attributes(params.slice(*(ATTRIBUTES - IMMUTABLE_ATTRIBUTES)))
-        # Taxes, scope and metadata are part of the wallet's body, so their edit dates it too.
-        contract_wallet.updated_at = Time.current if RELATED_PARAMS.any? { params.key?(it) }
-        contract_wallet.save!
+        # Opened under the lock: a change another request saved before it stays out of this log.
+        Utils::ActivityLog.produce_after_commit(contract_wallet, "contract_wallet.updated") do
+          changes = update_settings!(contract_wallet, attributes: ATTRIBUTES - IMMUTABLE_ATTRIBUTES)
+          if changes.intersect?(%w[priority scope]) && contract.flag_wallets_for_refresh
+            CatalogWallets::RefreshJob.perform_after_commit(contract)
+          end
+          CatalogWallets::Webhooks.enqueue_after_commit("contract_wallet.updated", contract_wallet) if changes.any?
 
-        replace_metadata!(contract_wallet, params[:metadata]) if params.key?(:metadata)
-        replace_taxes_and_scope!(contract_wallet)
+          result.contract_wallet = contract_wallet
+          result
+        end
       end
 
-      result.contract_wallet = contract_wallet
       result
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)

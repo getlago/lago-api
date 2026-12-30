@@ -161,6 +161,7 @@ pt-BR:
     volume:
       fee_per_unit: Taxa por unidade
       flat_fee_for_all_units: Taxa fixa para todas as unidades
+    wallet_credits: Créditos da carteira
     week: semana
     weekly: Semanal
     year: ano

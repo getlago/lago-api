@@ -63,6 +63,38 @@ module NangoHelper
     stub_nango_action(answer)
   end
 
+  # Stubs the Nango connection endpoints used by Integrations::Aggregator::ClaimConnectionService: the list
+  # read (GET /connections, which returns tags without credentials and without refreshing the token) and the
+  # tag write (PATCH /connections/:id). Every connection carries `tags`: the create services only accept one
+  # tagged with their organization, {"organization_id" => organization.id}.
+  def stub_nango_connections(tags: {})
+    stub_request(:get, %r{\Ahttps://api\.nango\.dev/connections(\?|\z)}).to_return do |request|
+      {
+        status: 200,
+        body: {connections: [{provider_config_key: request.headers["Provider-Config-Key"], tags:}]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      }
+    end
+    stub_request(:patch, %r{\Ahttps://api\.nango\.dev/connections/}).to_return(status: 200, body: {success: true}.to_json)
+  end
+
+  # Stubs the list read (GET /connections?connectionId=) and the tag write (PATCH /connections/:id) read and
+  # written by Integrations::Aggregator::ClaimConnectionService. The connection carries `tags`: pass
+  # {"organization_id" => organization.id} for a connection of the organization, {} for an untagged one.
+  # Returns the PATCH stub.
+  def stub_nango_connection(connection_id:, provider_config_key:, tags: {})
+    stub_request(:get, "https://api.nango.dev/connections")
+      .with(query: {connectionId: connection_id})
+      .to_return(
+        status: 200,
+        body: {connections: [{connection_id:, provider_config_key:, tags:}]}.to_json,
+        headers: {"Content-Type" => "application/json"}
+      )
+
+    patch_url = "https://api.nango.dev/connections/#{ERB::Util.url_encode(connection_id)}?provider_config_key=#{provider_config_key}"
+    stub_request(:patch, patch_url).to_return(status: 200, body: {success: true}.to_json)
+  end
+
   # A successful Anrok draft taxes answer that taxes each requested fee at `rate`.
   def anrok_draft_taxes_answer(rate: 0.1)
     lambda do |request|

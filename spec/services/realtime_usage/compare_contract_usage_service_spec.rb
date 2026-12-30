@@ -8,7 +8,7 @@ RSpec.describe RealtimeUsage::CompareContractUsageService, clickhouse: {clean_be
   include_context "with realtime usage availability"
 
   let(:organization) do
-    create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog])
+    create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
   end
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
   let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-01-01")) }
@@ -108,6 +108,15 @@ RSpec.describe RealtimeUsage::CompareContractUsageService, clickhouse: {clean_be
     it "compares only the served one" do
       expect(comparison).to have_attributes(eligible_segments_count: 1, served_segments_count: 1)
       expect(comparison.rows.map(&:contract_rate_card_id)).to eq([contract_rate_card.id])
+    end
+  end
+
+  context "when the segment opened before the ingestion started" do
+    before { organization.update!(realtime_usage_ingestion_started_at: timestamp) }
+
+    it "serves and compares nothing, and does not count the segment as eligible" do
+      expect(comparison).to be_success
+      expect(comparison).to have_attributes(eligible_segments_count: 0, served_segments_count: 0, rows: [])
     end
   end
 

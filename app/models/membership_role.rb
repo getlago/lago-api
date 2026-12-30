@@ -67,6 +67,7 @@ end
 # Indexes
 #
 #  index_membership_roles_by_membership_and_organization  (membership_id,organization_id) WHERE (deleted_at IS NULL)
+#  index_membership_roles_on_organization_id              (organization_id)
 #  index_membership_roles_on_role_id                      (role_id)
 #  index_membership_roles_uniqueness                      (membership_id,role_id) UNIQUE WHERE (deleted_at IS NULL)
 #

@@ -18,6 +18,14 @@ RSpec.describe PaymentProviders::CreatePaymentFactory do
       expect(new_instance).to be_instance_of(PaymentProviders::Stripe::Payments::CreateService)
     end
 
+    context "when provider is whop" do
+      let(:provider) { "whop" }
+
+      it "creates an instance of the whop service" do
+        expect(new_instance).to be_instance_of(PaymentProviders::Whop::Payments::CreateService)
+      end
+    end
+
     context "when provider is adyen" do
       let(:provider) { "adyen" }
 

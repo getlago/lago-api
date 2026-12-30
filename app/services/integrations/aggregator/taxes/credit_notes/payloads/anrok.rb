@@ -44,7 +44,7 @@ module Integrations
               {
                 "item_id" => cn_item_id(items),
                 "item_code" => mapped_item(fee)&.external_id,
-                "amount_cents" => items.sum(&:sub_total_excluding_taxes_amount_cents).round * -1
+                "amount_cents" => -items.sum { |item| @subtotals ? @subtotals.fetch(item) : item.sub_total_excluding_taxes_amount_cents }.round
               }
             end
 
@@ -56,7 +56,9 @@ module Integrations
             #       per fee, so a single charge could take dozens of the 1200 line items Anrok
             #       accepts. Anrok rounds tax once per transaction, so merging them is safe.
             def charge_grouped_items
-              ChargeGroup.by_charge(credit_note.items.order(created_at: :asc, id: :asc)) do |item|
+              items = credit_note.items.order(created_at: :asc, id: :asc)
+              @subtotals = ::CreditNotes::WalletCreditAmounts.subtotals_by_item(credit_note, items:) if credit_note.before_tax_wallet?
+              ChargeGroup.by_charge(items) do |item|
                 item.fee.charge_id if item.fee.charge?
               end
             end

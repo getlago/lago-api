@@ -30,7 +30,10 @@ module Types
         Types::Contracts::Object,
         Types::Quotes::Object,
         Types::OrderForms::Object,
-        Types::Orders::Object
+        Types::Orders::Object,
+        Types::PlanWallets::Object,
+        Types::ContractWallets::Object,
+        Types::CatalogWallets::CreditAllocations::Object
 
       def self.resolve_type(object, _context)
         case object.class.to_s
@@ -82,6 +85,12 @@ module Types
           Types::OrderForms::Object
         when "Order"
           Types::Orders::Object
+        when "PlanWallet"
+          Types::PlanWallets::Object
+        when "CatalogWallet"
+          Types::ContractWallets::Object
+        when "PlanWalletCreditAllocation", "CatalogWalletCreditAllocation"
+          Types::CatalogWallets::CreditAllocations::Object
         else
           raise "Unexpected activity log resource type: #{object.inspect}"
         end

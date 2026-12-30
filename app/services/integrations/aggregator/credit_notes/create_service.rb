@@ -184,12 +184,6 @@ module Integrations
           quickbooks_failure("#{code}_id_missing", "QuickBooks returned no #{label} id")
         end
 
-        def quickbooks_document_filter(body)
-          return "DocNumber = #{quickbooks_quote(body["docNumber"])}" if body["docNumber"]
-
-          "CustomerRef = #{quickbooks_quote(body.dig("customerRef", "value"))} AND TxnDate = #{quickbooks_quote(body["txnDate"])}"
-        end
-
         # The link is recorded only once the offset is applied, so a retry finds the memo by its note, then the
         # offset payment by its own note, and applies nothing twice.
         def apply_quickbooks_offset(quickbooks_payload, invoice_id)

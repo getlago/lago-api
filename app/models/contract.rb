@@ -5,7 +5,10 @@
 # plan-less shape is native (plan_id is nullable). Legacy billing keeps its
 # own `subscriptions` table; the two engines never share rows.
 class Contract < ApplicationRecord
+  include BillingPausable
   include BillingPeriodDateDiff
+  include ConnectionResolvable
+  include Currencies
   include HasPurchaseOrderNumber
   include PaperTrailTraceable
   include Terminatable
@@ -28,6 +31,9 @@ class Contract < ApplicationRecord
   # coverage remain discoverable separately through their billing cursors.
   BILLABLE_STATUSES = %w[active].freeze
 
+  # A terminated contract's wallets still owe its last usage and drafts until they are billed.
+  WALLET_REFRESH_STATUSES = %w[active terminated].freeze
+
   self.ignored_columns += %w[billing_time]
 
   enum :status, STATUSES, validate: true
@@ -43,6 +49,7 @@ class Contract < ApplicationRecord
   belongs_to :payment_method, optional: true
 
   has_many :applied_rate_cards, class_name: "ContractRateCard"
+  has_many :billing_object_connections, as: :owner, dependent: :destroy
   has_many :wallets, class_name: "CatalogWallet"
   has_many :daily_usages
   has_many :fees
@@ -55,6 +62,8 @@ class Contract < ApplicationRecord
   has_many :selected_invoice_custom_sections,
     through: :applied_invoice_custom_sections,
     source: :invoice_custom_section
+  has_many :applied_taxes, class_name: "Contract::AppliedTax", dependent: :destroy
+  has_many :taxes, through: :applied_taxes
   has_many :contract_alerts,
     ->(contract) { where(organization_id: contract.organization_id) },
     class_name: "UsageMonitoring::ContractAlert",
@@ -74,6 +83,10 @@ class Contract < ApplicationRecord
   # plan, rate cards or product filters it was built from. A draft still does.
   scope :not_canceled, -> { where.not(status: :canceled) }
 
+  # The contracts that follow their plan, as #sync_from_plan? reads it, and the others.
+  scope :synced_from_plan, -> { where.not(catalog_plan_id: nil).where(sync_from_plan: [true, nil]) }
+  scope :not_synced_from_plan, -> { where(catalog_plan_id: nil).or(where(sync_from_plan: false)) }
+
   # Pending activation candidates whose start has arrived. A date starts at the
   # customer's local midnight. No timezone expression, so the bound stays on
   # index_contracts_on_started_at_pending.
@@ -82,9 +95,16 @@ class Contract < ApplicationRecord
   # Active contracts whose planned end has arrived, compared as an instant like the start.
   scope :due_for_termination, ->(timestamp) { active.where(ended_at: ..timestamp) }
 
+  scope :awaiting_wallet_refresh, -> { where(awaiting_wallet_refresh: true) }
+
+  scope :due_for_wallet_refresh, -> {
+    awaiting_wallet_refresh.where(status: WALLET_REFRESH_STATUSES).joins(:customer).merge(Customer.without_tax_errors)
+  }
+
   validates :external_id, presence: true
   validates :code, presence: true, on: :create
   validates :code, uniqueness: {scope: [:organization_id, :external_id]}, allow_nil: true, if: :will_save_change_to_code?
+  validates :currency, inclusion: {in: currency_list}, if: :will_save_change_to_currency?
 
   validate :validate_started_before_ended
   validate :validate_code_unchanged, on: :update
@@ -115,6 +135,11 @@ class Contract < ApplicationRecord
       .where(organization_id:, catalog_wallets: {contract_id: id})
   end
 
+  # The clock terminates an ended contract every few minutes: its end date counts before that.
+  def open_for_wallet_credit?
+    BILLABLE_STATUSES.include?(status) && (billing_ends_at.nil? || billing_ends_at > Time.current)
+  end
+
   # Terminated, with every obligation processed and no invoice left whose fees can be computed again
   # (a generating one, or a draft that refreshes before it is finalized).
   def billing_finished?
@@ -123,8 +148,7 @@ class Contract < ApplicationRecord
     return false if applied_rate_cards.priced.starting_before_contract_end.where.not(next_billing_at: nil).exists?
 
     operations = BillingOperation.where(organization_id:, contract_rate_card_id: applied_rate_cards.select(:id))
-    # Only the periodic actions are processed: a reconcile_advance_coverage operation stays pending
-    operations.pending.where(action_type: BillingOperation::PERIODIC_ACTIONS.keys).none? &&
+    operations.pending.processable.none? &&
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
@@ -141,10 +165,43 @@ class Contract < ApplicationRecord
     pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
-  # The currency fees bill in: the plan's when there is one, otherwise the
-  # customer's (a plan-less contract), falling back to the organization default.
+  # Whether the contract follows its plan. Null reads as following it: a contract without a plan stores
+  # none, nor does one written by a version older than the column.
+  def sync_from_plan?
+    catalog_plan_id.present? && sync_from_plan != false
+  end
+
+  # The plan the contract follows. Billing reads it rather than catalog_plan, which is only the plan the
+  # contract came from when it isn't synced.
+  def synced_plan
+    catalog_plan if sync_from_plan?
+  end
+
+  def synced_plan_id
+    catalog_plan_id if sync_from_plan?
+  end
+
+  # The currency fees bill in, stored at creation so that a later change of the customer's leaves it.
+  # Only a contract created by a version older than the column has none: it reads its plan's, else
+  # its customer's, else the organization default.
   def currency
-    catalog_plan&.currency || customer.currency || organization.default_currency
+    super || catalog_plan&.currency || customer.currency || organization.default_currency
+  end
+
+  # A refresh flag, not a change clients see: V2::ContractSerializer renders updated_at and the model is versioned.
+  def update_awaiting_wallet_refresh!(value)
+    update_columns(awaiting_wallet_refresh: value) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  def flag_wallets_for_refresh(only_when_unflagged: false)
+    return false if only_when_unflagged && awaiting_wallet_refresh?
+    return false unless wallets.not_terminated.exists?
+
+    scope = Contract.where(id:)
+    scope = scope.where(awaiting_wallet_refresh: false) if only_when_unflagged
+    # A refresh flag the job clears with the real change, so updated_at and the PaperTrail history stay.
+    changed = scope.update_all(awaiting_wallet_refresh: true) # rubocop:disable Rails/SkipsModelValidations, Lago/UpdateAllUpdatedAt
+    changed.positive?
   end
 
   def applicable_billing_entity
@@ -274,10 +331,12 @@ end
 # Database name: primary
 #
 #  id                           :uuid             not null, primary key
+#  awaiting_wallet_refresh      :boolean          default(FALSE), not null
 #  billing_anchor_date          :date
 #  canceled_at                  :datetime
 #  code                         :string
 #  consolidate_invoice          :boolean          default(TRUE), not null
+#  currency                     :string
 #  ended_at                     :datetime
 #  name                         :string
 #  payment_method_type          :enum             default("provider"), not null
@@ -285,6 +344,7 @@ end
 #  skip_invoice_custom_sections :boolean          default(FALSE), not null
 #  started_at                   :datetime
 #  status                       :enum             default("pending"), not null
+#  sync_from_plan               :boolean
 #  terminated_at                :datetime
 #  created_at                   :datetime         not null
 #  updated_at                   :datetime         not null
@@ -299,6 +359,7 @@ end
 #
 #  index_contracts_by_cursor                                    (organization_id,created_at DESC,id DESC)
 #  index_contracts_by_status_cursor                             (organization_id,status,created_at DESC,id DESC)
+#  index_contracts_on_awaiting_wallet_refresh                   (id) WHERE (awaiting_wallet_refresh = true)
 #  index_contracts_on_billing_entity_id                         (billing_entity_id)
 #  index_contracts_on_catalog_plan_id                           (catalog_plan_id)
 #  index_contracts_on_customer_id                               (customer_id)

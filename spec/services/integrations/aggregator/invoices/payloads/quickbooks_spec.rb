@@ -143,6 +143,7 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
       "txnDate" => "2026-11-01",
       "dueDate" => "2026-12-01",
       "docNumber" => invoice.number,
+      "customerMemo" => {"value" => "Invoice #{invoice.number}"},
       "currencyRef" => {"value" => currency},
       "privateNote" => "Lago Invoice: #{invoice.id}",
       "requestId" => invoice.id,
@@ -719,7 +720,19 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     context "with a 22-character invoice number" do
       let(:number) { "INV-2026-11-000000-001" }
 
-      it { expect_failure("document_number_too_long") }
+      it "sends the number without its dashes and keeps the Lago number in the customer memo" do
+        expect(body["docNumber"]).to eq("INV202611000000001")
+        expect(body["customerMemo"]).to eq("value" => "Invoice INV-2026-11-000000-001")
+      end
+    end
+
+    context "with an invoice number of 22 characters without its dashes" do
+      let(:number) { "LAGOBILLIN-202611-100001" }
+
+      it "leaves the number out and keeps the Lago number in the customer memo" do
+        expect(body).not_to have_key("docNumber")
+        expect(body["customerMemo"]).to eq("value" => "Invoice LAGOBILLIN-202611-100001")
+      end
     end
 
     context "with a 21-character invoice number" do
@@ -770,19 +783,11 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Quickbooks do
     end
 
     context "with several check failures" do
-      context "with a three-decimal currency, a 22-character number and no tax mapping" do
+      context "with a three-decimal currency and no tax mapping" do
         let(:currency) { "KWD" }
-        let(:number) { "INV-2026-11-000000-001" }
         let(:tax_mapping) { nil }
 
         it { expect_failure("unsupported_currency") }
-      end
-
-      context "with a 22-character number and no tax mapping" do
-        let(:number) { "INV-2026-11-000000-001" }
-        let(:tax_mapping) { nil }
-
-        it { expect_failure("document_number_too_long") }
       end
 
       context "with no tax mapping and amounts that do not add up" do

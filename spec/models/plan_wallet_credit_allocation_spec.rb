@@ -67,6 +67,7 @@ describe PlanWalletCreditAllocation do
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)
+      expect(allocation).to validate_length_of(:code).is_at_most(255)
       expect(allocation).to validate_numericality_of(:credit_amount_cents).only_integer.is_greater_than(0)
       expect(allocation).to validate_inclusion_of(:priority).in_range(1..50)
       expect(allocation).to validate_numericality_of(:billing_cycles).only_integer.is_greater_than(0).allow_nil

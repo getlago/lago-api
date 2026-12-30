@@ -49,6 +49,14 @@ RSpec.describe WalletTransactions::ExpirePendingService do
     end
   end
 
+  context "when the organization was deactivated after the job was queued" do
+    include_context "with self-serve enabled"
+
+    let(:organization) { create(:organization, :deactivated) }
+
+    it_behaves_like "leaves the top-up pending"
+  end
+
   context "when no payment was ever attempted" do
     it_behaves_like "fails the top-up"
 
@@ -186,6 +194,24 @@ RSpec.describe WalletTransactions::ExpirePendingService do
 
       expect(wallet_transaction.reload).to be_pending
       expect(invoice.reload).to be_open
+    end
+  end
+
+  context "when the invoice has an active payment link and the customer no longer has a payment provider" do
+    let!(:payment_intent) { create(:payment_intent, invoice:, organization:, provider_session_id: "cs_123") }
+
+    before do
+      allow(PaymentIntents::ExpireService).to receive(:call!).and_call_original
+      allow(Rails.logger).to receive(:warn)
+    end
+
+    it "closes the invoice, fails the top-up and expires the payment link in Lago only" do
+      result
+
+      expect(invoice.reload).to be_closed
+      expect(wallet_transaction.reload).to be_failed
+      expect(payment_intent.reload).to be_expired
+      expect(Rails.logger).to have_received(:warn).with(a_string_including(invoice.id, payment_intent.id))
     end
   end
 

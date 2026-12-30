@@ -23,6 +23,10 @@ describe V2::ContractWalletTransactionSerializer do
       external_id: "top-up-42",
       lago_wallet_id: contract_wallet.id,
       wallet_code: "ai_credits",
+      lago_contract_id: contract.id,
+      external_contract_id: contract.external_id,
+      contract_code: contract.code,
+      external_customer_id: customer.external_id,
       lago_invoice_id: nil,
       purchase_order_number: nil,
       lago_credit_allocation_id: nil,
@@ -33,6 +37,7 @@ describe V2::ContractWalletTransactionSerializer do
       allocation_type: nil,
       currency: "USD",
       purchase_amount_cents: 5000,
+      invoice_requires_successful_payment: nil,
       credit_amount_cents: 10_000,
       credit_amount: "100.00",
       remaining_credit_amount_cents: 7500,
@@ -57,34 +62,59 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
+  context "when the top-up was paid before its invoice was finalized" do
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, purchase_amount_cents: 5000,
+        credit_amount_cents: 10_000, remaining_credit_amount_cents: 7500, priority: 10, external_id: "top-up-42",
+        settled_at: Time.zone.parse("2026-09-30 08:30:00"), invoice_requires_successful_payment: true)
+    end
+
+    it "renders that its invoice requires a successful payment" do
+      expect(payload).to eq(top_up_payload.merge(invoice_requires_successful_payment: true))
+    end
+  end
+
   context "when the top-up waits for its payment" do
     let(:invoice) { create(:invoice, organization:, customer:) }
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, invoice:,
-        purchase_amount_cents: 5000, credit_amount_cents: 10_000, priority: 10)
+        purchase_amount_cents: 5000, credit_amount_cents: 10_000, priority: 10, invoice_requires_successful_payment: false)
     end
 
     it "renders it pending, with its purchase invoice" do
       expect(payload).to eq(
         top_up_payload.merge(
-          external_id: nil, lago_invoice_id: invoice.id, status: "pending", remaining_credit_amount_cents: 10_000,
-          remaining_credit_amount: "100.00", settled_at: nil
+          external_id: nil, lago_invoice_id: invoice.id, status: "pending", invoice_requires_successful_payment: false,
+          remaining_credit_amount_cents: 10_000, remaining_credit_amount: "100.00", settled_at: nil
         )
       )
+    end
+  end
+
+  context "when the purchase invoice is still hidden" do
+    let(:invoice) { create(:invoice, :credit_purchase, :open, organization:, customer:) }
+    let(:wallet_transaction) do
+      create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: contract_wallet, invoice:,
+        purchase_amount_cents: 5000, credit_amount_cents: 10_000, priority: 10, invoice_requires_successful_payment: true)
+    end
+
+    it "renders no invoice id" do
+      expect(payload).to include(lago_invoice_id: nil, status: "pending")
     end
   end
 
   context "when the top-up failed" do
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :failed, organization:, catalog_wallet: contract_wallet, purchase_amount_cents: 5000,
-        credit_amount_cents: 10_000, priority: 10, failed_at: Time.zone.parse("2026-10-01 09:00:00"))
+        credit_amount_cents: 10_000, priority: 10, failed_at: Time.zone.parse("2026-10-01 09:00:00"),
+        invoice_requires_successful_payment: false)
     end
 
     it "renders it failed, with the time it failed" do
       expect(payload).to eq(
         top_up_payload.merge(
-          external_id: nil, status: "failed", remaining_credit_amount_cents: 10_000, remaining_credit_amount: "100.00", settled_at: nil,
-          failed_at: "2026-10-01T09:00:00Z"
+          external_id: nil, status: "failed", invoice_requires_successful_payment: false, remaining_credit_amount_cents: 10_000,
+          remaining_credit_amount: "100.00", settled_at: nil, failed_at: "2026-10-01T09:00:00Z"
         )
       )
     end
@@ -107,7 +137,8 @@ describe V2::ContractWalletTransactionSerializer do
         credit_allocation_code: "monthly_allowance",
         reason: "credit_allocation",
         allocation_type: "billing_cycle",
-        purchase_amount_cents: 0
+        purchase_amount_cents: 0,
+        invoice_requires_successful_payment: nil
       )
     end
 
@@ -124,8 +155,8 @@ describe V2::ContractWalletTransactionSerializer do
     end
   end
 
-  context "when it is outbound" do
-    let(:invoice) { create(:invoice, organization:, customer:) }
+  context "when it is outbound and the invoice is still generating" do
+    let(:invoice) { create(:invoice, organization:, customer:, status: :generating) }
     let(:wallet_transaction) do
       create(:catalog_wallet_transaction, :invoice_application, organization:, catalog_wallet: contract_wallet, invoice:,
         credit_amount_cents: 2500, settled_at: Time.zone.parse("2026-09-30 08:30:00"))
@@ -139,6 +170,7 @@ describe V2::ContractWalletTransactionSerializer do
           direction: "outbound",
           reason: "invoice_application",
           purchase_amount_cents: nil,
+          invoice_requires_successful_payment: nil,
           credit_amount_cents: 2500,
           credit_amount: "25.00",
           remaining_credit_amount_cents: nil,

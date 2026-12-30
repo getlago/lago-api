@@ -96,6 +96,7 @@ end
 #  index_adjusted_fees_on_charge_filter_id  (charge_filter_id)
 #  index_adjusted_fees_on_charge_id         (charge_id)
 #  index_adjusted_fees_on_fee_id            (fee_id)
+#  index_adjusted_fees_on_fixed_charge_id   (fixed_charge_id) WHERE (fixed_charge_id IS NOT NULL)
 #  index_adjusted_fees_on_group_id          (group_id)
 #  index_adjusted_fees_on_invoice_id        (invoice_id)
 #  index_adjusted_fees_on_organization_id   (organization_id)

@@ -93,6 +93,36 @@ RSpec.describe CatalogPlan do
     end
   end
 
+  describe "#synced_to_contracts?" do
+    let(:plan) { create(:catalog_plan) }
+    let(:customer) { create(:customer, organization: plan.organization) }
+
+    it "is false without a contract" do
+      expect(plan.synced_to_contracts?).to be(false)
+    end
+
+    it "is false with a contract that doesn't follow the plan, which only counts as attached" do
+      create(:contract, organization: plan.organization, customer:, catalog_plan: plan, sync_from_plan: false)
+
+      expect(plan.synced_to_contracts?).to be(false)
+      expect(plan.attached_to_contracts?).to be(true)
+    end
+
+    it "is false with a canceled contract" do
+      create(:contract, :canceled, organization: plan.organization, customer:, catalog_plan: plan)
+
+      expect(plan.synced_to_contracts?).to be(false)
+    end
+
+    [true, nil].each do |sync_from_plan|
+      it "is true with a contract storing #{sync_from_plan.inspect}" do
+        create(:contract, organization: plan.organization, customer:, catalog_plan: plan, sync_from_plan:)
+
+        expect(plan.synced_to_contracts?).to be(true)
+      end
+    end
+  end
+
   describe "soft deletion" do
     it "hides discarded records behind the default scope" do
       catalog_plan.save!

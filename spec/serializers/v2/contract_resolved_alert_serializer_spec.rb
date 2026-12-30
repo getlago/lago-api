@@ -45,6 +45,7 @@ RSpec.describe ::V2::ContractResolvedAlertSerializer do
         "current_value" => "1500.0",
         "previous_value" => "2500.0",
         "scope" => [{"type" => "contract", "product_code" => "llm_tokens", "with_product_filters" => true}],
+        "window" => {"type" => "contract_interval"},
         "recovered_thresholds" => [{"code" => "high", "value" => "2000.0", "recurring" => false}],
         "in_alarm_thresholds" => ["warn"],
         "fully_resolved" => false,

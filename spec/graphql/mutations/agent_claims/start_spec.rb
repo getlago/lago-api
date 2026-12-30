@@ -61,6 +61,17 @@ RSpec.describe Mutations::AgentClaims::Start, :premium do
     end
   end
 
+  context "when the organization is pending deletion" do
+    let(:organization) { create(:organization, premium_integrations: %w[agent_storefront], deletion_requested_at: Time.current) }
+
+    it "mails nothing and returns organization_pending_deletion" do
+      expect { result }.not_to have_enqueued_mail(Agents::ClaimMailer, :verification)
+
+      expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "organization_pending_deletion")
+      expect(claim.reload).not_to be_started
+    end
+  end
+
   it "mails a code three times per claim code, then refuses" do
     3.times do |i|
       input = {storefrontId: storefront.id, claimCode: "ABCD-2345", email: "owner#{i}@example.com"}

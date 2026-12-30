@@ -10,6 +10,8 @@ module DailyUsages
       end
     end
 
+    retry_on ActiveRecord::ActiveRecordError, wait: :polynomially_longer, attempts: 6
+
     def perform(invoice:, subscriptions:)
       DailyUsages::FillFromInvoiceService.call(invoice:, subscriptions:).raise_if_error!
     end

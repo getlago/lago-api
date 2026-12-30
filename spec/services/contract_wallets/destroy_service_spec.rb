@@ -12,8 +12,6 @@ describe ContractWallets::DestroyService do
   let(:contract_wallet) { create(:catalog_wallet, organization:, customer:, contract:, balance_cents:) }
   let(:balance_cents) { 0 }
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "soft deletes the wallet" do
     expect(result).to be_success
     expect(result.contract_wallet).to be_discarded
@@ -23,13 +21,29 @@ describe ContractWallets::DestroyService do
   it "logs the deletion" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(contract_wallet, "contract_wallet.deleted", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("contract_wallet.deleted").with(contract_wallet).after_commit
   end
 
   it "locks the contract without holding back the rows that reference it" do
     statements = capture_sql { result }
 
     expect(statements).to include(a_string_matching(/FROM "contracts".*FOR NO KEY UPDATE/))
+  end
+
+  it "does not flag a contract left without a wallet" do
+    result
+
+    expect(contract.reload.awaiting_wallet_refresh).to be(false)
+  end
+
+  context "when the contract has another wallet" do
+    before { create(:catalog_wallet, organization:, customer:, contract:) }
+
+    it "flags the contract for a wallet refresh without enqueueing it" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
   end
 
   context "when the wallet has taxes, a scope and spent credit" do

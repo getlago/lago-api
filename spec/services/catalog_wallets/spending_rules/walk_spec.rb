@@ -228,6 +228,103 @@ describe CatalogWallets::SpendingRules::Walk do
     end
   end
 
+  it "absorbs nothing by default" do
+    expect(walk.absorptions).to eq([])
+  end
+
+  context "with an absorbing wallet" do
+    subject(:walk) { described_class.call(entries_by_wallet:, dues:, absorbing_wallets:) }
+
+    let(:storage_product) { build_stubbed(:product, organization:) }
+    let(:api_product) { build_stubbed(:product, organization:) }
+    let(:storage) { build_fee(rate_card: build_stubbed(:rate_card, organization:, product: storage_product)) }
+    let(:api_calls) { build_fee(rate_card: build_stubbed(:rate_card, organization:, product: api_product)) }
+    let(:storage_only_wallet) { build_wallet(selectors: [product_selector(storage_product)]) }
+    let(:third_wallet) { build_wallet }
+    let(:labels) { super().merge(storage => "Storage") }
+    let(:wallet_labels) { {storage_only_wallet => "W2", wallet => "W3", second_wallet => "W4", third_wallet => "W5"}.compare_by_identity }
+
+    let(:storage_credit) { build_entry(storage_only_wallet, 100) }
+    let(:w3_credit) { build_entry(wallet, 50) }
+    let(:w4_credit) { build_entry(second_wallet, 100) }
+    let(:entry_labels) { {storage_credit => "W2", w3_credit => "W3", w4_credit => "W4"} }
+    let(:entries_by_wallet) { {storage_only_wallet => [storage_credit], wallet => [w3_credit], second_wallet => [w4_credit]} }
+    let(:absorbing_wallets) { [storage_only_wallet] }
+    let(:dues) { {input(storage) => 150, input(support) => 30} }
+
+    def product_selector(selected_product)
+      build(:catalog_wallet_selector, organization:, selector_type: "product", fee_type: nil, product_id: selected_product.id)
+    end
+
+    def absorptions
+      walk.absorptions.map { [wallet_labels.fetch(it.wallet), labels.fetch(it.fee), it.amount_cents] }
+    end
+
+    it "lets the threshold wallet take what is left on the fees it covers" do
+      expect(rows).to eq([["W2", "Storage", 100], ["W3", "Support", 30]])
+      expect(absorptions).to eq([["W2", "Storage", 150 - 100]])
+      expect(unpaid).to eq("Storage" => 0, "Support" => 0)
+    end
+
+    it "keeps the absorbed cents out of the rows the ledger debits" do
+      expect(walk.wallet_spends.map { [wallet_labels.fetch(it.wallet), it.amount_cents] }).to eq([["W2", 100], ["W3", 30]])
+    end
+
+    context "with a wallet that covers only API calls before the threshold wallet" do
+      let(:api_only_wallet) { build_wallet(selectors: [product_selector(api_product)]) }
+      let(:wallet_labels) { {api_only_wallet => "W1", wallet => "W2", third_wallet => "W3"}.compare_by_identity }
+      let(:api_credit) { build_entry(api_only_wallet, 100) }
+      let(:w2_credit) { build_entry(wallet, 200) }
+      let(:w3_credit) { build_entry(third_wallet, 50) }
+      let(:entry_labels) { {api_credit => "W1", w2_credit => "W2", w3_credit => "W3"} }
+      let(:entries_by_wallet) { {api_only_wallet => [api_credit], wallet => [w2_credit], third_wallet => [w3_credit]} }
+      let(:absorbing_wallets) { [wallet] }
+      let(:dues) { {input(api_calls) => 230, input(storage) => 120} }
+
+      it "absorbs only the fee the threshold wallet leaves unpaid" do
+        expect(rows).to eq([["W1", "API calls", 100], ["W2", "API calls", 230 - 100], ["W2", "Storage", 200 - 130]])
+        expect(absorptions).to eq([["W2", "Storage", 120 - 70]])
+        expect(walk.wallet_spends.map { wallet_labels.fetch(it.wallet) }).to eq(%w[W1 W2])
+      end
+    end
+
+    context "with a draft fee" do
+      let(:invoice) { build_stubbed(:invoice, organization:, customer:, total_amount_cents: 1_000) }
+      let(:storage) { build_fee(invoice:, rate_card: build_stubbed(:rate_card, organization:, product: storage_product)) }
+      let(:entries_by_wallet) { {storage_only_wallet => [storage_credit]} }
+      let(:dues) { {input(storage) => 150} }
+
+      it "absorbs what is left on it" do
+        expect(rows).to eq([["W2", "Storage", 100]])
+        expect(absorptions).to eq([["W2", "Storage", 150 - 100]])
+        expect(unpaid).to eq("Storage" => 0)
+      end
+    end
+
+    context "with the threshold wallet not listed" do
+      let(:entries_by_wallet) { {storage_only_wallet => [storage_credit]} }
+      let(:absorbing_wallets) { [wallet] }
+      let(:dues) { {input(storage) => 150} }
+
+      it "absorbs nothing" do
+        expect(absorptions).to eq([])
+        expect(unpaid).to eq("Storage" => 150 - 100)
+      end
+    end
+
+    context "with a threshold wallet without entries" do
+      let(:entries_by_wallet) { {third_wallet => []} }
+      let(:absorbing_wallets) { [third_wallet] }
+      let(:dues) { {input(storage) => 150} }
+
+      it "takes the whole fee" do
+        expect(rows).to eq([])
+        expect(absorptions).to eq([["W5", "Storage", 150]])
+        expect(unpaid).to eq("Storage" => 0)
+      end
+    end
+  end
+
   context "with invoice caps" do
     subject(:walk) { described_class.call(entries_by_wallet:, dues:, invoice_caps:) }
 

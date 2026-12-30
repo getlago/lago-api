@@ -62,6 +62,7 @@ module PaymentProviderCustomers
         .where(customers: {organization_id:})
         .find_by(provider_customer_id: stripe_customer_id)
       return handle_missing_customer(organization_id, metadata) unless stripe_customer
+      return result unless customer # NOTE: Customer is nil when deleted after the link lookup.
 
       # NOTE: check if payment_method was the default one
       stripe_customer.payment_method_id = nil if stripe_customer.payment_method_id == payment_method_id

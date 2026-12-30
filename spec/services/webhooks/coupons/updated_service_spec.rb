@@ -57,6 +57,8 @@ RSpec.describe Webhooks::Coupons::UpdatedService do
           "reusable" => false,
           "limited_plans" => true,
           "limited_billable_metrics" => true,
+          "limited_fee_types" => false,
+          "fee_types" => [],
           "plan_codes" => ["premium"],
           "billable_metric_codes" => ["api_calls"],
           "created_at" => coupon.created_at.iso8601,

@@ -72,7 +72,7 @@ module Invoices
       elsif !invoice.closed?
         deliver_webhooks
         Utils::ActivityLog.produce(invoice, "invoice.created")
-        Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+        Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
         Invoices::Payments::CreateService.call_async(invoice:)
@@ -93,11 +93,7 @@ module Invoices
     attr_accessor :invoice
 
     def skip_payment_gating_for_zero_amount
-      Subscriptions::ActivationRules::Payment::EvaluateService.call!(
-        rule: subscription.activation_rules.payment.sole,
-        status: :satisfied
-      )
-      Subscriptions::ActivationRules::ResolveSubscriptionStatusService.call!(subscription:)
+      Subscriptions::ActivationRules::Payment::SatisfyForZeroAmountService.call!(subscription:)
     end
 
     def fixed_charge_events
@@ -138,7 +134,8 @@ module Invoices
         charge_in_advance: true,
         billing_entity: subscription.billing_entity || customer.billing_entity,
         purchase_order_number: subscription.purchase_order_number,
-        subscription:
+        subscription:,
+        connections: subscription.connection_snapshot
       ) do |inv|
         Invoices::CreateInvoiceSubscriptionService
           .call(invoice: inv, subscriptions: [subscription], timestamp:, invoicing_reason: :in_advance_charge)
@@ -156,10 +153,6 @@ module Invoices
 
     def deliver_fee_webhooks
       invoice.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
-    end
-
-    def should_deliver_email?
-      License.premium? && invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def wallets

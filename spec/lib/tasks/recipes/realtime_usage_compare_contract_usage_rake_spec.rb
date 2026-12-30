@@ -7,7 +7,7 @@ require "rake"
 RSpec.describe "recipes:realtime_usage:compare_contract_usage", :premium do # rubocop:disable RSpec/DescribeClass
   let(:task) { Rake::Task["recipes:realtime_usage:compare_contract_usage"] }
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog]) }
+  let(:organization) { create(:organization, :ingesting_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage]) }
   let(:contract) { create(:contract, organization:, status: :active) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
   let(:csv_path) { Rails.root.join("tmp", "contract_usage_comparison_spec_#{SecureRandom.hex(4)}.csv").to_s }
@@ -67,6 +67,15 @@ RSpec.describe "recipes:realtime_usage:compare_contract_usage", :premium do # ru
         nil, "{}", "10.0", "10.0", "1000", "1000", "4", "4"
       ]
     )
+  end
+
+  context "when the organization does not ingest" do
+    let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog]) }
+
+    it "aborts, as its buckets hold nothing to compare" do
+      expect { task.invoke }.to raise_error(SystemExit).and output(/add the realtime_usage flag first/).to_stderr.and output.to_stdout
+      expect(RealtimeUsage::CompareContractUsageService).not_to have_received(:call)
+    end
   end
 
   context "when a row mismatches" do

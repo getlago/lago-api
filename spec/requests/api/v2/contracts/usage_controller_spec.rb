@@ -527,7 +527,7 @@ RSpec.describe Api::V2::Contracts::UsageController do
       include_context "with realtime usage availability"
 
       let(:organization) do
-        create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+        create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
       end
       let(:params) { {apply_taxes: false} }
       let(:other_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }

@@ -16,6 +16,9 @@ module Integrations
           api_key: args[:api_key]
         )
 
+        failure = claim_connection_failure(integration)
+        return failure if failure
+
         integration.save!
 
         result.integration = integration

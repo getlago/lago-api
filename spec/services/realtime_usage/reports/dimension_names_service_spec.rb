@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::DimensionNamesService, clickhouse: {clean
     described_class.call(organization:, billable_metric:, limit:, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
   let(:plan) { create(:plan, organization:) }
   let(:charge) { create(:standard_charge, plan:, billable_metric:) }

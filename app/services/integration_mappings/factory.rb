@@ -18,6 +18,8 @@ module IntegrationMappings
         IntegrationMappings::XeroMapping
       when "Integrations::QuickbooksIntegration"
         IntegrationMappings::QuickbooksMapping
+      when "Integrations::FonoaIntegration"
+        IntegrationMappings::FonoaMapping
       else
         raise(NotImplementedError)
       end

@@ -11,7 +11,7 @@ module V2
     expandable :metadata, serializer: ::V1::MetadataSerializer, webhooks: true
 
     def serialize
-      {
+      payload = {
         lago_id: model.id,
         billing_entity_code: model.invoice.billing_entity.code,
         sequential_id: model.sequential_id,
@@ -37,6 +37,9 @@ module V2
         xml_url: model.xml_url,
         self_billed: model.invoice.self_billed
       }
+
+      payload[:wallet_credit_before_tax_adjustment_amount_cents] = model.wallet_adjustment_amount_cents if model.invoice.contract?
+      payload
     end
 
     private

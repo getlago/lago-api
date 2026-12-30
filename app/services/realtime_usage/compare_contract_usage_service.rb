@@ -69,9 +69,16 @@ module RealtimeUsage
 
       # A bucket read failing under the forced gate raises rather than falling back to the events,
       # so a usage the buckets did not serve never reaches the comparison.
-      bucket_usage = RealtimeUsage.with_forced_gate { compute_usage(use_usage_buckets: true, report_bucket_served_segments: true) }
+      # A segment opened before the buckets cover it reads the events on purpose: it is not counted as eligible.
+      result.eligible_segments_count, bucket_usage = RealtimeUsage.with_forced_gate do
+        usage = compute_usage(use_usage_buckets: true, report_bucket_served_segments: true)
+        eligible = metered_segments(usage).count do
+          RealtimeUsage.supported_billing_segment?(metered_item(it)) && RealtimeUsage.covers?(contract.organization, it.started_at)
+        end
+
+        [eligible, usage]
+      end
       served_keys = bucket_usage.bucket_served_segment_keys
-      result.eligible_segments_count = metered_segments(bucket_usage).count { RealtimeUsage.supported_billing_segment?(metered_item(it)) }
       result.served_segments_count = served_keys.size
       return if served_keys.empty?
 

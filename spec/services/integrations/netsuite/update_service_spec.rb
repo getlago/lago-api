@@ -137,7 +137,8 @@ RSpec.describe Integrations::Netsuite::UpdateService do
                 token_id: credentials[:token_id],
                 token_secret: credentials[:token_secret],
                 config_override: {client_id: credentials[:client_id], client_secret: credentials[:client_secret]}
-              }
+              },
+              tags: {organization_id: organization.id}
             }
             body[:connection_config] = {accountId: account_id}
             body.to_json

@@ -12,6 +12,8 @@ module PaymentProviders
     PROCESSING_STATUSES = %w[AuthorisedPending Received].freeze
     SUCCESS_STATUSES = %w[Authorised SentForSettle SettleScheduled Settled Refunded].freeze
     FAILED_STATUSES = %w[Cancelled CaptureFailed Error Expired Refused].freeze
+    # A refused one-time authorisation arrives as "failed" from HandleEventService.
+    REFUSAL_STATUSES = %w[Refused CaptureFailed failed].freeze
 
     # Adyen's minor units differ from ISO 4217 (and Money) for these currencies: https://docs.adyen.com/development-resources/currency-codes
     ADYEN_DECIMALS_OVERRIDES = {"CLP" => 2, "HUF" => 2, "ISK" => 2, "CVE" => 0, "IDR" => 0}.freeze

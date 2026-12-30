@@ -3,7 +3,7 @@
 require "rails_helper"
 
 describe ContractWalletTransactionsQuery, type: :query do
-  subject(:result) { described_class.call(organization:, pagination:, filters:) }
+  subject(:result) { described_class.call(organization:, pagination:, filters:, search_term:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:contract_wallet) { create(:catalog_wallet, organization:) }
@@ -33,12 +33,28 @@ describe ContractWalletTransactionsQuery, type: :query do
 
   let(:pagination) { nil }
   let(:filters) { {} }
+  let(:search_term) { nil }
 
   before_all { create(:catalog_wallet_transaction, organization: create(:organization)) }
 
   it "returns the wallet transactions of the organization, the latest first" do
     expect(result).to be_success
     expect(result.wallet_transactions).to eq([other_wallet_top_up, top_up, pending_top_up, grant, invoice_application])
+  end
+
+  context "when wallet transactions share a creation time" do
+    let(:filters) { {contract_wallet_id: tied_contract_wallet.id} }
+    let(:tied_contract_wallet) { create(:catalog_wallet, organization:) }
+    let(:tied_wallet_transactions) do
+      create_list(:catalog_wallet_transaction, 2, organization:, catalog_wallet: tied_contract_wallet,
+        created_at: Time.zone.parse("2026-10-06 10:00:00"))
+    end
+
+    before { tied_wallet_transactions }
+
+    it "orders them by id descending" do
+      expect(result.wallet_transactions).to eq(tied_wallet_transactions.sort_by(&:id).reverse)
+    end
   end
 
   context "when filtering by contract_wallet_id" do
@@ -174,6 +190,92 @@ describe ContractWalletTransactionsQuery, type: :query do
       it "fails on that filter" do
         expect(result).not_to be_success
         expect(result.error.filters).to eq(credit_allocation_code: {})
+      end
+    end
+  end
+
+  context "with a search term" do
+    let(:filters) { {contract_wallet_id: contract_wallet.id} }
+    let(:external_top_up) do
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: contract_wallet, external_id: "Order_42",
+        created_at: Time.zone.parse("2026-09-01 10:00:00"))
+    end
+
+    before do
+      external_top_up
+      create(:catalog_wallet_transaction, organization:, catalog_wallet: other_contract_wallet, external_id: "order_42")
+    end
+
+    context "when it is part of an external id" do
+      let(:search_term) { "order_4" }
+
+      it "returns the wallet's transactions whose external id contains it, ignoring case" do
+        expect(result.wallet_transactions).to eq([external_top_up])
+      end
+    end
+
+    context "when it is part of a credit allocation code" do
+      let(:search_term) { "MONTHLY" }
+
+      it "returns the transactions that credit allocation created" do
+        expect(result.wallet_transactions).to eq([grant])
+      end
+    end
+
+    context "when no wallet is given" do
+      let(:filters) { {} }
+      let(:search_term) { "monthly" }
+
+      it "matches the credit allocations of the organization" do
+        expect(result.wallet_transactions).to eq([grant])
+      end
+    end
+
+    context "when the credit allocation was removed" do
+      let(:search_term) { "legacy" }
+      let(:removed_grant) do
+        create(:catalog_wallet_transaction, :billing_cycle_grant, organization:, catalog_wallet: contract_wallet,
+          credit_allocation: create(:catalog_wallet_credit_allocation, organization:, catalog_wallet: contract_wallet,
+            code: "legacy_allowance", deleted_at: Time.current))
+      end
+
+      before { removed_grant }
+
+      it "returns the transactions it created before its removal" do
+        expect(result.wallet_transactions).to eq([removed_grant])
+      end
+    end
+
+    context "when it is a transaction id" do
+      let(:search_term) { top_up.id }
+
+      it "returns that transaction" do
+        expect(result.wallet_transactions).to eq([top_up])
+      end
+    end
+
+    context "when it is the id of another wallet's transaction" do
+      let(:search_term) { other_wallet_top_up.id }
+
+      it "returns nothing" do
+        expect(result.wallet_transactions).to eq([])
+      end
+    end
+
+    context "when it holds a LIKE wildcard" do
+      let(:search_term) { "order%42" }
+
+      it "matches it literally" do
+        expect(result.wallet_transactions).to eq([])
+      end
+    end
+
+    context "when combined with a filter" do
+      let(:filters) { {contract_wallet_id: contract_wallet.id, direction: "outbound"} }
+      let(:search_term) { "order" }
+
+      it "applies both" do
+        expect(result.wallet_transactions).to eq([])
       end
     end
   end

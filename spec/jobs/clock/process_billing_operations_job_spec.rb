@@ -18,12 +18,21 @@ describe Clock::ProcessBillingOperationsJob, job: true do
     let(:customer) { create(:customer, organization:) }
     let(:contract) { create(:contract, organization:, customer:, started_at: 1.month.ago) }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+    let(:reason) { :rate_change }
     let(:reconciliation) do
-      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage",
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "reconcile_advance_coverage", reason:,
         billing_at: 1.minute.ago, target_cycle_started_at: 1.month.ago)
     end
 
     before { reconciliation }
+
+    context "with an eligible units change" do
+      let(:reason) { :contract_units_change }
+
+      it "dispatches the customer" do
+        expect { perform_job }.to have_enqueued_job(BillingOperations::ProcessJob).with(customer.id).once
+      end
+    end
 
     it "leaves it pending without repeatedly dispatching the customer" do
       perform_job
@@ -59,6 +68,42 @@ describe Clock::ProcessBillingOperationsJob, job: true do
       expect(BillingOperations::ProcessJob).not_to have_been_enqueued.with(future_customer.id)
       expect(BillingOperations::ProcessJob).not_to have_been_enqueued.with(pending_customer.id)
       expect(BillingOperations::ProcessJob).not_to have_been_enqueued.with(deleted_customer.id)
+    end
+  end
+
+  context "with saved periodic work of a deactivated organization" do
+    include_context "with self-serve enabled"
+
+    let(:customer) { create(:customer, organization:) }
+    let(:paused_organization) { create(:organization, :deactivated) }
+    let(:paused_customer) { create(:customer, organization: paused_organization) }
+
+    before do
+      [[organization, customer], [paused_organization, paused_customer]].each do |org, org_customer|
+        contract = create(:contract, organization: org, customer: org_customer, started_at: 1.month.ago)
+        card = create(:contract_rate_card, organization: org, contract:, next_billing_at: 1.month.from_now)
+        create(:billing_operation, organization: org, customer: org_customer, contract_rate_card: card, billing_at: 1.day.ago)
+      end
+    end
+
+    it "dispatches the other organizations only" do
+      expect { perform_job }.to have_enqueued_job(BillingOperations::ProcessJob).with(customer.id).once
+      expect(BillingOperations::ProcessJob).not_to have_been_enqueued.with(paused_customer.id)
+    end
+  end
+
+  context "with only a saved late-payment recovery due" do
+    let(:customer) { create(:customer, organization:) }
+    let(:contract) { create(:contract, :terminated, organization:, customer:) }
+    let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, next_billing_at: 1.month.from_now) }
+
+    before do
+      create(:billing_operation, organization:, customer:, contract_rate_card:, action_type: "regroup_paid_fees",
+        reason: :late_payment, billing_at: 1.minute.ago)
+    end
+
+    it "dispatches the customer without a due periodic clock" do
+      expect { perform_job }.to have_enqueued_job(BillingOperations::ProcessJob).with(customer.id).once
     end
   end
 

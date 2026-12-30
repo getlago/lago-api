@@ -399,6 +399,7 @@ RSpec.describe UsageMonitoring::EvaluateSubscriptionUsageAlertsService do
       before do
         organization.update!(clickhouse_events_store: true)
         organization.enable_feature_flag!(:realtime_usage)
+        organization.update!(realtime_usage_ingestion_started_at: Time.utc(2000), realtime_usage_serving_starts_at: Time.utc(2000))
         create(:tax, :applied_to_billing_entity, organization:, rate: 0)
 
         [[billable_metric, charge, 4], [other_metric, subscription.plan.charges.find_by(billable_metric: other_metric), 2]].each do |metric, metric_charge, count|

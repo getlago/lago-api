@@ -14,16 +14,11 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
   end
 
   let(:required_permission) { "contracts:update" }
-  let(:membership) { create(:membership) }
-  let(:organization) { membership.organization }
-  let(:rate_card) { create(:rate_card, organization:) }
   # A plan-less contract prices in its customer's currency, so pinning the
   # customer to the card's currency satisfies the service's currency check.
   let(:customer) { create(:customer, organization:, currency: rate_card.currency) }
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan: nil) }
-
   let(:input) { {contractId: contract.id, rateCardCode: rate_card.code, units: 10.0, billingScope: "segment"} }
-
   let(:mutation) do
     <<~GQL
       mutation($input: CreateContractAppliedRateCardInput!) {
@@ -39,6 +34,10 @@ RSpec.describe Mutations::ContractAppliedRateCards::Create do
       }
     GQL
   end
+
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:rate_card) { create(:rate_card, organization:) }
 
   it_behaves_like "requires current user"
   it_behaves_like "requires current organization"

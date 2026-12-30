@@ -3,6 +3,14 @@
 require "rails_helper"
 
 RSpec.describe EInvoices::Invoices::Common do
+  before_all do
+    create_default(:organization)
+    create_default(:plan)
+  end
+
+  let_it_be(:customer, refind: true) { create(:customer) }
+  let(:subscription) { create(:subscription, customer:) }
+
   {
     ubl: [EInvoices::Invoices::Ubl::Builder, "//cac:TaxSubtotal/cbc:TaxAmount", "//cac:TaxTotal/cbc:TaxAmount"],
     cii: [EInvoices::Invoices::Cii::Builder, "//ram:ApplicableHeaderTradeSettlement/ram:ApplicableTradeTax/ram:CalculatedAmount",
@@ -11,8 +19,8 @@ RSpec.describe EInvoices::Invoices::Common do
     context "with #{format} serialization" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, invoice:) } }
 
-      let(:invoice) { create(:invoice, invoice_type: :one_off) }
-      let(:fee) { create(:fee, invoice:, amount_cents: 1000, precise_amount_cents: 1000) }
+      let(:invoice) { create(:invoice, customer:, invoice_type: :one_off) }
+      let(:fee) { create(:fee, invoice:, subscription:, amount_cents: 1000, precise_amount_cents: 1000) }
       let(:expected_tax_cents) { 146 }
       let(:provider_taxes) do
         [build(:tax_result, item_id: fee.id, tax_amount_cents: 146, tax_breakdown: [
@@ -33,7 +41,7 @@ RSpec.describe EInvoices::Invoices::Common do
       end
 
       context "when the provider rounds the tax up" do
-        let(:fee) { create(:fee, invoice:, amount_cents: 6, precise_amount_cents: 6) }
+        let(:fee) { create(:fee, invoice:, subscription:, amount_cents: 6, precise_amount_cents: 6) }
         let(:provider_taxes) do
           [build(:tax_result, item_id: fee.id, tax_amount_cents: 1, tax_breakdown: [
             build(:tax_breakdown_item, name: "VAT", type: "tax", rate: "0.10", tax_amount: 1)
@@ -50,8 +58,8 @@ RSpec.describe EInvoices::Invoices::Common do
       end
 
       context "when a grouped charge requires rounding between fees" do
-        let(:fee) { create(:charge_fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
-        let(:other_fee) { create(:charge_fee, invoice:, charge: fee.charge, amount_cents: 100, precise_amount_cents: 100) }
+        let(:fee) { create(:charge_fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100) }
+        let(:other_fee) { create(:charge_fee, invoice:, subscription:, charge: fee.charge, amount_cents: 100, precise_amount_cents: 100) }
         let(:expected_tax_cents) { 15 }
         let(:group_taxes) do
           build(:tax_result, tax_amount_cents: 15, tax_breakdown: %w[State County City].map do |name|
@@ -85,8 +93,8 @@ RSpec.describe EInvoices::Invoices::Common do
       end
 
       context "when independent fees round up at the same tax rate" do
-        let(:fee) { create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
-        let(:other_fee) { create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+        let(:fee) { create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100) }
+        let(:other_fee) { create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100) }
         let(:provider_taxes) do
           [fee, other_fee].map do |item|
             build(:tax_result, item_id: item.id, tax_amount_cents: 3, tax_breakdown: [
@@ -106,10 +114,10 @@ RSpec.describe EInvoices::Invoices::Common do
     context "with #{format} serialization and invoice-level rounding" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, invoice:) } }
 
-      let(:invoice) { create(:invoice, invoice_type: :one_off, taxes_amount_cents: 1) }
+      let(:invoice) { create(:invoice, customer:, invoice_type: :one_off, taxes_amount_cents: 1) }
 
       before do
-        create_list(:fee, 2, invoice:, amount_cents: 4, precise_amount_cents: 4,
+        create_list(:fee, 2, invoice:, subscription:, amount_cents: 4, precise_amount_cents: 4,
           taxes_rate: 10, taxes_amount_cents: 0, taxes_precise_amount_cents: 0.4.to_d)
       end
 
@@ -134,11 +142,11 @@ RSpec.describe EInvoices::Invoices::Common do
     context "with #{format} serialization and multiple native tax rates" do
       subject(:document) { xml_document(format) { |xml| serializer.serialize(xml:, invoice:) } }
 
-      let(:invoice) { create(:invoice, invoice_type: :one_off) }
+      let(:invoice) { create(:invoice, customer:, invoice_type: :one_off) }
       let(:tax10) { create(:tax, organization: invoice.organization, rate: 10) }
       let(:tax20) { create(:tax, organization: invoice.organization, rate: 20) }
-      let(:small_fees) { create_list(:fee, 2, invoice:, amount_cents: 3, precise_amount_cents: 3) }
-      let(:large_fee) { create(:fee, invoice:, amount_cents: 100, precise_amount_cents: 100) }
+      let(:small_fees) { create_list(:fee, 2, invoice:, subscription:, amount_cents: 3, precise_amount_cents: 3) }
+      let(:large_fee) { create(:fee, invoice:, subscription:, amount_cents: 100, precise_amount_cents: 100) }
 
       before do
         small_fees.each do |fee|

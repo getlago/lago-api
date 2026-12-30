@@ -113,6 +113,8 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           }
         ]
       end
+
+      it_behaves_like "a payload with the xero tax type"
     end
 
     context "with a single billable metric charge" do
@@ -306,6 +308,50 @@ RSpec.describe Integrations::Aggregator::Invoices::Payloads::Xero do
           zero_item = fees.last
           expect(zero_item["units"]).to eq(5)
           expect(zero_item["precise_unit_amount"]).to eq(0.0)
+        end
+
+        context "when only the paid fee has a mapped tax" do
+          let(:tax) { create(:tax, organization:) }
+
+          before do
+            create(:fee_applied_tax, fee: positive_fee, tax:)
+            create(:xero_mapping, integration:, mappable: tax, settings: {external_id: "OUTPUT2"})
+          end
+
+          it "sends the tax type on the zero-amount line too" do
+            expect(payload.first["fees"].map { |line| line["tax_type"] }).to eq(%w[OUTPUT2 OUTPUT2])
+          end
+        end
+      end
+    end
+
+    context "with taxes in several currencies" do
+      let_it_be(:organization) { create(:organization) }
+      let_it_be(:integration) { create(:xero_integration, organization:) }
+      let_it_be(:customer) { create(:customer, organization:) }
+      let_it_be(:integration_customer) { create(:xero_customer, customer:, integration:) }
+      let_it_be(:fallback_mapping) { create(:xero_collection_mapping, integration:, mapping_type: :fallback_item) }
+
+      let(:invoice) { create(:invoice, customer:, organization:, currency:, taxes_amount_cents: 300) }
+      let(:taxes) { payload.first["fees"].map { |line| line["taxes_amount_cents"] } }
+
+      before do
+        create(:fee, invoice:, amount_cents: 1000, amount_currency: currency, taxes_amount_cents: 100)
+        create(:fee, invoice:, amount_cents: 2000, amount_currency: currency, taxes_amount_cents: 200)
+      end
+
+      # Fee taxes are 100 and 200 in the smallest unit, then * 100 / subunit_to_unit.
+      {
+        "EUR" => [100, 200],
+        "JPY" => [100 * 100, 200 * 100],
+        "KWD" => [100 * 100 / 1000, 200 * 100 / 1000]
+      }.each do |currency, expected|
+        context "when the currency is #{currency}" do
+          let(:currency) { currency }
+
+          it "sends the tax of each line in hundredths of the currency unit" do
+            expect(taxes).to match_array(expected)
+          end
         end
       end
     end

@@ -7,6 +7,10 @@ module FindsAgentStorefront
 
   def find_agent_storefront(id)
     storefront = ::Integrations::AgentStorefrontIntegration.find_by(id:)
-    storefront if storefront&.organization&.agent_storefront_enabled?
+    return unless storefront&.organization&.agent_storefront_enabled?
+    # The claim pages have no session, so the organization gates miss them.
+    raise forbidden_error(code: "organization_pending_deletion") if storefront.organization.pending_deletion?
+
+    storefront
   end
 end

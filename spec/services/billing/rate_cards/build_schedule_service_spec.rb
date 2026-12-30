@@ -258,6 +258,29 @@ RSpec.describe Billing::RateCards::BuildScheduleService do
       end
     end
 
+    context "when a fixed arrears rate changes after midnight in Asia/Tokyo" do
+      let(:billing_timezone) { "Asia/Tokyo" }
+      let(:rate_card) do
+        create(:rate_card, organization:, proration: true, product: create(:product, :fixed, organization:))
+      end
+      let(:rate_change_at) { Time.utc(2027, 3, 16) }
+      let(:new_rate) { create(:rate_card_rate, organization:, rate_card:, effective_from: rate_change_at) }
+
+      before { new_rate }
+
+      it "assigns the change day to the old rate without moving the coverage boundary" do
+        obligation = result.schedule.obligation_at(rate_change_at)
+
+        # The split is at 09:00 local; March 1–16 and 17–31 contribute 16 and 15 midnights.
+        expect(obligation.segments.map { [it.started_at, it.ended_at, obligation.proration_ratio_for(it)] }).to eq([
+          [Time.utc(2027, 2, 28, 15), rate_change_at, 16.fdiv(31)],
+          [rate_change_at, Time.utc(2027, 3, 31, 15), 15.fdiv(31)]
+        ])
+        expect(obligation.segments.first.rate).not_to eq(new_rate)
+        expect(obligation.segments.last.rate).to eq(new_rate)
+      end
+    end
+
     context "when it is a legacy card without one" do
       let(:billing_timezone) { nil }
 

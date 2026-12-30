@@ -13,7 +13,7 @@ class UrlValidator < ActiveModel::EachValidator
 
   def url_valid?(url)
     url = URI.parse(url)
-    url.host.present? && (url.is_a?(URI::HTTP) || url.is_a?(URI::HTTPS))
+    url.host.present? && url.is_a?(options[:https_only] ? URI::HTTPS : URI::HTTP)
   rescue
     false
   end

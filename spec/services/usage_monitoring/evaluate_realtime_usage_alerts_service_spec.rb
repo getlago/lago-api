@@ -5,9 +5,9 @@ require "rails_helper"
 RSpec.describe UsageMonitoring::EvaluateRealtimeUsageAlertsService do
   subject(:result) { described_class.call(subscription:, codes:, watermark_ms:) }
 
-  let_it_be(:organization) { create(:organization) }
+  let_it_be(:organization) { create(:organization, :serving_realtime_usage) }
   let_it_be(:customer) { create(:customer, organization:) }
-  let_it_be(:subscription) { create(:subscription, organization:, customer:) }
+  let_it_be(:subscription, refind: true) { create(:subscription, organization:, customer:) }
   let_it_be(:billable_metric) { create(:billable_metric, organization:, code: "api_calls") }
 
   let(:codes) { [billable_metric.code] }
@@ -139,6 +139,17 @@ RSpec.describe UsageMonitoring::EvaluateRealtimeUsageAlertsService do
 
     it "returns no_alert" do
       expect(result.reason).to eq(:no_alert)
+    end
+  end
+
+  context "when the usage window opened before the buckets cover it" do
+    before { subscription.organization.update!(realtime_usage_serving_starts_at: Time.current) }
+
+    it "leaves the subscription to the sweep, without waiting for the buckets" do
+      expect(result.reason).to eq(:not_covered)
+
+      expect(RealtimeUsage::WaitForBucketsService).not_to have_received(:call)
+      expect(UsageMonitoring::EvaluateSubscriptionUsageAlertsService).not_to have_received(:call!)
     end
   end
 

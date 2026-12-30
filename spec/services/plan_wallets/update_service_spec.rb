@@ -26,8 +26,6 @@ describe PlanWallets::UpdateService do
     }
   end
 
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
-
   it "updates the wallet template's own fields" do
     expect(result).to be_success
     expect(result.plan_wallet.reload).to have_attributes(
@@ -45,7 +43,7 @@ describe PlanWallets::UpdateService do
   it "logs the update" do
     result
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(plan_wallet, "plan_wallet.updated", after_commit: true)
+    expect(Utils::ActivityLog).to have_produced("plan_wallet.updated").with(plan_wallet).after_commit
   end
 
   context "when the wallet template does not exist" do
@@ -223,6 +221,42 @@ describe PlanWallets::UpdateService do
         expect(result).not_to be_success
         expect(result.error.resource).to eq("tax")
         expect(plan_wallet.reload.priority).to eq(10)
+      end
+    end
+  end
+
+  context "when the activity log is sent", :capture_kafka_messages, transaction: false do
+    let(:organization) { create(:organization) }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "USD") }
+    let(:params) { {name: "Credits"} }
+    let(:logged_changes) { JSON.parse(kafka_messages.sole.fetch(:payload)).fetch("activity_object_changes") }
+
+    before { allow(Utils::ActivityLog).to receive(:available?).and_return(true) }
+
+    it "carries the changed fields only" do
+      expect(result).to be_success
+      expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+    end
+
+    context "when another request changed the wallet after it was loaded" do
+      before do
+        plan_wallet
+        PlanWallet.find(plan_wallet.id).update!(priority: 20)
+      end
+
+      it "leaves out the change of the other request" do
+        expect(result).to be_success
+        expect(plan_wallet.reload.priority).to eq(20)
+        expect(logged_changes).to eq({"name" => ["Prepaid credits", "Credits"]})
+      end
+    end
+
+    context "when the update is refused" do
+      let(:params) { {priority: 51} }
+
+      it "sends nothing" do
+        expect(result).not_to be_success
+        expect(kafka_messages).to be_empty
       end
     end
   end

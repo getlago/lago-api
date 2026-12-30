@@ -99,6 +99,38 @@ describe CatalogWalletTransaction do
       end
     end
 
+    describe ".paid" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:paid) { create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 4_200) }
+
+      before do
+        paid
+        create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 0)
+        create(:catalog_wallet_transaction, :invoice_application, catalog_wallet:)
+      end
+
+      it "returns the entries bought for a price" do
+        expect(catalog_wallet.transactions.paid).to eq([paid])
+      end
+    end
+
+    describe ".automatic_paid" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:credit_allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:) }
+      let(:automatic_paid) { create(:catalog_wallet_transaction, :ongoing_balance, :failed, catalog_wallet:, credit_allocation:) }
+
+      before do
+        automatic_paid
+        create(:catalog_wallet_transaction, :ongoing_balance, catalog_wallet:, credit_allocation:, purchase_amount_cents: 0)
+        create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 4_200)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, purchase_amount_cents: 4_200)
+      end
+
+      it "returns the inbound ongoing-balance entries bought for a price" do
+        expect(catalog_wallet.transactions.automatic_paid).to eq([automatic_paid])
+      end
+    end
+
     describe ".in_spending_order" do
       let(:catalog_wallet) { create(:catalog_wallet) }
       let(:bought) { create(:catalog_wallet_transaction, catalog_wallet:, purchase_amount_cents: 8_000, created_at: 3.days.ago) }
@@ -186,13 +218,14 @@ describe CatalogWalletTransaction do
         .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_on_grant_occurrence/)
     end
 
-    it "refuses a second pending ongoing-balance purchase on the wallet" do
+    # A failed automatic top-up retried by hand is pending again next to the one Lago started since.
+    it "accepts a second pending ongoing-balance purchase on the wallet" do
       rule = create(:catalog_wallet_credit_allocation, :ongoing_balance)
       attributes = {catalog_wallet: rule.catalog_wallet, credit_allocation: rule, reason: "credit_allocation", allocation_type: "ongoing_balance"}
       create(:catalog_wallet_transaction, :pending, **attributes)
 
       expect { save_unvalidated(:pending, **attributes) }
-        .to raise_error(ActiveRecord::RecordNotUnique, /index_catalog_wallet_transactions_one_pending_ongoing_balance/)
+        .to change { rule.catalog_wallet.transactions.pending.allocation_type_ongoing_balance.count }.from(1).to(2)
     end
 
     it "refuses an external id already used on the wallet" do
@@ -215,23 +248,33 @@ describe CatalogWalletTransaction do
     end
   end
 
-  describe "#settles_at_finalization?" do
+  describe "#finalizes_before_payment?" do
     subject(:transaction) { build(:catalog_wallet_transaction, :pending, invoice_requires_successful_payment:) }
 
     let(:invoice_requires_successful_payment) { false }
 
-    it { is_expected.to be_settles_at_finalization }
+    it { is_expected.to be_finalizes_before_payment }
 
     context "when the entry has no payment to wait for" do
       let(:invoice_requires_successful_payment) { nil }
 
-      it { is_expected.not_to be_settles_at_finalization }
+      it { is_expected.not_to be_finalizes_before_payment }
     end
 
     context "when the invoice must be paid first" do
       let(:invoice_requires_successful_payment) { true }
 
-      it { is_expected.not_to be_settles_at_finalization }
+      it { is_expected.not_to be_finalizes_before_payment }
+    end
+  end
+
+  describe "#spending_priority" do
+    it "returns the priority of an inbound entry" do
+      expect(build(:catalog_wallet_transaction, priority: 10).spending_priority).to eq(10)
+    end
+
+    it "returns nil for an outbound entry" do
+      expect(build(:catalog_wallet_transaction, :invoice_application).spending_priority).to be_nil
     end
   end
 end

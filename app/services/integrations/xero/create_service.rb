@@ -20,6 +20,9 @@ module Integrations
           sync_payments: ActiveModel::Type::Boolean.new.cast(args[:sync_payments])
         )
 
+        failure = claim_connection_failure(integration)
+        return failure if failure
+
         integration.save!
 
         Integrations::Aggregator::PerformSyncJob.set(wait: 2.seconds).perform_later(integration:)

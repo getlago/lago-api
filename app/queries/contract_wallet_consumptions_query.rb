@@ -13,7 +13,8 @@ class ContractWalletConsumptionsQuery < BaseQuery
     consumptions = with_wallet_transaction(consumptions) if filters.wallet_transaction_id.present?
     consumptions = with_invoice(consumptions) if filters.invoice_id.present?
     consumptions = with_date_range(consumptions, :created_at)
-    consumptions = apply_consistent_ordering(consumptions)
+    # Newest first, ties by id descending: the order REST pages them in.
+    consumptions = consumptions.order(CursorPagination::DEFAULT_SORT)
 
     result.wallet_consumptions = paginate(consumptions)
     result

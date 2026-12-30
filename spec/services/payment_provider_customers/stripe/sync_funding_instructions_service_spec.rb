@@ -139,6 +139,41 @@ RSpec.describe PaymentProviderCustomers::Stripe::SyncFundingInstructionsService 
     end
   end
 
+  describe ".supported_currency?" do
+    it "accepts the currencies Stripe has a bank transfer for" do
+      expect(%w[eur usd gbp jpy mxn].map { described_class.supported_currency?(it) }).to all(be(true))
+      expect(described_class.supported_currency?("chf")).to be(false)
+    end
+  end
+
+  describe ".eu_bank_transfer_country" do
+    let(:eu_customer) { build(:customer, organization:, country: customer_country, billing_entity:) }
+    let(:billing_entity) { build(:billing_entity, organization:, country: billing_entity_country) }
+    let(:customer_country) { "fr" }
+    let(:billing_entity_country) { "DE" }
+
+    it "returns the customer country when it is supported" do
+      expect(described_class.eu_bank_transfer_country(eu_customer)).to eq("FR")
+    end
+
+    context "when only the billing entity country is supported" do
+      let(:customer_country) { "US" }
+
+      it "returns the billing entity country" do
+        expect(described_class.eu_bank_transfer_country(eu_customer)).to eq("DE")
+      end
+    end
+
+    context "when neither country is supported" do
+      let(:customer_country) { "US" }
+      let(:billing_entity_country) { nil }
+
+      it "returns nil" do
+        expect(described_class.eu_bank_transfer_country(eu_customer)).to be_nil
+      end
+    end
+  end
+
   describe ".section_code" do
     it "returns the funding instructions code of the customer" do
       expect(described_class.section_code(customer)).to eq("funding_instructions_#{customer.id}")

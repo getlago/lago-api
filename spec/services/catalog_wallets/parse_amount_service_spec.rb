@@ -3,11 +3,12 @@
 require "rails_helper"
 
 describe CatalogWallets::ParseAmountService do
-  subject(:result) { described_class.call(amount:, currency:, field:) }
+  subject(:result) { described_class.call(amount:, currency:, field:, allow_zero:) }
 
   let(:amount) { "100.50" }
   let(:currency) { "USD" }
   let(:field) { :credit_amount }
+  let(:allow_zero) { false }
 
   shared_examples "an accepted amount" do |expected_cents|
     it "returns the amount in cents" do
@@ -91,6 +92,19 @@ describe CatalogWallets::ParseAmountService do
       let(:amount) { "0.00" }
 
       it_behaves_like "a refused amount", "value_is_invalid"
+    end
+
+    context "with zero allowed" do
+      let(:allow_zero) { true }
+      let(:amount) { "0" }
+
+      it_behaves_like "an accepted amount", 0
+
+      context "with zero written with decimals" do
+        let(:amount) { "0.00" }
+
+        it_behaves_like "an accepted amount", 0
+      end
     end
 
     context "with a value one cent past the bigint range" do

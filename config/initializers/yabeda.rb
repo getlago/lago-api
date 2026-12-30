@@ -45,9 +45,9 @@ Yabeda.configure do
       tags: %i[lane],
       buckets: [0.1, 0.25, 0.5, 1, 2, 5]
 
-    # caller is rest, graphql or alerts; path is events, buckets, mixed or none (no metered segment).
+    # caller is rest, graphql, alerts (the sweep) or realtime_alerts; path is events, buckets, mixed or none (no metered segment).
     histogram :contract_usage_duration,
-      comment: "Time spent computing a contract's current usage for the API and the alert sweep, taxes excluded",
+      comment: "Time spent computing a contract's current usage for the API and the alerts, taxes excluded",
       unit: :seconds,
       tags: %i[caller path],
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10]
@@ -82,6 +82,16 @@ Yabeda.configure do
       comment: "Time spent evaluating a subscription's usage alerts, bucket wait excluded",
       unit: :seconds,
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10]
+
+    counter :contract_usage_alerts_outcomes_total,
+      comment: "Contracts a consumed contract usage triggers batch resolved to, by what the contract alerts consumer did with them. " \
+        "failed means the evaluation raised, possibly after some alerts were evaluated",
+      tags: %i[outcome reason]
+
+    histogram :contract_usage_alerts_latency,
+      comment: "Trigger watermark to the end of the contract alerts evaluation it caused",
+      unit: :seconds,
+      buckets: [0.5, 1, 2, 5, 10, 30, 60, 120, 300]
   end
 
   # Draft tax requests answered from the cache instead of the tax provider. Tags are bounded by

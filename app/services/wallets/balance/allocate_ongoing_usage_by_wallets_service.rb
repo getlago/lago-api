@@ -268,6 +268,7 @@ module Wallets
         [fee.fee_type, fee.charge&.billable_metric_id, target_wallet_code, fee.amount_currency]
       end
 
+      # The events processor repeats this rule in SQL (topWalletCodeQuery): change both together. Compared in wallet_spec.rb.
       def applicable_fee?(fee_key:, wallet:, targets:, types:)
         fee_type, _billable_metric_id, target_wallet_code, currency = fee_key
 

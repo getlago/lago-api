@@ -39,22 +39,22 @@ module ContractRateCards
         return result.single_validation_failure!(field: :start_date, error_code: "value_is_invalid")
       end
 
-      rate_card = organization.rate_cards.find_by(code: params[:rate_card_code])
-      return result.not_found_failure!(resource: "rate_card") unless rate_card
-
-      # Fees bill in the card currency and the invoice in the contract's
-      # currency (its plan's, or the customer's for a plan-less contract); a
-      # mismatch must fail at configuration time, not on the first invoice.
-      if rate_card.currency != contract.currency
-        return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
-      end
-
       @adding_to_active_contract = contract.active?
       with_contract_lock do
         # Re-checked under lock: the contract may have been canceled or terminated since, and
         # a pending one activated since would bill this card from its start, not from today.
         unless accepts_cards? && contract.active? == adding_to_active_contract
           return result.single_validation_failure!(field: :contract, error_code: "contract_locked")
+        end
+
+        # Locked too: until it is attached, its currency can change and it can be deleted.
+        rate_card = organization.rate_cards.lock("FOR SHARE").find_by(code: params[:rate_card_code])
+        return result.not_found_failure!(resource: "rate_card") unless rate_card
+
+        # Fees bill in the card currency and the invoice in the contract's, so a mismatch must fail
+        # now, not on the first invoice. Compared under lock: a plan change may have replaced it.
+        if rate_card.currency != contract.currency
+          return result.single_validation_failure!(field: :currency, error_code: "currency_does_not_match")
         end
 
         # One card per pricing slice: a contract may hold several cards of the
@@ -164,12 +164,7 @@ module ContractRateCards
     end
 
     def slice_already_priced?(rate_card)
-      contract.applied_rate_cards.joins(:rate_card).exists?(
-        rate_cards: {
-          product_id: rate_card.product_id,
-          product_filter_id: rate_card.product_filter_id
-        }
-      )
+      contract.applied_rate_cards.for_slice(rate_card.product_id, rate_card.product_filter_id).exists?
     end
 
     def organization

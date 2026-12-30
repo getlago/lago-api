@@ -1,16 +1,31 @@
 # frozen_string_literal: true
 
 module BillingSegments
-  # Adapts a raw schedule segment to pricing input for events, current usage and invoicing.
+  # Builds pricing inputs from a schedule or a saved billing operation.
   class BuildService < BaseService
     Result = BaseResult[:billing_segment]
 
+    def self.from_operation_segment!(row:, pricing_units_by_code: nil)
+      operation = row.billing_operation
+      card = operation.contract_rate_card
+      # Legacy segments used the initial quantity, even if a change was scheduled later.
+      units = row.units
+      units ||= card.initial_units if card.product.fixed?
+
+      call!(
+        contract_rate_card: card, rate_card_rate: row.rate_card_rate, rate_override: row.rate_override,
+        started_at: row.started_at, ended_at: row.ended_at, cycle_started_at: operation.target_cycle_started_at,
+        billing_at: operation.billing_at, proration_ratio: row.proration_ratio, pricing_units_by_code:,
+        units:, prepaid_units: row.prepaid_units
+      )
+    end
+
     def initialize(contract_rate_card:, rate_card_rate:, rate_override:, started_at:, ended_at:, cycle_started_at:, billing_at:,
-      proration_ratio:, pricing_units_by_code: nil)
+      proration_ratio:, pricing_units_by_code: nil, units: nil, prepaid_units: nil)
       @contract_rate_card = contract_rate_card
       @rate_card_rate = rate_card_rate
       @rate_override = rate_override
-      @window = {cycle_started_at:, started_at:, ended_at: BillingSegment.inclusive_end(ended_at), billing_at:, proration_ratio:}
+      @window = {cycle_started_at:, started_at:, ended_at: BillingSegment.inclusive_end(ended_at), billing_at:, proration_ratio:, units:, prepaid_units:}
       @pricing_units_by_code = pricing_units_by_code
       super
     end

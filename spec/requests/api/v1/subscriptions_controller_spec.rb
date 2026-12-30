@@ -55,6 +55,7 @@ RSpec.describe Api::V1::SubscriptionsController, :premium do
 
     let(:override_amount_cents) { 777 }
     let(:override_display_name) { "Overriden Threshold 12" }
+    let(:feature) { create(:feature, organization:) }
 
     before do
       customer
@@ -102,7 +103,7 @@ RSpec.describe Api::V1::SubscriptionsController, :premium do
 
     it "returns a success" do
       create(:plan, code: plan.code, parent_id: plan.id, organization:, description: "foo")
-      create(:entitlement, organization:, plan:)
+      create(:entitlement, organization:, plan:, feature:)
 
       freeze_time do
         subject
@@ -128,7 +129,7 @@ RSpec.describe Api::V1::SubscriptionsController, :premium do
           downgrade_plan_date: nil
         )
         expect(json[:subscription][:entitlements]).to contain_exactly({
-          code: "feature_1",
+          code: feature.code,
           name: "Feature Name",
           description: "Feature Description",
           privileges: [],

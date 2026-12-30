@@ -5727,7 +5727,7 @@ RSpec.describe Fees::ChargeService, :premium do
     let(:usage_filters) { UsageFilters::NONE }
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"])
     end
     let(:billable_metric) { create(:sum_billable_metric, organization:) }
 
@@ -5797,6 +5797,7 @@ RSpec.describe Fees::ChargeService, :premium do
       let(:organization) do
         create(
           :organization,
+          :serving_realtime_usage,
           clickhouse_events_store: true,
           feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
         )

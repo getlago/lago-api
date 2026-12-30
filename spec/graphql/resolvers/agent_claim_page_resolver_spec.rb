@@ -31,6 +31,18 @@ RSpec.describe Resolvers::AgentClaimPageResolver do
         expect(result["data"]["agentClaimPage"]).to be_nil
       end
     end
+
+    context "when the organization is pending deletion" do
+      let(:result) do
+        closed = create(:organization, premium_integrations: %w[agent_storefront], deletion_requested_at: Time.current)
+        execute_graphql(query:, variables: {storefrontId: create(:agent_storefront_integration, organization: closed).id})
+      end
+
+      it "returns organization_pending_deletion" do
+        expect(result["errors"].first["extensions"]).to include("status" => 403, "code" => "organization_pending_deletion")
+        expect(result["data"]["agentClaimPage"]).to be_nil
+      end
+    end
   end
 
   context "without a premium license" do

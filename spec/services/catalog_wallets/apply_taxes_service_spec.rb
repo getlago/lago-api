@@ -16,6 +16,7 @@ describe CatalogWallets::ApplyTaxesService do
     expect { result }.to change(wallet.applied_taxes, :count).from(0).to(2)
 
     expect(result).to be_success
+    expect(result.taxes_changed).to be(true)
     expect(result.applied_taxes.map(&:tax)).to match_array([tax1, tax2])
     expect(wallet.reload.taxes).to match_array([tax1, tax2])
     expect(wallet.applied_taxes.map { [it.organization_id, it.plan_wallet_id, it.catalog_wallet_id] }.uniq)
@@ -58,6 +59,14 @@ describe CatalogWallets::ApplyTaxesService do
       expect(wallet.taxes).to eq([tax2])
     end
 
+    context "when the request repeats the current tax" do
+      let(:tax_codes) { [tax1.code, tax1.code] }
+
+      it "reports no change" do
+        expect(result.taxes_changed).to be(false)
+      end
+    end
+
     context "when tax codes are empty" do
       let(:tax_codes) { [] }
 
@@ -65,6 +74,7 @@ describe CatalogWallets::ApplyTaxesService do
         expect { result }.to change(wallet.applied_taxes, :count).from(1).to(0)
 
         expect(result).to be_success
+        expect(result.taxes_changed).to be(true)
         expect(result.applied_taxes).to be_empty
       end
     end

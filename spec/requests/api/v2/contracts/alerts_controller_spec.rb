@@ -21,7 +21,7 @@ RSpec.describe Api::V2::Contracts::AlertsController do
     )
   end
 
-  def alert_json(alert, thresholds:, scope: [{type: "contract", product_code: "llm_tokens", product_filter_codes: ["opus"]}])
+  def alert_json(alert, thresholds:, scope: [{type: "contract", product_code: "llm_tokens", product_filter_codes: ["opus"]}], window: {type: "contract_interval"})
     {
       lago_id: alert.id,
       external_contract_id: "ctr_123",
@@ -29,6 +29,7 @@ RSpec.describe Api::V2::Contracts::AlertsController do
       name: alert.name,
       alert_type: alert.alert_type,
       scope:,
+      window:,
       direction: "increasing",
       thresholds:,
       previous_value: "0.0",
@@ -345,6 +346,53 @@ RSpec.describe Api::V2::Contracts::AlertsController do
       end
     end
 
+    context "with a lifetime window" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog contract_lifetime_alerts]) }
+      let(:create_params) { super().merge(window: {type: "lifetime"}) }
+
+      it "creates a lifetime alert and renders its window" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        alert = organization.contract_alerts.sole
+        expect(alert).to be_window_lifetime
+        expect(json).to eq(
+          alert: alert_json(alert, window: {type: "lifetime"}, thresholds: [
+            {code: "warn", value: "1000000.0", recurring: false, notify_on: %w[triggered]},
+            {code: "high", value: "2000000.0", recurring: false, notify_on: %w[triggered resolved]},
+            {code: "every_500k", value: "500000.0", recurring: true, notify_on: %w[triggered]}
+          ])
+        )
+      end
+    end
+
+    context "with a lifetime window while the rollout flag is off" do
+      let(:create_params) { super().merge(window: {type: "lifetime"}) }
+
+      it "returns a forbidden error and creates nothing" do
+        subject
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(code: "feature_unavailable", details: [])
+        expect(organization.contract_alerts).to be_empty
+      end
+    end
+
+    context "with an unknown window type" do
+      let(:create_params) { super().merge(window: {type: "rolling"}) }
+
+      it "returns a validation error on the window type with the allowed values" do
+        subject
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(
+          code: "validation_errors",
+          details: [{code: "value_is_invalid", field: "window.type", meta: {allowed_values: %w[contract_interval lifetime]}}]
+        )
+        expect(organization.contract_alerts).to be_empty
+      end
+    end
+
     context "without the alert parameter" do
       subject { post_with_token(organization, "/api/v2/contracts/#{external_id}/alerts", {}) }
 
@@ -382,13 +430,14 @@ RSpec.describe Api::V2::Contracts::AlertsController do
       expect(alert.name).to eq("Opus spend")
     end
 
-    context "with the code, the type and the scope" do
+    context "with the code, the type, the scope and the window" do
       let(:update_params) do
         {
           name: "Opus spend",
           code: "new_code",
           alert_type: "usage_amount",
-          scope: [{type: "contract", product_code: "llm_tokens", with_product_filters: true}]
+          scope: [{type: "contract", product_code: "llm_tokens", with_product_filters: true}],
+          window: {type: "lifetime"}
         }
       end
 
@@ -401,10 +450,11 @@ RSpec.describe Api::V2::Contracts::AlertsController do
           details: [
             {code: "value_cannot_be_changed", field: "code", meta: {}},
             {code: "value_cannot_be_changed", field: "alert_type", meta: {}},
-            {code: "value_cannot_be_changed", field: "scope", meta: {}}
+            {code: "value_cannot_be_changed", field: "scope", meta: {}},
+            {code: "value_cannot_be_changed", field: "window", meta: {}}
           ]
         )
-        expect(alert.reload.name).to eq("Opus tokens")
+        expect(alert.reload).to have_attributes(name: "Opus tokens", window_type: "contract_interval")
       end
     end
 
@@ -517,6 +567,33 @@ RSpec.describe Api::V2::Contracts::AlertsController do
 
         expect(response).to have_http_status(:ok)
         expect(json[:alert][:lago_id]).to eq(alert.id)
+      end
+    end
+
+    context "with a lifetime alert" do
+      let(:alert) do
+        create(
+          :contract_usage_units_alert,
+          :lifetime,
+          organization:,
+          contract_external_id: contract.external_id,
+          code: "opus_tokens",
+          name: "Opus tokens",
+          product:,
+          product_filter:,
+          thresholds: [1_000_000]
+        )
+      end
+
+      it "returns the alert with its window" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json).to eq(
+          alert: alert_json(alert, window: {type: "lifetime"}, thresholds: [
+            {code: "warn1000000", value: "1000000.0", recurring: false, notify_on: %w[triggered]}
+          ])
+        )
       end
     end
 

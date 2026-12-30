@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe UsageAttributions::QueryService, clickhouse: {clean_before: true} do
+RSpec.describe UsageAttributions::QueryService, clickhouse: true do
   subject(:result) do
     described_class.call(
       subscription:, group_by:, filters:, from_datetime:, to_datetime:, charges:, split_charge:, split_filters_offset:, search:, basis:, order_by:, limit:, offset:
@@ -48,8 +48,8 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: {clean_before: true}
     ]
   end
 
-  def create_event(code:, value:, labels:, properties: {}, timestamp: Time.zone.parse("2026-09-10"), transaction_id: SecureRandom.uuid, enriched_at: Time.current)
-    Clickhouse::EventsEnriched.create!(
+  def event_attributes(code:, value:, labels:, properties: {}, timestamp: Time.zone.parse("2026-09-10"), transaction_id: SecureRandom.uuid, enriched_at: Time.current)
+    {
       organization_id: organization.id,
       external_subscription_id: subscription.external_id,
       code:,
@@ -60,7 +60,11 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: {clean_before: true}
       value: value.to_s,
       decimal_value: value,
       enriched_at:
-    )
+    }
+  end
+
+  def create_event(**attributes)
+    Clickhouse::EventsEnriched.create!(event_attributes(**attributes))
   end
 
   def summary(rows)
@@ -77,7 +81,8 @@ RSpec.describe UsageAttributions::QueryService, clickhouse: {clean_before: true}
     create(:flat_usage_attribution_type, organization:, code: "model")
     tokens_charge
     requests_charge
-    events.each { create_event(**it) }
+    rows = events.map { event_attributes(**it) }
+    Clickhouse::EventsEnriched.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
   it "aggregates the current period per node, ranked by amount, with the unattributed usage apart" do

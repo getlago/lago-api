@@ -67,7 +67,12 @@ RSpec.describe Mutations::Integrations::Anrok::Update, :premium do
       expect(result_data["code"]).to eq(code)
       expect(result_data["apiKey"]).to eq("••••••••…789")
       expect(WebMock).to have_requested(:post, connections_url).with(
-        body: {provider_config_key: "anrok", connection_id:, credentials: {type: "API_KEY", apiKey: api_key}}.to_json
+        body: {
+          provider_config_key: "anrok",
+          connection_id:,
+          credentials: {type: "API_KEY", apiKey: api_key},
+          tags: {organization_id: integration.organization_id}
+        }.to_json
       ).once
 
       integration.reload

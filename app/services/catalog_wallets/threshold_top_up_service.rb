@@ -10,6 +10,14 @@ module CatalogWallets
     end
 
     def call
+      return result if wallet.organization.billing_paused?
+
+      eligibility = ThresholdTopUp::Eligibility.new(wallet:)
+
+      if eligibility.live? && eligibility.due?
+        CatalogWallets::ThresholdTopUp::CreateJob.perform_after_commit(wallet.id)
+      end
+
       result
     end
 

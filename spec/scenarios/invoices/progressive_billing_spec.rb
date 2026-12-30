@@ -668,6 +668,13 @@ describe "Progressive billing invoices", :premium, transaction: false do
     end
   end
 
+  context "with a percentage coupon limited to the charge fee type and a tax" do
+    let(:coupon_applies_to) { {fee_types: ["charge"]} }
+
+    it_behaves_like "a subscription invoice taxed after the progressive billing credit and the coupon"
+    it_behaves_like "a progressive billing invoice taxed after the progressive billing credit and the coupon"
+  end
+
   context "with a percentage coupon limited to the billable metric and a tax" do
     let(:coupon_applies_to) { {billable_metric_codes: [billable_metric.code]} }
 

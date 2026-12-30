@@ -462,6 +462,35 @@ RSpec.describe PaymentProviderCustomers::StripeService do
       end
     end
 
+    context "when the customer is deleted while the event is processed" do
+      let(:payment_method) do
+        create(:payment_method, customer:, provider_method_id: payment_method_id)
+      end
+
+      before do
+        stripe_customer
+        payment_method
+
+        # The real lookup finds the link while the customer is kept, then the customer is deleted before it is loaded.
+        allow_any_instance_of(PaymentProviderCustomers::StripeCustomer).to receive(:customer).and_wrap_original do |original| # rubocop:disable RSpec/AnyInstance
+          Customer.find_by(id: customer.id)&.discard!
+          original.call
+        end
+      end
+
+      it "changes nothing" do
+        result = described_class.call(:delete_payment_method,
+          organization_id: organization.id,
+          stripe_customer_id: stripe_customer.provider_customer_id,
+          payment_method_id:)
+
+        expect(result).to be_success
+        expect(result.payment_method).to be_nil
+        expect(payment_method.reload).not_to be_discarded
+        expect(stripe_customer.reload.payment_method_id).to eq(payment_method_id)
+      end
+    end
+
     context "when customer is not found" do
       it "returns an empty result" do
         result = described_class.call(:delete_payment_method,

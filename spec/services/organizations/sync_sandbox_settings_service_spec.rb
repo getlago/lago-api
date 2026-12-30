@@ -30,6 +30,19 @@ RSpec.describe Organizations::SyncSandboxSettingsService do
     expect(result.sandbox_organization.reload.authentication_methods).to eq(%w[email_password google_oauth])
   end
 
+  context "when production is served from the usage buckets" do
+    let(:production) { create(:organization, :serving_realtime_usage, feature_flags: %w[realtime_usage]) }
+
+    before { freeze_time }
+
+    it "starts the sandbox's own ingestion, without serving it" do
+      expect(result.sandbox_organization.reload).to have_attributes(
+        realtime_usage_ingestion_started_at: Time.current,
+        realtime_usage_serving_starts_at: nil
+      )
+    end
+  end
+
   describe "SSO login methods of the sandbox" do
     let(:production) do
       create(:organization, premium_integrations: %w[okta], authentication_methods: %w[email_password okta])

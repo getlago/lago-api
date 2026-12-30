@@ -65,7 +65,8 @@ RSpec.describe Integrations::Anrok::UpdateService do
             body: {
               provider_config_key: "anrok",
               connection_id:,
-              credentials: {type: "API_KEY", apiKey: "123456789"}
+              credentials: {type: "API_KEY", apiKey: "123456789"},
+              tags: {organization_id: organization.id}
             }.to_json
           ).once
 

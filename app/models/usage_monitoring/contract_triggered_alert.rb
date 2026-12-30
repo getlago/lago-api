@@ -42,8 +42,9 @@ end
 #
 # Indexes
 #
-#  idx_on_contract_alert_id_57bb7b1808  (contract_alert_id)
-#  idx_on_organization_id_018fe27a33    (organization_id)
+#  idx_on_contract_alert_id_57bb7b1808                              (contract_alert_id)
+#  idx_on_organization_id_018fe27a33                                (organization_id)
+#  index_usage_monitoring_contract_triggered_alerts_on_contract_id  (contract_id)
 #
 # Foreign Keys
 #

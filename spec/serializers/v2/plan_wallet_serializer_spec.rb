@@ -120,8 +120,77 @@ describe V2::PlanWalletSerializer do
       create(:catalog_wallet_applied_tax, :plan_level, organization:, plan_wallet:, tax: create(:tax, organization:, deleted_at: Time.current))
     end
 
+    it "orders simultaneous tax links by descending ID with or without preloading" do
+      links = plan_wallet.applied_taxes.where(tax: [vat, gst]).order(id: :desc)
+      links.each { |link| link.update!(created_at: plan_wallet.created_at) }
+      expected = links.map { |link| V2::TaxSerializer.new(link.tax).serialize }
+
+      expect(described_class.new(plan_wallet, options).serialize[:taxes]).to eq(expected)
+      ActiveRecord::Associations::Preloader.new(records: [plan_wallet], associations: {applied_taxes: :tax}).call
+      expect(payload[:taxes]).to eq(expected)
+    end
+
+    it "keeps the same order when a webhook batch preloads taxes" do
+      ActiveRecord::Associations::Preloader.new(records: [plan_wallet], associations: {applied_taxes: :tax}).call
+
+      expect(payload[:taxes]).to eq([vat, gst].map { V2::TaxSerializer.new(it).serialize })
+    end
+
     it "embeds the kept taxes, the latest linked first" do
       expect(payload).to eq(flat_payload.merge(taxes: [vat, gst].map { V2::TaxSerializer.new(it).serialize }))
+    end
+  end
+
+  context "with the credit_allocations expansion" do
+    let(:options) { {includes: %i[credit_allocations]} }
+    let(:product) { create(:product, organization:, code: "gpu") }
+    let(:monthly_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "monthly_gpu",
+        credit_amount_cents: 10_000, priority: 10, billing_cycles: 3, created_at: 2.days.ago)
+    end
+    let(:refill_allocation) do
+      create(:plan_wallet_credit_allocation, :ongoing_balance, organization:, plan_wallet:, code: "refill",
+        credit_amount_cents: 5_000, priority: 20, threshold_amount_cents: 0, purchase_amount_cents: 0,
+        invoice_requires_successful_payment: false, created_at: 1.day.ago)
+    end
+    let(:deleted_allocation) do
+      create(:plan_wallet_credit_allocation, organization:, plan_wallet:, product:, code: "old_gpu", deleted_at: Time.current)
+    end
+    let(:allocations) { [monthly_allocation, refill_allocation, deleted_allocation] }
+
+    before { allocations }
+
+    it "embeds the kept credit allocations in the plan shape, newest first" do
+      expect(payload.except(:credit_allocations)).to eq(flat_payload)
+      expect(payload[:credit_allocations].map { it[:code] }).to eq(%w[refill monthly_gpu])
+      expect(payload[:credit_allocations].last).to eq(
+        lago_id: monthly_allocation.id,
+        lago_wallet_id: plan_wallet.id,
+        wallet_code: "ai_credits",
+        currency: "USD",
+        plan_code: "pro",
+        code: "monthly_gpu",
+        trigger: "billing_cycle",
+        product_code: "gpu",
+        product_filter_code: nil,
+        credit_amount: "100.00",
+        threshold_credits: nil,
+        purchase_amount_cents: nil,
+        invoice_requires_successful_payment: nil,
+        billing_cycles: 3,
+        priority: 10,
+        created_at: monthly_allocation.created_at.iso8601,
+        updated_at: monthly_allocation.updated_at.iso8601,
+        deleted_at: nil
+      )
+    end
+
+    context "when the wallet has no credit allocations" do
+      let(:allocations) { [] }
+
+      it "embeds an empty list" do
+        expect(payload).to eq(flat_payload.merge(credit_allocations: []))
+      end
     end
   end
 

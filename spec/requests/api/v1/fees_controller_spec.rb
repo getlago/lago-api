@@ -297,6 +297,21 @@ RSpec.describe Api::V1::FeesController do
       end
     end
 
+    context "with a cached count above the fees left", cache: :memory do
+      let(:params) { {page: 1, per_page: 2} }
+
+      before do
+        create_list(:fee, 2, subscription:, invoice: nil)
+        get_with_token(organization, "/api/v1/fees", params)
+        Fee.where(organization_id: organization.id).where.not(id: fee.id).update_all(deleted_at: Time.current, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+      end
+
+      it "counts again on a short page" do
+        subject
+        expect(json[:meta]).to include(total_count: 1, total_pages: 1, next_page: nil)
+      end
+    end
+
     context "with unknown params", cache: :memory do
       before do
         create(:fee, subscription:, invoice: nil)
@@ -304,15 +319,17 @@ RSpec.describe Api::V1::FeesController do
 
       it "ignores unknown params for caching" do
         # First request populates the cache
+        travel_to(Time.zone.parse("2026-12-15T10:00:00Z"))
         get_with_token(organization, "/api/v1/fees", page: 1, per_page: 1)
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
 
         # Add a third fee
         create(:fee, subscription:, invoice: nil)
 
         # Request with unknown param should return cached count (2), not fresh count (3)
+        travel(1.minute)
         get_with_token(organization, "/api/v1/fees", page: 1, per_page: 1, unknown_param: "value")
-        expect(json[:meta][:total_count]).to eq(2)
+        expect(json[:meta]).to include(total_count: 2, total_count_cached_at: "2026-12-15T10:00:00Z")
       end
     end
   end

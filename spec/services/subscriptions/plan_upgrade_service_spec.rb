@@ -141,6 +141,34 @@ RSpec.describe Subscriptions::PlanUpgradeService do
       end
     end
 
+    context "when the current subscription has connection overrides" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+
+      before do
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+      end
+
+      it "carries them over to the new subscription" do
+        expect(result).to be_success
+        expect(result.subscription.billing_object_connections).to match_array([
+          have_attributes(category: "payment", behavior: "specific", payment_provider_customer_id: gocardless.id),
+          have_attributes(category: "tax", behavior: "skip", payment_provider_customer_id: nil)
+        ])
+        expect(subscription.billing_object_connections.count).to eq(2)
+      end
+
+      context "when params provide connections" do
+        let(:params) { {name: subscription_name, connections: {}} }
+
+        it "does not carry them over" do
+          expect(result).to be_success
+          expect(result.subscription.billing_object_connections).to be_empty
+        end
+      end
+    end
+
     context "when the current subscription has a payment_term" do
       let(:subscription) do
         create(

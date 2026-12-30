@@ -64,6 +64,8 @@ end
 ENV["STRIPE_API_VERSION"] ||= "2020-08-27"
 # Factories use Faker URLs, which would otherwise be resolved over DNS.
 ENV["LAGO_WEBHOOK_ALLOW_PRIVATE_URLS"] ||= "true"
+# A thread has its own connection and does not see the rows of the example, which are not committed.
+ENV["LAGO_PARALLEL_THREADS_COUNT"] = "0"
 
 Sentry.init do |config|
   config.dsn = "https://fake@sentry.io/123"
@@ -189,7 +191,6 @@ RSpec.configure do |config|
     metadata = example.metadata
 
     ActiveJob::Base.queue_adapter.enqueued_jobs.clear
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
     # Like Rails.cache, auth attempts are not counted unless a spec sets a store, so that examples
     # do not share counters through the Redis.
     Auth::AttemptsThrottle.store = ActiveSupport::Cache::NullStore.new
@@ -201,18 +202,34 @@ RSpec.configure do |config|
         DatabaseCleaner[:active_record, db: Clickhouse::BaseRecord].clean_with(:deletion)
       end
     end
+  end
 
-    if metadata[:cache]
-      Rails.cache = if example.metadata[:cache].to_sym == :memory
-        ActiveSupport::Cache.lookup_store(:memory_store)
-      elsif metadata[:cache].to_sym == :null
-        ActiveSupport::Cache.lookup_store(:null_store)
-      elsif metadata[:cache].to_sym == :redis
-        ActiveSupport::Cache.lookup_store(:redis_cache_store)
-      else
-        raise "Unknown cache store: #{example.metadata[:cache]}"
-      end
+  config.around(:example, :cache) do |example|
+    previous_cache = Rails.cache
+    Rails.cache = case example.metadata[:cache].to_sym
+    when :memory
+      ActiveSupport::Cache.lookup_store(:memory_store)
+    when :null
+      ActiveSupport::Cache.lookup_store(:null_store)
+    when :redis
+      ActiveSupport::Cache.lookup_store(:redis_cache_store)
+    else
+      raise "Unknown cache store: #{example.metadata[:cache]}"
     end
+    example.run
+  ensure
+    Rails.cache = previous_cache
+  end
+
+  # Knapsack runs many files in one process: state set by one example must not reach the next file.
+  config.after { CurrentContext.reset }
+
+  # Restore the environment after each example, so a spec that changes a variable cannot leak it to the next file.
+  config.around do |example|
+    env = ENV.to_h
+    example.run
+  ensure
+    ENV.replace(env)
   end
 
   config.around do |example|

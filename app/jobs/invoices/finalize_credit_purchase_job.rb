@@ -6,7 +6,8 @@ module Invoices
 
     unique :until_executed, on_conflict: :log
 
-    retry_on BaseLockService::FailedToAcquireLock, ActiveRecord::StaleObjectError, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
+    retry_on BaseLockService::FailedToAcquireLock, ActiveRecord::StaleObjectError, ActiveRecord::Deadlocked,
+      attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
     retry_on Sequenced::SequenceError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
     def perform(invoice)

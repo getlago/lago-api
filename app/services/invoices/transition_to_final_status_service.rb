@@ -18,7 +18,7 @@ module Invoices
       # Tax pending matters because totals are not yet computed — falling through
       # would treat the invoice as zero-amount and finalize it prematurely.
       return result if invoice.subscription_gated? && (invoice.total_amount_cents.positive? || invoice.tax_pending?)
-      # A purchase is finalized only once it is paid.
+      # A purchase is finalized by Invoices::FinalizeCreditPurchaseService.
       return result if invoice.credit_purchase?
 
       if should_finalize_invoice?

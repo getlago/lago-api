@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
     described_class.call(organization:, billable_metrics:, dimension_keys:, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "sum_agg", field_name: "value") }
   let(:billable_metrics) { [billable_metric] }
   let(:dimension_keys) { nil }
@@ -337,7 +337,7 @@ RSpec.describe RealtimeUsage::Reports::BillableMetricsService, clickhouse: {clea
     end
 
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
     end
     let(:external_subscription_id) { nil }
     let(:product) { create(:product, organization:, billable_metric:) }

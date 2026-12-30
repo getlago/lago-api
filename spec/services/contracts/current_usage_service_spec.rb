@@ -557,6 +557,18 @@ RSpec.describe Contracts::CurrentUsageService do
         expect(result.rate_card_usages.sole.contract_rate_card).to eq(contract_rate_card)
       end
     end
+
+    context "when the newer version is billed in advance" do
+      let(:new_rate_card) { create(:rate_card, :advance, organization:, product:, currency: "EUR") }
+
+      context "when only arrears cards are asked for" do
+        subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, arrears_only: true) }
+
+        it "does not fall back to the superseded arrears version" do
+          expect(result.rate_card_usages).to eq([])
+        end
+      end
+    end
   end
 
   context "when pricing one card with a competing product filter" do
@@ -790,6 +802,44 @@ RSpec.describe Contracts::CurrentUsageService do
     end
   end
 
+  context "with cards billed in advance" do
+    let(:fixed_advance_rate_card) do
+      create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:), currency: "EUR")
+    end
+    let(:hidden_advance_rate_card) do
+      create(:rate_card, :advance, organization:, product: create(:product, :metered, organization:, billable_metric:),
+        display_on_invoice: false, currency: "EUR")
+    end
+    let(:recurring_advance_rate_card) do
+      recurring_metric = create(:sum_billable_metric, :recurring, organization:)
+      create(:rate_card, :advance, organization:, product: create(:product, :metered, organization:, billable_metric: recurring_metric),
+        currency: "EUR")
+    end
+    let(:priced_cards) { result.rate_card_usages.map { |usage| usage.contract_rate_card.rate_card } }
+
+    before do
+      [fixed_advance_rate_card, hidden_advance_rate_card, recurring_advance_rate_card].each do |advance_rate_card|
+        create(:contract_rate_card, organization:, contract:, rate_card: advance_rate_card, units: 1,
+          effective_date:, billing_anchor_date: Date.new(2027, 1, 1))
+        create(:rate_card_rate, organization:, rate_card: advance_rate_card, effective_from: Time.zone.parse("2027-01-01"),
+          rate_properties: {"amount" => "10"})
+      end
+    end
+
+    it "prices every card" do
+      expect(priced_cards).to match_array([rate_card, fixed_advance_rate_card, hidden_advance_rate_card, recurring_advance_rate_card])
+    end
+
+    context "when only arrears cards are asked for" do
+      subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, arrears_only: true) }
+
+      it "prices the arrears card alone" do
+        expect(priced_cards).to eq([rate_card])
+        expect(result).to have_attributes(amount_cents: 200, total_amount_cents: 200)
+      end
+    end
+  end
+
   context "without a rate" do
     let(:rate) { nil }
 
@@ -832,6 +882,18 @@ RSpec.describe Contracts::CurrentUsageService do
     it "applies the customer taxes" do
       expect(result.rate_card_usages.sole.fees.sole).to have_attributes(taxes_amount_cents: 40)
       expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 40, total_amount_cents: 240)
+    end
+
+    context "with instant billing and a taxed plan" do
+      let(:billing_timing) { :advance }
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2027-01-01")) }
+
+      it "applies the plan tax before the customer tax" do
+        create(:plan_applied_tax, organization:, plan: nil, catalog_plan:, tax: create(:tax, organization:, rate: 50))
+
+        expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 200 * 50 / 100)
+      end
     end
   end
 
@@ -916,6 +978,29 @@ RSpec.describe Contracts::CurrentUsageService do
         end
 
         include_examples "an incomplete tax response"
+      end
+    end
+
+    context "when spying on the provider draft call" do
+      before do
+        allow(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to receive(:call).and_call_original
+      end
+
+      it "asks the provider for an exact answer" do
+        result
+
+        expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
+          .with(hash_including(reuse_tax_rates: false))
+      end
+
+      context "when cached tax rates may be reused" do
+        subject(:result) { described_class.call!(contract:, timestamp:, apply_taxes:, filters:, reuse_tax_rates: true) }
+
+        it "passes the reuse to the provider draft call" do
+          expect(result).to have_attributes(amount_cents: 200, taxes_amount_cents: 17, total_amount_cents: 217)
+          expect(Integrations::Aggregator::Taxes::Invoices::CreateDraftService).to have_received(:call)
+            .with(hash_including(reuse_tax_rates: true))
+        end
       end
     end
 
@@ -1059,6 +1144,64 @@ RSpec.describe Contracts::CurrentUsageService do
       end
     end
 
+    context "when transient provider errors are left to the caller" do
+      subject(:result) do
+        described_class.call(contract:, timestamp:, apply_taxes:, filters:, rescue_tax_provider_errors: false)
+      end
+
+      context "when the provider does not answer in time" do
+        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+
+        it "raises the transient error" do
+          expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+      end
+
+      context "when the provider's request limit is reached" do
+        before do
+          stub_request(:post, endpoint).to_return(status: 429, body: {error: {code: "SSS_REQUEST_LIMIT_EXCEEDED"}}.to_json)
+        end
+
+        it "raises the request limit error" do
+          expect { result }.to raise_error(Integrations::Aggregator::RequestLimitError)
+        end
+      end
+
+      context "when the provider throttles the request" do
+        before do
+          allow(Throttling).to receive(:for).with(:anrok).and_return(instance_double(Throttling::Base, check: false))
+        end
+
+        it "raises the throttling error" do
+          expect { result }.to raise_error(BaseService::ThrottlingError)
+        end
+      end
+
+      context "when untaxed usage is also accepted on a provider failure" do
+        subject(:result) do
+          described_class.call(contract:, timestamp:, apply_taxes:, filters:, rescue_tax_provider_errors: false, untaxed_on_provider_failure: true)
+        end
+
+        before { stub_request(:post, endpoint).to_raise(Net::ReadTimeout) }
+
+        it "raises the transient error" do
+          expect { result }.to raise_error(Integrations::Aggregator::TimeoutError)
+        end
+      end
+
+      context "when the provider cannot resolve the taxes" do
+        before do
+          stub_request(:post, endpoint)
+            .to_return(body: File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/failure_response.json")))
+        end
+
+        it "returns a failure of the provider" do
+          expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+          expect(result.error).to have_attributes(third_party: "anrok", error_message: "taxDateTooFarInFuture: Service failure")
+        end
+      end
+    end
+
     context "when untaxed usage is accepted on a provider failure" do
       subject(:result) { described_class.call(contract:, timestamp:, apply_taxes:, untaxed_on_provider_failure: true, filters:) }
 
@@ -1116,6 +1259,79 @@ RSpec.describe Contracts::CurrentUsageService do
       expect(usage.fees.sole).to have_attributes(fee_type: "product", units: 3, amount_cents: 3000)
     end
 
+    context "with mid-cycle seat changes" do
+      let(:units) { 8 }
+      let(:timestamp) { Time.utc(2027, 2, 20) }
+      let(:rate_card) { create(:rate_card, organization:, product:, billing_timing:, currency: "EUR", proration: true) }
+
+      def record_change(quantity, day)
+        create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, units: quantity,
+          action_type: "reconcile_advance_coverage", billing_at: Time.utc(2027, 2, day), target_cycle_started_at: Time.utc(2027, 2, 1))
+      end
+
+      it "shows the active arrears seats and prices the window using time-weighted units" do
+        record_change(4, 15)
+        usage = result.rate_card_usages.sole
+        expect(usage).to have_attributes(units: 4, amount_cents: 6_000)
+        expect(usage.fees.sole.units).to eq(6) # Half of February at 8, half at 4.
+      end
+
+      context "when the seats are paid in advance" do
+        let(:billing_timing) { :advance }
+
+        before do
+          create(:billing_operation, :with_plan, organization:, customer:, contract_rate_card:, action_type: "renew_fixed_advance",
+            billing_at: Time.utc(2027, 2, 1), target_cycle_started_at: Time.utc(2027, 2, 1))
+        end
+
+        it "counts a pending increase only once when viewing usage before termination" do
+          record_change(10, 15)
+          ended_at = Time.utc(2027, 2, 22)
+          contract.update!(status: :terminated, terminated_at: ended_at)
+          BillingOperations::TerminateService.call!(contract:, timestamp: ended_at)
+
+          # 8 units for 21 days and another 2 for 7 days, at 1000 cents per 28 days.
+          expect(result.rate_card_usages.sole).to have_attributes(units: 10, amount_cents: 6_500)
+        end
+
+        it "excludes late-payment renewals from prepaid coverage and current usage" do
+          late_payment = create(:billing_operation, organization:, customer:, contract_rate_card:, reason: :late_payment,
+            billing_at: Time.utc(2027, 1, 31), target_cycle_started_at: Time.utc(2027, 2, 1))
+          late_payment.segments.create!(organization:, position: 0, rate_card_rate: rate,
+            started_at: Time.utc(2027, 2, 1), ended_at: Time.utc(2027, 3, 1), proration_ratio: 1, units: 50)
+
+          change = record_change(10, 15)
+          expect(change.segments.sole.prepaid_units).to eq(8)
+          expect(result.rate_card_usages.sole).to have_attributes(units: 10, amount_cents: 9_000)
+        end
+
+        context "with a price change before the increase" do
+          let(:rate) do
+            create(:rate_card_rate, organization:, rate_card:, effective_from: Time.utc(2027, 2, 15), rate_properties: {"amount" => "20"})
+            super()
+          end
+
+          it "adds the extra seats only to the segment with the new price" do
+            record_change(10, 18)
+            usage = result.rate_card_usages.sole
+            first, second = usage.segments
+            expect(first.fees.map { [it.units, it.amount_cents] }).to eq([[8, 4_000]])
+            expect(second.fees.map { [it.units, it.amount_cents] }).to eq([[8, 8_000], [2, 1_571]])
+            expect(usage).to have_attributes(units: 10, amount_cents: 13_571)
+          end
+        end
+
+        it "shows the active seats and prices only the additional coverage" do
+          record_change(10, 15)
+          record_change(5, 17)
+          record_change(10, 22)
+          usage = result.rate_card_usages.sole
+          expect(usage).to have_attributes(units: 5, amount_cents: 9_000) # 8 × €10 plus 2 × €10 for half the month.
+          expect(usage.segments.sole.units).to eq(5)
+        end
+      end
+    end
+
     context "with a mid-cycle price change and proration" do
       let(:timestamp) { Time.zone.parse("2027-02-20") }
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", proration: true) }
@@ -1128,6 +1344,7 @@ RSpec.describe Contracts::CurrentUsageService do
       it "prices both slices without changing their coverage or proration" do
         usage = result.rate_card_usages.sole
 
+        expect(usage.units).to eq(3)
         expect(usage.fees.map(&:amount_cents)).to eq([1500, 3000]) # 3 units * €10 or €20 * 14 / 28 days.
         expect(usage.fees.map { it.properties.values_at("from_datetime", "to_datetime") }).to eq([
           [Time.zone.parse("2027-02-01").iso8601(6), BillingSegment.inclusive_end(Time.zone.parse("2027-02-15")).iso8601(6)],
@@ -1187,6 +1404,7 @@ RSpec.describe Contracts::CurrentUsageService do
           units: 4, effective_date: Date.new(2027, 1, 1), billing_anchor_date: Date.new(2027, 1, 1))
         create(:rate_card_rate, organization:, rate_card: second_rate_card,
           effective_from: Time.zone.parse("2027-01-01"), rate_properties: {"amount" => "10"})
+        allow(Billing::RateCards::BuildScheduleService).to receive(:call!).and_call_original
       end
 
       it "loads all card units in one query" do
@@ -1197,6 +1415,11 @@ RSpec.describe Contracts::CurrentUsageService do
 
         expect(result.rate_card_usages.size).to eq(2)
         expect(statements.grep(/FROM "contract_rate_cards_terms"/i).size).to eq(1)
+      end
+
+      it "builds each card's schedule once" do
+        expect(result.rate_card_usages.size).to eq(2)
+        expect(Billing::RateCards::BuildScheduleService).to have_received(:call!).twice
       end
     end
   end
@@ -1414,7 +1637,7 @@ RSpec.describe Contracts::CurrentUsageService do
     let(:contract_usage_duration) { Yabeda.realtime_usage.contract_usage_duration }
     let(:report_bucket_served_segments) { true }
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: %w[product_catalog realtime_usage])
     end
 
     def create_bucket(bucket:, units:)

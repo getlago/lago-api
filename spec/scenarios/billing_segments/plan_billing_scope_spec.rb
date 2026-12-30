@@ -3,11 +3,12 @@
 require "rails_helper"
 
 describe "Plan billing scope is inherited and can be overridden before activation" do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
-  let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
-  let(:product) { create(:product, :fixed, :standalone, organization:) }
-  let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "arrears", proration: true) }
-  let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+  let_it_be(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let_it_be(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }
+  let_it_be(:product) { create(:product, :fixed, :standalone, organization:) }
+  let_it_be(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "arrears", proration: true) }
+  let_it_be(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
+
   let(:contract) { organization.contracts.find_by!(external_id: "scope-contract") }
   let(:card) { contract.applied_rate_cards.sole }
   let(:plan_scope) { "segment" }

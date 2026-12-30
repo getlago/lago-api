@@ -33,6 +33,8 @@ module Mutations
         ::AiConversations::StreamJob.perform_later(ai_conversation:, message:)
 
         ai_conversation
+      rescue ActiveJob::Uniqueness::JobNotUnique
+        validation_error(messages: {base: ["answer_in_progress"]})
       end
     end
   end

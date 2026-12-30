@@ -11,8 +11,8 @@ RSpec.describe Entitlement::PlanEntitlementsQuery do
   let(:new_row) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: create(:feature, organization:), created_at: 1.day.ago) }
 
   before do
-    old_row
     new_row
+    old_row
     discarded = create(:feature, organization:)
     create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: discarded)
     discarded.discard!
@@ -22,6 +22,15 @@ RSpec.describe Entitlement::PlanEntitlementsQuery do
   it "returns the entitlements of the catalog plan whose feature is kept" do
     expect(result).to be_success
     expect(result.entitlements).to match_array([old_row, new_row])
+  end
+
+  context "with a page" do
+    subject(:result) { described_class.call(organization:, pagination: {page: 2, limit: 1}, filters: {catalog_plan_id: catalog_plan.id}) }
+
+    it "returns the page of the list, newest first" do
+      expect(result.entitlements).to eq([old_row])
+      expect(result.entitlements.total_count).to eq(2)
+    end
   end
 
   context "with a cursor" do

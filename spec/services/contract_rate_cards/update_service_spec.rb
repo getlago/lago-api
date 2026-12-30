@@ -5,13 +5,11 @@ require "rails_helper"
 RSpec.describe ContractRateCards::UpdateService do
   subject(:result) { described_class.call(contract_rate_card:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:) }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:) }
   let(:contract) { create(:contract, :pending, organization:, customer:) }
   let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, units: 5, billing_scope: "segment") }
   let(:params) { {units: "20"} }
-
-  before { allow(Utils::ActivityLog).to receive(:produce).and_call_original }
 
   it "replaces all unit rows while the contract is pending" do
     expect(result).to be_success
@@ -103,11 +101,7 @@ RSpec.describe ContractRateCards::UpdateService do
   it "publishes contract_rate_card.updated with the post-write hierarchy" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      contract_rate_card,
-      "contract_rate_card.updated",
-      after_commit: true
-    )
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
   end
 
   context "when the submitted units are unchanged" do
@@ -115,7 +109,7 @@ RSpec.describe ContractRateCards::UpdateService do
 
     it "publishes the update even when its serialized state is unchanged" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
-      expect(Utils::ActivityLog).to have_received(:produce).with(contract_rate_card, "contract_rate_card.updated", after_commit: true)
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
     end
   end
 

@@ -5,20 +5,13 @@ require "rails_helper"
 RSpec.describe ContractRateCards::CreateService do
   subject(:result) { described_class.call(contract:, params:) }
 
-  let(:organization) { create(:organization) }
-  let(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:organization) { create(:organization) }
+  let_it_be(:customer) { create(:customer, organization:, currency: "EUR") }
+  let_it_be(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
+
   let(:catalog_plan) { nil }
   let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:) }
-  let(:rate_card) { create(:rate_card, organization:, currency: "EUR") }
   let(:params) { {rate_card_code: rate_card.code, units: "10"} }
-
-  let(:activity_log_calls) { [] }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce) do |*args, **kwargs, &block|
-      activity_log_calls << {args:, kwargs:, block:}
-    end
-  end
 
   it "attaches the rate card with a default terminal phase" do
     expect(result).to be_success
@@ -163,14 +156,8 @@ RSpec.describe ContractRateCards::CreateService do
     end
 
     card = result.contract_rate_card
-    expect(Utils::ActivityLog).to have_received(:produce).with(
-      card,
-      "contract_rate_card.created",
-      after_commit: true
-    )
-    activity_call = activity_log_calls.find { |call| call[:args] == [card, "contract_rate_card.created"] }
-    expect(activity_call.fetch(:block)).to be_a(Proc)
-    expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
+    expect(Utils::ActivityLog).to have_produced("contract_rate_card.created").with(card).after_commit
+    expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
   end
 
   context "when a billing_anchor_date is provided" do
@@ -205,12 +192,8 @@ RSpec.describe ContractRateCards::CreateService do
 
     it "emits only the owning card pair for nested phase creation" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(1).times
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        result.contract_rate_card,
-        "contract_rate_card.created",
-        after_commit: true
-      )
-      expect(Utils::ActivityLog).not_to have_received(:produce).with(anything, "contract_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.created").with(result.contract_rate_card).after_commit
+      expect(Utils::ActivityLog).not_to have_produced("contract_rate_card.updated")
     end
   end
 
@@ -588,6 +571,30 @@ RSpec.describe ContractRateCards::CreateService do
     it "returns a not found failure" do
       expect(result).not_to be_success
       expect(result.error.resource).to eq("rate_card")
+    end
+  end
+
+  context "when the contract stores another currency than its customer's" do
+    let(:contract) { create(:contract, :pending, organization:, customer:, currency: "USD") }
+
+    it "accepts only cards in the contract's currency" do
+      usd_card = create(:rate_card, organization:, currency: "USD")
+
+      expect(described_class.call(contract:, params: {rate_card_code: usd_card.code})).to be_success
+      expect(described_class.call(contract:, params: {rate_card_code: rate_card.code}).error.messages)
+        .to eq(currency: ["currency_does_not_match"])
+    end
+  end
+
+  context "when the contract's currency changed since it was loaded" do
+    let(:contract) { create(:contract, :pending, organization:, customer:, currency: "EUR") }
+
+    before { Contract.find(contract.id).update!(currency: "USD") }
+
+    it "compares the card with the current currency" do
+      expect(result).not_to be_success
+      expect(result.error.messages).to eq(currency: ["currency_does_not_match"])
+      expect(contract.applied_rate_cards.reload).to be_empty
     end
   end
 

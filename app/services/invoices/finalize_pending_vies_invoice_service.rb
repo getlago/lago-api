@@ -20,13 +20,19 @@ module Invoices
       end
       return result if customer.vies_check_in_progress?
 
-      settles_at_finalization = invoice.credit_purchase_settles_at_finalization?
+      finalizes_before_payment = invoice.credit_purchase_finalizes_before_payment?
 
       ActiveRecord::Base.transaction do
-        invoice.issuing_date = issuing_date
-        invoice.payment_due_date = payment_due_date
+        if invoice.contract?
+          invoice.lock!
+          next unless invoice.pending? && invoice.tax_pending?
 
-        Invoices::ComputeAmountsFromFees.call(invoice:)
+          invoice.preload_contract_fee_taxes
+          Credits::ApplyWalletsService.call!(invoice:, before_tax: true)
+        end
+        invoice.assign_finalization_dates
+
+        Invoices::ComputeAmountsFromFees.call!(invoice:)
         # The purchase builder applied the contract's sections; this service only adds more.
         Invoices::ApplyInvoiceCustomSectionsService.call(invoice:) unless invoice.credit_purchase?
 
@@ -41,20 +47,22 @@ module Invoices
         Invoices::TransitionToFinalStatusService.call(invoice:)
 
         invoice.save!
-        Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if settles_at_finalization
+        Invoices::FinalizeCreditPurchaseJob.perform_after_commit(invoice) if finalizes_before_payment
         invoice.reload
 
         result.invoice = invoice
       end
 
+      return result unless result.invoice
+
       if invoice.gated?
-        # A purchase that settles at finalization requests its payment once finalized.
-        after_commit { create_payment } unless settles_at_finalization
+        # A purchase finalized before its payment requests it once finalized.
+        after_commit { create_payment } unless finalizes_before_payment
       elsif invoice.finalized?
         after_commit do
           SendWebhookJob.perform_later(webhook_type, invoice)
           Utils::ActivityLog.produce(invoice, webhook_type)
-          GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+          GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           create_payment
@@ -85,23 +93,6 @@ module Invoices
       @customer ||= invoice.customer
     end
 
-    def issuing_date
-      @issuing_date ||= if issuing_date_keep_anchor?
-        invoice.issuing_date
-      else
-        Time.current.in_time_zone(customer.applicable_timezone).to_date
-      end
-    end
-
-    def issuing_date_keep_anchor?
-      invoice.invoice_subscriptions.first&.recurring? &&
-        customer.applicable_subscription_invoice_issuing_date_adjustment == "keep_anchor"
-    end
-
-    def payment_due_date
-      @payment_due_date ||= invoice.snapshotted_payment_term.due_date_for(issuing_date)
-    end
-
     def should_create_credit_note_credit?
       invoice.applies_customer_credits?
     end
@@ -123,11 +114,6 @@ module Invoices
     def create_applied_prepaid_credit
       prepaid_credit_result = Credits::ApplyWalletsService.call!(invoice:)
       invoice.total_amount_cents -= prepaid_credit_result.prepaid_credit_amount_cents
-    end
-
-    def should_deliver_email?
-      License.premium? &&
-        invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def webhook_type

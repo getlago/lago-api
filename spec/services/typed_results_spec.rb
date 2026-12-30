@@ -34,6 +34,16 @@ RSpec.describe TypedResults do
     end
   end
 
+  describe ".declares?" do
+    it "returns true for a method declared in RESULTS" do
+      expect(service_class.declares?(:with_kwargs)).to be(true)
+    end
+
+    it "returns false for a method not declared in RESULTS" do
+      expect(service_class.declares?(:unknown)).to be(false)
+    end
+  end
+
   describe ".call" do
     it "routes to the target method and returns the declared typed Result" do
       result = service_class.call(:with_kwargs, base: 3, multiplier: 4)

@@ -26,6 +26,7 @@ end
 #
 # Indexes
 #
+#  index_payment_provider_customers_on_customer_id           (customer_id)
 #  index_payment_provider_customers_on_customer_id_and_code  (customer_id,code) UNIQUE WHERE (deleted_at IS NULL)
 #  index_payment_provider_customers_on_customer_id_and_type  (customer_id,type) UNIQUE WHERE (deleted_at IS NULL)
 #  index_payment_provider_customers_on_customer_id_default   (customer_id) UNIQUE WHERE (is_default AND (deleted_at IS NULL))

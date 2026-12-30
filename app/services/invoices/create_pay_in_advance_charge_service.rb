@@ -68,7 +68,7 @@ module Invoices
       unless invoice.closed?
         deliver_webhooks
         Utils::ActivityLog.produce(invoice, "invoice.created")
-        GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+        GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
         Invoices::Payments::CreateService.call_async(invoice:)
@@ -133,7 +133,8 @@ module Invoices
         invoice_id: result.invoice_id,
         billing_entity: billing_context.applicable_billing_entity,
         purchase_order_number: billing_context.purchase_order_number,
-        subscription: billing_context.subscription
+        subscription: billing_context.subscription,
+        connections: billing_context.connection_snapshot
       ) do |invoice|
         create_invoice_subscription(invoice:) if billing_context.subscription?
       end
@@ -160,10 +161,6 @@ module Invoices
 
     def deliver_fee_webhooks
       invoice.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
-    end
-
-    def should_deliver_email?
-      License.premium? && invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
 
     def should_create_applied_prepaid_credit?

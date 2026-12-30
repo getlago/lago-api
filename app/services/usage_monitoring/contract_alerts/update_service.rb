@@ -7,7 +7,7 @@ module UsageMonitoring
 
       Result = BaseResult[:alert]
 
-      UNCHANGEABLE_FIELDS = %i[code alert_type scope].freeze
+      UNCHANGEABLE_FIELDS = %i[code alert_type scope window].freeze
 
       def initialize(alert:, params:)
         @alert = alert

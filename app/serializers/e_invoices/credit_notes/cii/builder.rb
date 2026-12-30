@@ -49,7 +49,7 @@ module EInvoices
 
       def monetary_summation_amounts
         Cii::MonetarySummation::Amounts.new(
-          line_total_amount: -Money.new(credit_note.items.sum(:precise_amount_cents)),
+          line_total_amount: -line_total,
           charges_amount: Money.new(allowances),
           tax_basis_amount: -Money.new(credit_note.sub_total_excluding_taxes_amount),
           tax_amount: -Money.new(credit_note.taxes_amount),
@@ -68,7 +68,7 @@ module EInvoices
           billed_quantity: -item.fee.units,
           category_code: category,
           rate_percent: (category != O_CATEGORY) ? item.fee.taxes_rate : nil,
-          line_total_amount: Money.new(-item.precise_amount_cents)
+          line_total_amount: Money.new(-line_amount_cents(item))
         )
       end
     end

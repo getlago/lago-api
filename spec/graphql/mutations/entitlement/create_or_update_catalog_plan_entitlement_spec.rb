@@ -13,19 +13,19 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
     )
   end
 
+  let_it_be(:organization) { create(:organization, feature_flags: %w[product_catalog]) }
+  let_it_be(:membership) { create(:membership, organization:) }
+  let_it_be(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
+  let_it_be(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer", created_at: 2.days.ago) }
+  let_it_be(:privilege2) { create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer", created_at: 1.day.ago) }
+  let_it_be(:other_feature) { create(:feature, organization:, code: "sso") }
+  let_it_be(:other_privilege) { create(:privilege, organization:, feature: other_feature, code: "provider", value_type: "string") }
+
   let(:required_permission) { "plans:update" }
-  let(:organization) { create(:organization, feature_flags:) }
-  let(:feature_flags) { %w[product_catalog] }
-  let(:membership) { create(:membership, organization:) }
   let(:catalog_plan) { create(:catalog_plan, organization:) }
-  let(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
-  let(:privilege) { create(:privilege, organization:, feature:, code: "max", value_type: "integer", created_at: 2.days.ago) }
-  let(:privilege2) { create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer", created_at: 1.day.ago) }
   let(:select_privilege) do
     create(:privilege, organization:, feature:, code: "reset", value_type: "select", config: {select_options: %w[email slack]})
   end
-  let(:other_feature) { create(:feature, organization:, code: "sso") }
-  let(:other_privilege) { create(:privilege, organization:, feature: other_feature, code: "provider", value_type: "string") }
   let(:other_entitlement) { create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: other_feature) }
   let(:other_value) { create(:entitlement_value, organization:, entitlement: other_entitlement, privilege: other_privilege, value: "okta") }
   let(:privileges) { [{privilegeCode: "max", value: "50"}, {privilegeCode: "max_admins", value: "3"}] }
@@ -52,10 +52,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   end
 
   before do
-    privilege
-    privilege2
     other_value
-    allow(Utils::ActivityLog).to receive(:produce).and_call_original
   end
 
   it_behaves_like "requires current user"
@@ -86,12 +83,11 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
       expect(sent_webhooks).to eq(["plan_entitlement.created"])
       expect(SendWebhookJob).to have_been_enqueued.with("plan_entitlement.created", entitlement)
       values = [{privilege_code: "max_admins", value: 3}, {privilege_code: "max", value: 50}]
-      expect(Utils::ActivityLog).to have_received(:produce).with(
-        entitlement, "plan_entitlement.created", after_commit: true,
+      expect(Utils::ActivityLog).to have_produced("plan_entitlement.created").with(entitlement).after_commit.with_options(
         changes: {"values" => [nil, values]},
         activity_object: hash_including(lago_id: entitlement.id, feature_code: "seats", values:)
       ).once
-      expect(Utils::ActivityLog).to have_received(:produce).once
+      expect(Utils::ActivityLog).to have_produced.once
     end
   end
 
@@ -133,7 +129,7 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
           {"code" => "max", "value" => "50", "valueType" => "integer"}
         ])
         expect(catalog_plan.entitlements.where(feature:)).to eq([entitlement])
-        expect(Utils::ActivityLog).not_to have_received(:produce)
+        expect(Utils::ActivityLog).not_to have_produced
       end
     end
 
@@ -287,7 +283,15 @@ RSpec.describe Mutations::Entitlement::CreateOrUpdateCatalogPlanEntitlement do
   end
 
   context "when the organization is not on the product catalog", product_catalog: false do
-    let(:feature_flags) { [] }
+    let(:organization) { create(:organization, feature_flags: []) }
+    let(:membership) { create(:membership, organization:) }
+    let(:feature) { create(:feature, organization:, code: "seats", name: "Seats") }
+    let(:other_value) { nil }
+
+    before do
+      create(:privilege, organization:, feature:, code: "max", value_type: "integer")
+      create(:privilege, organization:, feature:, code: "max_admins", value_type: "integer")
+    end
 
     it "returns a feature unavailable error and writes nothing" do
       expect(execution["errors"].first.dig("extensions", "code")).to eq("feature_unavailable")

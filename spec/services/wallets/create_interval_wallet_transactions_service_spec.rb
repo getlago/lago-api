@@ -70,6 +70,42 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
       end
     end
 
+    context "when the organization is pending deletion" do
+      let(:interval) { :weekly }
+      let(:current_date) do
+        DateTime.parse("20 Jun 2022").prev_occurring(created_at.strftime("%A").downcase.to_sym)
+      end
+      let(:closed_customer) { create(:customer, organization: create(:organization, deletion_requested_at: Time.current)) }
+      let(:wallet) do
+        create(:wallet, customer: closed_customer, created_at:, credits_ongoing_balance: 50, paid_top_up_min_amount_cents: 200_00)
+      end
+
+      it "does not top up its wallets" do
+        travel_to(current_date) do
+          expect { create_interval_transactions_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
+    end
+
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:interval) { :weekly }
+      let(:current_date) do
+        DateTime.parse("20 Jun 2022").prev_occurring(created_at.strftime("%A").downcase.to_sym)
+      end
+      let(:closed_customer) { create(:customer, organization: create(:organization, :deactivated)) }
+      let(:wallet) do
+        create(:wallet, customer: closed_customer, created_at:, credits_ongoing_balance: 50, paid_top_up_min_amount_cents: 200_00)
+      end
+
+      it "does not top up its wallets" do
+        travel_to(current_date) do
+          expect { create_interval_transactions_service.call }.not_to have_enqueued_job(WalletTransactions::CreateJob)
+        end
+      end
+    end
+
     context "when recurring transactions should be created weekly" do
       let(:interval) { :weekly }
 
@@ -613,6 +649,46 @@ RSpec.describe Wallets::CreateIntervalWalletTransactionsService do
                 }
               )
             )
+        end
+      end
+    end
+
+    context "when rule has connection overrides" do
+      let(:interval) { :weekly }
+      let(:current_date) do
+        DateTime.parse("20 Jun 2022").prev_occurring(created_at.strftime("%A").downcase.to_sym)
+      end
+      let(:gocardless) { create(:gocardless_customer, customer:, organization: customer.organization, code: "gocardless_eu") }
+
+      before do
+        # The default organization is a frozen let_it_be record.
+        Organization.find(customer.organization_id).enable_feature_flag!(:multi_connection)
+        create(:billing_object_connection, owner: recurring_transaction_rule, organization: customer.organization,
+          category: :payment, behavior: :specific, payment_provider_customer: gocardless)
+      end
+
+      it "forwards them as connections params to the job" do
+        travel_to(current_date) do
+          create_interval_transactions_service.call
+
+          expect(WalletTransactions::CreateJob).to have_been_enqueued
+            .with(
+              organization_id: customer.organization_id,
+              params: hash_including(connections: {payment: {code: "gocardless_eu"}})
+            )
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { Organization.find(customer.organization_id).disable_feature_flag!(:multi_connection) }
+
+        it "does not forward them" do
+          travel_to(current_date) do
+            create_interval_transactions_service.call
+
+            expect(WalletTransactions::CreateJob).to have_been_enqueued
+              .with(organization_id: customer.organization_id, params: hash_excluding(:connections))
+          end
         end
       end
     end

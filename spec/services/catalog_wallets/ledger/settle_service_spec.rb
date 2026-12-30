@@ -5,9 +5,11 @@ require "rails_helper"
 describe CatalogWallets::Ledger::SettleService do
   subject(:result) { described_class.call(wallet_transaction:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags:) }
+  let(:feature_flags) { %w[product_catalog catalog_wallets] }
 
-  let(:wallet) { create(:catalog_wallet, organization:, balance_cents: 5_000) }
+  let(:contract) { create(:contract, organization:, updated_at: 1.day.ago) }
+  let(:wallet) { create(:catalog_wallet, organization:, customer: contract.customer, contract:, balance_cents: 5_000) }
   let(:wallet_transaction) do
     create(:catalog_wallet_transaction, :pending, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000)
   end
@@ -26,6 +28,16 @@ describe CatalogWallets::Ledger::SettleService do
     end
   end
 
+  it "reports settlement of an existing entry after commit" do
+    expect { result }.to have_enqueued_job_after_commit(SendWebhookJob)
+      .with("contract_wallet_transaction.updated", wallet_transaction, anything)
+  end
+
+  it "reports creation when a new entry settles immediately" do
+    expect { described_class.call(wallet_transaction:, new_entry: true) }.to have_enqueued_job_after_commit(SendWebhookJob)
+      .with("contract_wallet_transaction.created", wallet_transaction, anything)
+  end
+
   it "raises the balance by the entry's credit" do
     expect { result }.to change { wallet.reload.balance_cents }.from(5_000).to(15_000)
   end
@@ -34,14 +46,47 @@ describe CatalogWallets::Ledger::SettleService do
     expect { result }.not_to change { wallet.reload.ongoing_balance_cents }.from(0)
   end
 
-  it "checks the top-up threshold once the transaction commits" do
+  it "flags the contract and enqueues its refresh once the transaction commits" do
     ApplicationRecord.transaction do
       result
 
-      expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
+      expect(CatalogWallets::RefreshJob).not_to have_been_enqueued
     end
 
-    expect(CatalogWallets::ThresholdTopUpService).to have_received(:call).with(wallet:).once
+    expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    expect(CatalogWallets::RefreshJob).to have_been_enqueued.with(contract, wallet_ids: [wallet.id]).once
+  end
+
+  it "leaves the top-up threshold check to the refresh" do
+    result
+
+    expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+  end
+
+  it "keeps the contract's updated_at and adds no version", versioning: true do
+    expect { result }.not_to change { [contract.reload.updated_at, contract.versions.count] }
+  end
+
+  context "when the contract is already flagged" do
+    let(:contract) { create(:contract, organization:, awaiting_wallet_refresh: true) }
+
+    it "keeps the flag and enqueues its refresh again" do
+      expect { result }.to have_enqueued_job(CatalogWallets::RefreshJob).with(contract, wallet_ids: [wallet.id])
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
+    end
+  end
+
+  context "when the catalog_wallets flag is off" do
+    let(:feature_flags) { %w[product_catalog] }
+
+    it "neither flags the contract nor enqueues its refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(result).to be_success
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
+    end
   end
 
   context "when the entry is loaded without its wallet" do
@@ -51,11 +96,22 @@ describe CatalogWallets::Ledger::SettleService do
 
     before { loaded_transaction }
 
-    it "takes the customer lock without loading the customer" do
-      statements = capture_sql { result }
+    context "when the endpoint only listens for creations" do
+      before { organization.webhook_endpoints.sole.update!(event_types: ["contract_wallet_transaction.created"]) }
 
-      expect(result).to be_success
-      expect(statements).not_to include(a_string_matching(/FROM "customers"/))
+      it "takes the customer lock without loading the customer" do
+        statements = capture_sql { result }
+
+        expect(result).to be_success
+        expect(statements).not_to include(a_string_matching(/FROM "customers"/))
+        expect(SendWebhookJob).not_to have_been_enqueued
+      end
+    end
+
+    it "flags the contract and enqueues its refresh after commit" do
+      expect { result }.to have_enqueued_job_after_commit(CatalogWallets::RefreshJob).with(contract, wallet_ids: [wallet.id])
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(true)
     end
   end
 
@@ -94,11 +150,20 @@ describe CatalogWallets::Ledger::SettleService do
       create(:catalog_wallet_transaction, organization:, catalog_wallet: wallet, credit_amount_cents: 10_000, settled_at: 2.days.ago)
     end
 
+    it "skips the webhook on a repeated settlement" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+    end
+
     it "changes nothing" do
       expect { result }.not_to change { [wallet.reload.balance_cents, wallet_transaction.reload.settled_at] }
 
       expect(result).to be_success
-      expect(CatalogWallets::ThresholdTopUpService).not_to have_received(:call)
+    end
+
+    it "neither flags the contract nor enqueues its refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
     end
   end
 
@@ -157,6 +222,12 @@ describe CatalogWallets::Ledger::SettleService do
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ForbiddenFailure)
       expect(result.error.code).to eq("wallet_transaction_not_inbound")
+    end
+
+    it "neither flags the contract nor enqueues its refresh" do
+      expect { result }.not_to have_enqueued_job(CatalogWallets::RefreshJob)
+
+      expect(contract.reload.awaiting_wallet_refresh).to be(false)
     end
   end
 

@@ -20,7 +20,7 @@ module Pagination
 
   def pagination_metadata(records, **count_params)
     current_page = prev_page = next_page = total_pages = nil
-    total_count = _count_total(**count_params) do
+    total_count, counted_at = _count_total(records:, **count_params) do
       if clickhouse_relation?(records)
         # Handle Clickhouse intermittent errors
         Events::Stores::Utils::ClickhouseConnection.with_retry { records.total_count }
@@ -36,13 +36,16 @@ module Pagination
       prev_page = current_page - 1 if current_page > 1
     end
 
-    {
+    meta = {
       "current_page" => current_page.to_i,
       "next_page" => next_page,
       "prev_page" => prev_page,
       "total_pages" => total_pages.to_i,
       "total_count" => total_count
     }
+    # Only lists that cache their count say when it was computed.
+    meta["total_count_cached_at"] = counted_at if counted_at
+    meta
   end
 
   private
@@ -100,21 +103,33 @@ module Pagination
     (total_count.to_f / records.limit_value).ceil
   end
 
-  def _count_total(key: nil, organization_id: nil, params: nil, ttl: DEFAULT_TTL)
+  # Returns the count and, when it goes through the cache, the time it was computed.
+  def _count_total(records: nil, key: nil, organization_id: nil, params: nil, ttl: DEFAULT_TTL)
     # backward-compatibility: skip caching if it is not requested explicitly
-    return yield unless key && organization_id && params
+    return [yield, nil] unless key && organization_id && params
 
     # prepare the key for caching
     hash_data = _deep_sort(params.except(:page).merge(organization_id:))
     hash = Digest::SHA256.hexdigest(hash_data.to_json)
-    cache_key = "pagination_count/#{key}/#{hash}"
+    # Entries hold [count, counted_at]: the prefix differs from the one of the bare counts written before.
+    cache_key = "pagination_count_at/#{key}/#{hash}"
 
     # Re-calculate on the last page because the number of records could have changed.
     # If the count is small (less than the page size), caching is useless but re-querying is acceptable.
-    cached = Rails.cache.read(cache_key)
-    return cached if cached.to_i > page_size * page_number
+    # A short page also re-calculates: records were removed, and the cached count would announce empty pages.
+    cached_count, cached_at = Rails.cache.read(cache_key)
+    return [cached_count, cached_at] if cached_count.to_i > page_size * page_number && !_short_page?(records)
 
-    yield.tap { |count| Rails.cache.write(cache_key, count, expires_in: ttl) }
+    # Read before counting: a record created while a slow count runs must not look older than the count.
+    counted_at = Time.current.utc.iso8601
+    entry = [yield, counted_at]
+    Rails.cache.write(cache_key, entry, expires_in: ttl)
+    entry
+  end
+
+  # Loads the page, which the response serializes anyway: pass it the relation it renders.
+  def _short_page?(records)
+    !records.nil? && records.length < page_size
   end
 
   # Recursively converts hashes into sorted arrays of pairs

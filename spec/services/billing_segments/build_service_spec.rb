@@ -203,5 +203,20 @@ RSpec.describe BillingSegments::BuildService do
     it "captures no billable metric code" do
       expect(result.billing_segment.billable_metric_code).to be_nil
     end
+
+    it "uses the saved segment window and the operation's billing date and cycle" do
+      operation = create(:billing_operation, organization:, contract_rate_card:, action_type: "close_fixed_arrears",
+        target_cycle_started_at: cycle_started_at, billing_at: cycle_end)
+      row = operation.segments.create!(organization:, position: 0, rate_card_rate: rate,
+        started_at: cycle_started_at + 14.days, ended_at: cycle_end, proration_ratio: 0.5.to_d, units: 8)
+
+      segment = described_class.from_operation_segment!(row:).billing_segment
+
+      expect(segment).to have_attributes(
+        contract_rate_card:, rate_card_rate: rate, cycle_started_at:, billing_at: cycle_end,
+        started_at: cycle_started_at + 14.days, ended_at: BillingSegment.inclusive_end(cycle_end),
+        proration_ratio: 0.5.to_d, units: 8
+      )
+    end
   end
 end

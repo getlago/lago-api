@@ -9,7 +9,7 @@ RSpec.describe Api::V2::ContractsController do
   # A contract is never deleted, so it renders no deleted_at.
   let(:flat_keys) do
     %i[
-      lago_id external_id code lago_customer_id external_customer_id name plan_code status
+      lago_id external_id code lago_customer_id external_customer_id name plan_code sync_from_plan currency status
       consolidate_invoice purchase_order_number billing_anchor_date effective_billing_anchor_date started_at
       ended_at terminated_at canceled_at skip_invoice_custom_sections created_at updated_at
     ]
@@ -59,7 +59,7 @@ RSpec.describe Api::V2::ContractsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(external_id: "contract-1", code: "initial", plan_code: catalog_plan.code, status: "active")
+        expect(json[:contract]).to include(external_id: "contract-1", code: "initial", plan_code: catalog_plan.code, sync_from_plan: true, status: "active")
         expect(json[:contract].keys).to match_array(flat_keys)
 
         get_with_token(organization, "/api/v2/contracts/contract-1", {expands: %w[applied_rate_cards]})
@@ -111,6 +111,43 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with tax codes" do
+      let(:tax) { create(:tax, organization:) }
+      let(:create_params) { super().merge(tax_codes: [tax.code]) }
+
+      it "gives the contract its taxes, which a show then expands" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract].keys).to match_array(flat_keys)
+
+        get_with_token(organization, "/api/v2/contracts/contract-1", {expands: %w[taxes]})
+
+        expect(json[:contract][:taxes].pluck(:code)).to eq([tax.code])
+      end
+
+      context "when a tax code is unknown" do
+        let(:create_params) { super().merge(tax_codes: [tax.code, "unknown"]) }
+
+        it "creates nothing" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to be_v2_not_found_error("tax")
+        end
+      end
+
+      context "when the tax codes are a string" do
+        let(:create_params) { super().merge(tax_codes: tax.code) }
+
+        it "refuses them and creates nothing" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "tax_codes", meta: {}}])
+        end
+      end
+    end
+
     context "without a plan" do
       let(:create_params) { super().except(:plan_code) }
 
@@ -118,8 +155,93 @@ RSpec.describe Api::V2::ContractsController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract]).to include(plan_code: nil)
+        expect(json[:contract]).to include(plan_code: nil, sync_from_plan: false)
         expect(organization.contracts.find_by!(external_id: "contract-1").applied_rate_cards).to be_empty
+      end
+    end
+
+    context "with sync_from_plan" do
+      let(:create_params) { super().merge(sync_from_plan: false) }
+
+      it "creates a contract that shows its plan without following it" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract]).to include(plan_code: catalog_plan.code, sync_from_plan: false)
+      end
+
+      [["true"], {value: true}, "maybe"].each do |sync_from_plan|
+        context "with #{sync_from_plan.inspect}" do
+          let(:create_params) { super().merge(sync_from_plan:) }
+
+          it "refuses it rather than following the plan" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+          end
+        end
+      end
+
+      context "when it is true without a plan" do
+        let(:create_params) { super().except(:plan_code).merge(sync_from_plan: true) }
+
+        it "refuses it" do
+          expect { subject }.not_to change(Contract, :count)
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+        end
+      end
+    end
+
+    context "with a currency on a plan-less contract" do
+      let(:create_params) { super().except(:plan_code).merge(currency: "USD") }
+
+      it "creates the contract in that currency, which its rate cards must have" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract]).to include(plan_code: nil, currency: "USD")
+        expect(customer.reload.currency).to eq("EUR")
+      end
+
+      ["XXX", ["USD"], {code: "USD"}].each do |currency|
+        context "with #{currency.inspect} as the currency" do
+          let(:create_params) { super().merge(currency:) }
+
+          it "refuses it rather than using the customer's" do
+            expect { subject }.not_to change(Contract, :count)
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+          end
+        end
+      end
+    end
+
+    context "without a currency nor a plan" do
+      let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
+      let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
+      let(:create_params) { super().except(:plan_code) }
+
+      it "uses the billing entity's default currency, and gives it to the customer" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract][:currency]).to eq("GBP")
+        expect(customer.reload.currency).to eq("GBP")
+      end
+    end
+
+    context "with another currency than the plan's" do
+      let(:create_params) { super().merge(currency: "USD") }
+
+      it "refuses it and creates nothing" do
+        expect { subject }.not_to change(Contract, :count)
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
       end
     end
 
@@ -339,6 +461,31 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with a sync_from_plan filter" do
+      let!(:standalone) { create(:contract, organization:, customer:) }
+
+      it "returns only contracts that follow a plan when true" do
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=true")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contracts].map { |c| c[:lago_id] }).to eq([contract.id])
+      end
+
+      it "returns only contracts that follow no plan when false" do
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=false")
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contracts].map { |c| c[:lago_id] }).to eq([standalone.id])
+      end
+
+      it "returns a validation error for a value that is not a boolean" do
+        get_with_token(organization, "/api/v2/contracts?sync_from_plan=bogus")
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json).to eq(code: "validation_errors", details: [{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+      end
+    end
+
     context "with a search term" do
       let!(:matching) { create(:contract, organization:, external_id: "needle-1") }
 
@@ -376,6 +523,8 @@ RSpec.describe Api::V2::ContractsController do
           external_customer_id: customer.external_id,
           name: nil,
           plan_code: catalog_plan.code,
+          sync_from_plan: true,
+          currency: "EUR",
           status: "active",
           consolidate_invoice: true,
           purchase_order_number: nil,
@@ -569,24 +718,59 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with expands[]=taxes" do
+      let(:params) { {expands: %w[taxes]} }
+
+      # The tax of another contract, which the expansion leaves out.
+      before { create(:contract_applied_tax, contract: create(:contract, organization:, customer:)) }
+
+      it "renders an empty list without taxes" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:contract]).to include(taxes: [])
+      end
+
+      context "with taxes" do
+        let(:taxes) { create_list(:tax, 3, organization:) }
+
+        # Linked in another order than their creation: the second first, then the first and the third.
+        before do
+          {taxes.second => 3, taxes.first => 2, taxes.third => 1}.each do |tax, minutes|
+            create(:contract_applied_tax, contract:, tax:, created_at: minutes.minutes.ago)
+          end
+        end
+
+        it "embeds the contract's taxes, the last linked first" do
+          subject
+
+          expect(json[:contract][:taxes]).to eq(
+            [taxes.third, taxes.first, taxes.second].map { V2::TaxSerializer.new(it, includes: %i[usec_timestamps]).serialize }
+          )
+          expect(json[:contract].keys).to match_array([*flat_keys, :taxes])
+        end
+      end
+    end
+
     context "with every expansion" do
-      let(:params) { {expands: %w[invoice_custom_sections customer plan applied_rate_cards]} }
+      let(:params) { {expands: %w[invoice_custom_sections customer plan applied_rate_cards taxes]} }
 
       # Cards with rate phases, so that reading them in the expansion would show as more queries.
       before do
         card = create(:contract_rate_card, organization:, contract:)
         create(:rate_phase, organization:, plan_rate_card: nil, contract_rate_card: card)
         create(:contract_applied_invoice_custom_section, contract:)
+        create(:contract_applied_tax, contract:)
       end
 
       it "embeds them all" do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:contract].keys).to match_array([*flat_keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections])
+        expect(json[:contract].keys).to match_array([*flat_keys, :applied_rate_cards, :plan, :customer, :invoice_custom_sections, :taxes])
       end
 
-      context "with a contract of 3 cards, each with rate phases, and 3 sections" do
+      context "with a contract of 3 cards, each with rate phases, 3 sections and 3 taxes" do
         let(:larger_contract) { create(:contract, organization:, customer:, catalog_plan:) }
 
         before do
@@ -594,6 +778,7 @@ RSpec.describe Api::V2::ContractsController do
             [1, 2].each { create(:rate_phase, organization:, plan_rate_card: nil, contract_rate_card: card, position: it) }
           end
           create_list(:contract_applied_invoice_custom_section, 3, contract: larger_contract)
+          create_list(:contract_applied_tax, 3, contract: larger_contract)
         end
 
         def select_count(contract)
@@ -601,7 +786,7 @@ RSpec.describe Api::V2::ContractsController do
           statements.count { it.start_with?("SELECT") }
         end
 
-        it "runs as many queries as for the contract of 1 card and 1 section" do
+        it "runs as many queries as for the contract of 1 card, 1 section and 1 tax" do
           # A first request can run lookups that the process then caches.
           select_count(contract)
 
@@ -609,7 +794,7 @@ RSpec.describe Api::V2::ContractsController do
           larger = select_count(larger_contract)
 
           expect(response).to have_http_status(:success)
-          expect(json[:contract].values_at(:applied_rate_cards, :invoice_custom_sections).map(&:size)).to eq([3, 3])
+          expect(json[:contract].values_at(:applied_rate_cards, :invoice_custom_sections, :taxes).map(&:size)).to eq([3, 3, 3])
           expect(larger).to eq(one_of_each)
         end
       end
@@ -654,7 +839,7 @@ RSpec.describe Api::V2::ContractsController do
               field: "expands",
               meta: {
                 invalid_values: %w[applied_invoice_custom_sections],
-                allowed_values: %w[applied_rate_cards plan customer invoice_custom_sections]
+                allowed_values: %w[applied_rate_cards plan customer invoice_custom_sections taxes]
               }
             }
           ]
@@ -767,6 +952,58 @@ RSpec.describe Api::V2::ContractsController do
       end
     end
 
+    context "with tax codes on an active contract" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+      let(:tax) { create(:tax, organization:) }
+      let(:update_params) { {tax_codes: [tax.code]} }
+
+      before { create(:contract_applied_tax, contract:) }
+
+      it "replaces the contract's taxes" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(contract.reload.taxes).to eq([tax])
+      end
+
+      context "when the tax codes are empty" do
+        let(:update_params) { {tax_codes: []} }
+
+        it "removes the contract's taxes" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(contract.reload.taxes).to be_empty
+        end
+      end
+
+      [
+        ["a string", "vat_20"],
+        ["a list with an object", [{code: "vat_20"}]]
+      ].each do |label, value|
+        context "when the tax codes are #{label}" do
+          let(:update_params) { {tax_codes: value} }
+
+          it "refuses them and keeps the contract's taxes" do
+            expect { subject }.not_to change { contract.reload.taxes.to_a }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "tax_codes", meta: {}}])
+          end
+        end
+      end
+
+      context "when the tax codes are null" do
+        let(:update_params) { {tax_codes: nil} }
+
+        it "keeps the contract's taxes" do
+          expect { subject }.not_to change { contract.reload.taxes.to_a }
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
     context "when the billing schedule is locked" do
       before { allow(Customers::LockService).to receive(:call).and_raise(BaseLockService::FailedToAcquireLock) }
 
@@ -805,6 +1042,131 @@ RSpec.describe Api::V2::ContractsController do
           expect(json[:contract]).to include(plan_code: other_plan.code, status: "draft")
           expect(contract.reload.applied_rate_cards.map(&:rate_card)).to eq([rate_card])
         end
+      end
+    end
+
+    context "with a currency" do
+      let(:update_params) { super().merge(currency: "USD") }
+
+      it "refuses another one without updating the contract" do
+        expect { subject }.not_to change { contract.reload.attributes }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+      end
+
+      context "when it is the current one" do
+        let(:update_params) { super().merge(currency: "EUR") }
+
+        it "updates the contract" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(name: "Renamed", currency: "EUR")
+        end
+      end
+
+      context "when it is not a scalar" do
+        let(:update_params) { super().merge(currency: ["USD"]) }
+
+        it "refuses it rather than ignoring it" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json[:details]).to eq([{code: "value_is_invalid", field: "currency", meta: {}}])
+        end
+      end
+
+      context "with a new plan" do
+        let(:other_plan) { create(:catalog_plan, organization:, currency: "USD") }
+        let(:update_params) { super().merge(plan_code: other_plan.code) }
+
+        it "accepts the new plan's currency" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: other_plan.code, currency: "USD")
+        end
+
+        context "when it is the previous plan's" do
+          let(:update_params) { super().merge(currency: "EUR") }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
+          end
+        end
+      end
+    end
+
+    context "with sync_from_plan" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+      context "with true" do
+        let(:update_params) { super().merge(sync_from_plan: true) }
+
+        it "makes the contract follow its plan again" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(plan_code: catalog_plan.code, sync_from_plan: true)
+          expect(contract.reload.synced_plan).to eq(catalog_plan)
+        end
+
+        context "when the contract is active" do
+          let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "contract_locked", field: "contract", meta: {}}])
+          end
+        end
+      end
+
+      [nil, [false]].each do |sync_from_plan|
+        context "with #{sync_from_plan.inspect}" do
+          let(:update_params) { super().merge(sync_from_plan:) }
+
+          it "refuses it without updating the contract" do
+            expect { subject }.not_to change { contract.reload.attributes }
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:details]).to eq([{code: "value_is_invalid", field: "sync_from_plan", meta: {}}])
+          end
+        end
+      end
+
+      context "when the client resends what it read" do
+        it "updates the contract" do
+          get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
+          put_with_token(organization, "/api/v2/contracts/#{contract.external_id}", {contract: json[:contract].merge(name: "Renamed")})
+
+          expect(response).to have_http_status(:success)
+          expect(json[:contract]).to include(name: "Renamed", plan_code: catalog_plan.code, sync_from_plan: false)
+        end
+      end
+    end
+
+    context "when the customer's currency changes" do
+      let(:contract) { create(:contract, :pending, organization:, customer:) }
+
+      it "keeps the contract's currency, which its rate cards must still have" do
+        contract
+        put_with_token(organization, "/api/v2/customers/#{customer.external_id}", {customer: {currency: "USD"}})
+        expect(customer.reload.currency).to eq("USD")
+
+        get_with_token(organization, "/api/v2/contracts/#{contract.external_id}")
+        expect(json[:contract][:currency]).to eq("EUR")
+
+        %w[EUR USD].each { create(:rate_card, organization:, currency: it, code: "card_#{it}") }
+        post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards", {applied_rate_card: {rate_card_code: "card_EUR"}})
+        expect(response).to have_http_status(:success)
+        post_with_token(organization, "/api/v2/contracts/#{contract.external_id}/applied_rate_cards", {applied_rate_card: {rate_card_code: "card_USD"}})
+        expect(json[:details]).to eq([{code: "currency_does_not_match", field: "currency", meta: {}}])
       end
     end
 

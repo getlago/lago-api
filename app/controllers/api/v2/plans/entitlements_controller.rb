@@ -22,6 +22,8 @@ module Api
           )
 
           if result.success?
+            # The serializer reads the plan code, which the GraphQL list does not, so only this endpoint preloads it.
+            ActiveRecord::Associations::Preloader.new(records: result.entitlements.records, associations: :catalog_plan).call
             render_plan_entitlements(result.entitlements)
           else
             render_error_response(result)

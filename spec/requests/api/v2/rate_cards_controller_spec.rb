@@ -3,8 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Api::V2::RateCardsController do
-  let(:organization) { create(:organization) }
-  let(:product) { create(:product, organization:) }
+  let_it_be(:organization, refind: true) { create(:organization) }
+  let_it_be(:product) { create(:product, organization:) }
   let(:flat_keys) do
     %i[
       lago_id product_code product_filter_code name code description currency billing_timing proration display_on_invoice

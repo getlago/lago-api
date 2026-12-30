@@ -20,6 +20,8 @@ module PaymentProviders
         PaymentProviders::Stripe::Customers::CreateService
       when "moneyhash"
         PaymentProviders::Moneyhash::Customers::CreateService
+      when "whop"
+        PaymentProviders::Whop::Customers::CreateService
       end
     end
   end

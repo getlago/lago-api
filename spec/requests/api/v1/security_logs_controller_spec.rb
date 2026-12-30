@@ -3,20 +3,27 @@
 require "rails_helper"
 
 RSpec.describe Api::V1::SecurityLogsController, clickhouse: true do
-  let!(:stored_ids) do
+  let(:logs) do
     [
-      {created_at: 1.hour.ago, logged_at: 1.hour.ago, log_type: "user", log_event: "user.signed_in", user:},
-      {created_at: 2.hours.ago, logged_at: 2.hours.ago, log_type: "user", log_event: "other"},
-      {created_at: 3.hours.ago, logged_at: 3.hours.ago, log_type: "api_key", log_event: "other", api_key:}
-    ].map { |data| create(:clickhouse_security_log, organization:, **data).log_id }
+      {logged_at: 1.hour.ago, log_type: "user", log_event: "user.signed_in", user_id: user.id, api_key_id: nil},
+      {logged_at: 2.hours.ago, log_type: "user", log_event: "other", user_id: other_user.id, api_key_id: nil},
+      {logged_at: 3.hours.ago, log_type: "api_key", log_event: "other", user_id: nil, api_key_id: api_key.id}
+    ].map do |data|
+      build(:clickhouse_security_log, organization:, log_id: SecureRandom.uuid, created_at: data[:logged_at], **data)
+    end
   end
 
-  let(:log_data) { {organization:, created_at: 1.day.ago, logged_at: 1.day.ago} }
+  let(:stored_ids) { logs.map(&:log_id) }
   let(:user) { create(:membership, organization:).user }
-  let(:api_key) { create(:api_key, organization:) }
+  let(:other_user) { create(:membership, organization:).user }
+  let(:api_key) { organization.api_keys.sole }
   let(:organization) { create(:organization) }
   let(:params) { {} }
   let(:returned_ids) { json[:security_logs].map { |l| l[:log_id] } }
+
+  before do
+    Clickhouse::SecurityLog.insert_all(logs.map(&:attributes)) # rubocop:disable Rails/SkipsModelValidations
+  end
 
   describe "GET /api/v1/security_logs" do
     subject { get_with_token(organization, "/api/v1/security_logs", params) }
@@ -65,7 +72,8 @@ RSpec.describe Api::V1::SecurityLogsController, clickhouse: true do
             created_at: 30.minutes.ago,
             log_type: "api_key",
             log_event: "api_key.rotated",
-            api_key:,
+            api_key_id: api_key.id,
+            user_id: nil,
             resources: {"name" => nil, "value_ending" => '{"deleted":"A","added":"B"}'},
             device_info: {"os" => nil, "browser" => "Chrome"}
           )

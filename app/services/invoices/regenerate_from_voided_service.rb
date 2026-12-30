@@ -24,6 +24,12 @@ module Invoices
       return result.single_validation_failure!(field: :unit_amount_cents, error_code: "value_is_out_of_range") if unit_amount_out_of_range?
 
       ActiveRecord::Base.transaction do
+        # Locked before the subscription locks, so a concurrent request for the same invoice is
+        # refused below once the first replacement commits, instead of timing out on those locks.
+        voided_invoice.lock!
+        return result.forbidden_failure!(code: "status_not_voided") unless voided_invoice.voided? # rubocop:disable Rails/TransactionExitStatement
+        return result.forbidden_failure!(code: "invoice_already_regenerated") if already_regenerated? # rubocop:disable Rails/TransactionExitStatement
+
         lock_progressive_billing_subscriptions
         create_regenerated_invoice
         create_invoice_subscriptions
@@ -77,6 +83,12 @@ module Invoices
     attr_reader :voided_invoice, :fees_params, :purchase_order_number
 
     delegate :customer, to: :voided_invoice
+
+    # Any replacement counts, whatever its status: a failed one is retried and a tax-pending one
+    # is finalized later, so a second one would bill the customer twice.
+    def already_regenerated?
+      voided_invoice.organization.invoices.where(voided_invoice_id: voided_invoice.id).exists?
+    end
 
     def issuing_date
       @issuing_date ||= Time.current.in_time_zone(customer.applicable_timezone).to_date
@@ -323,7 +335,8 @@ module Invoices
         billing_entity: voided_invoice.billing_entity,
         payment_term: voided_invoice.snapshotted_payment_term,
         payment_term_source: voided_invoice.payment_term_source,
-        progressive_billing_trigger: voided_invoice.progressive_billing_trigger
+        progressive_billing_trigger: voided_invoice.progressive_billing_trigger,
+        connections: voided_invoice_connections
       ).invoice.tap do |invoice|
         invoice.update!(
           voided_invoice_id: voided_invoice.id,
@@ -331,6 +344,12 @@ module Invoices
         )
 
         Invoices::RefreshSearchTermsService.call!(invoice:)
+      end
+    end
+
+    def voided_invoice_connections
+      voided_invoice.invoice_connections.to_h do |invoice_connection|
+        [invoice_connection.category, invoice_connection.connection]
       end
     end
 
@@ -347,14 +366,10 @@ module Invoices
 
       SendWebhookJob.perform_later("invoice.created", invoice)
       Utils::ActivityLog.produce(invoice, "invoice.created")
-      GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+      GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
       Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
       Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
       Invoices::Payments::CreateService.call_async(invoice:)
-    end
-
-    def should_deliver_email?
-      License.premium? && regenerated_invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
   end
 end

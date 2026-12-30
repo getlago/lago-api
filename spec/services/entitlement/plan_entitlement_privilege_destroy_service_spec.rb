@@ -63,7 +63,6 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
 
       before do
         other_value
-        allow(Utils::ActivityLog).to receive(:produce).and_call_original
       end
 
       it "discards the value, keeps the entitlement and the value of another catalog plan" do
@@ -92,8 +91,7 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
       it "produces one `plan_entitlement.updated` activity log with the values before and after, and no `plan.updated`" do
         result
 
-        expect(Utils::ActivityLog).to have_received(:produce).with(
-          entitlement, "plan_entitlement.updated", after_commit: true,
+        expect(Utils::ActivityLog).to have_produced("plan_entitlement.updated").with(entitlement).after_commit.with_options(
           changes: {
             "values" => [
               [{privilege_code: "max_admins", value: "test_value"}, {privilege_code: "max", value: "test_value"}],
@@ -102,7 +100,7 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
           },
           activity_object: hash_including(lago_id: entitlement.id, values: [{privilege_code: "max_admins", value: "test_value"}])
         ).once
-        expect(Utils::ActivityLog).to have_received(:produce).once
+        expect(Utils::ActivityLog).to have_produced.once
       end
 
       context "when the catalog plan is discarded" do
@@ -117,7 +115,7 @@ RSpec.describe Entitlement::PlanEntitlementPrivilegeDestroyService do
           expect(result.error).to be_a(BaseService::NotFoundFailure)
           expect(result.error.resource).to eq("plan")
           expect(entitlement_value.reload).not_to be_discarded
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
         end
       end
 

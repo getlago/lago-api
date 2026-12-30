@@ -17,7 +17,7 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
     GQL
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:membership) { create(:membership, organization:) }
   let(:customer) { create(:customer, organization:) }
   let(:subscription) { create(:subscription, customer:) }
@@ -83,7 +83,7 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
 
   context "with the external id of a contract" do
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
     end
     let(:contract) { create(:contract, customer:, organization:) }
     let(:variables) { super().merge(externalContractId: contract.external_id) }
@@ -105,7 +105,7 @@ RSpec.describe Resolvers::RealtimeUsage::EventsResolver, clickhouse: {clean_befo
     end
 
     context "when the organization is not on the product pipeline" do
-      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+      let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
 
       it "returns a validation error" do
         result = execute_graphql(current_user: membership.user, current_organization: organization, permissions: required_permission, query:, variables:)

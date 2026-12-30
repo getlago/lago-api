@@ -120,6 +120,23 @@ RSpec.describe Invoices::Payments::AdyenService do
       end
     end
 
+    context "when a credit purchase fails" do
+      let(:invoice) { create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents:, currency:) }
+
+      it "records a declined charge" do
+        described_class.call!(:update_payment_status, organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "Refused")
+
+        expect(invoice.reload).to be_credit_purchase_payment_refused
+      end
+
+      it "keeps a cancellation separate from a decline" do
+        described_class.call!(:update_payment_status, organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "Cancelled")
+
+        expect(invoice.reload).to be_payment_failed
+        expect(invoice).not_to be_credit_purchase_payment_refused
+      end
+    end
+
     context "when status is failed" do
       it "updates the payment and invoice status" do
         result = described_class.call(

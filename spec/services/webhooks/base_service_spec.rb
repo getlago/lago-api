@@ -39,6 +39,22 @@ RSpec.describe Webhooks::BaseService do
       expect(webhook.read_attribute(:payload)).to be_nil
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:object) { create(:invoice, organization: create(:organization, :deactivated)) }
+
+      it "stores a webhook queued before the deactivation as failed, without sending it" do
+        perform_enqueued_jobs(only: SendHttpWebhookJob) { webhook_service.call }
+
+        webhook = object.organization.webhooks.sole
+        expect(webhook).to be_failed
+        expect(webhook.webhook_type).to eq("dummy.test")
+        expect(webhook.response).to eq("Organization is deactivated")
+        expect(WebMock).not_to have_requested(:post, webhook.endpoint)
+      end
+    end
+
     context "when the object changes before delivery" do
       before do
         allow(V1::InvoiceSerializer).to receive(:new).and_call_original

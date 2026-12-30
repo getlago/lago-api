@@ -3,11 +3,12 @@
 require "rails_helper"
 
 RSpec.describe "Recurring weighted sum across a monthly rate change", :premium do
-  let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
-  let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD") }
-  let(:metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
-  let(:product) { create(:product, :standalone, organization:, billable_metric: metric) }
-  let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", billing_timing: "arrears", proration: false) }
+  let_it_be(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
+  let_it_be(:customer) { create(:customer, organization:, timezone: "UTC", currency: "USD") }
+  let_it_be(:metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
+  let_it_be(:product) { create(:product, :standalone, organization:, billable_metric: metric) }
+  let_it_be(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", billing_timing: "arrears", proration: false) }
+
   let(:plan) { create(:catalog_plan, organization:, currency: "USD") if origin == "plan" }
   let(:contract_path) { "/api/v2/contracts/weighted-usage" }
   let(:start) { Time.utc(2027, 1, 1) }

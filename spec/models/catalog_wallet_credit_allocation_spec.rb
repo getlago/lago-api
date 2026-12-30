@@ -111,11 +111,36 @@ describe CatalogWalletCreditAllocation do
         end
       end
     end
+
+    describe ".with_granted_billing_cycles" do
+      let(:catalog_wallet) { create(:catalog_wallet) }
+      let(:granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:never_granted) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization) }
+      let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+      let(:allocations) { described_class.with_granted_billing_cycles.where(catalog_wallet:) }
+
+      before do
+        attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: granted}
+        create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, **attributes, source_cycle_started_at: cycle_start + 1.month)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, **attributes, source_cycle_started_at: cycle_start + 2.months)
+        create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, catalog_wallet:, organization: catalog_wallet.organization,
+          credit_allocation: never_granted)
+      end
+
+      it "counts the grants of each credit allocation that did not fail, in the credit allocations' own query" do
+        statements = capture_sql { allocations.to_a }
+
+        expect(allocations.to_h { [it.id, it.granted_billing_cycles] }).to eq(granted.id => 2, never_granted.id => 0)
+        expect(statements.size).to eq(1)
+      end
+    end
   end
 
   describe "validations" do
     it do
       expect(allocation).to validate_presence_of(:code)
+      expect(allocation).to validate_length_of(:code).is_at_most(255)
       expect(allocation).to validate_numericality_of(:credit_amount_cents).only_integer.is_greater_than(0)
       expect(allocation).to validate_inclusion_of(:priority).in_range(1..50)
       expect(allocation).to validate_numericality_of(:billing_cycles).only_integer.is_greater_than(0).allow_nil
@@ -232,6 +257,151 @@ describe CatalogWalletCreditAllocation do
       second = build(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet: existing.catalog_wallet)
 
       expect { second.save!(validate: false) }.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+  end
+
+  describe "#product_code" do
+    subject(:allocation) { build(:catalog_wallet_credit_allocation, product:) }
+
+    let(:product) { build(:product, code: "gpu") }
+
+    it "returns the code of the credit allocation's product" do
+      expect(allocation.product_code).to eq("gpu")
+    end
+
+    context "with a product filter credit allocation" do
+      subject(:allocation) do
+        build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, product:))
+      end
+
+      it "returns the code of the filter's product" do
+        expect(allocation.product_code).to eq("gpu")
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation, :ongoing_balance) }
+
+      it "returns nil" do
+        expect(allocation.product_code).to be_nil
+      end
+    end
+  end
+
+  describe "#product_filter_code" do
+    subject(:allocation) do
+      build(:catalog_wallet_credit_allocation, product: nil, product_filter: build(:product_filter, code: "eu_west"))
+    end
+
+    it "returns the code of the credit allocation's product filter" do
+      expect(allocation.product_filter_code).to eq("eu_west")
+    end
+
+    context "with a product credit allocation" do
+      subject(:allocation) { build(:catalog_wallet_credit_allocation) }
+
+      it "returns nil" do
+        expect(allocation.product_filter_code).to be_nil
+      end
+    end
+  end
+
+  describe "#granted_billing_cycles" do
+    let(:catalog_wallet) { create(:catalog_wallet) }
+    let(:allocation) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization, billing_cycles: 3) }
+    let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+
+    before do
+      attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: allocation}
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, :pending, **attributes, source_cycle_started_at: cycle_start + 1.month)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, :failed, **attributes, source_cycle_started_at: cycle_start + 2.months)
+    end
+
+    it "counts the grants that did not fail" do
+      expect(allocation.granted_billing_cycles).to eq(2) # settled + pending, the failed grant left out
+    end
+
+    it "counts a grant made after a first read" do
+      expect(allocation.granted_billing_cycles).to eq(2) # settled + pending
+
+      create(:catalog_wallet_transaction, :billing_cycle_grant, catalog_wallet:, organization: catalog_wallet.organization,
+        credit_allocation: allocation, source_cycle_started_at: cycle_start + 3.months)
+
+      expect(allocation.granted_billing_cycles).to eq(3) # settled + pending + the new grant
+      expect(allocation.remaining_billing_cycles).to eq(0) # 3 billing cycles - 3 grants
+    end
+
+    it "derives the remaining cycles from a count already read, without counting again" do
+      remaining_billing_cycles = nil
+
+      statements = capture_sql { remaining_billing_cycles = allocation.remaining_billing_cycles(2) }
+
+      expect(remaining_billing_cycles).to eq(1) # 3 billing cycles - 2 grants
+      expect(statements).to be_empty
+    end
+
+    context "when the count is preloaded" do
+      let(:preloaded) { described_class.with_granted_billing_cycles.find(allocation.id) }
+
+      it "reads the preloaded count without a query" do
+        allocation = preloaded
+        granted_billing_cycles = nil
+
+        statements = capture_sql { granted_billing_cycles = allocation.granted_billing_cycles }
+
+        expect(granted_billing_cycles).to eq(2)
+        expect(statements).to be_empty
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      let(:allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:, organization: catalog_wallet.organization) }
+
+      it "returns nil" do
+        expect(allocation.granted_billing_cycles).to be_nil
+      end
+    end
+  end
+
+  describe "#remaining_billing_cycles" do
+    let(:catalog_wallet) { create(:catalog_wallet) }
+    let(:allocation) { create(:catalog_wallet_credit_allocation, catalog_wallet:, organization: catalog_wallet.organization, billing_cycles:) }
+    let(:billing_cycles) { 3 }
+    let(:cycle_start) { Time.zone.parse("2026-09-01T00:00:00Z") }
+
+    before do
+      attributes = {catalog_wallet:, organization: catalog_wallet.organization, credit_allocation: allocation}
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start)
+      create(:catalog_wallet_transaction, :billing_cycle_grant, **attributes, source_cycle_started_at: cycle_start + 1.month)
+    end
+
+    it "returns the billing cycles left to grant" do
+      expect(allocation.remaining_billing_cycles).to eq(1) # 3 billing cycles - 2 grants
+    end
+
+    context "when more cycles were granted than the credit allocation now allows" do
+      let(:billing_cycles) { 1 }
+
+      it "returns 0" do
+        expect(allocation.remaining_billing_cycles).to eq(0) # 1 billing cycle - 2 grants, floored at 0
+      end
+    end
+
+    context "with unlimited billing cycles" do
+      let(:billing_cycles) { nil }
+
+      it "returns nil" do
+        expect(allocation.remaining_billing_cycles).to be_nil
+      end
+    end
+
+    context "with an ongoing balance credit allocation" do
+      let(:allocation) { create(:catalog_wallet_credit_allocation, :ongoing_balance, catalog_wallet:, organization: catalog_wallet.organization) }
+
+      it "returns nil" do
+        expect(allocation.remaining_billing_cycles).to be_nil
+      end
     end
   end
 end

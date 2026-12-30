@@ -12,6 +12,7 @@ module Types
         argument :code, String, required: true
         argument :name, String, required: false
         argument :scope, [Types::UsageMonitoring::ContractAlerts::ScopeInput], required: true
+        argument :window, Types::UsageMonitoring::ContractAlerts::WindowInput, required: false
 
         argument :thresholds, [Types::UsageMonitoring::Alerts::ThresholdInput], required: true
       end

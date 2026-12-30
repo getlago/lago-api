@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class CatalogWalletCreditAllocation < ApplicationRecord
+  include BillingPausable
   include CreditAllocationRule
 
   # The grant clock moves on every recompute: versioned, it would push edits out of PaperTrail's version limit.
@@ -12,7 +13,35 @@ class CatalogWalletCreditAllocation < ApplicationRecord
 
   scope :due_for_grant, ->(timestamp) { billing_cycle.where(next_grant_at: ..timestamp) }
 
+  scope :with_granted_billing_cycles, -> {
+    grants = CatalogWalletTransaction.counted_grants
+      .where(CatalogWalletTransaction.arel_table[:credit_allocation_id].eq(arel_table[:id]))
+      .select(Arel.star.count)
+
+    select(arel_table[Arel.star], Arel::Nodes::Grouping.new(grants.arel).as("granted_billing_cycles"))
+  }
+
   validates :code, uniqueness: {scope: :catalog_wallet_id, conditions: -> { where(deleted_at: nil) }}
+
+  # Grants settled or pending: the count that `with_granted_billing_cycles` preloads, or a query when it is absent.
+  # Not memoized, so a grant made after a first read is counted: callers that read it twice cache it themselves.
+  def granted_billing_cycles
+    if ongoing_balance?
+      nil
+    elsif has_attribute?(:granted_billing_cycles)
+      self[:granted_billing_cycles]
+    else
+      transactions.counted_grants.count
+    end
+  end
+
+  def remaining_billing_cycles(granted = granted_billing_cycles)
+    if billing_cycles.nil? || granted.nil?
+      nil
+    else
+      [billing_cycles - granted, 0].max
+    end
+  end
 end
 
 # == Schema Information
@@ -40,10 +69,13 @@ end
 #
 # Indexes
 #
-#  index_catalog_wallet_credit_allocations_on_next_grant_at     (next_grant_at) WHERE (deleted_at IS NULL)
-#  index_catalog_wallet_credit_allocations_on_organization_id   (organization_id)
-#  index_catalog_wallet_credit_allocations_on_wallet_and_code   (catalog_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
-#  index_catalog_wallet_credit_allocations_one_ongoing_balance  (catalog_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::catalog_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
+#  index_catalog_wallet_credit_allocations_on_catalog_wallet_id  (catalog_wallet_id)
+#  index_catalog_wallet_credit_allocations_on_next_grant_at      (next_grant_at) WHERE (deleted_at IS NULL)
+#  index_catalog_wallet_credit_allocations_on_organization_id    (organization_id)
+#  index_catalog_wallet_credit_allocations_on_product_filter_id  (product_filter_id) WHERE (product_filter_id IS NOT NULL)
+#  index_catalog_wallet_credit_allocations_on_product_id         (product_id) WHERE (product_id IS NOT NULL)
+#  index_catalog_wallet_credit_allocations_on_wallet_and_code    (catalog_wallet_id,code) UNIQUE WHERE (deleted_at IS NULL)
+#  index_catalog_wallet_credit_allocations_one_ongoing_balance   (catalog_wallet_id) UNIQUE WHERE ((trigger = 'ongoing_balance'::catalog_wallet_credit_allocation_trigger) AND (deleted_at IS NULL))
 #
 # Foreign Keys
 #

@@ -3,7 +3,7 @@
 require "rails_helper"
 
 describe PlanWalletsQuery, type: :query do
-  subject(:result) { described_class.call(organization:, pagination:, filters:) }
+  subject(:result) { described_class.call(organization:, pagination:, filters:, search_term:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:catalog_plan) { create(:catalog_plan, organization:) }
@@ -13,6 +13,7 @@ describe PlanWalletsQuery, type: :query do
 
   let(:pagination) { nil }
   let(:filters) { {} }
+  let(:search_term) { nil }
 
   before_all do
     create(:plan_wallet, organization:, catalog_plan:, deleted_at: Time.current)
@@ -22,6 +23,18 @@ describe PlanWalletsQuery, type: :query do
   it "returns the kept wallet templates of the organization, the latest first" do
     expect(result).to be_success
     expect(result.plan_wallets).to eq([plan_wallet, other_plan_wallet, older_plan_wallet])
+  end
+
+  context "when wallet templates share a creation time" do
+    let(:filters) { {plan_id: tied_plan.id} }
+    let(:tied_plan) { create(:catalog_plan, organization:) }
+    let(:tied_plan_wallets) { create_list(:plan_wallet, 2, organization:, catalog_plan: tied_plan, created_at: Time.zone.parse("2026-10-04 10:00:00")) }
+
+    before { tied_plan_wallets }
+
+    it "orders them by id descending" do
+      expect(result.plan_wallets).to eq(tied_plan_wallets.sort_by(&:id).reverse)
+    end
   end
 
   context "when filtering by plan_id" do
@@ -46,6 +59,24 @@ describe PlanWalletsQuery, type: :query do
         expect(result).not_to be_success
         expect(result.error.messages).to eq({created_at_from: ["invalid_date"]})
       end
+    end
+  end
+
+  context "with a search term" do
+    let(:filters) { {plan_id: searched_catalog_plan.id} }
+    let(:searched_catalog_plan) { create(:catalog_plan, organization:) }
+    let(:search_term) { "ai" }
+    let(:matching_name) { create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "AI credits", code: "prepaid") }
+    let(:matching_code) { create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "Tokens", code: "ai_tokens") }
+
+    before do
+      matching_name
+      matching_code
+      create(:plan_wallet, organization:, catalog_plan: searched_catalog_plan, name: "Support", code: "support")
+    end
+
+    it "returns the wallet templates whose name or code contains it, ignoring case" do
+      expect(result.plan_wallets).to contain_exactly(matching_name, matching_code)
     end
   end
 

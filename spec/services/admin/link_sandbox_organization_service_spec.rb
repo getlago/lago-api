@@ -62,4 +62,14 @@ RSpec.describe Admin::LinkSandboxOrganizationService do
       expect(CsAdminAuditLog.count).to eq(0)
     end
   end
+
+  context "when production is pending deletion" do
+    let(:production) { create(:organization, deletion_requested_at: Time.current) }
+
+    it "refuses the link with organization_pending_deletion" do
+      expect(result.error.code).to eq("organization_pending_deletion")
+      expect(target.reload).to be_production
+      expect(CsAdminAuditLog.count).to eq(0)
+    end
+  end
 end

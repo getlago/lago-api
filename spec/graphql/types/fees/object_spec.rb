@@ -12,6 +12,7 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:charge).of_type("Charge")
     expect(subject).to have_field(:contract).of_type("Contract")
     expect(subject).to have_field(:contract_rate_card).of_type("ContractAppliedRateCard")
+    expect(subject).to have_field(:contract_wallet_transaction).of_type("ContractWalletTransaction")
     expect(subject).to have_field(:currency).of_type("CurrencyEnum!")
     expect(subject).to have_field(:description).of_type("String")
     expect(subject).to have_field(:grouped_by).of_type("JSON!")
@@ -48,7 +49,10 @@ RSpec.describe Types::Fees::Object do
     expect(subject).to have_field(:taxes_precise_amount_cents).of_type("Float!")
     expect(subject).to have_field(:taxes_rate).of_type("Float")
     expect(subject).to have_field(:total_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:total_after_credits_amount_cents).of_type("BigInt")
     expect(subject).to have_field(:units).of_type("Float!")
+    expect(subject).to have_field(:wallet_credit_after_tax_amount_cents).of_type("BigInt!")
+    expect(subject).to have_field(:wallet_credit_before_tax_amount_cents).of_type("BigInt!")
 
     expect(subject).to have_field(:applied_taxes).of_type("[FeeAppliedTax!]")
 
@@ -175,6 +179,72 @@ RSpec.describe Types::Fees::Object do
 
       it "returns nil" do
         expect(subject).to be_nil
+      end
+    end
+  end
+
+  describe "#contract_wallet_transaction" do
+    subject { run_graphql_field("Fee.contractWalletTransaction", fee) }
+
+    context "when fee is a credit purchase" do
+      let(:fee) { create(:credit_purchase_fee) }
+
+      before { fee.organization.update!(feature_flags: %w[product_catalog catalog_wallets]) }
+
+      it "returns the purchased entry and its wallet" do
+        expect(subject).to eq(fee.invoiceable)
+        expect(run_graphql_field("ContractWalletTransaction.wallet", subject)).to eq(fee.invoiceable.catalog_wallet)
+        expect(run_graphql_field("Fee.walletTransaction", fee)).to be_nil
+      end
+
+      context "without the catalog_wallets flag" do
+        before { fee.organization.update!(feature_flags: %w[product_catalog]) }
+
+        it "returns nil, as the contract wallet queries answer feature_unavailable" do
+          expect(subject).to be_nil
+        end
+      end
+    end
+
+    context "when fee is not a credit purchase" do
+      let(:fee) { build(:charge_fee) }
+
+      it "returns nil" do
+        expect(subject).to be_nil
+      end
+    end
+
+    context "when fee is a credit" do
+      let(:fee) { create(:credit_fee) }
+
+      it "returns nil while the wallet transaction is set" do
+        expect(subject).to be_nil
+        expect(run_graphql_field("Fee.walletTransaction", fee)).to eq(fee.invoiceable)
+      end
+    end
+  end
+
+  describe "wallet credits" do
+    let(:fee) do
+      build(:fee, fee_type: :product, amount_cents: 10_000, taxes_amount_cents: 1_600,
+        precise_wallet_coverage_before_tax_amount_cents: 2_000, precise_wallet_coverage_after_tax_amount_cents: 1_000)
+    end
+
+    it "returns both deductions, the gross fee total and the total after credits" do
+      expect(run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee)).to eq(2_000)
+      expect(run_graphql_field("Fee.walletCreditAfterTaxAmountCents", fee)).to eq(1_000)
+      expect(run_graphql_field("Fee.totalAmountCents", fee)).to eq(10_000 + 1_600)
+      expect(run_graphql_field("Fee.totalAfterCreditsAmountCents", fee)).to eq(10_000 - 2_000 + 1_600 - 1_000)
+    end
+
+    context "when a legacy wallet paid the subscription invoice" do
+      let(:invoice) { build(:invoice, invoice_type: :subscription, prepaid_credit_amount_cents: 10_000, total_amount_cents: 0) }
+      let(:fee) { build(:charge_fee, invoice:, amount_cents: 10_000, taxes_amount_cents: 0) }
+
+      it "does not attribute the invoice payment to the fee" do
+        expect(run_graphql_field("Fee.walletCreditBeforeTaxAmountCents", fee)).to eq(0)
+        expect(run_graphql_field("Fee.walletCreditAfterTaxAmountCents", fee)).to eq(0)
+        expect(run_graphql_field("Fee.totalAfterCreditsAmountCents", fee)).to be_nil
       end
     end
   end

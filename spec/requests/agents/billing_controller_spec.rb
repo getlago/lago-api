@@ -167,4 +167,17 @@ RSpec.describe Agents::BillingController, :premium, cache: :memory do
       expect(json).to eq(status: "granted", amount_cents: 1000, wallet_transaction_id: transaction_id)
     end
   end
+
+  context "when the deletion of the organization is requested after the agent's sign-in" do
+    it "refuses its enrollment" do
+      headers = {"Authorization" => "Bearer #{token("authenticate", "auth/token", scope: "billing")}"}
+      organization.update!(deletion_requested_at: Time.current)
+
+      post("#{base}/billing/enroll", params: {plan_code: plan.code}, headers:, as: :json)
+
+      expect(response).to have_http_status(:forbidden)
+      expect(json[:code]).to eq("organization_pending_deletion")
+      expect(organization.customers).to be_empty
+    end
+  end
 end

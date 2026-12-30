@@ -136,7 +136,8 @@ module CopyToProduction
           )
         ).plan_wallet
 
-        # Credit allocations have no create service: they are written as Contracts::MaterializeWalletsService does.
+        # Written as Contracts::MaterializeWalletsService does: the plan's rate cards are copied after its wallets, so
+        # the create service would refuse each source as not priced.
         credit_allocations(wallet).each do |allocation|
           live_wallet.credit_allocations.create!(
             organization: production,

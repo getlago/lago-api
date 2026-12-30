@@ -902,6 +902,56 @@ RSpec.describe QuoteVersions::Validators::SubscriptionCreation::BusinessValidato
           end
         end
       end
+
+      context "when one is limited to a plan and the other to fee types" do
+        let(:coupon) { create(:coupon, organization:, limited_plans: true) }
+        let(:other_coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+
+        before { create(:coupon_plan, coupon:, plan:) }
+
+        it "returns a plan_overlapping error on the second one" do
+          expect(validator).not_to be_valid
+          expect(result.error.messages).to eq({"billing_items.coupons.1.id": ["plan_overlapping"]})
+        end
+
+        context "when the same pair reaches AppliedCoupons::CreateService" do
+          it "is refused there too" do
+            AppliedCoupons::CreateService.call!(customer:, coupon:, params: {})
+
+            applied = AppliedCoupons::CreateService.call(customer:, coupon: other_coupon, params: {})
+
+            expect(applied).not_to be_success
+            expect(applied.error.code).to eq("plan_overlapping")
+          end
+        end
+      end
+
+      context "when both are limited to fee types sharing one" do
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription", "charge"]) }
+        let(:other_coupon) { create(:coupon, organization:, allowed_fee_types: ["charge"]) }
+
+        it "returns a plan_overlapping error on the second one" do
+          expect(validator).not_to be_valid
+          expect(result.error.messages).to eq({"billing_items.coupons.1.id": ["plan_overlapping"]})
+        end
+      end
+
+      context "when both are limited to different fee types" do
+        let(:coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+        let(:other_coupon) { create(:coupon, organization:, allowed_fee_types: ["charge", "fixed_charge"]) }
+
+        it "is valid" do
+          expect(validator).to be_valid
+        end
+      end
+
+      context "when one is limited to fee types and the other has no limitation" do
+        let(:other_coupon) { create(:coupon, organization:, allowed_fee_types: ["subscription"]) }
+
+        it "is valid" do
+          expect(validator).to be_valid
+        end
+      end
     end
 
     context "when a fixed_amount coupon currency differs from the version currency" do

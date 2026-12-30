@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Subscription < ApplicationRecord
+  include BillingPausable
   include BillingPeriodDateDiff
   include HasPurchaseOrderNumber
   include PaperTrailTraceable

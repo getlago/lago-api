@@ -7,7 +7,7 @@ RSpec.describe RealtimeUsage::Reports::DimensionsService, clickhouse: {clean_bef
     described_class.call(organization:, billable_metric:, page:, limit: 2, from_datetime:, to_datetime:)
   end
 
-  let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
+  let(:organization) { create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage"]) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
   let(:plan) { create(:plan, organization:) }
   let(:charge) { create(:standard_charge, plan:, billable_metric:) }
@@ -63,7 +63,7 @@ RSpec.describe RealtimeUsage::Reports::DimensionsService, clickhouse: {clean_bef
 
   context "with an organization on the product pipeline" do
     let(:organization) do
-      create(:organization, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
+      create(:organization, :serving_realtime_usage, clickhouse_events_store: true, feature_flags: ["realtime_usage", "product_catalog"])
     end
     let(:contract) { create(:contract, customer:, organization:) }
     let(:product) { create(:product, organization:, billable_metric:) }

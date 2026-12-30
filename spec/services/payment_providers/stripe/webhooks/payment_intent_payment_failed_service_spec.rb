@@ -9,6 +9,27 @@ RSpec.describe PaymentProviders::Stripe::Webhooks::PaymentIntentPaymentFailedSer
 
   let_it_be(:organization) { create(:organization) }
 
+  context "when paying for a contract wallet top-up" do
+    let(:provider) { create(:stripe_provider, organization:) }
+    let(:event_json) do
+      get_stripe_fixtures("webhooks/#{fixture}.json", version: "2025-04-30.basil") do |payload|
+        payload["data"]["object"].merge!("id" => payment.provider_payment_id, "metadata" => metadata)
+      end
+    end
+
+    context "when Stripe cancels the intent" do
+      let(:fixture) { "payment_intent_canceled" }
+
+      it_behaves_like "a failed contract wallet payment", refused: false
+    end
+
+    context "when Stripe declines the payment" do
+      let(:fixture) { "payment_intent_payment_failed" }
+
+      it_behaves_like "a failed contract wallet payment", refused: true
+    end
+  end
+
   ["2020-08-27", "2024-09-30.acacia", "2025-04-30.basil"].each do |version|
     context "when payment intent event" do
       let(:event_json) { get_stripe_fixtures("webhooks/payment_intent_payment_failed.json", version:) }

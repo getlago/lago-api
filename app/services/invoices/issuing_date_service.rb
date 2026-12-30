@@ -18,6 +18,19 @@ module Invoices
       customer_settings[:invoice_grace_period] || billing_entity_settings[:invoice_grace_period] || 0
     end
 
+    def apply_to_draft(invoice, previous:)
+      if invoice.contract?
+        # A queued settings update can run twice or reach a draft created after the edit.
+        processing_date = invoice.contract_processing_date
+        invoice.issuing_date = processing_date + issuing_date_adjustment
+        invoice.expected_finalization_date = processing_date + grace_period
+      else
+        invoice.issuing_date += issuing_date_adjustment - previous.issuing_date_adjustment
+        invoice.expected_finalization_date += grace_period - previous.grace_period
+      end
+      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+    end
+
     private
 
     attr_reader :customer_settings, :billing_entity_settings, :recurring
