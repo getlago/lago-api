@@ -240,5 +240,34 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
         expect(result.integration_collection_mapping.reload.external_id).to eq("xx_123")
       end
     end
+
+    context "with a Stripe invoicing integration" do
+      let(:integration) { create(:stripe_invoicing_integration, organization:) }
+      let(:create_args) do
+        {mapping_type: :coupon, integration_id: integration.id, external_id: "prod_123", external_name: "Discounts"}
+      end
+
+      it "maps the credit to the Stripe product" do
+        expect { service_call }.to change(IntegrationCollectionMappings::StripeCollectionMapping, :count).by(1)
+
+        expect(service_call.integration_collection_mapping).to have_attributes(
+          integration:,
+          mapping_type: "coupon",
+          external_id: "prod_123",
+          external_name: "Discounts"
+        )
+      end
+
+      context "when the mapping type is not a credit" do
+        let(:create_args) { {mapping_type: :fallback_item, integration_id: integration.id, external_id: "prod_123"} }
+
+        it "returns a validation error and creates nothing" do
+          expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
+
+          expect(service_call.error).to be_a(BaseService::ValidationFailure)
+          expect(service_call.error.messages[:mapping_type]).to eq(["value_is_invalid"])
+        end
+      end
+    end
   end
 end

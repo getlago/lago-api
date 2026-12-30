@@ -106,6 +106,11 @@ module PaymentProviders
       invoice_in_stripe ? WEBHOOKS_EVENTS + INVOICE_WEBHOOKS_EVENTS : WEBHOOKS_EVENTS
     end
 
+    # The integration row that holds this connection's Stripe product mappings.
+    def invoicing_integration
+      organization.stripe_invoicing_integrations.for_payment_provider(self).first
+    end
+
     def retriable_authentication_failure?(error_code, payment:)
       return false unless error_code == NEED_3DS_ERROR_CODE
 

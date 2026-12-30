@@ -225,5 +225,43 @@ RSpec.describe IntegrationMappings::CreateService do
         expect(result.integration_mapping.reload.external_id).to eq("xx_123")
       end
     end
+
+    context "with a Stripe invoicing integration" do
+      let(:integration) { create(:stripe_invoicing_integration, organization:) }
+      let(:product) { create(:product, organization:) }
+      let(:create_args) do
+        {
+          mappable_type: "Product",
+          mappable_id: product.id,
+          integration_id: integration.id,
+          external_id: "prod_123",
+          external_name: "Telephony"
+        }
+      end
+
+      it "maps the product to the Stripe product" do
+        expect { service_call }.to change(IntegrationMappings::StripeMapping, :count).by(1)
+
+        expect(service_call.integration_mapping).to have_attributes(
+          integration:,
+          mappable: product,
+          external_id: "prod_123",
+          external_name: "Telephony"
+        )
+      end
+
+      context "when the mappable is not a product" do
+        let(:create_args) do
+          {mappable_type: "AddOn", mappable_id: add_on.id, integration_id: integration.id, external_id: "prod_123"}
+        end
+
+        it "returns a validation error and creates nothing" do
+          expect { service_call }.not_to change(IntegrationMappings::BaseMapping, :count)
+
+          expect(service_call.error).to be_a(BaseService::ValidationFailure)
+          expect(service_call.error.messages[:mappable_type]).to eq(["value_is_invalid"])
+        end
+      end
+    end
   end
 end
