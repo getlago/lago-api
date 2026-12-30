@@ -10,7 +10,9 @@ module Events
         delegate :target_key, to: :billing_segment
 
         # A filter the contract prices wins over one it does not, which has no bucket to bill on.
-        # Usage matching only unpriced filters still stays out of the default bucket.
+        # Usage matching only unpriced filters still stays out of the default bucket. In between, a card
+        # added to the active contract with a past start ranks after the filters priced by then, which
+        # may have billed the usage, and before the unpriced ones (BillingSegment#backdated_product_filters).
         #
         # An event ranks the filters as priced at its own instant, the segment's start by default, so
         # a card starting, or a version without a rate yet taking over, during the segment only
@@ -20,10 +22,8 @@ module Events
         # count a value seen on both sides of the instant twice.
         def filter_precedence(filter, at: nil)
           at = event_wise? ? (at || billing_segment.started_at) : billing_segment.ended_at
-          windows = billing_segment.priced_product_filters[filter.id]
-          priced = windows&.any? { |from, to| from <= at && (to.nil? || at < to) }
 
-          [priced ? 0 : 1, *super(filter)]
+          [*pricing_rank(filter, at), *super(filter)]
         end
 
         # The [from, to) parts of the segment where the filter and the selected one each keep their
@@ -46,12 +46,23 @@ module Events
 
         private
 
+        def pricing_rank(filter, at)
+          return [0, 0, 0] if window_at(billing_segment.priced_product_filters[filter.id], at)
+
+          backdated = window_at(billing_segment.backdated_product_filters[filter.id], at)
+          backdated ? [1, *backdated.last] : [2, 0, 0]
+        end
+
+        def window_at(windows, at)
+          windows&.find { |from, to| from <= at && (to.nil? || at < to) }
+        end
+
         # The instants the filter's rank changes at, none when it keeps one rank over the segment.
         def rank_changes(filter)
-          windows = billing_segment.priced_product_filters[filter.id]
-          return [] if windows.nil? || windows == [[billing_segment.started_at, nil]]
-
-          windows.flatten.compact
+          [billing_segment.priced_product_filters, billing_segment.backdated_product_filters].flat_map do |filters|
+            windows = (filters[filter.id] || []).map { it.first(2) }
+            (windows == [[billing_segment.started_at, nil]]) ? [] : windows.flatten.compact
+          end
         end
 
         # Aggregations pricing each event on its own, so their events can be split at an instant.

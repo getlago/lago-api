@@ -170,6 +170,15 @@ class ContractRateCard < ApplicationRecord
       effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
+  # Orders the cards pricing usage from before their addition (Contract#backdated_product_filters).
+  def self.backdated_rank(billing_timing:, added_at:)
+    [(billing_timing.to_s == "advance") ? 1 : 0, added_at.to_r]
+  end
+
+  def backdated_rank
+    self.class.backdated_rank(billing_timing: rate_card.billing_timing, added_at: added_to_active_contract_at)
+  end
+
   def starts_before_contract_end?
     contract.billing_ends_at.nil? || effective_date_in_billing_timezone < contract.billing_ends_at
   end

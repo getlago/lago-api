@@ -902,6 +902,18 @@ RSpec.describe Contracts::UpdateService do
           end
         end
 
+        context "when only the name changes" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {name: "Renamed"} }
+
+          it "doesn't look for cards to start" do
+            contract
+
+            expect(capture_sql { result }.grep(/FROM "contract_rate_cards"/)).to be_empty
+            expect(result).to be_success
+          end
+        end
+
         context "when the end moves earlier" do
           let(:now) { Time.utc(2026, 12, 10) }
           let(:params) { {ended_at: "2026-12-12T00:00:00Z"} }

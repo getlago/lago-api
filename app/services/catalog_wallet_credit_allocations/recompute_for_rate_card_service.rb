@@ -4,7 +4,7 @@ module CatalogWalletCreditAllocations
   # Sets the grant date of the billing-cycle allocations on the slice a card of an active contract
   # starts pricing, which activation left unset, and settles the grants already due.
   class RecomputeForRateCardService < ::BaseService
-    Result = BaseResult[:credit_allocations]
+    Result = BaseResult
 
     def initialize(contract_rate_card:)
       @contract_rate_card = contract_rate_card
@@ -12,14 +12,12 @@ module CatalogWalletCreditAllocations
     end
 
     def call
-      result.credit_allocations = []
       return result unless contract_rate_card.organization.catalog_wallets_enabled?
 
       credit_allocations = contract_rate_card.contract.billing_cycle_credit_allocations
         .naming_slice_of(contract_rate_card.rate_card)
         .order(:id)
         .to_a
-      result.credit_allocations = credit_allocations
       return result if credit_allocations.empty?
 
       # The slice has no other card, so every allocation on it follows this one.

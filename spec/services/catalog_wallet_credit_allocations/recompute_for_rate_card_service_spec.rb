@@ -29,7 +29,6 @@ describe CatalogWalletCreditAllocations::RecomputeForRateCardService do
 
   it "grants the allocations on the card's slice from its first cycle, after commit" do
     expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
-    expect(result.credit_allocations).to eq(credit_allocations.sort_by(&:id))
     expect(credit_allocations.map { it.reload.next_grant_at }).to eq([Time.utc(2026, 3, 15)] * 3)
     expect(other_credit_allocation.reload.next_grant_at).to be_nil
     # Its schedule is shared by every allocation of the slice.
@@ -53,7 +52,6 @@ describe CatalogWalletCreditAllocations::RecomputeForRateCardService do
 
     it "leaves the grant dates unset" do
       expect { result }.not_to have_enqueued_job(CatalogWallets::SettleDueGrantsJob)
-      expect(result.credit_allocations).to eq([])
       expect(credit_allocations.map { it.reload.next_grant_at }).to eq([nil] * 3)
     end
   end

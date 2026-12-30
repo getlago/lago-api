@@ -200,7 +200,7 @@ module Contracts
       end
       Contracts::MaterializeEntitlementsService.call!(contract:, keep_current: copies_added) if copies_replaced || copies_added
 
-      start_dormant_rate_cards(previous_billing_ends_at) if contract.active? && previous_billing_ends_at
+      start_dormant_rate_cards(previous_billing_ends_at) if contract.active? && billing_end_postponed?(previous_billing_ends_at)
 
       # A start moved to today or earlier takes effect now, as on create. Other
       # edits leave activation to the clock, so a contract it cannot activate
@@ -233,6 +233,11 @@ module Contracts
         )
         card.rate_card.rates.reset if reset_billing_clock
       end
+    end
+
+    def billing_end_postponed?(previous_billing_ends_at)
+      previous_billing_ends_at.present? &&
+        (contract.billing_ends_at.nil? || contract.billing_ends_at > previous_billing_ends_at)
     end
 
     # A card added to the active contract with a start on or after its end has no billing clock

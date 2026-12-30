@@ -363,6 +363,70 @@ RSpec.describe BillingSegment do
     end
   end
 
+  describe "#backdated_product_filters" do
+    let(:customer) { create(:customer, timezone: "UTC") }
+    let(:organization) { customer.organization }
+    let(:contract) { create(:contract, organization:, customer:) }
+    let(:product) { create(:product, organization:) }
+    let(:eu_filter) { create(:product_filter, organization:, product:) }
+    let(:us_filter) { create(:product_filter, organization:, product:) }
+    let(:august) { [Time.utc(2026, 8, 1), Time.utc(2026, 9, 1)] }
+
+    def card_added(product_filter, at:, effective_date: Date.new(2026, 7, 1), billing_timing: :arrears, rate_from: Time.utc(2026, 1, 1))
+      rate_card = create(:rate_card, organization:, product:, product_filter:, billing_timing:)
+      create(:rate_card_rate, organization:, rate_card:, effective_from: rate_from) if rate_from
+      create(:contract_rate_card, organization:, contract:, rate_card:, effective_date:, added_to_active_contract_at: at)
+    end
+
+    def segment_for(contract_rate_card, period: august)
+      described_class.new(customer:, contract:, contract_rate_card:, started_at: period.first, ended_at: described_class.inclusive_end(period.last))
+    end
+
+    it "returns the parts of the segment between the start of each card and its addition, with its rank" do
+      added_at = Time.utc(2026, 8, 20, 10)
+      eu_card = card_added(eu_filter, at: added_at)
+      card_added(us_filter, at: Time.utc(2026, 9, 5), effective_date: Date.new(2026, 8, 10), billing_timing: :advance)
+
+      expect(segment_for(eu_card).backdated_product_filters).to eq(
+        eu_filter.id => [[Time.utc(2026, 8, 1), added_at, [0, added_at.to_r]]],
+        us_filter.id => [[Time.utc(2026, 8, 10), nil, [1, Time.utc(2026, 9, 5).to_r]]]
+      )
+    end
+
+    it "starts at the first rate, and leaves out a card without a rate, starting later or there from the start" do
+      eu_card = card_added(eu_filter, at: nil)
+      card_added(us_filter, at: Time.utc(2026, 8, 20), rate_from: Time.utc(2026, 8, 5))
+      card_added(create(:product_filter, organization:, product:), at: Time.utc(2026, 8, 20), rate_from: nil)
+      card_added(create(:product_filter, organization:, product:), at: Time.utc(2026, 8, 20), effective_date: Date.new(2026, 8, 25))
+
+      expect(segment_for(eu_card).backdated_product_filters).to eq(
+        us_filter.id => [[Time.utc(2026, 8, 5), Time.utc(2026, 8, 20), [0, Time.utc(2026, 8, 20).to_r]]]
+      )
+    end
+
+    it "covers the segment of its own card before its addition, and none of a later one" do
+      added_at = Time.utc(2026, 9, 5)
+      eu_card = card_added(eu_filter, at: added_at, effective_date: Date.new(2026, 8, 10))
+
+      expect(segment_for(eu_card).backdated_product_filters).to eq(eu_filter.id => [[Time.utc(2026, 8, 1), nil, [0, added_at.to_r]]])
+      expect(segment_for(eu_card, period: [Time.utc(2026, 10, 1), Time.utc(2026, 11, 1)]).backdated_product_filters).to eq({})
+    end
+
+    it "changes the segment's pricing only when it starts or ends inside it" do
+      eu_card = card_added(eu_filter, at: nil)
+      card_added(us_filter, at: Time.utc(2026, 9, 5))
+
+      expect(segment_for(eu_card)).not_to be_product_filter_pricing_changes
+
+      card_added(create(:product_filter, organization:, product:), at: Time.utc(2026, 9, 5), effective_date: Date.new(2026, 8, 10))
+      contract_again = Contract.find(contract.id)
+      segment = described_class.new(customer:, contract: contract_again, contract_rate_card: eu_card,
+        started_at: august.first, ended_at: described_class.inclusive_end(august.last))
+
+      expect(segment).to be_product_filter_pricing_changes
+    end
+  end
+
   describe "#priced_product_filter_ids" do
     let(:customer) { create(:customer, timezone: "UTC") }
     let(:organization) { customer.organization }

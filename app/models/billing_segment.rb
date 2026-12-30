@@ -106,6 +106,24 @@ class BillingSegment
     end
   end
 
+  # The filters of the cards added to the active contract later than they start, with the parts of the
+  # segment before their addition (Contract#backdated_product_filters). The segment's own card covers
+  # the segment's start.
+  def backdated_product_filters
+    @backdated_product_filters ||= begin
+      backdated = contract.backdated_product_filters(product_id:, started_at:, ended_at:)
+      own_filter_id = contract_rate_card.rate_card.product_filter_id
+      added_at = contract_rate_card.added_to_active_contract_at
+
+      if own_filter_id && added_at && added_at > started_at
+        own_window = [started_at, (added_at if added_at <= ended_at), contract_rate_card.backdated_rank]
+        backdated.merge(own_filter_id => [own_window].freeze).freeze
+      else
+        backdated
+      end
+    end
+  end
+
   # The filters priced at the segment's end, as recurring aggregations rank them.
   def priced_product_filter_ids
     priced_product_filters.filter_map { |filter_id, windows| filter_id if windows.last.last.nil? }
