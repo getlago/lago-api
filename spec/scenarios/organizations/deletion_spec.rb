@@ -24,14 +24,14 @@ describe "Organization deletion", transaction: false do
     stub_request(:delete, nango_url).to_return(status: 204)
   end
 
-  it "purges the organization and its sandbox once the request is due and the billing has settled" do
+  it "purges the organization and its sandbox as soon as the billing has settled" do
     deletion_request = Admin::RequestOrganizationDeletionService.call!(
       actor:, organization:, organization_name: organization.name, reason: "The customer asked for it"
     ).deletion_request
     perform_all_enqueued_jobs
 
-    # Due, but held by the invoice still generating.
-    travel_to(deletion_request.purge_at + 1.minute) do
+    # Held by the invoice still generating.
+    travel_to(deletion_request.created_at + 1.minute) do
       clock_job { Clock::PurgeOrganizationsJob.perform_later }
 
       expect(deletion_request.reload).to be_pending
@@ -41,7 +41,7 @@ describe "Organization deletion", transaction: false do
 
     invoice.update!(status: :finalized)
 
-    travel_to(deletion_request.purge_at + 1.hour + 1.minute) do
+    travel_to(deletion_request.created_at + 1.hour + 1.minute) do
       clock_job { Clock::PurgeOrganizationsJob.perform_later }
 
       deletion_request.reload
