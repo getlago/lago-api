@@ -202,14 +202,14 @@ module CreditNotes
       day_price * used_duration
     end
 
-    # Count calendar days in the customer timezone: the period start and the termination
-    # day shift differently when converted to UTC, which would add a day to the used period.
+    # Count calendar days in the customer timezone: the period start, the trial end and the
+    # termination day shift differently when converted to UTC, which would add a day to the used period.
     def used_duration
       billed_from = date_service.from_datetime.in_time_zone(customer.applicable_timezone).to_date
 
       # If there's a trial, adjust the billing start to after the trial
-      if plan.has_trial? && subscription.trial_end_date
-        trial_end = subscription.trial_end_date.to_date
+      if plan.has_trial?
+        trial_end = subscription.trial_end_datetime.in_time_zone(customer.applicable_timezone).to_date
         billed_from = trial_end if trial_end > billed_from
       end
 
