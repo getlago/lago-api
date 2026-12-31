@@ -1148,6 +1148,25 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           expect(fee.presentation_breakdowns.map { |b| [b.presentation_by, b.units] }).to eq([[{"region" => "us-east-1"}, 5]])
           expect(fee.presentation_breakdowns).to all(have_attributes(organization_id: organization.id))
         end
+
+        context "when a pricing group key is also a presentation group key" do
+          let(:charge) do
+            create(:standard_charge, :pay_in_advance, billable_metric:, plan:,
+              properties: {
+                amount: "10",
+                pricing_group_keys: ["cloud"],
+                presentation_group_keys: [{"value" => "cloud"}, {"value" => "region"}]
+              })
+          end
+
+          it "removes the shared key from the presentation_breakdowns of the fee" do
+            fee = fee_service.call.fees.sole
+
+            # Presentation keys of the event: {"cloud" => "aws", "region" => "us-east-1"}
+            # minus the pricing key "cloud" = {"region" => "us-east-1"}
+            expect(fee.presentation_breakdowns.map { |b| [b.presentation_by, b.units] }).to eq([[{"region" => "us-east-1"}, 5]])
+          end
+        end
       end
 
       context "when the event value is not a number" do
