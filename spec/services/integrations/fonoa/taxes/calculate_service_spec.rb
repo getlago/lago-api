@@ -116,6 +116,61 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     end
   end
 
+  context "when one of the fees has no amount" do
+    let(:fee_amounts) { [10_000, 0] }
+    let(:total_net) { "100.00" }
+    let(:items) do
+      [{id: fees.first.id, indirect_tax_amount: "20.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "20.00", type: "vat"}]}]
+    end
+
+    it "sends and maps only the fee with an amount" do
+      expect(result).to be_success
+      expect(result.fees.map { |tax| [tax.item_id, tax.tax_amount_cents] }).to eq([[fees.first.id, 2_000]])
+      expect(WebMock).to have_requested(:post, calculations_url)
+        .with { |req| JSON.parse(req.body)["transaction"]["items"].pluck("id") == [fees.first.id] }.once
+    end
+  end
+
+  context "when a fee is negative" do
+    let(:fee_amounts) { [10_000, -2_000] }
+    let(:total_net) { "80.00" }
+    let(:items) do
+      [
+        {id: fees.first.id, indirect_tax_amount: "20.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "20.00", type: "vat"}]},
+        {id: fees.last.id, indirect_tax_amount: "-4.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "-4.00", type: "vat"}]}
+      ]
+    end
+
+    it "sends a negative line and maps a negative tax" do
+      expect(result).to be_success
+      expect(result.fees.to_h { |tax| [tax.item_id, tax.tax_amount_cents] }).to eq(fees.first.id => 2_000, fees.last.id => -400)
+      expect(WebMock).to have_requested(:post, calculations_url).with { |req|
+        JSON.parse(req.body)["transaction"]["items"].to_h { |item| item.values_at("id", "unit_price") } ==
+          {fees.first.id => 100.0, fees.last.id => -20.0}
+      }.once
+    end
+  end
+
+  context "with more than 100 taxable fees" do
+    let(:fees) do
+      subscription = build_stubbed(:subscription, customer:, organization:)
+      build_stubbed_list(:fee, 101, invoice:, organization:, billing_entity:, subscription:, amount_cents: 100)
+    end
+
+    it "fails with too_many_lines without calling Fonoa and sends the tax error webhook" do
+      expect(result).not_to be_success
+      expect(result.error.code).to eq("too_many_lines")
+      expect(WebMock).not_to have_requested(:post, calculations_url)
+      expect(SendWebhookJob).to have_been_enqueued.with(
+        "customer.tax_provider_error",
+        customer,
+        provider: "fonoa",
+        provider_code: integration.code,
+        provider_error: {message: "Fonoa accepts at most 100 lines per calculation", error_code: "too_many_lines"}
+      )
+    end
+  end
+
   context "when Fonoa answers a net total that differs from the lines" do
     let(:total_net) { "149.99" }
 
