@@ -1899,6 +1899,46 @@ RSpec.describe Invoices::PreviewService, cache: :memory do
           end
         end
 
+        context "with a coupon, a credit note and a wallet" do
+          let(:customer) { create(:customer, organization:, billing_entity:) }
+          let(:plan) { create(:plan, organization:, interval: "monthly", amount_cents: 15_500) }
+          let(:applied_coupon) do
+            build(:applied_coupon, customer:, amount_cents: 200, amount_currency: plan.amount_currency)
+          end
+
+          before do
+            create(
+              :credit_note,
+              customer:,
+              total_amount_cents: 70,
+              total_amount_currency: plan.amount_currency,
+              balance_amount_cents: 70,
+              balance_amount_currency: plan.amount_currency,
+              credit_amount_cents: 70,
+              credit_amount_currency: plan.amount_currency
+            )
+            create(:wallet, customer:, balance: "0.30", credits_balance: "0.30")
+          end
+
+          it "subtracts the coupon before tax, then the credit note and the wallet credits once" do
+            travel_to(timestamp) do
+              result = described_class.call(customer:, subscriptions:, applied_coupons: [applied_coupon])
+
+              expect(result).to be_success
+              expect(result.invoice).to have_attributes(
+                fees_amount_cents: 1_000, # 15_500 * 2 days / 31 days
+                coupons_amount_cents: 200,
+                sub_total_excluding_taxes_amount_cents: 800, # 1_000 - 200
+                taxes_amount_cents: 400, # 50% of 800
+                sub_total_including_taxes_amount_cents: 1_200, # 800 + 400
+                credit_notes_amount_cents: 70,
+                prepaid_credit_amount_cents: 30,
+                total_amount_cents: 1_100 # 1_200 - 70 - 30
+              )
+            end
+          end
+        end
+
         context "with wallet credits" do
           let(:wallet) { build(:wallet, customer:, balance: "0.03", credits_balance: "0.03") }
 
