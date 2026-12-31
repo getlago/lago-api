@@ -53,7 +53,7 @@ module Contracts
 
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
     def apply_provider_taxes(taxable_fees)
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees, reuse_tax_rates:)
+      taxes_result = TaxProviders.for_customer(customer).draft(invoice: draft_invoice, fees: taxable_fees, reuse_tax_rates:)
       return taxes_result if taxes_result.failure? || taxable_fees.empty?
 
       taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(taxes_result.fees, key: :item_key)
