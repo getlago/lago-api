@@ -2,8 +2,8 @@
 
 module IntegrationCollectionMappings
   class StripeCollectionMapping < BaseCollectionMapping
-    # The credits of an invoice, each sent to Stripe on a product of its own.
-    SUPPORTED_MAPPING_TYPES = %w[prepaid_credit coupon credit_note].freeze
+    # Prepaid credits are sent to Stripe on a product of their own. Coupons and credit notes are not sent.
+    SUPPORTED_MAPPING_TYPES = %w[prepaid_credit].freeze
 
     validates :mapping_type, inclusion: {in: SUPPORTED_MAPPING_TYPES}
   end

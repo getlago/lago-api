@@ -117,7 +117,7 @@ FactoryBot.define do
 
   factory :stripe_collection_mapping, class: "IntegrationCollectionMappings::StripeCollectionMapping" do
     association :integration, factory: :stripe_invoicing_integration
-    mapping_type { %i[prepaid_credit coupon credit_note].sample }
+    mapping_type { :prepaid_credit }
     organization { integration&.organization || association(:organization) }
     billing_entity { nil }
 

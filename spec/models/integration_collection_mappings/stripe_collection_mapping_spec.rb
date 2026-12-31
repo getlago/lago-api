@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe IntegrationCollectionMappings::StripeCollectionMapping do
   subject(:mapping) { build(:stripe_collection_mapping, mapping_type:) }
 
-  accepted_types = %i[prepaid_credit coupon credit_note]
+  accepted_types = %i[prepaid_credit]
 
   describe "validations" do
     describe "mapping_type validation" do

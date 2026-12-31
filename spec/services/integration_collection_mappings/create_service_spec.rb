@@ -244,22 +244,22 @@ RSpec.describe IntegrationCollectionMappings::CreateService do
     context "with a Stripe invoicing integration" do
       let(:integration) { create(:stripe_invoicing_integration, organization:) }
       let(:create_args) do
-        {mapping_type: :coupon, integration_id: integration.id, external_id: "prod_123", external_name: "Discounts"}
+        {mapping_type: :prepaid_credit, integration_id: integration.id, external_id: "prod_123", external_name: "Credits"}
       end
 
-      it "maps the credit to the Stripe product" do
+      it "maps prepaid credits to the Stripe product" do
         expect { service_call }.to change(IntegrationCollectionMappings::StripeCollectionMapping, :count).by(1)
 
         expect(service_call.integration_collection_mapping).to have_attributes(
           integration:,
-          mapping_type: "coupon",
+          mapping_type: "prepaid_credit",
           external_id: "prod_123",
-          external_name: "Discounts"
+          external_name: "Credits"
         )
       end
 
-      context "when the mapping type is not a credit" do
-        let(:create_args) { {mapping_type: :fallback_item, integration_id: integration.id, external_id: "prod_123"} }
+      context "when the mapping type is not prepaid credits" do
+        let(:create_args) { {mapping_type: :coupon, integration_id: integration.id, external_id: "prod_123"} }
 
         it "returns a validation error and creates nothing" do
           expect { service_call }.not_to change(IntegrationCollectionMappings::BaseCollectionMapping, :count)
