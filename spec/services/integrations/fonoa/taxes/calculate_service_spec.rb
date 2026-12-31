@@ -58,6 +58,75 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     expect(IntegrationResource.where(syncable: invoice)).to be_empty
   end
 
+  context "with the cache", cache: :memory do
+    def calculate_again
+      described_class.call(invoice: Invoice.find(invoice.id), fees:)
+    end
+
+    it "serves a second identical call from the cache" do
+      expect(result).to be_success
+      second = calculate_again
+
+      expect(second.fees.map { |tax| [tax.item_id, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(line_ids.zip([10_000, 5_000], [2_000, 1_000]))
+      expect(WebMock).to have_requested(:post, calculations_url).once
+    end
+
+    it "serves recreated fees from the cache with their own ids" do
+      expect(result).to be_success
+      invoice.fees.destroy_all
+      new_fees = fees.map.with_index do |fee, index|
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          billing_entity:,
+          amount_cents: fee.amount_cents,
+          taxes_amount_cents: 0,
+          invoice_display_name: fee.invoice_display_name,
+          created_at: index.minutes.from_now
+        )
+      end
+
+      second = described_class.call(invoice: Invoice.find(invoice.id), fees: new_fees)
+
+      expect(new_fees.map(&:id) & line_ids).to be_empty
+      expect(second.fees.map { |tax| [tax.item_id, tax.item_key, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(new_fees.map(&:id).zip(new_fees.map(&:item_key), [10_000, 5_000], [2_000, 1_000]))
+      expect(WebMock).to have_requested(:post, calculations_url).once
+    end
+
+    it "asks Fonoa again when the integration settings change" do
+      result
+      integration.update!(lookup_enabled: true)
+
+      expect(calculate_again).to be_success
+      expect(WebMock).to have_requested(:post, calculations_url).twice
+    end
+
+    context "when Fonoa refuses the request" do
+      before { stub_request(:post, calculations_url).to_return(status: 400, body: {message: "bad"}.to_json) }
+
+      it "does not store the refusal" do
+        result
+
+        expect(calculate_again.error.code).to eq("validation")
+        expect(WebMock).to have_requested(:post, calculations_url).twice
+      end
+    end
+
+    context "when the mapper refuses the answer" do
+      let(:total_net) { "149.99" }
+
+      it "does not store the answer" do
+        result
+
+        expect(calculate_again.error.code).to eq("amount_mismatch")
+        expect(WebMock).to have_requested(:post, calculations_url).twice
+      end
+    end
+  end
+
   context "when the customer is not stored" do
     let(:customer) do
       build(:customer, organization:, billing_entity:, country: "FR", timezone: "Europe/Paris").tap do |customer|
