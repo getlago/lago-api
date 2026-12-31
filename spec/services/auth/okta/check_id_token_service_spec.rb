@@ -348,6 +348,14 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
   end
 
   describe "audience" do
+    context "when the token has one audience and another authorized party" do
+      let(:claims) { super().merge("aud" => "client-id", "azp" => "other-client") }
+
+      it "accepts the token" do
+        expect_accepted
+      end
+    end
+
     context "when the audience is an array of only the client id" do
       let(:claims) { super().merge("aud" => ["client-id"]) }
 

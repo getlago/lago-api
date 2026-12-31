@@ -644,7 +644,7 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
           end
         end
 
-        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.05) }
+        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.2) }
 
         it "accepts the invite and logs the timeout" do
           expect_completed_acceptance

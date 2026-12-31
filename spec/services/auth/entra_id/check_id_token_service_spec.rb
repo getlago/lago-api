@@ -287,6 +287,14 @@ RSpec.describe Auth::EntraId::CheckIdTokenService, cache: :memory do
       end
     end
 
+    context "when the token has one audience and another authorized party" do
+      let(:claims) { super().merge("aud" => "0a1b2c3d-1111-4222-8333-abcdefabcdef", "azp" => "other-client") }
+
+      it "accepts the token" do
+        expect_accepted
+      end
+    end
+
     context "when it is an array of several values" do
       let(:claims) { super().merge("aud" => [42, "other-client", "0a1b2c3d-1111-4222-8333-abcdefabcdef"], "azp" => authorized_party) }
 

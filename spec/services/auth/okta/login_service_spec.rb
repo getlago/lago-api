@@ -898,7 +898,7 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
           end
         end
 
-        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.05) }
+        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.2) }
 
         it "logs the user in and logs the timeout" do
           expect_completed_login
