@@ -603,7 +603,8 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
     end
 
     context "when the customer is linked to Fonoa" do
-      let(:customer) { create(:customer, awaiting_wallet_refresh: true, country: "FR") }
+      let(:customer) { create(:customer, awaiting_wallet_refresh:, country: "FR") }
+      let(:awaiting_wallet_refresh) { true }
       let(:wallet) do
         create(:wallet, customer:, balance_cents: 1000, credits_balance: 10.0, ongoing_balance_cents: 1000, credits_ongoing_balance: 10.0, rate_amount: 1)
       end
@@ -639,8 +640,8 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
         described_class.perform_now(customer)
 
         wallet.reload
-        expect(wallet.ongoing_usage_balance_cents).to eq(300 + 30)
-        expect(wallet.ongoing_balance_cents).to eq(1000 - 330)
+        expect(wallet.ongoing_usage_balance_cents).to eq(300 + 30) # 1 event x 3 usage fee + 10% Fonoa tax
+        expect(wallet.ongoing_balance_cents).to eq(1000 - 330) # balance - ongoing usage
         expect(customer.reload.awaiting_wallet_refresh).to be(false)
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
           JSON.parse(request.body).dig("transaction", "description") == "lago_draft"
@@ -660,6 +661,18 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
           expect(SendWebhookJob).not_to have_been_enqueued
           expect(wallet.reload.ongoing_balance_cents).to eq(1000)
         end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(Integrations::Fonoa::TransientError)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
       end
 
       context "when Fonoa answers again on the retry" do
@@ -670,7 +683,7 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
             expect { described_class.perform_later(customer) }.not_to raise_error
           end
 
-          expect(wallet.reload.ongoing_balance_cents).to eq(1000 - 330)
+          expect(wallet.reload.ongoing_balance_cents).to eq(1000 - 330) # balance - ongoing usage
           expect(customer.reload.awaiting_wallet_refresh).to be(false)
         end
       end
@@ -685,6 +698,19 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
 
           expect(customer.reload.awaiting_wallet_refresh).to be(true)
           expect(wallet.reload.ongoing_balance_cents).to eq(1000)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "flags the customer once the retries are used up, without raising" do
+            assert_performed_jobs(10, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.not_to raise_error
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
         end
       end
     end

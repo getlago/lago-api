@@ -409,7 +409,7 @@ describe CatalogWallets::RefreshJob do
       it "refreshes the wallet with the Fonoa taxes and clears the flag" do
         perform
 
-        expect(wallet.reload.ongoing_balance_cents).to eq(24_000 - 16_500)
+        expect(wallet.reload.ongoing_balance_cents).to eq(24_000 - 16_500) # balance - (1 event x 150 usage fee + 10% Fonoa tax)
         expect(contract.reload.awaiting_wallet_refresh).to be(false)
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
           JSON.parse(request.body).dig("transaction", "description") == "lago_draft"
