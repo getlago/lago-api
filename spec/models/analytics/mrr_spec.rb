@@ -159,6 +159,30 @@ RSpec.describe Analytics::Mrr do
     end
   end
 
+  describe ".find_all_by with weekly subscriptions" do
+    subject(:mrrs) { described_class.find_all_by(organization.id, currency: "EUR") }
+
+    let(:organization) { create(:organization, created_at: 3.months.ago) }
+    let(:customer) { create(:customer, organization:) }
+    let(:plan) { create(:plan, organization:, interval: :weekly, amount_cents: 1000) }
+    let(:subscription) { create(:subscription, customer:, plan:) }
+    let(:other_subscription) { create(:subscription, customer:, plan:) }
+    let(:month) { 1.month.ago.beginning_of_month }
+
+    before do
+      first_invoice = create(:invoice, organization:, customer:, issuing_date: month + 1.week, status: :finalized)
+      second_invoice = create(:invoice, organization:, customer:, issuing_date: month + 2.weeks, status: :finalized)
+
+      create(:fee, invoice: first_invoice, subscription:, amount_cents: 1000, taxes_amount_cents: 0)
+      create(:fee, invoice: second_invoice, subscription:, amount_cents: 1000, precise_coupons_amount_cents: 500, taxes_amount_cents: 0)
+      create(:fee, invoice: second_invoice, subscription: other_subscription, amount_cents: 1000, taxes_amount_cents: 0)
+    end
+
+    it "adds each subscription's average weekly revenue scaled to a month" do
+      expect(mrrs).to contain_exactly(hash_including("month" => month, "amount_cents" => ((1000 + 500) / 2 + 1000) * 4.33))
+    end
+  end
+
   describe ".find_all_by with product fees" do
     subject(:mrrs) do
       described_class.find_all_by(organization.id, **args).select { it["amount_cents"] }
