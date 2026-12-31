@@ -25,6 +25,20 @@ module Integrations
           allocated
         end
 
+        # Rounds amounts to whole cents adding up to their rounded sum, each to its floor or ceiling.
+        # Unlike `call`, nothing is rescaled, so no amount moves by more than one cent.
+        def self.round_preserving_sum(amounts)
+          allocated = amounts.map(&:floor)
+          residue = amounts.sum.round - allocated.sum
+
+          amounts.each_with_index
+            .sort_by { |amount, index| [-(amount - amount.floor), index] }
+            .first(residue)
+            .each { |_amount, index| allocated[index] += 1 }
+
+          allocated
+        end
+
         # Preserve booked proportions unless every group rounded down to zero.
         # Accessors can also be callables for prorated credit-note amounts.
         def self.by_group(total, groups, amount: :amount_cents, precise_amount: :precise_amount_cents)

@@ -295,6 +295,19 @@ RSpec.describe Resolvers::AttributedUsageResolver, clickhouse: true do
         status: :terminated, terminated_at: Time.zone.parse("2026-09-12"))
     end
 
+    it "returns the usage of its last period" do
+      expect(attributed_usage).to include(
+        "subscriptionId" => subscription.id,
+        "fromDatetime" => "2026-09-01T00:00:00Z",
+        "toDatetime" => "2026-09-12T00:00:00Z"
+      )
+      expect(attributed_usage["totals"]).to include("eventsCount" => 5)
+    end
+  end
+
+  context "with a canceled subscription" do
+    let(:subscription) { create(:subscription, customer:, plan:, started_at:, status: :canceled) }
+
     it "returns a not found error" do
       expect_not_found(result, details: {subscription: ["not_found"]})
     end

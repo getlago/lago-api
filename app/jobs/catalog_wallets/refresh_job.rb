@@ -58,33 +58,9 @@ module CatalogWallets
       address = contract.customer.slice(*Customer::ADDRESS_FIELDS)
       CatalogWallets::OngoingBalance::RefreshService.call!(contract:)
     rescue BaseService::ThirdPartyFailure => e
-      raise unless e.error_message.to_s.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID)
+      raise unless Integrations::Aggregator::Taxes::ProviderFailures.customer_address_refused?(e.error_message)
 
-      create_tax_error(contract, e, address)
-    end
-
-    private
-
-    def create_tax_error(contract, error, address)
-      customer = contract.customer
-
-      # An address edit deletes the tax errors, so a refusal of the address it replaced would never be deleted.
-      customer.with_lock("FOR NO KEY UPDATE") do
-        next if customer.slice(*Customer::ADDRESS_FIELDS) != address
-
-        ErrorDetails::CreateService.call!(
-          owner: customer,
-          organization: contract.organization,
-          params: {
-            error_code: :tax_error,
-            details: {
-              tax_error: error.error_message,
-              backtrace: error.backtrace,
-              error: error.inspect.to_json
-            }.compact
-          }
-        )
-      end
+      Customers::RecordAddressTaxErrorService.call!(customer: contract.customer, address:, error: e, message: e.error_message)
     end
   end
 end

@@ -5,6 +5,7 @@ RSpec.describe Customers::RefreshWalletsService do
     subject(:result) { described_class.call(customer:, include_generating_invoices:) }
 
     let(:include_generating_invoices) { false }
+    let(:first_usage_properties) { {} }
     let(:subscriptions) do
       [
         create(:subscription, organization:, customer:, started_at: Time.zone.now - 2.years),
@@ -31,17 +32,17 @@ RSpec.describe Customers::RefreshWalletsService do
 
       create(:wallet, :terminated, customer:)
 
-      subscriptions.map do |subscription|
+      subscriptions.map(&:plan).uniq.each do |plan|
         create(
           :standard_charge,
-          plan: subscription.plan,
+          plan:,
           billable_metric:,
           properties: {amount: "3", presentation_group_keys: [{value: "cloud"}]}
         )
 
         create(
           :standard_charge,
-          plan: subscription.plan,
+          plan:,
           billable_metric: pay_in_advance_billable_metric,
           properties: {amount: "1", presentation_group_keys: [{value: "region"}]},
           pay_in_advance: true,
@@ -54,7 +55,8 @@ RSpec.describe Customers::RefreshWalletsService do
         organization:,
         subscription: subscriptions.first,
         customer:,
-        code: billable_metric.code
+        code: billable_metric.code,
+        properties: first_usage_properties
       )
 
       create(
@@ -120,6 +122,48 @@ RSpec.describe Customers::RefreshWalletsService do
           subscriptions.first.id => {period => {billable_metric.id => 600}},
           subscriptions.second.id => {period => {billable_metric.id => 300}}
         })
+      end
+
+      context "when two subscriptions share a plan" do
+        let(:shared_plan) { create(:plan, organization:) }
+        let(:first_usage_properties) { {"region" => "eu"} }
+        let(:subscriptions) do
+          [
+            create(:subscription, :calendar, organization:, customer:, plan: shared_plan, started_at: 2.years.ago),
+            create(:subscription, :anniversary, organization:, customer:, plan: shared_plan,
+              started_at: Time.utc(2025, 1, 10), subscription_at: Time.utc(2025, 1, 10)),
+            create(:subscription, :calendar, organization:, customer:, plan: create(:plan, organization:), started_at: 3.years.ago)
+          ]
+        end
+
+        around { |example| travel_to(Time.utc(2026, 1, 21, 12)) { example.run } }
+
+        before do
+          region = create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us])
+          charge = shared_plan.charges.find_by!(billable_metric:)
+          charge_filter = create(:charge_filter, charge:, properties: {amount: "1"})
+          create(:charge_filter_value, charge_filter:, billable_metric_filter: region, values: ["eu"])
+          create(:event, organization:, customer:, subscription: subscriptions.third, code: billable_metric.code, properties: first_usage_properties)
+          create(:event, organization:, customer:, subscription: subscriptions.second, code: billable_metric.code, timestamp: Time.utc(2026, 1, 5))
+        end
+
+        it "loads each plan's charge graph once and computes usage in each subscription's own window" do
+          instantiated = Hash.new(0)
+          subscriber = ->(*, payload) { instantiated[payload[:class_name]] += payload[:record_count] }
+          ActiveSupport::Notifications.subscribed(subscriber, "instantiation.active_record") { result }
+
+          expect(result).to be_success
+          expect(instantiated.slice("Charge", "ChargeFilter", "ChargeFilterValue")).to eq(
+            "Charge" => 4, "ChargeFilter" => 1, "ChargeFilterValue" => 1
+          )
+          wallet = result.wallets.sole
+          expect(wallet.ongoing_usage_balance_cents).to eq(2 * 100 + 300 + 300) # two filtered units and one standard unit on each other subscription
+          expect(wallet.ongoing_billable_metric_amounts).to eq({
+            subscriptions.first.id => {"2026-01-01T00:00:00Z" => {billable_metric.id => 200}},
+            subscriptions.second.id => {"2026-01-10T00:00:00Z" => {billable_metric.id => 300}},
+            subscriptions.third.id => {"2026-01-01T00:00:00Z" => {billable_metric.id => 300}}
+          })
+        end
       end
     end
 
@@ -289,13 +333,13 @@ RSpec.describe Customers::RefreshWalletsService do
         subject
 
         customer.active_subscriptions.each do |subscription|
-          expect(Invoices::CustomerUsageService).to have_received(:call!).with(
+          expect(Invoices::CustomerUsageService).to have_received(:call!).with(hash_including(
             customer:,
             subscription:,
             usage_filters: UsageFilters::WITHOUT_PRESENTATION_FILTER,
             use_usage_buckets: true,
             reuse_tax_rates: true
-          )
+          ))
         end
       end
 

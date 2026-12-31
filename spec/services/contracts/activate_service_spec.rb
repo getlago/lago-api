@@ -8,7 +8,8 @@ RSpec.describe Contracts::ActivateService do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:started_at) { Time.zone.parse("2026-09-30T00:00:00Z") }
-  let(:contract) { create(:contract, :pending, organization:, customer:, started_at:) }
+  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at:) }
   let(:timestamp) { started_at }
 
   it "activates a pending contract whose start has arrived" do
@@ -23,6 +24,35 @@ RSpec.describe Contracts::ActivateService do
 
     expect { described_class.call(contract:, timestamp:) }.not_to have_enqueued_job(SendWebhookJob)
     expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit.once
+  end
+
+  context "without a plan" do
+    let(:catalog_plan) { nil }
+
+    it "leaves it pending without any rate card, as an active contract takes none" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result).to be_success
+      expect(result.contract).to eq(contract)
+      expect(contract.reload).to be_pending
+      expect(Utils::ActivityLog).not_to have_produced("contract.started")
+    end
+
+    context "with a rate card" do
+      let!(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+
+      it "leaves it pending when the card was removed since it was loaded" do
+        contract.applied_rate_cards.load
+        ContractRateCard.find(contract_rate_card.id).discard!
+
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
+    end
   end
 
   context "when the billing schedule is locked" do

@@ -242,16 +242,22 @@ RSpec.describe Wallets::Balance::AllocateOngoingUsageByWalletsService do
           [create(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents: 100, taxes_amount_cents: 0,
             amount_currency: "EUR", properties: {"charges_from_datetime" => "2026-09-01T00:00:00Z", "charges_to_datetime" => "2026-09-30T23:59:59Z"})]
         end
+        let(:current_period_end) { "2026-10-31T19:59:59-04:00" }
         let(:current_usage_fees) do
-          [create(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents: 50, taxes_amount_cents: 0,
-            amount_currency: "EUR", properties: {"charges_from_datetime" => "2026-10-01T00:00:00Z", "charges_to_datetime" => "2026-10-31T23:59:59Z"})]
+          [20, 30].map do |amount_cents|
+            build(:charge_fee, charge:, subscription:, organization:, invoice:, amount_cents:, taxes_amount_cents: 0,
+              amount_currency: "EUR", properties: {"charges_from_datetime" => "2026-09-30T20:00:00-04:00", "charges_to_datetime" => current_period_end})
+          end
         end
 
-        it "covers the draft first, as billing will, and keeps each period apart" do
+        before { allow(Time.zone).to receive(:parse).and_call_original }
+
+        it "covers the draft first and groups the current fees without reparsing their shared period end" do
           expect(result.billable_metric_amounts).to eq({
             wallet_b => {subscription.id => {"2026-09-01T00:00:00Z" => {billable_metric_id => 100}}},
             wallet_a => {subscription.id => {"2026-10-01T00:00:00Z" => {billable_metric_id => 50}}}
           })
+          expect(Time.zone).to have_received(:parse).with(current_period_end).once
         end
       end
 

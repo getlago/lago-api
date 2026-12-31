@@ -12,7 +12,7 @@ module Events
       # incremental_combinations keeps the events store answer and only reads the events ingested
       # since, which misses no event (see IncrementalCombinations).
       def initialize(subscription:, boundaries:, codes: nil, with_last_seen_at: true, precomputed_filters: {}, combinations_cache_ttl: nil,
-        incremental_combinations: false)
+        incremental_combinations: false, preloaded_charges: nil)
         @subscription = subscription
         @boundaries = boundaries
         @codes = codes
@@ -20,12 +20,13 @@ module Events
         @precomputed_filters = precomputed_filters
         @combinations_cache_ttl = combinations_cache_ttl
         @incremental_combinations = incremental_combinations
+        @preloaded_charges = preloaded_charges
       end
 
       private
 
       attr_reader :subscription, :boundaries, :codes, :with_last_seen_at, :precomputed_filters, :combinations_cache_ttl,
-        :incremental_combinations
+        :incremental_combinations, :preloaded_charges
 
       delegate :organization, :plan, to: :subscription
 
@@ -129,12 +130,7 @@ module Events
       end
 
       def delegated_codes
-        @delegated_codes ||= plan.charges
-          .joins(:billable_metric)
-          .where(billable_metrics: {code: scoped_codes})
-          .where.not(id: precomputed_charge_ids)
-          .distinct
-          .pluck("billable_metrics.code")
+        @delegated_codes ||= delegated_charge_scope(scoped_codes).distinct.pluck("billable_metrics.code")
       end
 
       def precomputed_charge_ids
@@ -147,15 +143,37 @@ module Events
       end
 
       def targets_with_events(codes)
-        targets = plan.charges
-          .joins(:billable_metric)
-          .where(billable_metrics: {code: codes})
-          .includes(billable_metric: :filters, filters: {values: :billable_metric_filter})
-        return targets if precomputed_filters.empty?
+        return [] if codes.empty?
+
+        scope = delegated_charge_scope(codes)
+        if preloaded_charges
+          preloaded_targets_with_events(scope)
+        else
+          scope.includes(billable_metric: :filters, filters: {values: :billable_metric_filter})
+        end
+      end
+
+      def delegated_charge_scope(codes)
+        scope = plan.charges.joins(:billable_metric).where(billable_metrics: {code: codes})
+        return scope if precomputed_filters.empty?
 
         # A served charge sharing its code with a delegated one is in the queried codes but takes
         # its filters from the buckets, so the combinations must not reach it.
-        targets.where.not(id: precomputed_charge_ids)
+        scope.where.not(id: precomputed_charge_ids)
+      end
+
+      def preloaded_targets_with_events(scope)
+        return [] if preloaded_charges.empty?
+
+        eligible_ids = scope.pluck(:id).to_set
+        targets = preloaded_charges.select { |charge| eligible_ids.include?(charge.id) }
+
+        # The caller already loaded charge filters and their values. Only the matching metrics
+        # still need their own filters for the filter index.
+        ActiveRecord::Associations::Preloader.new(
+          records: targets.map(&:billable_metric), associations: :filters
+        ).call
+        targets
       end
 
       def billable_metric_filter_keys
