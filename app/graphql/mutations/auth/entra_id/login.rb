@@ -6,13 +6,12 @@ module Mutations
       class Login < BaseMutation
         graphql_name "EntraIdLogin"
 
-        argument :code, String, required: true
-        argument :state, String, required: true
+        input_object_class Types::Auth::EntraId::LoginInput
 
         type Types::Payloads::LoginUserType
 
-        def resolve(code:, state:)
-          result = ::Auth::EntraId::LoginService.call(code:, state:)
+        def resolve(code:, state:, state_secret: nil)
+          result = ::Auth::EntraId::LoginService.call(code:, state:, state_secret:)
           result.success? ? result : result_error(result)
         end
       end

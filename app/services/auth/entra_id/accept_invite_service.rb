@@ -5,10 +5,11 @@ module Auth
     class AcceptInviteService < BaseService
       Result = BaseResult[:email, :entra_id_integration, :invite, :entra_id_access_token, :userinfo]
 
-      def initialize(invite_token:, code:, state:)
+      def initialize(invite_token:, code:, state:, state_secret: nil)
         @invite_token = invite_token
         @code = code
         @state = state
+        @state_secret = state_secret
 
         super
       end
@@ -37,7 +38,7 @@ module Auth
 
       private
 
-      attr_reader :invite_token, :code, :state
+      attr_reader :invite_token, :code, :state, :state_secret
     end
   end
 end

@@ -11,6 +11,10 @@ module Types
         argument :code, String, required: true
         argument :invite_token, String, required: true
         argument :state, String, required: true
+        argument :state_secret,
+          String,
+          required: false,
+          description: "Secret whose SHA-256 was sent as stateSecretHash, at most 128 characters"
       end
     end
   end

@@ -579,6 +579,40 @@ RSpec.describe GraphqlController do
       end
     end
 
+    context "with the state secret of an Okta or Entra ID login" do
+      let(:private_values) do
+        {
+          "stateSecret" => "A" * 43,
+          "stateSecretHash" => "0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a"
+        }
+      end
+
+      [
+        ["oktaAuthorize", "OktaAuthorizeInput!", "url", "stateSecretHash", {email: "foo@bar.com"}, "domain_not_configured"],
+        ["oktaLogin", "OktaLoginInput!", "token", "stateSecret", {code: "code", state: "state"}, "state_not_found"],
+        ["oktaAcceptInvite", "OktaAcceptInviteInput!", "token", "stateSecret", {code: "code", state: "state", inviteToken: "invite"}, "state_not_found"],
+        ["entraIdAuthorize", "EntraIdAuthorizeInput!", "url", "stateSecretHash", {email: "foo@bar.com"}, "domain_not_configured"],
+        ["entraIdLogin", "EntraIdLoginInput!", "token", "stateSecret", {code: "code", state: "state"}, "state_not_found"],
+        ["entraIdAcceptInvite", "EntraIdAcceptInviteInput!", "token", "stateSecret", {code: "code", state: "state", inviteToken: "invite"}, "state_not_found"]
+      ].each do |mutation_name, input_type, field, argument, input, error_code|
+        it "filters #{argument} from the logged parameters of #{mutation_name}" do
+          private_value = private_values[argument]
+
+          post "/graphql",
+            params: {
+              query: "mutation($input: #{input_type}) { #{mutation_name}(input: $input) { #{field} } }",
+              variables: {input: input.merge(argument => private_value)}
+            },
+            as: :json
+
+          expect(json[:errors].first.dig(:extensions, :details, :base)).to eq([error_code])
+          expect(request.filtered_parameters.dig("variables", "input", argument)).to eq("[FILTERED]")
+          expect(request.filtered_parameters.to_json).not_to include(private_value)
+          expect(response.body).not_to include(private_value)
+        end
+      end
+    end
+
     context "with query length validation" do
       let(:user) { create(:user) }
       let(:token) do

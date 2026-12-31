@@ -25,6 +25,7 @@ module Auth
         raise ValidationError, "state_not_found" unless valid_state_format?
 
         result.email = consume_sso_state(state) || raise(ValidationError, "state_not_found")
+        raise ValidationError, "invalid_state_secret" unless sso_state_secret_matches?(state_secret)
       end
 
       def check_entra_id_integration(email)

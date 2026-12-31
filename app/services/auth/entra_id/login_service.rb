@@ -5,9 +5,10 @@ module Auth
     class LoginService < BaseService
       Result = BaseResult[:email, :entra_id_integration, :entra_id_access_token, :userinfo, :user, :token]
 
-      def initialize(code:, state:)
+      def initialize(code:, state:, state_secret: nil)
         @code = code
         @state = state
+        @state_secret = state_secret
 
         super
       end
@@ -42,7 +43,7 @@ module Auth
 
       private
 
-      attr_reader :code, :state
+      attr_reader :code, :state, :state_secret
 
       def generate_token
         result.token = Utils::AuthToken.encode(

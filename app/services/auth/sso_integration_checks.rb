@@ -3,6 +3,10 @@
 module Auth
   # Shared by the Okta and Entra ID services, which define `sso_integration`, `sso_login_method` and `find_user`.
   module SsoIntegrationChecks
+    # The lower-case hex SHA-256 of a secret that the front generates and keeps in the browser.
+    SSO_STATE_SECRET_HASH_FORMAT = /\A[0-9a-f]{64}\z/
+    SSO_STATE_SECRET_MAX_LENGTH = 128
+
     private
 
     # Set by `consume_sso_state` when the state holds a PKCE verifier. Kept off `result`, as it is a secret.
@@ -14,6 +18,10 @@ module Auth
     # Set by `consume_sso_state` when the state holds the id of the integration it was issued for.
     attr_reader :sso_state_integration_id
 
+    # Set by `consume_sso_state` when the state holds the hash of a secret: any value but nil requires that secret.
+    # Kept off `result`, so it is never returned.
+    attr_reader :sso_state_secret_hash
+
     # Whether the state has the format issued by the authorize services. The encoding comes first: matching a
     # string with an invalid one raises.
     def valid_state_format?
@@ -23,7 +31,8 @@ module Auth
     # Caches the state that `consume_sso_state` reads, and returns the PKCE params and the nonce of the authorize url.
     # The url carries the S256 challenge of RFC 7636, so the provider can check the verifier later. The verifier is
     # a secret: it stays out of the url and of `result`. The provider copies the nonce into the ID token.
-    def issue_sso_state(state, email:)
+    # The state holds the hash of the state secret only when authorize received one.
+    def issue_sso_state(state, email:, state_secret_hash: nil)
       code_verifier = SecureRandom.urlsafe_base64(32)
       nonce = SecureRandom.urlsafe_base64(32)
       Rails.cache.write(
@@ -32,8 +41,9 @@ module Auth
           "email" => email,
           "integration_id" => sso_integration.id,
           "code_verifier" => code_verifier,
-          "nonce" => nonce
-        },
+          "nonce" => nonce,
+          "state_secret_hash" => state_secret_hash
+        }.compact,
         expires_in: 90.seconds
       )
 
@@ -57,6 +67,7 @@ module Auth
       @sso_nonce = nonce.presence if nonce.is_a?(String)
 
       @sso_state_integration_id = value["integration_id"] if value.is_a?(Hash)
+      @sso_state_secret_hash = value["state_secret_hash"] if value.is_a?(Hash)
 
       sso_state_email(value)
     end
@@ -72,6 +83,27 @@ module Auth
     def sso_state_email(value)
       email = value.is_a?(Hash) ? value["email"] : value
       email if email.is_a?(String) && email.present?
+    end
+
+    # Only nil means that no hash was sent: an empty String is malformed.
+    def valid_sso_state_secret_hash?(state_secret_hash)
+      return true if state_secret_hash.nil?
+
+      state_secret_hash.valid_encoding? && state_secret_hash.match?(SSO_STATE_SECRET_HASH_FORMAT)
+    end
+
+    # A secret received for a state without a hash is ignored.
+    def sso_state_secret_matches?(state_secret)
+      if sso_state_secret_hash.nil?
+        true
+      elsif !state_secret.nil? && state_secret.length.between?(1, SSO_STATE_SECRET_MAX_LENGTH)
+        ActiveSupport::SecurityUtils.secure_compare(
+          OpenSSL::Digest::SHA256.hexdigest(state_secret),
+          sso_state_secret_hash
+        )
+      else
+        false
+      end
     end
 
     # Ties the session to the organization and identity provider that authenticated the user.
