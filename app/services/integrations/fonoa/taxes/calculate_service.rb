@@ -6,6 +6,8 @@ module Integrations
       # Asks Fonoa for the taxes of a draft and maps them to one TaxResult per line.
       # A draft calculation has no transaction id, so Fonoa records nothing, and Lago stores nothing.
       class CalculateService < BaseService
+        include Integrations::Aggregator::Taxes::TaxableFees
+
         Result = BaseResult[:fees]
 
         def initialize(invoice:, fees:)
@@ -68,18 +70,6 @@ module Integrations
             customer,
             **Integrations::Aggregator::BaseService.tax_error_webhook_options(integration:, code:, message:)
           )
-        end
-
-        # A fee with no taxable base incurs no tax and is left out. One fee stands in for an invoice
-        # with nothing taxable, as for the other providers.
-        def taxable_fees
-          @taxable_fees ||= ordered_fees.select(&:taxable?).presence || Array(ordered_fees.first)
-        end
-
-        def ordered_fees
-          @ordered_fees ||= fees.sort_by.with_index do |fee, index|
-            [fee.created_at || Time.at(0).utc, fee.id.to_s, index]
-          end
         end
       end
     end

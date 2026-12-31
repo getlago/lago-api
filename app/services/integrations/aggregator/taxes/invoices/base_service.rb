@@ -5,6 +5,8 @@ module Integrations
     module Taxes
       module Invoices
         class BaseService < Integrations::Aggregator::Taxes::BaseService
+          include Integrations::Aggregator::Taxes::TaxableFees
+
           def initialize(invoice:, fees: nil)
             @invoice = invoice
             @fees = fees || invoice.fees
@@ -17,24 +19,6 @@ module Integrations
           attr_reader :invoice, :fees
 
           delegate :customer, to: :invoice, allow_nil: true
-
-          # NOTE: A fee with no taxable base incurs no tax, so it is left out of the request to
-          #       keep the payload under the provider line-item limit (Anrok and Avalara reject
-          #       payloads above 1200 items). Excluded fees are absent from the response and keep
-          #       their zero taxes. The invoice itself is still reported even when nothing on it
-          #       is taxable, so one fee stands in for it rather than sending an empty array,
-          #       which both providers reject.
-          def taxable_fees
-            @taxable_fees ||= ordered_fees.select(&:taxable?).presence || Array(ordered_fees.first)
-          end
-
-          # Persisted fees keep the same order across reporting attempts, including ties
-          # in created_at. Unsaved preview and usage fees retain their generation order.
-          def ordered_fees
-            @ordered_fees ||= fees.sort_by.with_index do |fee, index|
-              [fee.created_at || Time.at(0).utc, fee.id.to_s, index]
-            end
-          end
 
           # NOTE: A charge split by charge filters or by grouped_by yields one fee per
           #       combination, so a single charge could take dozens of the 1200 line items both
