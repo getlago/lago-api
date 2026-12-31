@@ -13,6 +13,26 @@ module PaymentProviders
     FAILED_STATUSES = %w[failed cancelled].freeze
     REFUSAL_STATUSES = %w[failed].freeze
 
+    # NOTE: Flutterwave does not resend a webhook it got a 200 for, so jobs retry these
+    #       rather than dropping a payment that went through.
+    TRANSIENT_ERRORS = [
+      LagoHttpClient::HttpError,
+      *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
+      *LagoHttpClient::Client::CONNECT_FALLBACK_ERRORS,
+      Errno::ECONNABORTED,
+      Errno::EPIPE,
+      Net::HTTPBadResponse
+    ].uniq.freeze
+
+    # NOTE: a 4xx will fail the same way on every retry.
+    def self.transient_error?(error)
+      return false unless TRANSIENT_ERRORS.any? { |klass| error.is_a?(klass) }
+      return true unless error.is_a?(LagoHttpClient::HttpError)
+
+      code = error.error_code.to_i
+      code == 429 || code >= 500
+    end
+
     secrets_accessors :secret_key, :webhook_secret
 
     validates :secret_key, presence: true

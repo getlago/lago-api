@@ -45,6 +45,38 @@ RSpec.describe PaymentProviders::Flutterwave::HandleEventService do
 
         expect { handle_event_service.call }.not_to raise_error
       end
+
+      it "raises a transient HTTP error" do
+        allow(PaymentProviders::Flutterwave::Webhooks::ChargeCompletedService)
+          .to receive(:call!).and_raise(LagoHttpClient::HttpError.new(503, "", "https://api.flutterwave.com"))
+
+        expect { handle_event_service.call }.to raise_error(LagoHttpClient::HttpError)
+      end
+
+      [Net::OpenTimeout, Errno::ENETUNREACH, Errno::EADDRNOTAVAIL, Errno::ECONNABORTED, Errno::EPIPE, Net::HTTPBadResponse].each do |error_class|
+        it "raises a transient #{error_class}" do
+          allow(PaymentProviders::Flutterwave::Webhooks::ChargeCompletedService)
+            .to receive(:call!).and_raise(error_class)
+
+          expect { handle_event_service.call }.to raise_error(error_class)
+        end
+      end
+
+      it "raises a deadlock" do
+        allow(PaymentProviders::Flutterwave::Webhooks::ChargeCompletedService)
+          .to receive(:call!).and_raise(ActiveRecord::Deadlocked)
+
+        expect { handle_event_service.call }.to raise_error(ActiveRecord::Deadlocked)
+      end
+
+      it "logs a 4xx HTTP error instead of raising it" do
+        allow(Rails.logger).to receive(:error)
+        allow(PaymentProviders::Flutterwave::Webhooks::ChargeCompletedService)
+          .to receive(:call!).and_raise(LagoHttpClient::HttpError.new(401, "", "https://api.flutterwave.com"))
+
+        expect { handle_event_service.call }.not_to raise_error
+        expect(Rails.logger).to have_received(:error).with(/Flutterwave event processing error: HTTP 401/)
+      end
     end
 
     context "when event is not supported" do
