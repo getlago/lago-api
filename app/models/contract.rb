@@ -174,6 +174,13 @@ class Contract < ApplicationRecord
     pending? && started_at.present? && started_at <= at && customer.kept?
   end
 
+  # The usage pipeline ties events to the contract's span as it knows it when it processes them, so
+  # the last write of started_at bounds the events its product buckets may miss. Null on a contract
+  # written before the column, whose start was then written at creation: none was ever moved.
+  def start_written_at
+    start_recorded_at || created_at
+  end
+
   # An active contract takes no card, so one without a plan nor a card could never be priced once
   # active. A plan-based contract without cards still starts: its plan can carry only wallets or entitlements.
   def awaiting_first_rate_card?
@@ -360,6 +367,7 @@ end
 #  payment_method_type          :enum             default("provider"), not null
 #  purchase_order_number        :string
 #  skip_invoice_custom_sections :boolean          default(FALSE), not null
+#  start_recorded_at            :datetime
 #  started_at                   :datetime
 #  status                       :enum             default("pending"), not null
 #  sync_from_plan               :boolean

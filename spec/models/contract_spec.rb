@@ -458,6 +458,20 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#start_written_at" do
+    let(:created_at) { Time.utc(2026, 9, 1) }
+
+    it "is the recorded write of the start" do
+      contract = build(:contract, created_at:, start_recorded_at: Time.utc(2026, 9, 15))
+
+      expect(contract.start_written_at).to eq(Time.utc(2026, 9, 15))
+    end
+
+    it "is the creation on a contract written before the start was recorded" do
+      expect(build(:contract, created_at:, start_recorded_at: nil).start_written_at).to eq(created_at)
+    end
+  end
+
   describe "#activation_due?" do
     subject(:activation_due) { contract.activation_due?(at: timestamp) }
 

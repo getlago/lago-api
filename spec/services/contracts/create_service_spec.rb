@@ -526,6 +526,30 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
   end
 
+  describe "start_recorded_at" do
+    before { freeze_time }
+
+    it "records when the start of a contract starting now was written" do
+      expect(result.contract).to have_attributes(started_at: Time.current, start_recorded_at: Time.current)
+    end
+
+    {
+      "backdated" => {started_at: "2026-09-01T00:00:00Z"},
+      "starting in the future" => {started_at: "2099-01-01T00:00:00Z"},
+      "created as a draft" => {status: "draft", started_at: "2026-09-01T00:00:00Z"}
+    }.each do |description, attributes|
+      context "with a contract #{description}" do
+        let(:params) { super().merge(attributes) }
+
+        it "records the creation as the start's write, not the start" do
+          expect(result.contract).to have_attributes(
+            started_at: Time.zone.parse(attributes[:started_at]), start_recorded_at: Time.current
+          )
+        end
+      end
+    end
+  end
+
   describe "sync_from_plan" do
     let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
     let(:plan_tax) { create(:tax, organization:, code: "plan_tax") }
