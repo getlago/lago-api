@@ -29,18 +29,19 @@ module Auth
       log_provider_request_failure(endpoint, error_class: e.class.name)
     end
 
+    # One JSON object per line, so log queries can filter on its keys.
     # Never the error message or the response body: they can hold tokens and the email of the user.
     def log_provider_request_failure(endpoint, status: nil, provider_error_code: nil, error_class: nil)
-      details = {
+      Rails.logger.warn({
+        message: "The request to the SSO provider failed",
+        event: PROVIDER_REQUEST_FAILED_EVENT,
         integration_id: sso_integration.id,
         organization_id: sso_integration.organization_id,
         endpoint:,
         status:,
         provider_error_code:,
         error_class:
-      }
-
-      Rails.logger.warn("#{PROVIDER_REQUEST_FAILED_EVENT} #{details.to_json}")
+      }.to_json)
       nil
     end
 

@@ -432,15 +432,16 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       before { allow(Rails.logger).to receive(:warn) }
 
       def provider_failure_log(endpoint, status: nil, provider_error_code: nil, error_class: nil)
-        details = {
+        {
+          message: "The request to the SSO provider failed",
+          event: "sso_provider_request_failed",
           integration_id: entra_id_integration.id,
           organization_id: entra_id_integration.organization_id,
           endpoint:,
           status:,
           provider_error_code:,
           error_class:
-        }
-        "sso_provider_request_failed #{details.to_json}"
+        }.to_json
       end
 
       {"token" => :post_url_encoded, "userinfo" => :get}.each do |endpoint, request_method|
