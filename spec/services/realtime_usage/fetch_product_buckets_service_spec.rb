@@ -233,6 +233,33 @@ RSpec.describe RealtimeUsage::FetchProductBucketsService, clickhouse: {clean_bef
       end
     end
 
+    context "with a contract starting during the segment's first day" do
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-02-01 13:00")) }
+
+      before do
+        create_bucket(bucket: Time.zone.parse("2027-02-01 12:45"), units: "99.0")
+        create_bucket(bucket: Time.zone.parse("2027-02-01 13:00"), units: "10.0")
+      end
+
+      it "reads the buckets from the contract's start" do
+        expect(totals_for(billing_segment).value).to eq(BigDecimal("10.0"))
+      end
+
+      it "serves a segment whose product filter was created that day, before the start" do
+        travel_to(Time.zone.parse("2027-02-01 12:00")) { create(:product_filter, organization:, product:) }
+
+        expect(fetch.served_segment_keys).to contain_exactly(key_of(billing_segment))
+      end
+
+      context "when it starts off the bucket walls" do
+        let(:contract) { create(:contract, organization:, customer:, started_at: Time.zone.parse("2027-02-01 13:07")) }
+
+        it "reads nothing, as a bucket is summed whole" do
+          expect(fetch.usage_buckets).to be_nil
+        end
+      end
+    end
+
     context "with a card the buckets cannot price" do
       let(:rate_card) { create(:rate_card, organization:, product:, currency: "EUR", billing_timing: "advance") }
 
