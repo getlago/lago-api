@@ -19,6 +19,12 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
       "validation: customer_zip_code: Missing parameter",
       "validation: 001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
         "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]",
+      "validation: 002: Error: Invalid zip code! Please send either a Zip9, or a Zip5 | " \
+        "Label: lookup if customer zip is an army base | Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]",
+      "validation: 003: Error: invalid zip code | Label: internal lookup returned unexpected result | " \
+        "Code: [usDigitalServiceLogic-usDigitalServiceLogic:147]",
+      "validation: 999: Error: ServiceTypeForCategoryLookup: No tax rates spec found for kp - federal | " \
+        "Label: lookup service type | Code: [vatGstLogic-vatGstLogic:240]",
       "validation: customer.country: Invalid value",
       "validation: customer.tax_region: Invalid value",
       "validation: transaction.date: Invalid value; customer.country: Invalid value"
@@ -36,6 +42,12 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
       "validation: supplier.country: Invalid value",
       "validation: supplier.zip_code: Missing parameter",
       "validation: 001: Error: supplier_zip_code: Missing parameter",
+      "validation: 999: Error: supplier zip maps to no region | Label: internal lookup returned unexpected result | " \
+        "Code: [usOriginLogic-usOriginLogic:119]",
+      "validation: 999: Error: No tax rates spec found for kp | Label: lookup: use and enjoyment - positive | " \
+        "Code: [generalServicesLogic-generalServicesLogic:66]",
+      "validation: 999: Error: The given key 'fs_9999999999' was not present in the dictionary. | " \
+        "Label: lookup service type | Code: [vatGstLogic-vatGstLogic:240]",
       "validation: transaction.currency: Invalid value",
       "validation: customer.taxable: Invalid value",
       "validation: customer.country_code: Invalid value",
