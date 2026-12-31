@@ -123,4 +123,77 @@ RSpec.describe Mutations::Auth::Okta::Login, :premium, cache: :memory do
       end
     end
   end
+
+  context "when the login starts with the authorize mutation" do
+    let(:authorize_mutation) do
+      <<~GQL
+        mutation($input: OktaAuthorizeInput!) {
+          oktaAuthorize(input: $input) {
+            url
+          }
+        }
+      GQL
+    end
+    let(:authorize_result) do
+      execute_graphql(
+        query: authorize_mutation,
+        variables: {
+          input: {
+            email: "foo@bar.com"
+          }
+        }
+      )
+    end
+    let(:authorize_params) { Rack::Utils.parse_query(URI.parse(authorize_result["data"]["oktaAuthorize"]["url"]).query) }
+    let(:code_verifier) { Rails.cache.read(authorize_params["state"])["code_verifier"] }
+    let(:callback_result) do
+      execute_graphql(
+        query: mutation,
+        variables: {
+          input: {
+            state: authorize_params["state"],
+            code: "code"
+          }
+        }
+      )
+    end
+
+    # The callback consumes the state, so the verifier is read before it.
+    before { code_verifier }
+
+    it "sends the verifier of the challenge and returns it in no response" do
+      response = callback_result["data"]["oktaLogin"]
+
+      expect(response["user"]["email"]).to eq("foo@bar.com")
+      expect(response["token"]).to be_present
+      expect(lago_http_client).to have_received(:post_url_encoded).with(hash_including(code_verifier:), {}).once
+      expect(Base64.urlsafe_encode64(Digest::SHA256.digest(code_verifier), padding: false))
+        .to eq(authorize_params["code_challenge"])
+      expect(authorize_result.to_h.to_json).not_to include(code_verifier)
+      expect(callback_result.to_h.to_json).not_to include(code_verifier)
+    end
+
+    context "when the identity provider refuses the verifier" do
+      let(:log_output) { StringIO.new }
+      let(:provider_error) do
+        LagoHttpClient::HttpError.new("400", {error: "invalid_grant"}.to_json, URI("https://idp.example.com/token"))
+      end
+
+      before do
+        allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+        allow(lago_http_client).to receive(:post_url_encoded).and_raise(provider_error)
+      end
+
+      it "returns a clean error and exposes no verifier" do
+        response = callback_result["errors"].first["extensions"]
+
+        expect(response["status"]).to eq(422)
+        expect(response["details"]["base"]).to eq(["okta_request_error"])
+        expect(lago_http_client).to have_received(:post_url_encoded).with(hash_including(code_verifier:), {}).once
+        expect(log_output.string).to include("sso_provider_request_failed")
+        expect(log_output.string).not_to include(code_verifier)
+        expect(callback_result.to_h.to_json).not_to include(code_verifier)
+      end
+    end
+  end
 end
