@@ -23,7 +23,6 @@ end
 require "sentry/test_helper"
 require "sentry/rspec"
 require "webmock/rspec"
-require "simplecov"
 require "money-rails/test_helpers"
 require "active_storage_validations/matchers"
 require "karafka/testing/rspec/helpers"
@@ -31,18 +30,23 @@ require "super_diff/rspec-rails"
 
 DatabaseCleaner.allow_remote_database_url = true
 
-SimpleCov.start do
-  enable_coverage :branch
+# Coverage slows the specs down. `LAGO_TEST_COVERAGE=true` writes the report to `coverage/`.
+if ActiveModel::Type::Boolean.new.cast(ENV["LAGO_TEST_COVERAGE"])
+  require "simplecov"
 
-  add_filter %r{^/config/}
-  add_filter %r{^/db/}
-  add_filter "/spec/"
+  SimpleCov.start do
+    enable_coverage :branch
 
-  add_group "Controllers", "app/controllers"
-  add_group "Models", "app/models"
-  add_group "Jobs", %w[app/jobs app/workers]
-  add_group "Services", "app/services"
-  add_group "GraphQL", "app/graphql"
+    add_filter %r{^/config/}
+    add_filter %r{^/db/}
+    add_filter "/spec/"
+
+    add_group "Controllers", "app/controllers"
+    add_group "Models", "app/models"
+    add_group "Jobs", %w[app/jobs app/workers]
+    add_group "Services", "app/services"
+    add_group "GraphQL", "app/graphql"
+  end
 end
 
 # Prevent database truncation if the environment is production
