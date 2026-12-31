@@ -67,7 +67,23 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
       expect(result).to be_success
       second = calculate_again
 
-      expect(second.fees.map(&:tax_amount_cents)).to eq(result.fees.map(&:tax_amount_cents))
+      expect(second.fees.map { |tax| [tax.item_id, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(line_ids.zip([10_000, 5_000], [2_000, 1_000]))
+      expect(WebMock).to have_requested(:post, calculations_url).once
+    end
+
+    it "serves recreated fees from the cache with their own ids" do
+      expect(result).to be_success
+      invoice.fees.destroy_all
+      new_fees = fee_amounts.each_with_index.map do |cents, index|
+        create(:fee, invoice:, organization:, billing_entity:, amount_cents: cents, taxes_amount_cents: 0, created_at: index.minutes.from_now)
+      end
+
+      second = described_class.call(invoice: Invoice.find(invoice.id), fees: new_fees)
+
+      expect(new_fees.map(&:id) & line_ids).to be_empty
+      expect(second.fees.map { |tax| [tax.item_id, tax.item_key, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(new_fees.map(&:id).zip(new_fees.map(&:item_key), [10_000, 5_000], [2_000, 1_000]))
       expect(WebMock).to have_requested(:post, calculations_url).once
     end
 
