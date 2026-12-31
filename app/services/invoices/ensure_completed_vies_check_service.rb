@@ -21,8 +21,7 @@ module Invoices
       # Check if VIES validation is pending
       return result unless customer.vies_check_in_progress?
 
-      invoice.status = (invoice.subscription_gated? ? :open : :pending) if finalizing
-      invoice.tax_status = :pending
+      invoice.assign_pending_tax_statuses(finalizing:)
       invoice.save!
 
       result.unknown_tax_failure!(code: "vies_check_pending", message: "VIES validation pending")

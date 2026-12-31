@@ -8,6 +8,10 @@ RSpec.describe Contract do
   it_behaves_like "paper_trail traceable"
   it_behaves_like "a model with a purchase order number"
 
+  it_behaves_like "a connection-resolvable billing object" do
+    let(:resolvable) { create(:contract) }
+  end
+
   describe "enums" do
     it do
       expect(subject).to define_enum_for(:status)
@@ -43,6 +47,7 @@ RSpec.describe Contract do
       expect(contract).to belong_to(:billing_entity).optional
       expect(contract).to belong_to(:payment_method).optional
       expect(contract).to have_many(:applied_rate_cards).class_name("ContractRateCard")
+      expect(contract).to have_many(:billing_object_connections).dependent(:destroy)
       expect(contract).to have_many(:wallets).class_name("CatalogWallet")
       expect(contract).to have_many(:daily_usages)
       expect(contract).to have_many(:fees)
@@ -51,6 +56,8 @@ RSpec.describe Contract do
       expect(contract).to have_many(:invoices).through(:fees)
       expect(contract).to have_many(:applied_invoice_custom_sections).class_name("Contract::AppliedInvoiceCustomSection").dependent(:destroy)
       expect(contract).to have_many(:selected_invoice_custom_sections).through(:applied_invoice_custom_sections).source(:invoice_custom_section)
+      expect(contract).to have_many(:applied_taxes).class_name("Contract::AppliedTax").dependent(:destroy)
+      expect(contract).to have_many(:taxes).through(:applied_taxes)
       expect(contract).to have_many(:contract_alerts).class_name("UsageMonitoring::ContractAlert")
         .with_foreign_key(:contract_external_id).with_primary_key(:external_id)
       expect(contract).to have_one(:contract_activity).class_name("UsageMonitoring::ContractActivity")
@@ -84,6 +91,23 @@ RSpec.describe Contract do
     it do
       expect(subject).to validate_presence_of(:external_id)
       expect(subject).to validate_presence_of(:code).on(:create)
+    end
+
+    describe "currency validation" do
+      it "accepts a known currency and refuses another one" do
+        expect(build(:contract, currency: "USD")).to be_valid
+
+        contract = build(:contract, currency: "XXX")
+        expect(contract).not_to be_valid
+        expect(contract.errors.messages[:currency]).to eq(["value_is_invalid"])
+      end
+
+      it "accepts a contract stored without a currency" do
+        contract = create(:contract, currency: nil)
+
+        expect(contract.update(name: "Renamed")).to be(true)
+        expect(contract.reload.read_attribute(:currency)).to be_nil
+      end
     end
 
     describe "code validation" do
@@ -491,6 +515,32 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#awaiting_first_rate_card?" do
+    subject(:contract) { create(:contract, :pending, catalog_plan:) }
+
+    let(:catalog_plan) { nil }
+
+    it "is true without a plan nor a rate card" do
+      expect(contract.awaiting_first_rate_card?).to be(true)
+    end
+
+    it "is false with a rate card, and true again once it is removed" do
+      card = create(:contract_rate_card, contract:)
+      expect(contract.awaiting_first_rate_card?).to be(false)
+
+      card.discard!
+      expect(contract.awaiting_first_rate_card?).to be(true)
+    end
+
+    context "with a plan" do
+      let(:catalog_plan) { create(:catalog_plan) }
+
+      it "is false, even without a rate card" do
+        expect(contract.awaiting_first_rate_card?).to be(false)
+      end
+    end
+  end
+
   describe "#billing_finished?" do
     subject(:contract) { create(:contract, :terminated) }
 
@@ -523,9 +573,15 @@ RSpec.describe Contract do
     end
 
     it "ignores a pending operation that is never processed" do
-      create_operation(action_type: "reconcile_advance_coverage")
+      create_operation(action_type: "reconcile_advance_coverage", reason: :rate_change)
 
       expect(contract.billing_finished?).to be(true)
+    end
+
+    it "waits for pending termination adjustments" do
+      create_operation(action_type: "reconcile_advance_coverage", reason: :contract_termination)
+
+      expect(contract.billing_finished?).to be(false)
     end
 
     it "is false while a draft or generating invoice can still be computed again" do
@@ -561,24 +617,125 @@ RSpec.describe Contract do
     end
   end
 
+  describe "#sync_from_plan?" do
+    let(:catalog_plan) { build_stubbed(:catalog_plan) }
+
+    # Null is a contract created by a version older than the column.
+    [true, nil].each do |sync_from_plan|
+      it "is true for a contract with a plan and #{sync_from_plan.inspect}, which reads its plan" do
+        contract = build_stubbed(:contract, catalog_plan:, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: true, synced_plan: catalog_plan, synced_plan_id: catalog_plan.id)
+      end
+    end
+
+    it "is false for a contract that doesn't follow its plan" do
+      contract = build_stubbed(:contract, catalog_plan:, sync_from_plan: false)
+
+      expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+    end
+
+    [true, false, nil].each do |sync_from_plan|
+      it "is false for a plan-less contract with #{sync_from_plan.inspect}" do
+        contract = build_stubbed(:contract, catalog_plan: nil, sync_from_plan:)
+
+        expect(contract).to have_attributes(sync_from_plan?: false, synced_plan: nil, synced_plan_id: nil)
+      end
+    end
+  end
+
+  describe "sync scopes" do
+    let(:organization) { create(:organization) }
+    let(:customer) { create(:customer, organization:) }
+    let(:catalog_plan) { create(:catalog_plan, organization:) }
+    let(:synced) { [true, nil].map { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: it) } }
+    let(:not_synced) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:plan_less) { [false, nil].map { create(:contract, organization:, customer:, sync_from_plan: it) } }
+
+    before { [synced, not_synced, plan_less] }
+
+    describe ".synced_from_plan" do
+      it { expect(described_class.synced_from_plan).to match_array(synced) }
+    end
+
+    describe ".not_synced_from_plan" do
+      it { expect(described_class.not_synced_from_plan).to match_array([not_synced, *plan_less]) }
+    end
+  end
+
   describe "#currency" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:, currency: "USD") }
+    let(:catalog_plan) { create(:catalog_plan, organization:, currency: "EUR") }
 
-    it "prefers the plan currency over the customer currency" do
-      catalog_plan = create(:catalog_plan, organization:, currency: "EUR")
-      expect(build(:contract, organization:, customer:, catalog_plan:).currency).to eq("EUR")
+    it "reads the stored currency before the plan's and the customer's" do
+      expect(build(:contract, organization:, customer:, catalog_plan:, currency: "GBP").currency).to eq("GBP")
     end
 
-    it "uses the customer currency for a plan-less contract" do
-      expect(build(:contract, organization:, customer:, catalog_plan: nil).currency).to eq("USD")
+    it "keeps the stored currency when the customer's changes" do
+      contract = create(:contract, organization:, customer:, currency: "USD")
+
+      customer.update!(currency: "EUR")
+
+      expect(described_class.find(contract.id).currency).to eq("USD")
     end
 
-    it "falls back to the organization default when the customer has none" do
-      no_currency = create(:customer, organization:, currency: nil)
-      contract = build(:contract, organization:, customer: no_currency, catalog_plan: nil)
+    context "without a stored currency" do
+      it "prefers the plan currency over the customer currency" do
+        expect(build(:contract, organization:, customer:, catalog_plan:, currency: nil).currency).to eq("EUR")
+      end
 
-      expect(contract.currency).to eq(organization.default_currency)
+      it "uses the customer currency for a plan-less contract" do
+        expect(build(:contract, organization:, customer:, currency: nil).currency).to eq("USD")
+      end
+
+      it "falls back to the organization default when the customer has none" do
+        no_currency = create(:customer, organization:, currency: nil)
+        contract = build(:contract, organization:, customer: no_currency, currency: nil)
+
+        expect(contract.currency).to eq(organization.default_currency)
+      end
+    end
+  end
+
+  describe "#invoice_name" do
+    subject(:invoice_name) { contract.invoice_name }
+
+    let(:contract) { build(:contract, name:, catalog_plan:, code: "acme-annual") }
+    let(:name) { nil }
+    let(:catalog_plan) { nil }
+
+    context "with a name" do
+      let(:name) { "Platform" }
+      let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: "Growth plan") }
+
+      it { is_expected.to eq("Platform") }
+    end
+
+    context "with a plan and no name" do
+      let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: "Growth plan") }
+
+      it { is_expected.to eq("Growth plan") }
+
+      context "when the plan has no invoice display name" do
+        let(:catalog_plan) { build(:catalog_plan, name: "Growth", invoice_display_name: nil) }
+
+        it { is_expected.to eq("Growth") }
+      end
+    end
+
+    context "without a plan" do
+      context "with a name" do
+        let(:name) { "Platform" }
+
+        it { is_expected.to eq("Platform") }
+      end
+
+      context "without a name" do
+        let(:name) { "" }
+
+        it { is_expected.to eq("acme-annual") }
+      end
     end
   end
 
@@ -885,8 +1042,9 @@ RSpec.describe Contract do
 
     describe ".due_for_activation" do
       let(:timestamp) { Time.zone.parse("2026-09-30T00:00:00Z") }
-      let(:due) { create(:contract, :pending, started_at: timestamp) }
-      let(:not_yet) { create(:contract, :pending, started_at: timestamp + 1.second) }
+      let(:catalog_plan) { create(:catalog_plan) }
+      let(:due) { create(:contract, :pending, catalog_plan:, started_at: timestamp) }
+      let(:not_yet) { create(:contract, :pending, catalog_plan:, started_at: timestamp + 1.second) }
       let(:active) { create(:contract, started_at: timestamp - 1.day) }
 
       before do
@@ -900,9 +1058,29 @@ RSpec.describe Contract do
       end
 
       it "leaves out a draft whose start has arrived" do
-        create(:contract, :draft, started_at: timestamp - 1.day)
+        create(:contract, :draft, catalog_plan:, started_at: timestamp - 1.day)
 
         expect(described_class.due_for_activation(timestamp)).to eq([due])
+      end
+
+      context "without a plan" do
+        let(:catalog_plan) { nil }
+
+        it "leaves out a contract without any rate card" do
+          expect(described_class.due_for_activation(timestamp)).to be_empty
+        end
+
+        it "returns it once it has a rate card" do
+          create(:contract_rate_card, contract: due)
+
+          expect(described_class.due_for_activation(timestamp)).to eq([due])
+        end
+
+        it "leaves it out when its rate cards were removed" do
+          create(:contract_rate_card, contract: due).discard!
+
+          expect(described_class.due_for_activation(timestamp)).to be_empty
+        end
       end
 
       context "with sequential scans disabled" do
@@ -936,6 +1114,19 @@ RSpec.describe Contract do
         create(:contract, :terminated, started_at: timestamp - 1.month, ended_at: timestamp - 1.day)
 
         expect(described_class.due_for_termination(timestamp)).to eq([due])
+      end
+
+      it "returns the ended pending contracts without a plan nor a rate card, which never start" do
+        dates = {started_at: timestamp - 1.month, ended_at: timestamp}
+        waiting = create(:contract, :pending, catalog_plan: nil, **dates)
+        with_removed_card = create(:contract, :pending, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: with_removed_card).discard!
+        create(:contract, :pending, catalog_plan: nil, **dates, ended_at: timestamp + 1.second)
+        create(:contract, :pending, catalog_plan: create(:catalog_plan), **dates)
+        create(:contract, :draft, catalog_plan: nil, **dates)
+        create(:contract_rate_card, contract: create(:contract, :pending, catalog_plan: nil, **dates))
+
+        expect(described_class.due_for_termination(timestamp)).to match_array([waiting, with_removed_card])
       end
     end
 

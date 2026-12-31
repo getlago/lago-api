@@ -296,6 +296,64 @@ RSpec.describe AdjustedFees::EstimateService do
         end
       end
     end
+
+    context "when the stored fee is prorated" do
+      let(:fee_subscription) { create(:fee, invoice:, subscription:, fee_type: :subscription, **stored_fee_attributes) }
+      let(:params) do
+        {
+          fee_id: fee_subscription.id,
+          units: adjustment[:units],
+          unit_precise_amount: adjustment[:unit_amount],
+          invoice_display_name: adjustment[:invoice_display_name]
+        }.compact
+      end
+      let(:adjusted_subscription_fee) { result.fee }
+
+      # Unlike the draft refresh, the precise amount starts from the rounded cents: 2.5 * 1001 = 2502.5
+      it_behaves_like "an adjusted subscription fee",
+        precise_amount_for_units: "2502.5",
+        omitted_display_name: "Old name",
+        display_name_only: {
+          units: 1,
+          unit_amount_cents: 1001,
+          precise_unit_amount: "10.01",
+          amount_cents: 1001,
+          precise_amount_cents: "1001.4"
+        }
+
+      context "when the stored fee has several units" do
+        let(:adjustment) { {units: 3} }
+        let(:stored_fee_attributes) do
+          {
+            invoice_display_name: "Old name",
+            units: 5,
+            amount_cents: 6173, # 5 * 1234.5 = 6172.5
+            precise_amount_cents: BigDecimal("6172.5"),
+            unit_amount_cents: 1235, # 1234.5 rounded half up
+            precise_unit_amount: BigDecimal("12.345")
+          }
+        end
+
+        it "multiplies the rounded unit amount of the stored fee, not its exact unit amount nor its total" do
+          expect(adjusted_subscription_fee).to have_attributes(
+            units: 3,
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.35"), # 1235 / 100
+            amount_cents: 3705, # 3 * 1235, and not 3 * 1234.5 = 3703.5 rounded to 3704
+            precise_amount_cents: 3705 # 3 * 1235
+          )
+        end
+
+        context "with a null display name" do
+          let(:params) { {fee_id: fee_subscription.id, units: 3, invoice_display_name: nil} }
+
+          # The regeneration of a voided invoice clears the name for the same input.
+          it "keeps the display name of the stored fee" do
+            expect(adjusted_subscription_fee).to have_attributes(invoice_display_name: "Old name", units: 3)
+          end
+        end
+      end
+    end
   end
 
   context "when adjusting fixed charge fees" do

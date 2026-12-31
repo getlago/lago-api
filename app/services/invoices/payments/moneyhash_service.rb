@@ -32,7 +32,11 @@ module Invoices
 
         deliver_webhook if payable_payment_status.to_sym == :succeeded
 
-        update_invoice_payment_status(payment_status: payable_payment_status, processing: payment_status == :processing)
+        update_invoice_payment_status(
+          payment_status: payable_payment_status,
+          payment_refused: payment.provider_refused?(provider_status: status),
+          processing: payment_status == :processing
+        )
 
         result
       rescue BaseService::FailedResult => e
@@ -73,8 +77,10 @@ module Invoices
         result.not_found_failure!(resource: "moneyhash_payment")
       end
 
-      def update_invoice_payment_status(payment_status:, deliver_webhook: true, processing: false)
-        result = Invoices::UpdateService.call(
+      def update_invoice_payment_status(payment_status:, payment_refused:, deliver_webhook: true, processing: false)
+        Invoices::UpdateService.call!(
+          provider_update: true,
+          payment_refused:,
           invoice: invoice.presence || @result.invoice,
           params: {
             payment_status:,
@@ -82,7 +88,6 @@ module Invoices
           },
           webhook_notification: deliver_webhook
         )
-        result.raise_if_error!
       end
 
       def deliver_webhook

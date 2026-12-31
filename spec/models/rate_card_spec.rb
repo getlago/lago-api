@@ -236,6 +236,14 @@ RSpec.describe RateCard do
       expect(rate_card.attached_to_subscriptions?).to be(true)
     end
 
+    it "is false when the contracts of its plan don't follow it, as their own cards bill them" do
+      catalog_plan = create(:catalog_plan, organization: rate_card.organization)
+      create(:plan_rate_card, organization: rate_card.organization, catalog_plan:, rate_card:)
+      create(:contract, catalog_plan:, organization: rate_card.organization, sync_from_plan: false)
+
+      expect(rate_card.attached_to_subscriptions?).to be(false)
+    end
+
     context "when its only contracts are canceled" do
       before do
         catalog_plan = create(:catalog_plan, organization: rate_card.organization)

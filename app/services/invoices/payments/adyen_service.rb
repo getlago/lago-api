@@ -147,12 +147,13 @@ module Invoices
           params[:total_paid_amount_cents] = total_paid_amount_cents
         end
 
-        result = Invoices::UpdateService.call(
+        Invoices::UpdateService.call!(
+          provider_update: true,
+          payment_refused: result.payment.provider_refused?,
           invoice:,
           params:,
           webhook_notification: deliver_webhook
         )
-        result.raise_if_error!
       end
 
       def increment_payment_attempts

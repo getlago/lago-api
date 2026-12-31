@@ -215,6 +215,30 @@ RSpec.describe Entitlement::FeatureUpdateService do
           expect(privilege3_value.reload).to be_discarded
         end
 
+        context "when a removed privilege has a value that is already discarded" do
+          let(:discarded_at) { 2.days.ago.beginning_of_day }
+          let(:discarded_value) do
+            create(:entitlement_value, entitlement:, privilege: privilege2, value: "5", deleted_at: discarded_at, updated_at: discarded_at)
+          end
+
+          before { discarded_value }
+
+          it "discards the kept values of the removed privileges only" do
+            travel_to(1.hour.from_now.beginning_of_hour) do
+              subject
+
+              expect([privilege2_value, privilege3_value].map { it.reload.attributes.values_at("deleted_at", "updated_at") })
+                .to all(eq([Time.current, Time.current]))
+              expect(discarded_value.reload).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
+              expect(privilege1_value.reload.deleted_at).to be_nil
+            end
+          end
+        end
+
+        it "sends one UPDATE for the values" do
+          expect(capture_sql { subject }.grep(/UPDATE "entitlement_entitlement_values"/).size).to eq(1)
+        end
+
         it "soft deletes the removed privileges" do
           result = subject
 
@@ -925,7 +949,6 @@ RSpec.describe Entitlement::FeatureUpdateService do
 
         it "produces plan.updated logs" do
           subject
-          allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
         end
       end
     end

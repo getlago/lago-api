@@ -522,7 +522,7 @@ RSpec.describe FixedCharges::CreateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
@@ -534,7 +534,7 @@ RSpec.describe FixedCharges::CreateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result).to be_success
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end
@@ -547,7 +547,7 @@ RSpec.describe FixedCharges::CreateService do
           expect { result }.not_to have_enqueued_job(SendWebhookJob)
 
           expect(result.error.error_code).to eq("plan_not_found")
-          expect(Utils::ActivityLog).not_to have_received(:produce)
+          expect(Utils::ActivityLog).not_to have_produced
           expect(Plans::FlagDraftInvoicesForRefreshJob).not_to have_been_enqueued
         end
       end

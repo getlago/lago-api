@@ -95,7 +95,7 @@ RSpec.describe WalletTransactions::CreateFromParamsService do
     it "produces an activity log" do
       subject
 
-      expect(Utils::ActivityLog).to have_received(:produce).thrice.with(an_instance_of(WalletTransaction), "wallet_transaction.created")
+      expect(Utils::ActivityLog).to have_produced("wallet_transaction.created").with(an_instance_of(WalletTransaction)).exactly(3).times
     end
 
     context "when rounding is applied" do

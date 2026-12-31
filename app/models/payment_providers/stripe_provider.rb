@@ -32,6 +32,7 @@ module PaymentProviders
     ].freeze
     SUCCESS_STATUSES = %w[succeeded].freeze
     FAILED_STATUSES = %w[canceled requires_payment_method].freeze
+    REFUSAL_STATUSES = %w[requires_payment_method].freeze
     SUPPORTED_EU_BANK_TRANSFER_COUNTRIES = %w[BE DE ES FR IE NL].freeze
 
     # NOTE: Lago stores these currencies with subunit_to_unit 1, but Stripe reads their amounts in hundredths.

@@ -111,7 +111,7 @@ module Invoices
 
     def fetch_provider_taxes_result
       taxes_result = if invoice.draft? || invoice.advance_charges?
-        Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:)
+        TaxProviders.for_customer(invoice.customer).draft(invoice:)
       else
         Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:)
       end

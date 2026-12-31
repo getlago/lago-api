@@ -549,6 +549,32 @@ RSpec.describe LagoHttpClient::Client do
       end
     end
 
+    context "with json: false" do
+      before do
+        stub_request(:get, url)
+          .with(headers: {"Authorization" => "Bearer token"})
+          .to_return(body: "code,label\nfs_1,Food\n", status: 202)
+      end
+
+      it "returns the raw Net::HTTP response without parsing its body" do
+        response = client.get(headers: {"Authorization" => "Bearer token"}, json: false)
+
+        expect(response).to be_a(Net::HTTPResponse)
+        expect(response.code).to eq "202"
+        expect(response.body).to eq "code,label\nfs_1,Food\n"
+      end
+    end
+
+    context "with json: false when response status code is NOT 2xx" do
+      before do
+        stub_request(:get, url).to_return(body: "Error", status: 404)
+      end
+
+      it "raises an HttpError" do
+        expect { client.get(json: false) }.to raise_error(LagoHttpClient::HttpError)
+      end
+    end
+
     context "when response body is blank" do
       before do
         stub_request(:get, url).to_return(body: "", status: 200)

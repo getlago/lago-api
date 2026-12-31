@@ -110,6 +110,24 @@ RSpec.describe Payments::LoseDisputeService do
           end.to have_enqueued_job(Invoices::ProviderTaxes::VoidJob).with(invoice: payment.payable)
         end
       end
+
+      context "when the dispute is already lost" do
+        let(:payment) { create(:payment, payable: create(:invoice, status: :finalized, payment_dispute_lost_at:)) }
+        let(:payment_dispute_lost_at) { 2.days.ago.change(usec: 0) }
+
+        it "keeps the first loss" do
+          result = lose_dispute_service.call
+
+          expect(result).to be_success
+          expect(result.invoices.sole.reload.payment_dispute_lost_at).to eq(payment_dispute_lost_at)
+        end
+
+        it "does not send the webhook or void the provider taxes again" do
+          expect { lose_dispute_service.call }
+            .to not_have_enqueued_job(SendWebhookJob)
+            .and not_have_enqueued_job(Invoices::ProviderTaxes::VoidJob)
+        end
+      end
     end
 
     context "when payable is a payment request" do
@@ -124,6 +142,20 @@ RSpec.describe Payments::LoseDisputeService do
         expect(result.invoices.pluck(:payment_dispute_lost_at)).to all be_within(5.seconds).of(Time.current)
         expect(SendWebhookJob).to have_been_enqueued.exactly(3).times.with("invoice.payment_dispute_lost", Invoice, provider_error: nil)
         expect(Invoices::ProviderTaxes::VoidJob).to have_been_enqueued.exactly(3).times
+      end
+
+      context "when one invoice is already lost" do
+        let(:lost_invoice) { create(:invoice, payment_dispute_lost_at: 2.days.ago.change(usec: 0)) }
+        let(:payment_request) { create(:payment_request, invoices: [lost_invoice, *create_list(:invoice, 2)]) }
+
+        it "marks only the other invoices as lost and notifies for them only" do
+          expect { lose_dispute_service.call }.not_to change { lost_invoice.reload.payment_dispute_lost_at }
+
+          expect(SendWebhookJob).to have_been_enqueued.exactly(2).times.with("invoice.payment_dispute_lost", Invoice, provider_error: nil)
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.payment_dispute_lost", lost_invoice, provider_error: nil)
+          expect(Invoices::ProviderTaxes::VoidJob).to have_been_enqueued.exactly(2).times
+          expect(Invoices::ProviderTaxes::VoidJob).not_to have_been_enqueued.with(invoice: lost_invoice)
+        end
       end
     end
   end

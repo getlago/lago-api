@@ -48,6 +48,18 @@ RSpec.describe Invoices::SubscriptionService do
       allow(Invoices::TransitionToFinalStatusService).to receive(:call).and_call_original
     end
 
+    def sent_invoice_webhooks
+      enqueued_jobs(only: [SendWebhookJob])
+        .map { |job| ActiveJob::Arguments.deserialize(job[:args]) }
+        .select { |webhook_type, _| webhook_type.start_with?("invoice.") }
+    end
+
+    def sent_invoice_logs
+      ActivityLogRecorder.logs
+        .select { |log| log.activity_type.start_with?("invoice.") }
+        .map { |log| [log.activity_type, log.object, log.options[:after_commit]] }
+    end
+
     context "when no payment term is given and the subscription has its own term" do
       before { subscription.update!(payment_term: {term_type: "net", days: 60}) }
 
@@ -431,6 +443,38 @@ RSpec.describe Invoices::SubscriptionService do
       end
     end
 
+    context "with connections" do
+      let(:gocardless) { create(:gocardless_customer, customer:, organization:) }
+      let!(:xero) { create(:xero_customer, customer:, organization:, is_default: true) }
+
+      before do
+        create(:billing_object_connection, owner: subscription, organization:, category: :payment,
+          behavior: :specific, payment_provider_customer: gocardless)
+        create(:billing_object_connection, owner: subscription, organization:, category: :tax, behavior: :skip)
+      end
+
+      context "when the multi_connection flag is enabled" do
+        before { organization.enable_feature_flag!(:multi_connection) }
+
+        it "snapshots the subscription connections on the invoice" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+            have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+          ])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        it "snapshots no connection" do
+          invoice = invoice_service.call.invoice
+
+          expect(invoice.invoice_connections).to be_empty
+        end
+      end
+    end
+
     context "when retrying an existing generating invoice" do
       let(:subscription) do
         create(
@@ -539,6 +583,30 @@ RSpec.describe Invoices::SubscriptionService do
       end.to have_enqueued_job_after_commit(SendWebhookJob).with("invoice.created", Invoice)
     end
 
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.created", after_commit: true, order: :payment_last do
+      let(:publish_call) { invoice_service.call }
+    end
+
+    context "when the activation of a subscription is billed" do
+      let(:invoicing_reason) { :subscription_starting }
+      let(:pay_in_advance) { true }
+
+      # Current behaviour: the payment is requested inside the transaction that holds the subscription lock, so
+      # before the other steps. Only its job waits for the commit.
+      it_behaves_like "publishes an invoice in order", webhook: "invoice.created", in_transaction: [Invoices::Payments::CreateService], steps: [
+        Invoices::Payments::CreateService,
+        SendWebhookJob,
+        Utils::ActivityLog,
+        Invoices::GenerateDocumentsJob,
+        Integrations::Aggregator::Invoices::CreateJob,
+        Integrations::Aggregator::Invoices::Hubspot::CreateJob
+      ] do
+        let(:publish_call) do
+          described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:, skip_charges: true)
+        end
+      end
+    end
+
     it "produces an activity log" do
       invoice = described_class.call(subscriptions:, timestamp: timestamp.to_i, invoicing_reason:).invoice
 
@@ -608,6 +676,16 @@ RSpec.describe Invoices::SubscriptionService do
 
         expect(result.invoice.version_number).to eq(4)
         expect(result.invoice).to be_pending
+      end
+
+      it "announces nothing while the taxes are pending" do
+        result = invoice_service.call
+
+        expect(result.invoice).to be_pending
+        expect(result.invoice).to be_tax_pending
+        expect(sent_invoice_webhooks).to eq([])
+        expect(sent_invoice_logs).to eq([])
+        expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
       end
     end
 
@@ -748,6 +826,13 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Utils::ActivityLog).to have_produced("invoice.ready_to_finalize").after_commit.with(invoice)
       end
 
+      it "announces the draft, then that it is ready to finalize" do
+        invoice = invoice_service.call.invoice
+
+        expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice], ["invoice.ready_to_finalize", invoice]])
+        expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true], ["invoice.ready_to_finalize", invoice, true]])
+      end
+
       it "does not flag lifetime usage for refresh" do
         invoice_service.call
 
@@ -800,6 +885,13 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(Utils::ActivityLog).not_to have_produced("invoice.ready_to_finalize")
+        end
+
+        it "announces the draft only" do
+          invoice = invoice_service.call.invoice
+
+          expect(sent_invoice_webhooks).to eq([["invoice.drafted", invoice]])
+          expect(sent_invoice_logs).to eq([["invoice.drafted", invoice, true]])
         end
       end
     end
@@ -872,6 +964,192 @@ RSpec.describe Invoices::SubscriptionService do
             result = invoice_service.call
             expect(result.invoice.status).to eq("draft")
           end
+        end
+      end
+    end
+
+    context "with customer credits" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 30, balance_amount_cents: 30) }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 1) }
+
+      context "with a credit note" do
+        before { credit_note }
+
+        it "deducts the credit note from the total including taxes" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 100, # 100 - 0
+            taxes_amount_cents: 20, # 20 % of 100
+            sub_total_including_taxes_amount_cents: 120, # 100 + 20
+            credit_notes_amount_cents: 30,
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 90, # 120 - 30
+            payment_status: "pending",
+            status: "finalized"
+          )
+          expect(credit_note.reload.balance_amount_cents).to eq(0) # 30 - 30
+        end
+      end
+
+      context "with a wallet" do
+        let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 50, credits_balance: "0.5") }
+
+        before { wallet }
+
+        it "deducts the prepaid credits from the total including taxes" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 100, # 100 - 0
+            taxes_amount_cents: 20, # 20 % of 100
+            sub_total_including_taxes_amount_cents: 120, # 100 + 20
+            credit_notes_amount_cents: 0,
+            prepaid_credit_amount_cents: 50,
+            total_amount_cents: 70, # 120 - 50
+            payment_status: "pending",
+            status: "finalized"
+          )
+          expect(wallet.reload.balance_cents).to eq(0) # 50 - 50
+        end
+      end
+
+      context "with a coupon, a credit note and a wallet" do
+        before do
+          applied_coupon
+          credit_note
+          wallet
+        end
+
+        it "applies the coupon before taxes, then the credit note, then the prepaid credits" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            coupons_amount_cents: 13,
+            sub_total_excluding_taxes_amount_cents: 87, # 100 - 13
+            taxes_amount_cents: 17, # 20 % of (100 - 13) = 17.4, rounded
+            sub_total_including_taxes_amount_cents: 104, # 87 + 17
+            credit_notes_amount_cents: 30,
+            prepaid_credit_amount_cents: 74, # 104 - 30, what the credit note leaves
+            total_amount_cents: 0, # 104 - 30 - 74
+            payment_status: "succeeded",
+            status: "finalized"
+          )
+          expect(applied_coupon.reload.status).to eq("terminated")
+          expect(credit_note.reload.balance_amount_cents).to eq(0) # 30 - 30
+          expect(wallet.reload.balance_cents).to eq(26) # 100 - 74
+        end
+      end
+
+      context "with a coupon larger than the fee" do
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 150, amount_currency: "EUR") }
+
+        before do
+          applied_coupon
+          credit_note
+          wallet
+        end
+
+        it "caps the coupon at the fee and uses no other credit" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            coupons_amount_cents: 100, # min(150, 100)
+            sub_total_excluding_taxes_amount_cents: 0, # 100 - 100
+            taxes_amount_cents: 0,
+            sub_total_including_taxes_amount_cents: 0,
+            credit_notes_amount_cents: 0,
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 0,
+            payment_status: "succeeded",
+            status: "finalized"
+          )
+          expect(applied_coupon.reload.status).to eq("active") # 50 left of 150
+          expect(credit_note.reload.balance_amount_cents).to eq(30)
+          expect(wallet.reload.balance_cents).to eq(100)
+        end
+      end
+
+      context "with a grace period" do
+        let(:customer) { create(:customer, organization:, billing_entity:, invoice_grace_period: 3) }
+
+        before do
+          applied_coupon
+          credit_note
+          wallet
+        end
+
+        it "applies the taxes but no customer credit on the draft" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          invoice = result.invoice.reload
+          expect(invoice).to have_attributes(
+            fees_amount_cents: 100,
+            coupons_amount_cents: 0,
+            sub_total_excluding_taxes_amount_cents: 100, # 100 - 0
+            taxes_amount_cents: 20, # 20 % of 100
+            sub_total_including_taxes_amount_cents: 120, # 100 + 20
+            credit_notes_amount_cents: 0,
+            prepaid_credit_amount_cents: 0,
+            total_amount_cents: 120, # 100 + 20
+            payment_status: "pending",
+            status: "draft"
+          )
+          expect(applied_coupon.reload.status).to eq("active")
+          expect(credit_note.reload.balance_amount_cents).to eq(30)
+          expect(wallet.reload.balance_cents).to eq(100)
+        end
+      end
+
+      context "with a credit note larger than the total" do
+        let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 150, balance_amount_cents: 150) }
+
+        before { credit_note }
+
+        it "caps the credit note at the total including taxes" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            credit_notes_amount_cents: 120, # min(150, 100 + 20)
+            total_amount_cents: 0, # 120 - 120
+            payment_status: "succeeded"
+          )
+          expect(credit_note.reload.balance_amount_cents).to eq(30) # 150 - 120
+        end
+      end
+
+      context "with a coupon that makes the tax round up" do
+        let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 12, amount_currency: "EUR") }
+
+        before { applied_coupon }
+
+        it "rounds the tax to the nearest cent" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            coupons_amount_cents: 12,
+            sub_total_excluding_taxes_amount_cents: 88, # 100 - 12
+            taxes_amount_cents: 18, # 20 % of (100 - 12) = 17.6, rounded
+            total_amount_cents: 106 # 88 + 18
+          )
         end
       end
     end
@@ -1103,6 +1381,14 @@ RSpec.describe Invoices::SubscriptionService do
         expect(Invoices::Payments::CreateService).to have_received(:call_async)
       end
 
+      it "keeps the subscription gated when there is an amount to pay" do
+        result = invoice_service.call
+
+        expect(result.invoice.total_amount_cents).to eq(120) # 100 + 20 % of 100
+        expect(subscription.activation_rules.payment.sole).to be_pending
+        expect(subscription.reload).to be_incomplete
+      end
+
       context "when invoice total is zero" do
         let(:plan) { create(:plan, interval: "monthly", pay_in_advance: true, amount_cents: 0) }
         let(:rule) { subscription.activation_rules.payment.sole }
@@ -1117,6 +1403,91 @@ RSpec.describe Invoices::SubscriptionService do
           invoice_service.call
 
           expect(subscription.reload).to be_active
+        end
+
+        it "finalizes the invoice and publishes it as a regular invoice" do
+          result = invoice_service.call
+
+          expect(result).to be_success
+          expect(result.invoice.reload).to have_attributes(
+            status: "finalized",
+            payment_status: "succeeded",
+            total_amount_cents: 0
+          )
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.created", result.invoice)
+        end
+
+        context "when the customer has a grace period" do
+          let(:customer) { create(:customer, organization:, billing_entity:, invoice_grace_period: 3) }
+
+          # Current behaviour: the grace period is skipped only while the subscription is gated.
+          it "activates the subscription and leaves the invoice in draft" do
+            result = invoice_service.call
+
+            expect(result.invoice.reload).to be_draft
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the gated subscription is not the first one" do
+          let(:active_subscription) do
+            create(:subscription, plan:, customer:, organization: customer.organization,
+              subscription_at: started_at.to_date, started_at:, created_at: started_at)
+          end
+          let(:subscriptions) { [active_subscription, subscription] }
+
+          it "activates the gated subscription" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the invoice is billed by the activation" do
+          subject(:invoice_service) do
+            described_class.new(
+              subscriptions:,
+              timestamp: timestamp.to_i,
+              invoicing_reason: :subscription_starting,
+              skip_charges: true
+            )
+          end
+
+          it "activates the subscription and finalizes the invoice" do
+            result = invoice_service.call
+
+            expect(result).to be_success
+            expect(result.invoice.reload).to have_attributes(
+              status: "finalized",
+              payment_status: "succeeded",
+              total_amount_cents: 0
+            )
+            expect(rule.reload).to be_satisfied
+            expect(subscription.reload).to be_active
+          end
+        end
+
+        context "when the activation fails" do
+          before { allow(Subscriptions::ActivateService).to receive(:call!).and_raise(StandardError, "boom") }
+
+          it "returns the error and keeps the rule pending" do
+            result = invoice_service.call
+
+            expect(result).to be_failure
+            expect(result.error.message).to eq("boom")
+            expect(rule.reload).to be_pending
+            expect(subscription.reload).to be_incomplete
+          end
+
+          # Current behaviour: the invoice is created before the savepoint, so it is kept.
+          # The fixed charges service rolls its invoice back in the same case.
+          it "keeps the invoice in generating status" do
+            invoice_service.call
+
+            expect(customer.invoices.sole.status).to eq("generating")
+          end
         end
       end
 

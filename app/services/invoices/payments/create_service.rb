@@ -34,6 +34,10 @@ module Invoices
           return result
         end
 
+        # No new charge until the reactivation, even for a job queued before the deactivation. The payments already
+        # made are still recorded, by the webhooks of the provider.
+        return result if invoice.organization.billing_paused?
+
         invoice.update!(payment_attempts: invoice.payment_attempts + 1)
 
         payment = Payment.find_or_initialize_by(payable: invoice, payable_payment_status: "pending")
@@ -61,7 +65,7 @@ module Invoices
         return result unless payment_result
 
         payment_status = payment_result.payment.payable_payment_status
-        record_charge_status(payment_status:)
+        record_charge_status(payment_status:, payment_refused: payment.provider_refused?)
 
         Integrations::Aggregator::Payments::CreateJob.perform_later(payment:) if result.payment.should_sync_payment?
 
@@ -196,7 +200,11 @@ module Invoices
 
         deliver_error_webhook(failure) unless skip_error_webhook?(failure)
 
-        record_charge_status(payment_status: invoice_payment_status_after(failure))
+        # Stripe returns declines as card errors. A failed provider request can also mean invalid credentials.
+        record_charge_status(
+          payment_status: invoice_payment_status_after(failure),
+          payment_refused: failure.original_error.is_a?(::Stripe::CardError)
+        )
 
         raise RetriableError if failure.result.should_retry
 
@@ -231,7 +239,7 @@ module Invoices
       end
 
       # The invoice can be paid another way while the provider is answering: only a success may follow that.
-      def record_charge_status(payment_status:)
+      def record_charge_status(payment_status:, payment_refused:)
         if payment_status.to_s == "succeeded"
           update_invoice_payment_status(payment_status:)
         else
@@ -239,7 +247,7 @@ module Invoices
             if invoice.payment_succeeded?
               cancel_open_charge
             else
-              update_invoice_payment_status(payment_status:)
+              update_invoice_payment_status(payment_status:, payment_refused:)
             end
           end
         end
@@ -252,7 +260,7 @@ module Invoices
         ::PaymentProviders::CancelPaymentJob.perform_after_commit(result.payment)
       end
 
-      def update_invoice_payment_status(payment_status:)
+      def update_invoice_payment_status(payment_status:, payment_refused: false)
         params = {
           # NOTE: A proper `processing` payment status should be introduced for invoices
           payment_status: (payment_status.to_s == "processing") ? :pending : payment_status,
@@ -265,8 +273,10 @@ module Invoices
         end
 
         Invoices::UpdateService.call!(
+          provider_update: true,
           invoice:,
           params:,
+          payment_refused:,
           webhook_notification: payment_status.to_sym == :succeeded
         )
       end

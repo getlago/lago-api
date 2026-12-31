@@ -7,7 +7,7 @@ module Clock
     def perform
       return unless License.premium?
 
-      scope = Customer.with_active_wallets.awaiting_wallet_refresh.without_tax_errors
+      scope = Customer.without_paused_billing.with_active_wallets.awaiting_wallet_refresh.without_tax_errors
 
       dedicated_org_ids = Utils::DedicatedWorkerConfig.organization_ids
       scope = scope.where.not(organization_id: dedicated_org_ids) if dedicated_org_ids.any?

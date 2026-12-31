@@ -47,7 +47,7 @@ module PaymentRequests
     def deliver_webhook
       return unless webhook_notification
 
-      SendWebhookJob.perform_later("payment_request.payment_status_updated", payable)
+      SendWebhookJob.perform_after_commit("payment_request.payment_status_updated", payable)
     end
   end
 end

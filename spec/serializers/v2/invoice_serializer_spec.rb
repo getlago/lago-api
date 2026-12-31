@@ -52,8 +52,8 @@ RSpec.describe V2::InvoiceSerializer do
       "taxes_amount_cents" => 180,
       "sub_total_including_taxes_amount_cents" => 1_080,
       "credit_notes_amount_cents" => 0,
-      "wallet_credit_before_tax_amount_cents" => 100,
-      "wallet_credit_after_tax_amount_cents" => 200,
+      "wallet_credits_before_tax_amount_cents" => 100,
+      "wallet_credits_after_tax_amount_cents" => 200,
       "total_amount_cents" => 880,
       "total_offsetted_credit_note_amount_cents" => 0,
       "total_paid_amount_cents" => 80,
@@ -238,12 +238,13 @@ RSpec.describe V2::InvoiceSerializer do
         "unit_amount_cents" => 80,
         "precise_unit_amount_cents" => "80.0",
         "amount_cents" => 8_000,
-        "wallet_credit_before_tax_amount_cents" => 0,
-        "wallet_credit_after_tax_amount_cents" => 0,
+        "wallet_credits_before_tax_amount_cents" => 0,
+        "wallet_credits_after_tax_amount_cents" => 0,
         "sub_total_excluding_taxes_amount_cents" => 8_000,
         "taxes_amount_cents" => 1_600,
+        "sub_total_including_taxes_amount_cents" => 8_000 + 1_600,
+        "credit_notes_amount_cents" => 0,
         "total_amount_cents" => 9_600,
-        "total_after_credits_amount_cents" => 8_000 + 1_600,
         "amount_details" => {},
         "pricing_unit_details" => nil,
         "payment_status" => "pending",
@@ -338,8 +339,9 @@ RSpec.describe V2::InvoiceSerializer do
     end
 
     it "adds the expansions after the invoice, in their declared order" do
-      expect(result.keys.last(6)).to eq(%w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details])
+      expect(result.keys.last(7)).to eq(%w[fees applied_taxes customer contracts applied_invoice_custom_sections error_details applied_wallet_credits])
       expect(result["customer"]).to eq(JSON.parse(V2::CustomerSerializer.new(customer).serialize.to_json))
+      expect(result["applied_wallet_credits"]).to eq([])
     end
 
     it "serializes the fees in creation order with the flat v2 fee shape" do
@@ -352,6 +354,7 @@ RSpec.describe V2::InvoiceSerializer do
       )
       expect(result["fees"].first).not_to have_key("lago_subscription_id")
       expect(result["fees"].first).not_to have_key("applied_taxes")
+      expect(result["fees"].flat_map(&:keys)).not_to include("total_after_credits_amount_cents")
     end
 
     context "with the contracts only" do
@@ -472,9 +475,9 @@ RSpec.describe V2::InvoiceSerializer do
     context "with webhook: true" do
       subject(:serializer) { described_class.new(invoice, root_name: "invoice", webhook: true) }
 
-      it "leaves the fees and the customer out" do
+      it "leaves the fees, customer and applied wallet credits out" do
         expect(result.keys.last(4)).to eq(%w[applied_taxes contracts applied_invoice_custom_sections error_details])
-        expect(result).not_to include("fees", "customer")
+        expect(result).not_to include("fees", "customer", "applied_wallet_credits")
       end
     end
   end

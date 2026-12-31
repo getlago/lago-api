@@ -15,7 +15,13 @@ class RateCardUsageReporting
   def total_aggregated_units = quantity_totals.fetch(:total_aggregated_units)
 
   def quantity_totals
-    reduce { nil }.fetch(nil) { zero_quantities }
+    totals = reduce { nil }.fetch(nil) { zero_quantities }
+    # Fixed fees can represent prepaid or averaged units. Report the active quantity at the query time.
+    if contract_rate_card.rate_card.product.fixed?
+      segment = segments.find { timestamp.between?(it.started_at, it.ended_at) }
+      totals[:units] = segment.billing_segment.units if segment&.billing_segment&.units
+    end
+    totals
   end
 
   def grouped_quantities

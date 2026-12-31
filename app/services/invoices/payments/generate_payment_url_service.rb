@@ -7,9 +7,10 @@ module Invoices
 
       include Customers::PaymentProviderFinder
 
-      def initialize(invoice:)
+      def initialize(invoice:, success_redirect_url: nil)
         @invoice = invoice
         @provider = invoice&.customer&.payment_provider&.to_s
+        @success_redirect_url = success_redirect_url
 
         super
       end
@@ -36,7 +37,11 @@ module Invoices
           return result.single_validation_failure!(error_code: "payment_url_not_available_for_shared_payment_token")
         end
 
-        payment_intent = PaymentIntents::FetchService.call!(invoice:).payment_intent
+        ::PaymentProviders::ValidateSuccessRedirectUrlService.call!(
+          success_redirect_url:, provider_customer: current_payment_provider_customer
+        )
+
+        payment_intent = PaymentIntents::FetchService.call!(invoice:, success_redirect_url:).payment_intent
 
         result.payment_url = payment_intent.payment_url
         result
@@ -50,7 +55,7 @@ module Invoices
 
       private
 
-      attr_reader :invoice, :provider
+      attr_reader :invoice, :provider, :success_redirect_url
 
       delegate :customer, to: :invoice
 

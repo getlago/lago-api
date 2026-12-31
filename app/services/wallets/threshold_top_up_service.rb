@@ -19,6 +19,7 @@ module Wallets
       return result if rule.nil?
       # Its wallets were terminated at the deletion request: one still active must not bill a top-up meanwhile.
       return result if wallet.organization.pending_deletion?
+      return result if wallet.organization.billing_paused?
       return result if wallet.reserved_for_expiration_invoice?
       return result if wallet.credits_ongoing_balance > rule.threshold_credits
       return result if (pending_transactions_amount + wallet.credits_ongoing_balance) > rule.threshold_credits
@@ -48,6 +49,10 @@ module Wallets
       }
 
       params[:invoice_custom_section] = rule.invoice_custom_section_params if rule.invoice_custom_section_params
+      if rule.organization.feature_flag_enabled?(:multi_connection)
+        connection_params = rule.connection_params
+        params[:connections] = connection_params if connection_params.present?
+      end
 
       WalletTransactions::CreateJob.set(wait: 2.seconds).perform_later(
         organization_id: wallet.organization_id,

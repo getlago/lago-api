@@ -12,7 +12,6 @@ RSpec.describe RatePhases::CreateService do
   let(:params) { {code: "trial", position: 1, billing_interval_cycle_count: 6, name: "Trial period"} }
 
   before {
-    allow(Utils::ActivityLog).to receive(:produce_after_commit).and_yield
     create_default(:billable_metric)
   }
 
@@ -42,10 +41,7 @@ RSpec.describe RatePhases::CreateService do
   it "publishes one owning plan_rate_card.updated pair with the hierarchy diff" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("plan_rate_card.updated", plan_rate_card)
 
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-      plan_rate_card,
-      "plan_rate_card.updated"
-    )
+    expect(Utils::ActivityLog).to have_produced("plan_rate_card.updated").with(plan_rate_card).after_commit
   end
 
   it "locks the parent entry while renumbering" do
@@ -136,7 +132,7 @@ RSpec.describe RatePhases::CreateService do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).not_to be_success
       expect(result.error.messages[:position]).to eq(["positions_must_be_contiguous"])
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "plan_rate_card.updated", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("plan_rate_card.updated").after_commit
     end
   end
 
@@ -211,10 +207,7 @@ RSpec.describe RatePhases::CreateService do
     it "publishes one contract_rate_card.updated pair" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract_rate_card.updated", contract_rate_card)
 
-      expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(
-        contract_rate_card,
-        "contract_rate_card.updated"
-      )
+      expect(Utils::ActivityLog).to have_produced("contract_rate_card.updated").with(contract_rate_card).after_commit
     end
   end
 
@@ -226,7 +219,6 @@ RSpec.describe RatePhases::CreateService do
 
     before do
       allow(Utils::ActivityLog).to receive(:available?).and_return(true)
-      allow(Utils::ActivityLog).to receive(:produce_after_commit).and_call_original
     end
 
     it "emits one owner update with the ordered phase changes" do

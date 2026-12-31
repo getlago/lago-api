@@ -82,6 +82,62 @@ describe "Invoice Preview Scenarios", :premium do
     end
   end
 
+  # Each thread has its own connection, so the rows must be committed for the threads to see them.
+  context "when the charge fees are computed in threads", transaction: false do
+    let(:customer) { create(:customer, organization:) }
+    let(:plan) { create(:plan, organization:, amount_cents: 0) }
+    let(:billable_metrics) { create_list(:sum_billable_metric, 3, organization:) }
+    let(:subscription) do
+      create(
+        :subscription,
+        customer:,
+        plan:,
+        started_at: DateTime.parse("2026-03-01"),
+        subscription_at: DateTime.parse("2026-03-01"),
+        billing_time: :calendar
+      )
+    end
+
+    before do
+      ENV["LAGO_PARALLEL_THREADS_COUNT"] = "4"
+
+      billable_metrics.each.with_index(1) do |billable_metric, index|
+        create(:standard_charge, plan:, billable_metric:, properties: {amount: index.to_s})
+        create(
+          :event,
+          organization:,
+          customer:,
+          subscription:,
+          code: billable_metric.code,
+          timestamp: DateTime.parse("2026-03-02 10:00:00"),
+          properties: {billable_metric.field_name => 10}
+        )
+      end
+    end
+
+    it "computes every charge fee" do
+      threads = Set.new
+      allow(Fees::ChargeService).to receive(:call!).and_wrap_original do |original, **kwargs|
+        threads << Thread.current
+        original.call(**kwargs)
+      end
+
+      travel_to(DateTime.parse("2026-03-03 12:00:00")) do
+        post_with_token(
+          organization,
+          "/api/v1/invoices/preview",
+          {customer: {external_id: customer.external_id}, subscriptions: {external_ids: [subscription.external_id]}}
+        )
+
+        expect(response).to have_http_status(:success)
+        # 10 units at 1, 2 and 3 EUR
+        expect(json[:invoice]).to include(fees_amount_cents: 1_000 + 2_000 + 3_000)
+        expect(threads).not_to be_empty
+        expect(threads).not_to include(Thread.current)
+      end
+    end
+  end
+
   context "when wallet has allowed_fee_types restriction" do
     let(:customer) { create(:customer, organization:) }
     let(:plan) { create(:plan, organization:, amount_cents: 2_000) }

@@ -10,6 +10,7 @@ module Types
         Types::Integrations::EntraId,
         Types::Integrations::Anrok,
         Types::Integrations::Avalara,
+        Types::Integrations::Fonoa,
         Types::Integrations::Xero,
         Types::Integrations::Quickbooks,
         Types::Integrations::Hubspot,
@@ -28,6 +29,8 @@ module Types
           Types::Integrations::Anrok
         when "Integrations::AvalaraIntegration"
           Types::Integrations::Avalara
+        when "Integrations::FonoaIntegration"
+          Types::Integrations::Fonoa
         when "Integrations::XeroIntegration"
           Types::Integrations::Xero
         when "Integrations::QuickbooksIntegration"

@@ -79,7 +79,7 @@ module PaymentProviderCustomers
       result.record_validation_failure!(record: e.record)
     end
 
-    def generate_checkout_url(stripe_customer, send_webhook: true)
+    def generate_checkout_url(stripe_customer, send_webhook: true, success_redirect_url: nil)
       @stripe_customer = stripe_customer
       return result unless customer # NOTE: Customer is nil when deleted.
       return result if customer.organization.webhook_endpoints.none? && send_webhook && payment_provider(customer)
@@ -91,7 +91,7 @@ module PaymentProviderCustomers
         )
       end
 
-      res = ::Stripe::Checkout::Session.create(checkout_link_params, {api_key:})
+      res = ::Stripe::Checkout::Session.create(checkout_link_params(success_redirect_url), {api_key:})
 
       result.checkout_url = res["url"]
 
@@ -130,9 +130,9 @@ module PaymentProviderCustomers
       customer.name.presence || [customer.firstname, customer.lastname].compact.join(" ")
     end
 
-    def checkout_link_params
+    def checkout_link_params(requested_success_url)
       params = {
-        success_url: success_redirect_url,
+        success_url: requested_success_url || success_redirect_url,
         mode: "setup",
         payment_method_types: stripe_customer.provider_payment_methods_with_setup,
         customer: stripe_customer.provider_customer_id

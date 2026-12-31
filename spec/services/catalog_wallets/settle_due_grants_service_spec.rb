@@ -5,7 +5,7 @@ require "rails_helper"
 describe CatalogWallets::SettleDueGrantsService do
   subject(:result) { described_class.call(catalog_wallet:, timestamp:) }
 
-  let(:organization) { create(:organization) }
+  let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
   let(:customer) { create(:customer, organization:, timezone: "UTC") }
   let(:contract_traits) { [] }
   let(:contract_attributes) { {} }
@@ -62,6 +62,30 @@ describe CatalogWallets::SettleDueGrantsService do
       invoice_requires_successful_payment: nil,
       settled_at: Time.utc(2026, 4, 15)
     ))
+  end
+
+  it "reports each missed cycle's settled entry and the balance after that grant" do
+    perform_enqueued_jobs(only: SendWebhookJob) { result }
+
+    updates, entries = organization.webhooks.partition { it.webhook_type == "contract_wallet.updated" }
+    expect(entries.map { [it.webhook_type, it.object_id] }).to match_array(
+      result.wallet_transactions.map { ["contract_wallet_transaction.created", it.id] }
+    )
+    expect(updates.map { it.payload.dig("contract_wallet", "balance_cents") }).to match_array([10_000, 20_000, 30_000, 40_000])
+  end
+
+  [[], ["contract_wallet.updated"], ["contract_wallet_transaction.created"], nil].each do |events|
+    context "with endpoint event types #{events.inspect}" do
+      before { organization.webhook_endpoints.sole.update!(event_types: events) }
+
+      it "checks each subscription once across all four grants" do
+        statements = capture_sql { result }
+
+        expect(result.wallet_transactions.size).to eq(4)
+        expect(statements.grep(/FROM "webhook_endpoints"/).size).to eq(2)
+        expect(SendWebhookJob).to have_been_enqueued.exactly(4 * (events&.size || 2)).times
+      end
+    end
   end
 
   it "persists the granted entries" do
@@ -225,6 +249,10 @@ describe CatalogWallets::SettleDueGrantsService do
 
   context "when settled twice at the same timestamp" do
     before { described_class.call(catalog_wallet: CatalogWallet.find(catalog_wallet.id), timestamp:) }
+
+    it "does not send any more events" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+    end
 
     it "grants nothing more" do
       expect { result }.not_to change { [CatalogWalletTransaction.count, catalog_wallet.reload.balance_cents] }
@@ -476,17 +504,17 @@ describe CatalogWallets::SettleDueGrantsService do
     before do
       second_credit_allocation
 
-      allow(CatalogWallets::Ledger::SettleService).to receive(:call!).and_wrap_original do |original, wallet_transaction:|
+      allow(CatalogWallets::Ledger::SettleService).to receive(:call!).and_wrap_original do |original, wallet_transaction:, **options|
         if wallet_transaction.credit_allocation_id == second_credit_allocation.id
           raise settle_error
         else
-          original.call(wallet_transaction:)
+          original.call(wallet_transaction:, **options)
         end
       end
     end
 
     it "rolls back every credit allocation of the wallet" do
-      expect { result }.not_to change { catalog_wallet.reload.balance_cents }
+      expect { result }.to not_change { catalog_wallet.reload.balance_cents }.and not_have_enqueued_job(SendWebhookJob)
 
       expect(result).not_to be_success
       expect(result.error).to be_a(BaseService::ValidationFailure)

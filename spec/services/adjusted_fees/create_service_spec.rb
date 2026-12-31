@@ -143,6 +143,33 @@ RSpec.describe AdjustedFees::CreateService do
         end
       end
 
+      context "when a units-only adjustment of a subscription fee computes an amount above what amount_cents holds" do
+        # The rounded unit amount is multiplied: 7.47e15 units * 1235 cents = 9.22545e18 > 2**63 - 1 = 9.223372e18.
+        # The exact unit amount would stay below the maximum: 7.47e15 * 1234.5 = 9.221715e18.
+        let(:fee) do
+          create(
+            :fee,
+            invoice:,
+            subscription:,
+            fee_type: :subscription,
+            units: 1,
+            amount_cents: 1235,
+            precise_amount_cents: BigDecimal("1234.5"),
+            unit_amount_cents: 1235,
+            precise_unit_amount: BigDecimal("12.345")
+          )
+        end
+        let(:params) { {fee_id: fee.id, units: 7_470_000_000_000_000} }
+
+        it "returns a validation failure on the units without creating an adjusted fee" do
+          result = nil
+          expect { result = create_service.call }.not_to change(AdjustedFee, :count)
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({units: ["value_is_out_of_range"]})
+        end
+      end
+
       context "when a units-only adjustment computes a fee amount that amount_cents holds" do
         let(:charge) { create(:standard_charge, billable_metric:, plan: subscription.plan, properties: {amount: "10"}) }
         let(:charge_filter) { nil }

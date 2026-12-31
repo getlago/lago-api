@@ -74,6 +74,42 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "with an organization deactivated after its api key was cached", cache: :memory do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :self_serve) }
+      let(:actor) { create(:user) }
+
+      before do
+        allow(Events::KafkaProducerService).to receive(:call!)
+        ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+        Organizations::DeactivateService.call!(organization:, actor:, reason: "payment_overdue")
+      end
+
+      it "refuses the event without keeping it" do
+        expect { subject }.not_to change(Event, :count)
+
+        expect(response).to have_http_status(:forbidden)
+        expect(json).to eq(status: 403, error: "Forbidden", code: "organization_deactivated")
+        expect(Events::KafkaProducerService).not_to have_received(:call!)
+      end
+
+      context "when it is reactivated" do
+        before do
+          # Caches the deactivated copy, once the marker left by the deactivation is gone.
+          travel(ApiKeys::CacheService::INVALIDATED_MARKER_TTL + 1.second)
+          ApiKeys::CacheService.call(organization.api_keys.first.value, with_cache: true)
+          Organizations::ReactivateService.call!(organization: organization.reload, actor:, note: "Paid")
+        end
+
+        it "accepts the event, as reactivation clears the cache" do
+          subject
+
+          expect(response).to have_http_status(:success)
+        end
+      end
+    end
+
     it "returns a success" do
       expect { subject }.to change(Event, :count).by(1)
 
@@ -1000,6 +1036,64 @@ RSpec.describe Api::V1::EventsController do
         expect(fee[:taxes_rate]).to eq(20.0)
         expect(fee[:applied_taxes].count).to eq(1)
         expect(fee[:applied_taxes].first[:tax_rate]).to eq(20.0)
+      end
+    end
+
+    context "when customer has a tax provider integration" do
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        create(
+          :netsuite_collection_mapping,
+          integration:,
+          mapping_type: :fallback_item,
+          settings: {external_id: "1", external_account_code: "11", external_name: ""}
+        )
+
+        # Answers every fee of the request with the fixture taxes: 990 cents at 10%.
+        stub_request(:post, endpoint).to_return do |request|
+          body = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")))
+          taxed_invoice = body["succeededInvoices"].first
+          provider_fee = taxed_invoice["fees"].first
+          taxed_invoice["fees"] = JSON.parse(request.body).dig("input", 0, "fees").map do |fee|
+            provider_fee.merge("item_key" => fee["item_key"], "item_id" => fee["item_id"])
+          end
+          {body: body.to_json}
+        end
+      end
+
+      it "returns fees with the provider taxes of a draft tax call" do
+        subject
+
+        expect(response).to have_http_status(:success)
+
+        fee = json[:fees].sole
+        expect(fee[:taxes_amount_cents]).to eq(990)
+        expect(fee[:taxes_rate]).to eq(10.0)
+        expect(fee[:applied_taxes].map { |tax| [tax[:tax_name], tax[:tax_rate], tax[:amount_cents]] }).to match_array([
+          ["GST/HST", 10.0, 990],
+          ["Reverse charge", 0.0, 0]
+        ])
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-ephemeral-transaction")))
+          .to have_been_made.once
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
+          .not_to have_been_made
+      end
+
+      context "when the tax provider is unavailable" do
+        before { stub_request(:post, endpoint).to_return(status: 503, body: "") }
+
+        it "returns the fees without taxes" do
+          subject
+
+          expect(response).to have_http_status(:success)
+
+          fee = json[:fees].sole
+          expect(fee[:taxes_amount_cents]).to eq(0)
+          expect(fee[:applied_taxes]).to be_empty
+        end
       end
     end
 

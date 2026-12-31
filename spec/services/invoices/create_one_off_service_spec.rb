@@ -121,6 +121,128 @@ RSpec.describe Invoices::CreateOneOffService do
       end
     end
 
+    context "with connections" do
+      let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, connections:} }
+      let(:connections) { {payment: {code: "gocardless_eu"}, crm: {behavior: "skip"}} }
+      let(:stripe) { create(:stripe_customer, customer:, code: "stripe_us", is_default: true) }
+      let(:gocardless) { create(:gocardless_customer, customer:, code: "gocardless_eu") }
+      let(:xero) { create(:xero_customer, customer:, is_default: true) }
+      let(:hubspot) { create(:hubspot_customer, customer:, is_default: true) }
+
+      before do
+        organization.enable_feature_flag!(:multi_connection)
+        stripe
+        gocardless
+        xero
+        hubspot
+      end
+
+      it "snapshots the requested connections and the customer defaults elsewhere" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        expect(result.invoice.invoice_connections).to match_array([
+          have_attributes(category: "payment", payment_provider_customer_id: gocardless.id, integration_customer_id: nil),
+          have_attributes(category: "accounting", payment_provider_customer_id: nil, integration_customer_id: xero.id)
+        ])
+      end
+
+      context "when connections are nil" do
+        let(:connections) { nil }
+
+        it "snapshots the customer defaults" do
+          result = described_class.call(**args)
+
+          expect(result).to be_success
+          expect(result.invoice.invoice_connections).to match_array([
+            have_attributes(category: "payment", payment_provider_customer_id: stripe.id),
+            have_attributes(category: "accounting", integration_customer_id: xero.id),
+            have_attributes(category: "crm", integration_customer_id: hubspot.id)
+          ])
+        end
+      end
+
+      context "when connections are invalid" do
+        let(:connections) { {payment: {code: "unknown"}} }
+
+        it "fails with errors and creates no invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result).not_to be_success
+          expect(result.error.messages[:connections]).to eq(["connection_not_found"])
+        end
+      end
+
+      context "when connections are malformed" do
+        let(:connections) { {payment: {behavior: "unknown"}} }
+
+        it "fails with errors and creates no invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result.error.messages[:connections]).to eq(["invalid_connection_behavior"])
+        end
+      end
+
+      context "when the multi_connection flag is disabled" do
+        before { organization.disable_feature_flag!(:multi_connection) }
+
+        it "returns a forbidden failure and creates no invoice" do
+          result = nil
+
+          expect { result = described_class.call(**args) }.not_to change(Invoice, :count)
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+        end
+
+        context "when connections are also malformed" do
+          let(:connections) { {payment: {behavior: "unknown"}} }
+
+          it "returns a forbidden failure" do
+            result = described_class.call(**args)
+
+            expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          end
+        end
+      end
+
+      context "when regenerating a voided invoice" do
+        let(:args) { {customer:, timestamp: timestamp.to_i, fees:, currency:, connections:, voided_invoice_id: voided_invoice.id} }
+        let(:voided_invoice) { create(:invoice, :voided, customer:, organization:) }
+
+        before do
+          create(:invoice_connection, invoice: voided_invoice, category: :payment, payment_provider_customer: gocardless)
+          create(:invoice_connection, invoice: voided_invoice, category: :accounting, payment_provider_customer: nil, integration_customer: xero)
+        end
+
+        context "without connections" do
+          let(:connections) { nil }
+
+          it "snapshots the voided invoice connections" do
+            result = described_class.call(**args)
+
+            expect(result).to be_success
+            expect(result.invoice.invoice_connections).to match_array([
+              have_attributes(category: "payment", payment_provider_customer_id: gocardless.id),
+              have_attributes(category: "accounting", integration_customer_id: xero.id)
+            ])
+          end
+        end
+
+        context "with connections" do
+          let(:connections) { {payment: {code: "stripe_us"}} }
+
+          it "snapshots the requested connections" do
+            result = described_class.call(**args)
+
+            expect(result).to be_success
+            expect(result.invoice.payment_connection).to have_attributes(payment_provider_customer_id: stripe.id)
+            expect(result.invoice.crm_connection).to have_attributes(integration_customer_id: hubspot.id)
+          end
+        end
+      end
+    end
+
     context "with custom sections" do
       let(:section_1) { create(:invoice_custom_section, organization:, code: "section_code_1") }
       let(:args) do
@@ -197,6 +319,47 @@ RSpec.describe Invoices::CreateOneOffService do
       expect do
         described_class.call(**args)
       end.to have_enqueued_job_after_commit(SendWebhookJob)
+    end
+
+    # Current behaviour: the payment is requested before the commit of the caller, unlike the other steps.
+    # `call_async` only reads before that commit, so moving the request after it has no effect outside the process:
+    # a failure here is a choice to make, not a regression.
+    it_behaves_like "publishes a finalized invoice", webhook: "invoice.one_off_created", after_commit: true, order: :log_last, before_commit: [Invoices::Payments::CreateService] do
+      let(:publish_call) { described_class.call(**args) }
+    end
+
+    context "when the caller holds a transaction" do
+      let(:customer) { create(:customer, organization:, billing_entity:, payment_provider: "stripe") }
+
+      before { allow(Invoices::Payments::CreateService).to receive(:call_async).and_call_original }
+
+      it "sends the payment job only after the commit" do
+        result = nil
+
+        ApplicationRecord.transaction do
+          result = described_class.call(**args)
+
+          expect(Invoices::Payments::CreateJob).not_to have_been_enqueued
+        end
+
+        expect(Invoices::Payments::CreateJob).to have_been_enqueued
+          .with(invoice: result.invoice, payment_provider: :stripe, payment_method_params: nil).once
+      end
+    end
+
+    context "with a valid payment method" do
+      let(:payment_method) { create(:payment_method, organization:, customer:) }
+      let(:payment_method_params) { {payment_method_id: payment_method.id, payment_method_type: "provider"} }
+
+      before { allow(Invoices::Payments::CreateService).to receive(:call_async) }
+
+      it "requests the payment with the payment method params" do
+        result = described_class.call(**args.merge(payment_method_params:))
+
+        expect(result.invoice).to be_finalized
+        expect(Invoices::Payments::CreateService)
+          .to have_received(:call_async).with(invoice: result.invoice, payment_method_params:).once
+      end
     end
 
     it "produces the invoice.one_off_created activity log once the invoice is finalized" do
@@ -359,6 +522,53 @@ RSpec.describe Invoices::CreateOneOffService do
           expect(result.invoice).to be_closed
           expect(Utils::ActivityLog).not_to have_produced("invoice.one_off_created").after_commit.with(result.invoice)
         end
+
+        it "enqueues no webhook and no documents job, and requests no payment" do
+          allow(Invoices::Payments::CreateService).to receive(:call_async)
+
+          result = described_class.call(**args)
+
+          expect(result.invoice).to be_closed
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.one_off_created", Invoice)
+          expect(Invoices::GenerateDocumentsJob).not_to have_been_enqueued
+          expect(Invoices::Payments::CreateService).not_to have_received(:call_async)
+        end
+      end
+    end
+
+    context "when the customer has a coupon, a credit note and a wallet" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, coupon: create(:coupon, organization:), amount_cents: 13, amount_currency: "EUR") }
+      let(:credit_note) { create(:credit_note, customer:, invoice: create(:invoice, organization:, customer:, invoice_type: :one_off), credit_amount_cents: 30, balance_amount_cents: 30) }
+      let(:wallet) { create(:wallet, :with_inbound_transaction, customer:, balance_cents: 100, credits_balance: 1) }
+
+      before do
+        applied_coupon
+        credit_note
+        wallet
+      end
+
+      it "applies none of them" do
+        result = described_class.call(**args)
+
+        expect(result).to be_success
+        invoice = result.invoice.reload
+        expect(invoice).to have_attributes(
+          fees_amount_cents: 2800, # 1200 * 2 + 400
+          coupons_amount_cents: 0,
+          sub_total_excluding_taxes_amount_cents: 2800, # 1200 * 2 + 400
+          taxes_amount_cents: 560, # 20 % of 2800
+          sub_total_including_taxes_amount_cents: 3360, # 2800 + 560
+          credit_notes_amount_cents: 0,
+          prepaid_credit_amount_cents: 0,
+          total_amount_cents: 3360, # 2800 + 560
+          payment_status: "pending",
+          status: "finalized"
+        )
+        expect(invoice.credits).to be_empty
+        expect(invoice.wallet_transactions).to be_empty
+        expect(applied_coupon.reload.status).to eq("active")
+        expect(credit_note.reload.balance_amount_cents).to eq(30)
+        expect(wallet.reload.balance_cents).to eq(100)
       end
     end
 

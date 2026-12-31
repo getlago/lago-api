@@ -8,26 +8,51 @@ RSpec.describe Contracts::ActivateService do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:started_at) { Time.zone.parse("2026-09-30T00:00:00Z") }
-  let(:contract) { create(:contract, :pending, organization:, customer:, started_at:) }
+  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at:) }
   let(:timestamp) { started_at }
-
-  before do
-    allow(Utils::ActivityLog).to receive(:produce)
-    allow(Utils::ActivityLog).to receive(:produce_after_commit)
-  end
 
   it "activates a pending contract whose start has arrived" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
     expect(result).to be_success
     expect(contract.reload).to be_active
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.started")
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit
   end
 
   it "publishes started only once across repeated activation attempts" do
     expect { described_class.call(contract:, timestamp:) }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
 
     expect { described_class.call(contract:, timestamp:) }.not_to have_enqueued_job(SendWebhookJob)
-    expect(Utils::ActivityLog).to have_received(:produce_after_commit).with(contract, "contract.started").once
+    expect(Utils::ActivityLog).to have_produced("contract.started").with(contract).after_commit.once
+  end
+
+  context "without a plan" do
+    let(:catalog_plan) { nil }
+
+    it "leaves it pending without any rate card, as an active contract takes none" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result).to be_success
+      expect(result.contract).to eq(contract)
+      expect(contract.reload).to be_pending
+      expect(Utils::ActivityLog).not_to have_produced("contract.started")
+    end
+
+    context "with a rate card" do
+      let!(:contract_rate_card) { create(:contract_rate_card, organization:, contract:) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+
+      it "leaves it pending when the card was removed since it was loaded" do
+        contract.applied_rate_cards.load
+        ContractRateCard.find(contract_rate_card.id).discard!
+
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
+    end
   end
 
   context "when the billing schedule is locked" do
@@ -63,7 +88,7 @@ RSpec.describe Contracts::ActivateService do
     let(:rate_card) { create(:rate_card, organization:, product:, billing_timing: "advance") }
     let(:contract_rate_card) do
       create(
-        :contract_rate_card, organization:, contract:, rate_card:,
+        :contract_rate_card, organization:, contract:, rate_card:, units: 8,
         effective_date: started_at.to_date, billing_anchor_date: started_at.to_date
       )
     end
@@ -76,6 +101,7 @@ RSpec.describe Contracts::ActivateService do
     it "resets the clock and creates the initial operation" do
       expect { result }.to change(BillingOperation, :count).by(1)
       expect(contract_rate_card.reload.next_billing_at).to eq(started_at)
+      expect(contract_rate_card.billing_operations.sole.segments.map(&:units)).to eq([8])
       expect(contract_rate_card.billing_operations.sole).to have_attributes(
         action_type: "renew_fixed_advance", reason: "contract_activation",
         billing_at: started_at, target_cycle_started_at: started_at
@@ -674,7 +700,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -686,7 +712,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -698,7 +724,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result).to be_success
       expect(contract.reload).to be_canceled
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 
@@ -711,7 +737,7 @@ RSpec.describe Contracts::ActivateService do
       expect(result.error.messages[:external_id]).to eq(["active_contract_exists"])
       expect(contract.reload).to be_pending
       expect(BillingOperations::ScheduleJob).not_to have_been_enqueued
-      expect(Utils::ActivityLog).not_to have_received(:produce_after_commit).with(anything, "contract.started", any_args)
+      expect(Utils::ActivityLog).not_to have_produced("contract.started").after_commit
     end
   end
 

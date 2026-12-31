@@ -81,6 +81,22 @@ RSpec.describe PaymentRequests::Payments::CreateService do
         .and_return(service_result)
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "charges nothing and does not email the customer" do
+        result = nil
+
+        expect { result = create_service.call }.not_to have_enqueued_mail(PaymentRequestMailer, :requested)
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_service).not_to have_received(:call!)
+        expect(payment_request.reload).to have_attributes(payment_status: "pending", payment_attempts: 0)
+      end
+    end
+
     context "with adyen payment provider" do
       let(:provider) { "adyen" }
       let(:payment_provider) { create(:adyen_provider, code: payment_provider_code, organization:) }
@@ -591,6 +607,8 @@ RSpec.describe PaymentRequests::Payments::CreateService do
     end
 
     context "when provider service raises a service failure" do
+      let(:original_error) { nil }
+
       let(:service_result) do
         PaymentProviders::Stripe::Payments::CreateService::Result.new.tap do |r|
           r.payment = instance_double(Payment, status: "pending", payable_payment_status: "pending")
@@ -602,7 +620,7 @@ RSpec.describe PaymentRequests::Payments::CreateService do
 
       before do
         allow(provider_service).to receive(:call!)
-          .and_raise(BaseService::ServiceFailure.new(service_result, code: "code", error_message: "error"))
+          .and_raise(BaseService::ServiceFailure.new(service_result, code: "code", error_message: "error", original_error:))
       end
 
       it "re-reaise the error and delivers an error webhook" do
@@ -620,6 +638,39 @@ RSpec.describe PaymentRequests::Payments::CreateService do
           ).on_queue(webhook_queue)
           .and have_enqueued_mail(PaymentRequestMailer, :requested)
           .with(params: {payment_request:}, args: [])
+      end
+
+      context "when the request includes a credit purchase and a regular invoice" do
+        let(:invoices) { [credit_purchase, invoice_2] }
+        let(:credit_purchase) do
+          create(:invoice, :credit_purchase, organization:, customer:, total_amount_cents: 200, currency: "USD", ready_for_payment_processing: true)
+        end
+        let(:original_error) { ::Stripe::CardError.new("Card declined", nil) }
+        let(:service_result) do
+          provider_class::Result.new.tap do |r|
+            r.payment = instance_double(Payment, payable_payment_status: "failed")
+          end
+        end
+
+        it "applies the refusal only to the credit purchase" do
+          expect { create_service.call }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(credit_purchase, :failed)
+
+          expect(credit_purchase.reload).to be_payment_failed
+          expect(credit_purchase).to be_credit_purchase_payment_refused
+          expect(invoice_2.reload).to be_payment_pending
+          expect(invoice_2).not_to be_credit_purchase_payment_refused
+          expect(SendWebhookJob).to have_been_enqueued.with("invoice.payment_status_updated", credit_purchase).once
+          expect(SendWebhookJob).not_to have_been_enqueued.with("invoice.payment_status_updated", invoice_2)
+        end
+
+        context "when the provider credentials are invalid" do
+          let(:original_error) { ::Stripe::AuthenticationError.new("Invalid API key") }
+
+          it "keeps the credit purchase pending" do
+            expect { create_service.call }.not_to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob)
+            expect(credit_purchase.reload).to be_payment_pending
+          end
+        end
       end
 
       context "when payment has a payable_payment_status" do

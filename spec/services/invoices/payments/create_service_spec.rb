@@ -117,6 +117,44 @@ RSpec.describe Invoices::Payments::CreateService do
       expect(invoice.payments.count).to eq(1)
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+
+      it "charges nothing and leaves the invoice ready for a later payment" do
+        result = nil
+
+        expect { result = create_service.call }.not_to change(Payment, :count)
+        expect(result).to be_success
+        expect(result.payment).to be_nil
+        expect(provider_service).not_to have_received(:call!)
+        expect(invoice.reload).to have_attributes(payment_status: "pending", payment_attempts: 0, ready_for_payment_processing: true)
+      end
+
+      context "when there is nothing to pay" do
+        let(:invoice) { create(:invoice, customer:, organization:, total_amount_cents: 0, invoice_type: :one_off) }
+
+        it "still settles the invoice" do
+          create_service.call
+
+          expect(invoice.reload).to be_payment_succeeded
+        end
+      end
+    end
+
+    context "when the organization is a sandbox locked with its production" do
+      include_context "with self-serve enabled"
+
+      let(:production) { create(:organization, :deactivated, deactivation_reason: "fraud") }
+      let(:organization) { create(:organization, :sandbox, production_organization: production) }
+
+      it "charges nothing" do
+        expect { create_service.call }.not_to change(Payment, :count)
+        expect(provider_service).not_to have_received(:call!)
+      end
+    end
+
     context "when invoice is subscription_gated (payment-gated)" do
       let(:subscription) do
         create(:subscription, :incomplete, :with_activation_rules,
@@ -167,6 +205,17 @@ RSpec.describe Invoices::Payments::CreateService do
               invoice_type: invoice.invoice_type
             }
           ).and_return(provider_service)
+      end
+
+      it "records a returned provider refusal and schedules purchase resolution" do
+        allow(provider_class).to receive(:new) do |payment:, **|
+          payment.update!(status: "requires_payment_method", provider_payment_id: "pi_declined", payable_payment_status: :failed)
+          result.payment = payment
+          provider_service
+        end
+
+        expect { create_service.call }.to have_enqueued_job(Invoices::ResolveCreditPurchasePaymentJob).with(invoice, :failed)
+        expect(invoice.reload).to be_credit_purchase_payment_refused
       end
 
       it "uses invoice ID instead of number in the reference" do
@@ -899,6 +948,35 @@ RSpec.describe Invoices::Payments::CreateService do
             },
             error_details: Hash
           ).on_queue(webhook_queue)
+      end
+
+      context "when charging a credit purchase" do
+        let(:invoice) { create(:invoice, :credit_purchase, customer:, organization:, total_amount_cents: 100, status: :finalized) }
+        let(:original_error) { ::Stripe::CardError.new("Card declined", nil) }
+
+        it "reports a card decline even without a payment ID" do
+          expect { create_service.call }.to raise_error(BaseService::ServiceFailure)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :failed)
+          expect(invoice.reload).to be_credit_purchase_payment_refused
+        end
+
+        context "with invalid credentials" do
+          let(:original_error) { ::Stripe::AuthenticationError.new("Invalid API key") }
+
+          it "fails the purchase without reporting a refusal" do
+            expect { create_service.call }.to raise_error(BaseService::ServiceFailure)
+            expect(Invoices::ResolveCreditPurchasePaymentJob).to have_been_enqueued.with(invoice, :failed)
+            expect(invoice.reload).not_to be_credit_purchase_payment_refused
+          end
+        end
+
+        it "keeps the purchase pending while authentication is retried" do
+          result.should_retry = true
+          expect { create_service.call }.to raise_error(RetriableError)
+          expect(Invoices::ResolveCreditPurchasePaymentJob).not_to have_been_enqueued
+          expect(invoice.reload).to be_payment_pending
+          expect(invoice).not_to be_credit_purchase_payment_refused
+        end
       end
 
       context "when original_error is not set" do

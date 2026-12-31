@@ -371,7 +371,7 @@ module Invoices
     end
 
     def apply_provider_taxes
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+      taxes_result = TaxProviders.for_customer(customer).draft(invoice:, fees: invoice.fees)
 
       if taxes_result.success?
         result.fees_taxes = taxes_result.fees

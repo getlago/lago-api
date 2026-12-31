@@ -36,8 +36,9 @@ module BillingOperations
       ActiveRecord::Base.transaction(requires_new: true) do
         invoice = Invoices::CreateGeneratingService.call!(
           customer:, invoice_type: :advance_charges, currency: segments.first.currency,
-          datetime: billing_at, skip_charges: true, billing_entity:,
-          purchase_order_number: contract.purchase_order_number
+          datetime: segments.first.billing_at, skip_charges: true, billing_entity:,
+          purchase_order_number: contract.purchase_order_number,
+          connections: contract.connection_snapshot
         ).invoice
         ::Fees::AdvanceChargesService.call!(
           invoice:, billing_contexts: contexts, metered_items: items, billing_at:, recovery_fees:
@@ -54,7 +55,7 @@ module BillingOperations
         invoice.update!(payment_status: :succeeded)
 
         result.invoice = invoice
-        # The batch has at most one operation per card.
+        # Processing selects one periodic operation per card; its same-day additions cannot add a second regroup.
         result.billed_operations = operations.select { billed_card_ids.include?(it.contract_rate_card_id) }
       end
 

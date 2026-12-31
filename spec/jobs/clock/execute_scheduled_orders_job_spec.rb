@@ -37,5 +37,24 @@ RSpec.describe Clock::ExecuteScheduledOrdersJob, job: true do
         expect(Orders::ExecuteOrderJob).not_to have_been_enqueued.with(closed_order)
       end
     end
+
+    context "with a due order of a deactivated organization" do
+      include_context "with self-serve enabled"
+
+      let(:paused_organization) { create(:organization, :deactivated) }
+      let(:paused_order) do
+        create(:order, organization: paused_organization, customer: create(:customer, organization: paused_organization),
+          execution_mode: :execute_in_lago, execute_at: 1.hour.ago)
+      end
+
+      before { paused_order }
+
+      it "executes the orders of the other organizations only" do
+        described_class.perform_now
+
+        expect(Orders::ExecuteOrderJob).to have_been_enqueued.with(due_order)
+        expect(Orders::ExecuteOrderJob).not_to have_been_enqueued.with(paused_order)
+      end
+    end
   end
 end

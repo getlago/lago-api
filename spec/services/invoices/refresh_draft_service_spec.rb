@@ -432,6 +432,45 @@ RSpec.describe Invoices::RefreshDraftService do
         expect(invoice.fees.sole).to have_attributes(invoiceable: product, amount_cents: 7_500)
       end
 
+      context "with saved fixed pricing inputs" do
+        context "when a legacy advance card has only a scheduled quantity" do
+          let(:rate_card) { create(:rate_card, :advance, organization:, product:, currency: "USD") }
+          let(:contract_rate_card) do
+            create(:contract_rate_card, organization:, contract:, rate_card:,
+              effective_date: Date.new(2026, 2, 1), billing_anchor_date: Date.new(2026, 2, 1))
+          end
+
+          before do
+            operation.segments.sole.update!(units: nil)
+            contract_rate_card.terms.create!(organization:, units: 12, effective_date: Date.new(2026, 2, 5), application_timing: :next_billing_cycle)
+          end
+
+          it "ignores the scheduled quantity when refreshing the original draft" do
+            expect(refresh_service.call).to be_success
+            expect(invoice.reload.total_amount_cents).to eq(0)
+            expect(invoice.fees.sole.units).to eq(0)
+          end
+        end
+
+        it "refreshes and finalizes a draft created before units were saved" do
+          operation.segments.sole.update!(units: nil)
+
+          expect(refresh_service.call).to be_success
+          expect(invoice.reload.fees.sole).to have_attributes(units: 5, amount_cents: 7_500)
+          expect(Invoices::RefreshDraftAndFinalizeService.call!(invoice:).invoice).to be_finalized
+          expect(invoice.reload.fees.sole).to have_attributes(units: 5, amount_cents: 7_500)
+        end
+
+        it "keeps the original units and reads the current referenced price" do
+          contract_rate_card.terms.sole.update!(units: 9)
+          rate_card_rate.update!(rate_properties: {"amount" => "25.00"})
+
+          expect(refresh_service.call).to be_success
+          expect(invoice.reload.total_amount_cents).to eq(12_500)
+          expect(invoice.fees.sole).to have_attributes(units: 5, amount_cents: 12_500)
+        end
+      end
+
       context "with multiple billing segments" do
         let(:second_product) { create(:product, :fixed, organization:) }
         let(:second_rate_card) { create(:rate_card, organization:, product: second_product, currency: "USD") }

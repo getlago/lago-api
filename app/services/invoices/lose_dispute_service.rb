@@ -16,6 +16,9 @@ module Invoices
 
       result.invoice = invoice
 
+      # Providers can deliver the same dispute event twice; only the first loss notifies.
+      return result if invoice.payment_dispute_lost_at?
+
       invoice.mark_as_dispute_lost!(payment_dispute_lost_at)
 
       SendWebhookJob.perform_later("invoice.payment_dispute_lost", result.invoice, provider_error: reason)

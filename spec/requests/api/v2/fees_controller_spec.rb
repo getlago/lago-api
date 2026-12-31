@@ -50,8 +50,14 @@ RSpec.describe Api::V2::FeesController do
         lago_wallet_id: nil,
         wallet_code: nil,
         lago_wallet_transaction_id: nil,
-        billing_timing: "arrears"
+        billing_timing: "arrears",
+        wallet_credits_before_tax_amount_cents: 0,
+        sub_total_including_taxes_amount_cents: 200 + 2,
+        credit_notes_amount_cents: 0,
+        wallet_credits_after_tax_amount_cents: 0,
+        total_amount_cents: 200 + 2
       )
+      expect(json[:fees].sole).not_to have_key(:total_after_credits_amount_cents)
       expect(json[:meta]).to eq(next_cursor: nil, prev_cursor: nil)
     end
 
@@ -165,17 +171,57 @@ RSpec.describe Api::V2::FeesController do
 
     include_examples "requires API permission", "fee", "read"
 
+    context "when wallets partially pay the fee before and after tax" do
+      let(:fee_attributes) do
+        super().merge(amount_cents: 2_000, precise_amount_cents: 2_000, taxes_amount_cents: 200,
+          precise_wallet_coverage_before_tax_amount_cents: 1_000, precise_wallet_coverage_after_tax_amount_cents: 500)
+      end
+
+      it "returns the fee total net of both wallet deductions" do
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(json[:fee]).to include(
+          amount_cents: 2_000,
+          wallet_credits_before_tax_amount_cents: 1_000,
+          sub_total_excluding_taxes_amount_cents: 1_000,
+          taxes_amount_cents: 200,
+          sub_total_including_taxes_amount_cents: 1_000 + 200,
+          credit_notes_amount_cents: 0,
+          wallet_credits_after_tax_amount_cents: 500,
+          total_amount_cents: 2_000 - 1_000 + 200 - 500
+        )
+        expect(json[:fee]).not_to include(:wallet_credit_before_tax_amount_cents, :wallet_credit_after_tax_amount_cents, :total_after_credits_amount_cents)
+      end
+    end
+
     context "when an after-tax wallet pays the entire fee including VAT" do
       let(:fee_attributes) do
         super().merge(amount_cents: 10_000, precise_amount_cents: 10_000, taxes_amount_cents: 2_000,
           precise_wallet_coverage_after_tax_amount_cents: 10_000 + 2_000)
       end
 
-      it "keeps the gross total and shows zero due" do
+      it "returns a zero fee total" do
         subject
 
-        expect(json[:fee]).to include(wallet_credit_before_tax_amount_cents: 0, wallet_credit_after_tax_amount_cents: 12_000,
-          sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 10_000 + 2_000, total_after_credits_amount_cents: 0)
+        expect(json[:fee]).to include(wallet_credits_before_tax_amount_cents: 0, wallet_credits_after_tax_amount_cents: 12_000,
+          sub_total_excluding_taxes_amount_cents: 10_000, total_amount_cents: 0)
+        expect(json[:fee]).not_to have_key(:total_after_credits_amount_cents)
+      end
+    end
+
+    context "with a coupon and an applied credit note but no wallet deductions" do
+      let(:fee_attributes) do
+        super().merge(amount_cents: 2_000, precise_amount_cents: 2_000, precise_coupons_amount_cents: 1_000,
+          taxes_amount_cents: 200, precise_credit_notes_amount_cents: 500)
+      end
+
+      it "deducts the coupon and applied credit note from the fee total" do
+        subject
+
+        expect(json[:fee]).to include(wallet_credits_before_tax_amount_cents: 0, wallet_credits_after_tax_amount_cents: 0,
+          sub_total_including_taxes_amount_cents: 2_000 - 1_000 + 200, credit_notes_amount_cents: 500,
+          total_amount_cents: 2_000 - 1_000 + 200 - 500)
       end
     end
 

@@ -12,6 +12,7 @@ module Invoices
 
     def call
       return result.not_found_failure!(resource: "invoice") unless invoice
+      return Invoices::RetryCreditPurchaseService.call(invoice:) if invoice.credit_purchase?
 
       # Cancelling a payment-gated subscription closes this invoice under the same row lock,
       # so the status is read again here rather than trusted from before the lock was taken.

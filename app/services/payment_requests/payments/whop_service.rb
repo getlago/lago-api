@@ -79,6 +79,8 @@ module PaymentRequests
           next if invoice.payment_succeeded?
 
           Invoices::UpdateService.call(
+            provider_update: true,
+            payment_refused: result.payment.provider_refused?,
             invoice:,
             params: {payment_status:, ready_for_payment_processing:},
             webhook_notification: true
