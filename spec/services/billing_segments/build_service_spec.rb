@@ -7,7 +7,7 @@ RSpec.describe BillingSegments::BuildService do
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, timezone:) }
-  let(:contract) { create(:contract, organization:, customer:) }
+  let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
   let(:billable_metric) { create(:billable_metric, organization:, recurring: true, aggregation_type: "sum_agg", field_name: "amount") }
   let(:product) { create(:product, organization:, billable_metric:) }
   let(:rate_card) { create(:rate_card, organization:, product:, currency: "USD", billing_timing:, proration:) }

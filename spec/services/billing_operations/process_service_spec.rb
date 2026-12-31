@@ -1864,6 +1864,21 @@ RSpec.describe BillingOperations::ProcessService do
       expect(contract_rate_card.billing_operations.sole).to have_attributes(action_type: "renew_recurring_metered_advance", processed_at: timestamp)
       expect(contract_rate_card.reload.next_billing_at).to eq(Time.utc(2026, 2, 1))
     end
+
+    context "when the contract starts during the day" do
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1, 13), consolidate_invoice:) }
+      let(:timestamp) { contract.started_at }
+
+      before do
+        [[Time.utc(2025, 12, 31, 9), 2], [Time.utc(2026, 1, 1, 9), 3], [Time.utc(2026, 1, 1, 13), 7]].each do |event_at, quantity|
+          create(:event, organization:, external_subscription_id: contract.external_id, code: metric.code, timestamp: event_at, properties: {quantity:})
+        end
+      end
+
+      it "bills the units held at the contract's start, leaving the later ones to their own fee" do
+        expect(result.invoices.sole.fees.sole.units).to eq(2 + 3) # Dec 31 and Jan 1 09:00, before the 13:00 start
+      end
+    end
   end
 
   context "with recurring aggregation snapshots" do
@@ -2142,19 +2157,24 @@ RSpec.describe BillingOperations::ProcessService do
         {organization:, billing_entity: original_entity, contract:, contract_rate_card:, rate_card_rate: rate,
          invoiceable: product, subscription: nil, invoice: nil, pay_in_advance: true, amount_currency: "USD",
          succeeded_at: payment_at, properties: {
-           "charges_from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           "from_datetime" => target_cycle_started_at.getlocal("-05:00").iso8601(6),
+           # The usage of a contract starting during the day starts after its segment.
+           "charges_from_datetime" => (target_cycle_started_at + 13.hours).iso8601(6),
            "charges_to_datetime" => BillingSegment.inclusive_end(cursor).iso8601(6)
          }}
       end
       let(:paid_fee) { create(:product_fee, :succeeded, **fee_attributes) }
       let(:regular_fee) do
         create(:product_fee, :succeeded, **fee_attributes, succeeded_at: target_cycle_started_at + 1.day,
-          properties: {"charges_from_datetime" => target_cycle_started_at.iso8601(6),
+          properties: {"from_datetime" => target_cycle_started_at.iso8601(6),
+                       "charges_from_datetime" => target_cycle_started_at.iso8601(6),
                        "charges_to_datetime" => BillingSegment.inclusive_end(shortened_end).iso8601(6)})
       end
       let(:other_window_fee) do
         create(:product_fee, :succeeded, **fee_attributes,
-          properties: fee_attributes[:properties].merge("charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)))
+          properties: fee_attributes[:properties].merge(
+            "from_datetime" => (target_cycle_started_at + 1.day).iso8601(6), "charges_from_datetime" => (target_cycle_started_at + 1.day).iso8601(6)
+          ))
       end
 
       before do

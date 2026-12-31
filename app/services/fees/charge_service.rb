@@ -470,8 +470,8 @@ module Fees
 
       existing_fees = fees.matching_contract_period(
         contract_rate_card_id: metered_item.billing_segment.contract_rate_card_id,
-        from_datetime: metered_item.boundaries.charges_from_datetime,
-        to_datetime: metered_item.boundaries.charges_to_datetime
+        from_datetime: metered_item.boundaries.from_datetime,
+        to_datetime: metered_item.boundaries.to_datetime
       ).to_a
 
       return false if existing_fees.empty?

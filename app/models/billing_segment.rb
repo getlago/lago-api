@@ -66,6 +66,17 @@ class BillingSegment
     ATTRIBUTES.index_with { |name| public_send(name) }
   end
 
+  # A segment opens at the start of the customer's day, which proration counts whole. Its usage counts from
+  # the contract's start instant, as a subscription's charges do, floored as the event stores floor a window.
+  def usage_started_at
+    contract_started_at = contract.started_at&.floor(3)
+    if contract_started_at
+      contract_started_at.clamp(started_at, BillingSegment.exclusive_end(ended_at))
+    else
+      started_at
+    end
+  end
+
   # The effective pricing rate, unlike a raw segment's base catalog rate.
   def rate
     rate_override || rate_card_rate

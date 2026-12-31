@@ -7,7 +7,7 @@ RSpec.describe Fees::ChargeService do
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
-  let(:contract) { create(:contract, organization:, customer:) }
+  let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
   let(:billing_context) { Billing::Context.from(contract:) }
   let(:invoice) { create(:invoice, organization:, customer:, currency: "USD", status: :generating) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
@@ -133,7 +133,7 @@ RSpec.describe Fees::ChargeService do
       create(:fee, organization:, invoice: fee_invoice, contract: fee_card.contract, contract_rate_card: fee_card,
         invoiceable: product, rate_card_rate:, fee_type:, deleted_at:, pay_in_advance_event_id: event_id,
         pay_in_advance_event_transaction_id: transaction_id,
-        properties: {charges_from_datetime: fee_from, charges_to_datetime: fee_to})
+        properties: {from_datetime: fee_from, to_datetime: fee_to, charges_from_datetime: fee_from, charges_to_datetime: fee_to})
     end
 
     shared_examples "a new interval fee" do
@@ -154,6 +154,15 @@ RSpec.describe Fees::ChargeService do
         expect { result }.not_to change(Fee, :count)
         expect(result.fees).to eq([existing_fee])
         expect(BillableMetrics::AggregationFactory).not_to have_received(:new_instance)
+      end
+
+      context "when the contract started during the segment and the fee counted the whole first day" do
+        let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 8, 1, 13)) }
+
+        it "returns the existing fee without billing the segment again" do
+          expect { result }.not_to change(Fee, :count)
+          expect(result.fees).to eq([existing_fee])
+        end
       end
 
       context "with an invoice-backed fee" do
@@ -638,6 +647,19 @@ RSpec.describe Fees::ChargeService do
         priced_product_filter_ids: []
       )
       expect(RecurringAggregationSnapshot.count).to eq(0)
+    end
+
+    context "with a prorated card, a contract starting during the day and a segment ending earlier in the day" do
+      let(:rate_card) { create(:rate_card, organization:, product:, product_filter:, currency: "USD", proration: true) }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 8, 1, 13)) }
+      let(:proration_ratio) { 6.fdiv(31) }
+
+      before { billing_segment.ended_at = BillingSegment.inclusive_end(Time.utc(2026, 8, 6, 10)) }
+
+      it "bills the units held at the start for every day of the segment" do
+        # 4 units from July over 6 days (Aug 1 to Aug 6) of 31, at 2 USD, units ceiled to 5 decimals
+        expect(result.fees.sole.precise_amount_cents.round(3)).to eq((4 * 6.fdiv(31)).ceil(5) * 200)
+      end
     end
 
     context "with the skip_recurring_aggregation_snapshots feature flag" do

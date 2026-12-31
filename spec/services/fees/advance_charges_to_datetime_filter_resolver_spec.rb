@@ -40,7 +40,7 @@ RSpec.describe Fees::AdvanceChargesToDatetimeFilterResolver do
       create(:rate_card, :advance, :with_filter, organization:, product:, currency: "USD",
         display_on_invoice: false, regroup_paid_fees: :invoice)
     end
-    let(:contract) { create(:contract, organization:, customer:) }
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
     let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
     let(:august_segment) { build_segment("2026-08-01 00:00:00.000000", "2026-08-31 23:59:59.999999") }
