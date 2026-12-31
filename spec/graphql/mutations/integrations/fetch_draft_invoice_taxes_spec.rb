@@ -406,6 +406,19 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       end
     end
 
+    context "when only the form has a currency" do
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: nil) }
+
+      it "fetches the taxes in the currency of the form" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "EUR"
+        }.once
+      end
+    end
+
     context "when a fee has no display name" do
       before { fees.first.delete(:invoiceDisplayName) }
 
