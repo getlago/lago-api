@@ -15,8 +15,10 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
     [
       "customerAddressCouldNotResolve",
       "customerAddressCouldNotResolve: Customer address could not resolve",
-      "customer.zip_code: Missing parameter",
       "validation: customer.zip_code: Missing parameter",
+      "validation: customer_zip_code: Missing parameter",
+      "validation: 001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
+        "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]",
       "validation: customer.country: Invalid value",
       "validation: customer.tax_region: Invalid value",
       "validation: transaction.date: Invalid value; customer.country: Invalid value"
@@ -33,6 +35,7 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
       "amount_mismatch: Fonoa net total does not match the lines sent",
       "validation: supplier.country: Invalid value",
       "validation: supplier.zip_code: Missing parameter",
+      "validation: 001: Error: supplier_zip_code: Missing parameter",
       "validation: transaction.currency: Invalid value",
       "validation: customer.taxable: Invalid value",
       "validation: customer.country_code: Invalid value",
