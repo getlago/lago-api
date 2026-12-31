@@ -67,6 +67,28 @@ RSpec.describe Subscriptions::ActivationRules::CancelService do
       expect(result.subscription).to eq(subscription)
     end
 
+    context "when the payment is processing" do
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider:, organization:, customer:,
+          provider_payment_id: "pi_test", payable_payment_status: :processing)
+      end
+
+      it "enqueues a PSP cancel job for the processing payment" do
+        expect { result }.to have_enqueued_job_after_commit(PaymentProviders::CancelPaymentJob).with(payment)
+      end
+    end
+
+    context "when the payment has failed" do
+      let(:payment) do
+        create(:payment, payable: invoice, payment_provider:, organization:, customer:,
+          provider_payment_id: "pi_test", payable_payment_status: :failed)
+      end
+
+      it "does not enqueue a PSP cancel job for the failed payment" do
+        expect { result }.not_to have_enqueued_job(PaymentProviders::CancelPaymentJob)
+      end
+    end
+
     context "when the rule status and cancellation reason describe an activation timeout" do
       let(:rule_status) { :expired }
       let(:cancellation_reason) { :timeout }
@@ -116,6 +138,73 @@ RSpec.describe Subscriptions::ActivationRules::CancelService do
         result
 
         expect(WalletTransactions::RecreditJob).to have_been_enqueued.with(wallet_transaction)
+      end
+    end
+
+    context "when credits of every kind were consumed" do
+      let(:applied_coupon) { create(:applied_coupon, customer:, organization:, status: :terminated) }
+      let(:coupon_credit) { create(:credit, invoice:, organization:, applied_coupon:) }
+      let(:credit_note) { create(:credit_note, customer:, organization:, invoice:, credit_status: :available) }
+      let(:credit_note_credit) { create(:credit_note_credit, invoice:, organization:, credit_note:) }
+      let(:wallet) { create(:wallet, customer:, organization:) }
+      let(:outbound_transaction) do
+        create(:wallet_transaction, wallet:, organization:, invoice:, transaction_type: :outbound)
+      end
+      let(:recorded_jobs) do
+        [
+          SendWebhookJob,
+          PaymentProviders::CancelPaymentJob,
+          AppliedCoupons::RecreditJob,
+          CreditNotes::RecreditJob,
+          WalletTransactions::RecreditJob
+        ]
+      end
+
+      before do
+        outbound_transaction
+        credit_note_credit
+        coupon_credit
+        # Neither of these is given back.
+        create(:progressive_billing_invoice_credit, invoice:, organization:)
+        create(:wallet_transaction, wallet:, organization:, invoice:, transaction_type: :inbound)
+      end
+
+      it "cancels the payment, then recredits the coupon, the credit note and the wallet" do
+        result
+
+        jobs = enqueued_jobs
+          .select { recorded_jobs.include?(it[:job]) }
+          .map { [it[:job], *ActiveJob::Arguments.deserialize(it[:args])] }
+        expect(jobs).to eq([
+          [SendWebhookJob, "subscription.canceled", subscription],
+          [PaymentProviders::CancelPaymentJob, payment],
+          [AppliedCoupons::RecreditJob, coupon_credit],
+          [CreditNotes::RecreditJob, credit_note_credit],
+          [WalletTransactions::RecreditJob, outbound_transaction]
+        ])
+      end
+
+      it "recredits nothing when the transaction of the caller is rolled back" do
+        ApplicationRecord.transaction do
+          result
+          raise ActiveRecord::Rollback
+        end
+
+        expect(invoice.reload).to be_open
+        expect(AppliedCoupons::RecreditJob).not_to have_been_enqueued
+        expect(CreditNotes::RecreditJob).not_to have_been_enqueued
+        expect(WalletTransactions::RecreditJob).not_to have_been_enqueued
+      end
+
+      it "ignores a credit added before the caller commits" do
+        late_credit = nil
+        ApplicationRecord.transaction do
+          result
+          late_credit = create(:credit, invoice:, organization:, applied_coupon:)
+        end
+
+        expect(AppliedCoupons::RecreditJob).to have_been_enqueued.with(coupon_credit)
+        expect(AppliedCoupons::RecreditJob).not_to have_been_enqueued.with(late_credit)
       end
     end
   end

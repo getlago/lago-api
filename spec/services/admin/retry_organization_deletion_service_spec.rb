@@ -144,6 +144,70 @@ RSpec.describe Admin::RetryOrganizationDeletionService do
     end
   end
 
+  context "when a payment holds the purge past the limit of the other reasons" do
+    let(:deletion_request) do
+      create(:organization_deletion_request, organization_id: organization.id, status: :failed, purge_at: 8.days.ago,
+        failed_at: 1.hour.ago, last_error: {"reason" => "payment_pending"})
+    end
+
+    before { create(:payment, organization:, payable_payment_status: :processing) }
+
+    it "sets the request back to pending: the payment has more time to settle" do
+      expect(result).to be_success
+      expect(deletion_request.reload).to be_pending
+    end
+  end
+
+  context "when a refund that was never sent holds the purge past its limit" do
+    let(:deletion_request) do
+      create(:organization_deletion_request, organization_id: organization.id, status: :failed, purge_at: 8.days.ago,
+        failed_at: 1.hour.ago, last_error:)
+    end
+    let(:last_error) { {"reason" => "refund_pending"} }
+    let(:customer) { create(:customer, organization:) }
+    let(:invoice) { create(:invoice, organization:, customer:, payment_status: :succeeded) }
+
+    before do
+      create(:payment, organization:, customer:, payable: invoice, payable_payment_status: :succeeded)
+      create(:credit_note, organization:, customer:, invoice:, refund_status: :pending, refund_amount_cents: 120)
+    end
+
+    it "waives the refund, so the purge goes through" do
+      expect(result).to be_success
+      expect(deletion_request.reload).to have_attributes(status: "pending", refund_hold_waived_at: Time.current)
+
+      OrganizationDeletionRequests::PurgeService.call!(deletion_request:)
+
+      expect(deletion_request.reload).to be_purged
+    end
+
+    context "when a payment also holds the purge past its limit" do
+      before do
+        deletion_request.update!(purge_at: 31.days.ago)
+        create(:payment, organization:, payable_payment_status: :processing)
+      end
+
+      it "refuses the retry and waives nothing" do
+        expect(result.error.messages).to eq(status: ["deletion_request_on_hold"])
+        expect(deletion_request.reload).to have_attributes(status: "failed", refund_hold_waived_at: nil)
+      end
+    end
+
+    context "when the request failed for another reason" do
+      let(:last_error) { {"reason" => "invoice_generating"} }
+
+      it "waives nothing, so the request fails on the refund and tells CS" do
+        expect(result).to be_success
+        expect(deletion_request.reload.refund_hold_waived_at).to be_nil
+
+        OrganizationDeletionRequests::PurgeService.call(deletion_request:)
+
+        expect(deletion_request.reload).to be_failed
+        expect(deletion_request.last_error).to eq("reason" => "refund_pending")
+      end
+    end
+  end
+
   context "when the request was retried meanwhile" do
     before do
       deletion_request

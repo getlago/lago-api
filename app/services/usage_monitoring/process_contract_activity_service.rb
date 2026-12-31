@@ -10,6 +10,8 @@ module UsageMonitoring
     end
 
     def call
+      return release_activity if contract_activity.organization.billing_paused?
+
       # A terminated or canceled contract is no longer evaluated; its alerts stay readable
       return delete_activity unless contract.active?
 
@@ -52,6 +54,12 @@ module UsageMonitoring
     attr_reader :contract_activity
 
     delegate :contract, to: :contract_activity
+
+    # Enqueued before the deactivation: handed back to the sweep, which picks it up after the reactivation.
+    def release_activity
+      contract_activity.update_columns(enqueued: false, enqueued_at: nil) # rubocop:disable Rails/SkipsModelValidations
+      result
+    end
 
     def delete_activity
       contract_activity.delete

@@ -11,9 +11,10 @@ module Wallets
       super
     end
 
-    # The expiration can be pushed back after the clock enqueued the job.
+    # The expiration can be pushed back after the clock enqueued the job. The wallet of a deactivated organization stays
+    # active, so the clock picks it up again after the reactivation.
     def call
-      if wallet.expired?
+      if wallet.expired? && !wallet.organization.billing_paused?
         invoice_usage if invoice_usage?
 
         # Applying the wallet credits updates its row, which bumps lock_version.

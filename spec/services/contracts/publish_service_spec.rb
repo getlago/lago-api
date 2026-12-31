@@ -8,7 +8,8 @@ RSpec.describe Contracts::PublishService do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
   let(:customer) { create(:customer, organization:) }
   let(:started_at) { 1.month.from_now.beginning_of_day }
-  let(:contract) { create(:contract, :draft, organization:, customer:, started_at:) }
+  let(:catalog_plan) { create(:catalog_plan, organization:) }
+  let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at:) }
 
   it "makes a draft whose start is ahead pending, which the clock then starts" do
     expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.published", contract)
@@ -120,13 +121,24 @@ RSpec.describe Contracts::PublishService do
   end
 
   context "when a pending contract's start has passed since it was published" do
-    let(:contract) { create(:contract, :pending, organization:, customer:, started_at: 1.day.ago) }
+    let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: 1.day.ago) }
 
     it "activates it, as the first publication would have, without publishing it again" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.started", contract)
 
       expect(contract.reload).to be_active
       expect(SendWebhookJob).not_to have_been_enqueued.with("contract.published", anything)
+    end
+
+    context "without a plan nor a rate card" do
+      let(:catalog_plan) { nil }
+
+      it "leaves it pending, so rate cards can still be added" do
+        expect { result }.not_to have_enqueued_job(SendWebhookJob)
+
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
     end
   end
 
@@ -205,6 +217,35 @@ RSpec.describe Contracts::PublishService do
     it "activates it" do
       expect(result).to be_success
       expect(contract.reload).to be_active
+    end
+  end
+
+  context "without a plan" do
+    let(:catalog_plan) { nil }
+    let(:started_at) { 1.month.ago }
+
+    it "refuses to activate it without any rate card" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+      expect(contract.reload).to be_draft
+    end
+
+    context "with a rate card" do
+      before { create(:contract_rate_card, organization:, contract:) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+    end
+
+    context "when the start is ahead" do
+      let(:started_at) { 1.month.from_now.beginning_of_day }
+
+      it "makes it pending, so rate cards can still be added" do
+        expect(result).to be_success
+        expect(contract.reload).to be_pending
+      end
     end
   end
 

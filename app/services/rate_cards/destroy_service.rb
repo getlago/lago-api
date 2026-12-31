@@ -17,11 +17,14 @@ module RateCards
     def call
       return result.not_found_failure!(resource: "rate_card") unless rate_card
 
-      if rate_card.attached_to_plan_or_subscription?
-        return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_plan_or_subscription")
-      end
+      # Checked once locked: until then, the card can be attached or deleted.
+      rate_card.with_lock do
+        return result.not_found_failure!(resource: "rate_card") if rate_card.discarded?
 
-      ActiveRecord::Base.transaction do
+        if rate_card.attached_to_plan_or_subscription?
+          return result.single_validation_failure!(field: :rate_card, error_code: "attached_to_plan_or_subscription")
+        end
+
         rate_card.rates.discard_all!
         rate_card.discard!
         SendWebhookJob.perform_after_commit("rate_card.deleted", rate_card)

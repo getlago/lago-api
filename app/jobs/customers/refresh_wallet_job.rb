@@ -60,6 +60,8 @@ module Customers
       # even when the customer-wide awaiting_wallet_refresh flag is not set. The refresh itself
       # always covers every wallet: the cascade makes allocations interdependent.
       return if wallet_ids.nil? && !customer.awaiting_wallet_refresh?
+      # A refresh starts top-ups, alerts and webhooks: it waits for the reactivation, when the clock picks up the flag.
+      return customer.flag_wallets_for_refresh if customer.organization.billing_paused?
       return if customer.error_details.tax_error.exists?
 
       Customers::RefreshWalletsService.call!(customer:)

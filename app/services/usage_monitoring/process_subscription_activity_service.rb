@@ -11,6 +11,8 @@ module UsageMonitoring
     end
 
     def call
+      return release_activity if subscription_activity.organization.billing_paused?
+
       unless subscription.active?
         subscription_activity.delete
         return result
@@ -65,6 +67,12 @@ module UsageMonitoring
     delegate :organization, to: :subscription
 
     attr_reader :subscription_activity, :subscription
+
+    # Enqueued before the deactivation: handed back to the sweep, which picks it up after the reactivation.
+    def release_activity
+      subscription_activity.update_columns(enqueued: false, enqueued_at: nil) # rubocop:disable Rails/SkipsModelValidations
+      result
+    end
 
     def current_usage
       full_plan_usage&.usage

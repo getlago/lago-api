@@ -59,6 +59,24 @@ RSpec.describe Entitlement::ContractFeaturePrivilegeRemoveService do
       end
     end
 
+    context "when the contract doesn't follow its plan" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+      let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "10") }
+
+      before do
+        create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege:, value: "10")
+        contract_value
+      end
+
+      it "discards the value of its copy, keeps the feature and stores no removal, although the plan sets the value" do
+        expect(result).to be_success
+        expect(V2::ContractEntitlementSerializer.new(result.entitlement).serialize).to eq(contract_entitlement_render(source: "contract", values: []))
+        expect(contract_value.reload).to be_discarded
+        expect(contract_entitlement.reload).not_to be_discarded
+        expect(removal_rows).to be_empty
+      end
+    end
+
     context "when the catalog plan sets the value and the contract overrides it" do
       let(:contract_value) { create(:entitlement_value, organization:, entitlement: contract_entitlement, privilege:, value: "20") }
 

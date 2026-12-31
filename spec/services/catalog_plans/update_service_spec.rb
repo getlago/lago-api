@@ -130,6 +130,25 @@ RSpec.describe CatalogPlans::UpdateService do
     end
   end
 
+  context "when the plan's only contract doesn't follow it" do
+    let(:catalog_plan) { create(:catalog_plan, code: "growth", currency: "EUR") }
+
+    before do
+      customer = create(:customer, organization: catalog_plan.organization)
+      create(:contract, organization: catalog_plan.organization, customer:, catalog_plan:, sync_from_plan: false)
+    end
+
+    [{code: "growth-v2"}, {currency: "USD"}].each do |locked_params|
+      it "rejects #{locked_params}, as the contract still shows its plan's code" do
+        result = described_class.call(catalog_plan:, params: locked_params)
+
+        expect(result).not_to be_success
+        expect(result.error.messages[:plan]).to eq(["plan_locked"])
+        expect(catalog_plan.reload).to have_attributes(code: "growth", currency: "EUR")
+      end
+    end
+  end
+
   context "when the plan's only contract was canceled" do
     let(:catalog_plan) { create(:catalog_plan, name: "Growth", code: "growth") }
 

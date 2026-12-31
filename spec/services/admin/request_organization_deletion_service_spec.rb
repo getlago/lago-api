@@ -12,12 +12,12 @@ RSpec.describe Admin::RequestOrganizationDeletionService do
 
   before { freeze_time }
 
-  it "creates a pending request purged in 90 days and closes the organization" do
+  it "creates a pending request due at once and closes the organization" do
     expect(result).to be_success
     expect(result.deletion_request).to have_attributes(
       organization_id: organization.id,
       status: "pending",
-      purge_at: 90.days.from_now,
+      purge_at: Time.current,
       requested_by_user: actor,
       reason:,
       attempts: 0,

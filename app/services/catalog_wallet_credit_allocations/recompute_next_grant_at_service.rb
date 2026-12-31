@@ -4,11 +4,15 @@ module CatalogWalletCreditAllocations
   class RecomputeNextGrantAtService < ::BaseService
     Result = BaseResult[:credit_allocation]
 
-    def initialize(credit_allocation:, floor: nil, after: nil, timestamp: Time.current)
+    # A caller recomputing several allocations of one slice passes its card and that card's schedule,
+    # so they are read once rather than per allocation.
+    def initialize(credit_allocation:, floor: nil, after: nil, timestamp: Time.current, source_card: nil, schedule: nil)
       @credit_allocation = credit_allocation
       @floor = floor
       @after = after
       @timestamp = timestamp
+      @source_card = source_card
+      @schedule = schedule
       super
     end
 
@@ -33,7 +37,7 @@ module CatalogWalletCreditAllocations
     attr_reader :credit_allocation, :floor, :after, :timestamp
 
     def contract
-      @contract ||= credit_allocation.catalog_wallet.contract
+      @contract ||= @source_card&.contract || credit_allocation.catalog_wallet.contract
     end
 
     def compute_next_grant_at
@@ -41,19 +45,21 @@ module CatalogWalletCreditAllocations
 
       card = source_card
       return if card.nil? || card.rate_card.rates.to_a.empty?
-      return contract_end unless contract.applied_rate_cards.starting_before_contract_end.exists?(id: card.id)
+      return contract_end unless card.starts_before_contract_end?
 
-      schedule = Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
+      schedule = @schedule || Billing::RateCards::BuildScheduleService.call!(contract_rate_card: card).schedule
       next_cycle_start(schedule) || contract_end
     end
 
     def source_card
-      product_id = credit_allocation.product_filter&.product_id || credit_allocation.product_id
+      @source_card ||= begin
+        product_id = credit_allocation.product_filter&.product_id || credit_allocation.product_id
 
-      contract.applied_rate_cards
-        .for_slice(product_id, credit_allocation.product_filter_id)
-        .order(:created_at, :id)
-        .first
+        contract.applied_rate_cards
+          .for_slice(product_id, credit_allocation.product_filter_id)
+          .order(:created_at, :id)
+          .first
+      end
     end
 
     def next_cycle_start(schedule)

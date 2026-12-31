@@ -62,12 +62,12 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
         $contractWalletId: ID!, $page: Int, $limit: Int,
         $direction: ContractWalletTransactionDirectionEnum, $status: ContractWalletTransactionStatusEnum,
         $reason: ContractWalletTransactionReasonEnum, $creditAllocationCode: String,
-        $createdAtFrom: ISO8601DateTime, $createdAtTo: ISO8601DateTime
+        $createdAtFrom: ISO8601DateTime, $createdAtTo: ISO8601DateTime, $searchTerm: String
       ) {
         contractWalletTransactions(
           contractWalletId: $contractWalletId, page: $page, limit: $limit,
           direction: $direction, status: $status, reason: $reason, creditAllocationCode: $creditAllocationCode,
-          createdAtFrom: $createdAtFrom, createdAtTo: $createdAtTo
+          createdAtFrom: $createdAtFrom, createdAtTo: $createdAtTo, searchTerm: $searchTerm
         ) {
           collection {
             id externalId walletId creditAllocationId creditAllocationCode direction status reason allocationType currency
@@ -324,6 +324,17 @@ RSpec.describe Resolvers::ContractWalletTransactionsResolver do
 
     it "returns the entries created until that time, included" do
       expect(collection_ids).to eq([invoice_application.id, removed_allocation_grant.id])
+    end
+  end
+
+  context "with a search term" do
+    let(:filters) { {searchTerm: "top-up"} }
+
+    it "returns only the entries it matches" do
+      response = execution["data"]["contractWalletTransactions"]
+
+      expect(response["collection"].pluck("id")).to eq([top_up.id])
+      expect(response["metadata"]).to eq("currentPage" => 1, "totalCount" => 1)
     end
   end
 

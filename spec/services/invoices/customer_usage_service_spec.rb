@@ -157,6 +157,73 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       end
     end
 
+    context "when a charge is split into multiple fees" do
+      let(:timestamp) { Time.zone.parse("2025-06-15") }
+      let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+      let(:charge) do
+        create(:standard_charge, plan:, billable_metric:, properties: {amount: "12.66", grouped_by: ["region"]})
+      end
+      let(:events) do
+        %w[us eu eu].map do |region|
+          create(:event, organization:, subscription:, customer:, code: billable_metric.code, timestamp:, properties: {region:})
+        end
+      end
+      let(:billing_entity_tax_queries) { [] }
+
+      around { |example| travel_to(timestamp) { example.run } }
+
+      def compute_usage_and_record_tax_queries
+        collect = ->(*, payload) { billing_entity_tax_queries << payload[:sql] if payload[:sql].include?('JOIN "billing_entities_taxes"') }
+        ActiveSupport::Notifications.subscribed(collect, "sql.active_record") { usage_service.call }
+      end
+
+      it "looks up fallback taxes once and applies them separately to every fee" do
+        result = compute_usage_and_record_tax_queries
+
+        expect(result).to be_success
+        expect(billing_entity_tax_queries.size).to eq(1)
+        expect(result.usage.fees).to match_array([
+          have_attributes(amount_cents: 1266, taxes_amount_cents: 253), # 1266 * 20% = 253.2
+          have_attributes(amount_cents: 2532, taxes_amount_cents: 506) # 2532 * 20% = 506.4
+        ])
+        expect(result.usage.taxes_amount_cents).to eq(760) # 253.2 + 506.4 = 759.6
+      end
+
+      context "when the billing entity has no taxes" do
+        let(:tax) { create(:tax, organization:) }
+
+        it "looks up the empty fallback once" do
+          result = compute_usage_and_record_tax_queries
+
+          expect(result).to be_success
+          expect(billing_entity_tax_queries.size).to eq(1)
+          expect(result.usage.fees.map(&:taxes_amount_cents)).to eq([0, 0])
+          expect(result.usage.taxes_amount_cents).to eq(0)
+        end
+      end
+
+      context "when another charge overrides the plan taxes" do
+        let(:other_charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "5"}) }
+
+        before do
+          create(:plan_applied_tax, plan:, tax: create(:tax, organization:, rate: 10))
+          create(:charge_applied_tax, charge: other_charge, tax: create(:tax, organization:, rate: 15))
+        end
+
+        it "uses the plan taxes for the grouped charge and the charge taxes for the other" do
+          result = usage_service.call
+
+          expect(result).to be_success
+          expect(result.usage.fees).to match_array([
+            have_attributes(charge_id: charge.id, amount_cents: 1266, taxes_rate: 10),
+            have_attributes(charge_id: charge.id, amount_cents: 2532, taxes_rate: 10),
+            have_attributes(charge_id: other_charge.id, amount_cents: 1500, taxes_rate: 15)
+          ])
+          expect(result.usage.taxes_amount_cents).to eq(605) # 3798 * 10% + 1500 * 15% = 604.8
+        end
+      end
+    end
+
     context "when apply_taxes property is set to false" do
       let(:current_date) { DateTime.parse("2025-06-15") }
       let(:timestamp) { current_date }
@@ -303,6 +370,74 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             expect(result.usage.fees.map(&:taxes_rate)).to eq([10, 10])
             expect(result.usage.fees.sum(&:taxes_amount_cents)).to eq(253)
             expect(result.usage.taxes_amount_cents).to eq(253)
+          end
+        end
+      end
+
+      context "when the provider returns taxes for the fees of two charges" do
+        let(:current_date) { DateTime.parse("2025-06-15") }
+        let(:timestamp) { current_date }
+        # The fees are sorted by metric name: the other charge is sent first.
+        let(:billable_metric) { create(:billable_metric, organization:, name: "Storage", aggregation_type: "count_agg") }
+        let(:other_metric) { create(:billable_metric, organization:, name: "API calls", aggregation_type: "count_agg") }
+        let(:other_charge) { create(:standard_charge, plan:, billable_metric: other_metric, properties: {amount: "5"}) }
+        let(:tax_line) do
+          lambda do |line, tax_amount_cents|
+            line.merge(
+              "tax_amount_cents" => tax_amount_cents,
+              "tax_breakdown" => [
+                {"name" => "GST", "rate" => "0.10", "tax_amount" => tax_amount_cents, "type" => "tax"}
+              ]
+            )
+          end
+        end
+        # The first match is a float, as a JSON number can be. The fee keys are integers.
+        let(:provider_fees) do
+          lambda do |other_charge_line, charge_line|
+            [
+              tax_line.call(charge_line.merge("item_key" => "unrelated"), 77),
+              tax_line.call(charge_line.merge("item_key" => charge_line["item_key"].to_f), 253),
+              tax_line.call(charge_line, 252),
+              tax_line.call(other_charge_line, 100)
+            ]
+          end
+        end
+
+        before do
+          other_charge
+          create_list(:event, 2, organization:, subscription:, customer:, code: other_metric.code, timestamp:)
+
+          stub_request(:post, endpoint).to_return do |request|
+            lines = JSON.parse(request.body)["input"].first["fees"]
+
+            {body: {succeededInvoices: [{id: "inv_123", fees: provider_fees.call(*lines)}], failedInvoices: []}.to_json}
+          end
+        end
+
+        it "taxes each fee with the first result of its key" do
+          travel_to(current_date) do
+            result = usage_service.call
+
+            expect(result).to be_success
+            expect(result.usage.fees.map { [it.charge_id, it.amount_cents, it.taxes_amount_cents] })
+              .to eq([[other_charge.id, 1000, 100], [charge.id, 2532, 253]])
+            expect(result.usage).to have_attributes(
+              amount_cents: 3532, # 1266 * 2 + 500 * 2
+              taxes_amount_cents: 353, # 253 + 100
+              total_amount_cents: 3885
+            )
+          end
+        end
+
+        context "when a taxable fee has no result" do
+          let(:provider_fees) { ->(_other_charge_line, charge_line) { [tax_line.call(charge_line, 253)] } }
+
+          # Current behaviour: an incomplete response raises and is not returned as a failure.
+          it "raises an error" do
+            travel_to(current_date) do
+              expect { usage_service.call }
+                .to raise_error(BaseService::ServiceFailure, /fee_missing_from_tax_response/)
+            end
           end
         end
       end
@@ -707,10 +842,12 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
           subscription:,
           apply_taxes: false,
           with_cache: false,
-          usage_filters: UsageFilters.new(filter_by_charge_code: charge.code)
+          usage_filters: UsageFilters.new(filter_by_charge_code: charge.code),
+          plan_charge_cache:
         )
       end
 
+      let(:plan_charge_cache) { {} }
       let(:billable_metric_2) { create(:billable_metric, aggregation_type: "count_agg") }
 
       let(:charge_2) do
@@ -726,11 +863,12 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         charge_2
       end
 
-      it "returns fees only for the specified charge" do
+      it "returns fees only for the specified charge without caching the partial plan" do
         result = usage_service.call
 
         expect(result).to be_success
         expect(result.usage.fees.map(&:charge_id).uniq).to eq([charge.id])
+        expect(plan_charge_cache).to be_empty
       end
     end
 
@@ -1460,6 +1598,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
     include_context "with realtime usage availability"
 
     let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: "count_agg") }
+    let(:charge) { create(:standard_charge, plan:, billable_metric:, properties: {amount: "12.66"}, created_at: window_start - 1.day) }
     let(:window_start) { Time.current.beginning_of_month }
 
     # Serving the buckets requires the organization to read the clickhouse events store, so the
@@ -1621,7 +1760,9 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
       # unique_count cannot be recomposed from per-bucket distincts, so this charge reads
       # events while the count_agg one next to it is served by the same computation.
       let(:delegated_metric) { create(:unique_count_billable_metric, organization:) }
-      let(:delegated_charge) { create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}) }
+      let(:delegated_charge) do
+        create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}, created_at: window_start - 1.day)
+      end
       let(:cached_charges) { [] }
       let(:invalidation_timestamps) { [] }
 
@@ -1708,7 +1849,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         let(:delegated_metric) { create(:unique_count_billable_metric, organization:) }
 
         before do
-          create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"})
+          create(:standard_charge, plan:, billable_metric: delegated_metric, properties: {amount: "1"}, created_at: window_start - 1.day)
         end
 
         it "asks the events store for the delegated code only" do
@@ -1746,7 +1887,8 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
             :standard_charge,
             plan:,
             billable_metric:,
-            properties: {amount: "1", presentation_group_keys: [{"value" => "region"}]}
+            properties: {amount: "1", presentation_group_keys: [{"value" => "region"}]},
+            created_at: window_start - 1.day
           )
         end
 
@@ -2073,6 +2215,7 @@ RSpec.describe Invoices::CustomerUsageService, cache: :memory do
         :standard_charge,
         plan:, billable_metric:, accepts_target_wallet: true,
         properties: {amount: "2", pricing_group_keys:}.compact_blank,
+        created_at: window_start - 1.day,
         updated_at: charge_updated_at
       )
     end

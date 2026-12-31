@@ -5,9 +5,10 @@ module Admin
   # again. The request keeps its `deleted_counts`, so the purge disconnects the integrations again only when no row was
   # deleted yet, and its `last_error` until the purge starts again, without its count of temporary failures, so the
   # retry gets the full count. `failed_at` is cleared, so the request shows only its current attempt: the
-  # `deletion_retried` audit log keeps the history. A request that failed because an invoice or a payment held its
-  # purge past `HOLD_LIMIT` is refused while it still does (`deletion_request_on_hold`): it would fail again within the
-  # hour, so CS settles the invoice or payment first. A request whose production organization is gone is refused too:
+  # `deletion_retried` audit log keeps the history. A request that failed because unsettled billing held its
+  # purge past its limit is refused while it still does (`deletion_request_on_hold`): it would fail again within the
+  # hour, so the billing is settled first. The exception is an unsent refund, which nothing may ever send:
+  # the retry of a request that failed on it waives that hold, and the refund is lost with the purge. A request whose production organization is gone is refused too:
   # its purge would fail again, and the retry could not be audited on any organization.
   class RetryOrganizationDeletionService < ::BaseService
     include OrganizationDeletionAuditLogs
@@ -28,6 +29,7 @@ module Admin
         # Read under the lock: the purge job writes the status under the same row lock.
         deletion_request.lock!
         next result.single_validation_failure!(field: :status, error_code: "deletion_request_not_failed") unless deletion_request.failed?
+        deletion_request.refund_hold_waived_at ||= Time.current if failed_on_refund?
         next result.single_validation_failure!(field: :status, error_code: "deletion_request_on_hold") if held_past_limit?
 
         production = Organization.find_by(id: deletion_request.organization_id)
@@ -49,9 +51,14 @@ module Admin
 
     attr_reader :actor, :deletion_request, :reason
 
+    # Only once CS was told that the refund was not sent. When another failure hid it, the retried request fails on it.
+    def failed_on_refund?
+      deletion_request.last_error.to_h["reason"] == "refund_pending"
+    end
+
     def held_past_limit?
-      Time.current >= deletion_request.purge_at + OrganizationDeletionRequests::PurgeService::HOLD_LIMIT &&
-        deletion_request.hold_reason.present?
+      reason = deletion_request.hold_reason
+      reason.present? && reason != "refund_pending" && deletion_request.hold_limit_passed?(reason)
     end
   end
 end

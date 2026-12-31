@@ -22,6 +22,8 @@ module Contracts
           # Re-read under lock: a contract canceled since it was loaded stays canceled.
           contract.lock!
           next unless contract.activation_due?(at: timestamp)
+          # Stays pending, so it can still get its cards. Adding or removing one takes this row lock too.
+          next if contract.awaiting_first_rate_card?
 
           if active_sibling?
             return result.single_validation_failure!(field: :external_id, error_code: "active_contract_exists")
@@ -58,11 +60,15 @@ module Contracts
 
     attr_reader :contract, :timestamp
 
-    # Cards seeded before a pending contract's start moved still start on the old
-    # day, from which billing would invoice periods before the contract started.
+    # Cards seeded before a pending contract's start moved later still start on the
+    # old day, from which billing would invoice periods before the contract started.
+    # A card starting after the contract keeps its own date.
     def reseed_stale_rate_card(card)
       start_day = contract.default_rate_card_lifecycle(timezone: card.applicable_billing_timezone)[:effective_date]
-      return if card.effective_date == start_day || card.starts_on_next_billing_day?(contract.started_at)
+      # A card on a later day, its own or the one rounded up from the start, keeps it. A legacy card
+      # without a stored timezone was seeded on the start, in the customer's timezone of the time.
+      return if card.effective_date > start_day && card.billing_timezone
+      return if card.effective_date == start_day
 
       own_anchor = card.inherited_billing_anchor?(contract.billing_anchor_date) ? nil : card.billing_anchor_date
       ContractRateCards::SeedLifecycleService.call!(contract_rate_card: card, billing_anchor_date: own_anchor, reset_billing_clock: false)

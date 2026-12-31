@@ -958,7 +958,6 @@ RSpec.describe Fees::ChargeService, :premium do
           end
 
           context "with recurring weighted sum aggregation" do
-            let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
             let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
 
             it "stores presentation_breakdowns on each cached aggregation scoped to its group" do
@@ -1618,6 +1617,100 @@ RSpec.describe Fees::ChargeService, :premium do
               events_count: 0,
               payment_status: "pending"
             )
+          end
+        end
+
+        context "when the adjusted fee starts on another day" do
+          let(:properties) do
+            {
+              charges_from_datetime: boundaries.charges_from_datetime + 1.day,
+              charges_to_datetime: boundaries.charges_to_datetime
+            }
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee ends on another day" do
+          let(:properties) do
+            {
+              charges_from_datetime: boundaries.charges_from_datetime,
+              charges_to_datetime: boundaries.charges_to_datetime - 1.day
+            }
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee has another fee type" do
+          let(:adjusted_fee) do
+            create(
+              :adjusted_fee,
+              invoice:,
+              subscription:,
+              charge:,
+              properties:,
+              fee_type: :subscription,
+              adjusted_units: true,
+              adjusted_amount: false,
+              units: 3
+            )
+          end
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee stores the same period with another UTC offset" do
+          # 2022-03-15T00:00:00.000Z and 2022-03-31T23:59:59.999Z
+          let(:properties) do
+            {
+              charges_from_datetime: "2022-03-15T02:00:00.000+02:00",
+              charges_to_datetime: "2022-04-01T01:59:59.999+02:00"
+            }
+          end
+
+          it "applies the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees.sole).to have_attributes(units: 3, amount_cents: 6_000) # 3 units * 2_000 cents
+          end
+        end
+
+        context "when the adjusted fee belongs to another charge" do
+          before { adjusted_fee.update!(charge: create(:standard_charge, plan: subscription.plan, billable_metric:)) }
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
+          end
+        end
+
+        context "when the adjusted fee belongs to another subscription" do
+          before { adjusted_fee.update!(subscription: create(:subscription, customer:)) }
+
+          it "ignores the adjusted fee" do
+            result = charge_subscription_service.call
+
+            expect(result).to be_success
+            expect(result.fees).to be_empty
           end
         end
       end
@@ -2854,7 +2947,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with recurring weighted sum aggregation" do
-      let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
       let(:context) { :recurring }
       let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:) }
 
@@ -4752,7 +4844,6 @@ RSpec.describe Fees::ChargeService, :premium do
       have_attributes(call: have_attributes(**attributes))
     end
 
-    let(:organization) { create_default(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
     let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "value") }
     let(:snapshots) { RecurringAggregationSnapshot.where(subscription:, charge:) }
     let(:event_values) { [10, 5] }
@@ -4842,7 +4933,7 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with the snapshot_backfill context" do
-      let(:organization) { create_default(:organization) }
+      let(:organization) { create_default(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
       let(:context) { :snapshot_backfill }
       let(:invoice) { nil }
 
@@ -4850,7 +4941,7 @@ RSpec.describe Fees::ChargeService, :premium do
         create(:charge_fee, invoice: nil, organization:, subscription:, charge:, properties: boundaries.to_h)
       end
 
-      it "persists the snapshots without the flag, saving no fee" do
+      it "persists the snapshots even when opted out, saving no fee" do
         expect { charge_subscription_service.call }.not_to change(Fee, :count)
 
         expect(snapshots.sole).to have_attributes(
@@ -5022,7 +5113,7 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     context "with charge filters read in one scan", clickhouse: {clean_before: true} do
-      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan recurring_aggregation_snapshots]) }
+      let(:organization) { create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan]) }
       let(:region) { create(:billable_metric_filter, billable_metric:, key: "region", values: %w[eu us]) }
       let(:eu_filter) { create(:charge_filter, charge:, properties: {amount: "20"}) }
       let(:us_filter) { create(:charge_filter, charge:, properties: {amount: "20"}) }
@@ -5187,7 +5278,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     describe "initial value" do
-      let(:organization) { create(:organization, feature_flags: ["persisted_recurring_values"]) }
       let(:previous_to_datetime) { boundaries.charges_from_datetime - 1.second }
 
       before do
@@ -5360,7 +5450,6 @@ RSpec.describe Fees::ChargeService, :premium do
     end
 
     describe "billing from the snapshots over several periods" do
-      let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots", "persisted_recurring_values"]) }
       let(:march) { [subscription.started_at, Time.zone.parse("2022-03-31").end_of_day] }
       let(:april) { [Time.zone.parse("2022-04-01"), Time.zone.parse("2022-04-30").end_of_day] }
       let(:may) { [Time.zone.parse("2022-05-01"), Time.zone.parse("2022-05-31").end_of_day] }
@@ -5799,7 +5888,7 @@ RSpec.describe Fees::ChargeService, :premium do
           :organization,
           :serving_realtime_usage,
           clickhouse_events_store: true,
-          feature_flags: %w[realtime_usage realtime_usage_recurring_sum persisted_recurring_values]
+          feature_flags: %w[realtime_usage realtime_usage_recurring_sum]
         )
       end
       let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:) }

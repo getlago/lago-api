@@ -15,7 +15,7 @@ module Entitlement
       granting_ids = SubscriptionEntitlement.for_contract(contract, without_privileges: true).map(&:granting_entitlement_id)
       # The plan and contract filters let the planner read their indexes instead of every entitlement of the organization.
       entitlements = Entitlement
-        .where(catalog_plan_id: contract.catalog_plan_id).or(Entitlement.where(contract_id: contract.id))
+        .where(catalog_plan_id: contract.synced_plan_id).or(Entitlement.where(contract_id: contract.id))
         .where(organization:, id: granting_ids)
         .newest_first
 

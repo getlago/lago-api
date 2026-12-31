@@ -26,7 +26,7 @@ RSpec.describe Mutations::Contracts::Update do
     <<-GQL
       mutation($input: UpdateContractInput!) {
         updateContract(input: $input) {
-          id externalId name currency
+          id externalId name currency syncFromPlan
           selectedInvoiceCustomSections { id }
           skipInvoiceCustomSections
           plan { id }
@@ -54,6 +54,16 @@ RSpec.describe Mutations::Contracts::Update do
     it "returns the existing concurrency error without changing the contract" do
       expect { execution }.not_to change { contract.reload.attributes }
       expect(execution["errors"].sole["extensions"]["code"]).to eq("lock_acquisition_failed")
+    end
+  end
+
+  context "when moving the start of a contract without a plan nor a rate card to a passed date" do
+    let(:catalog_plan) { nil }
+    let(:input) { {id: contract.id, startedAt: 1.month.ago.iso8601} }
+
+    it "returns a validation error without updating the contract" do
+      expect { execution }.not_to change { contract.reload.attributes }
+      expect_unprocessable_entity(execution, details: {appliedRateCards: ["value_is_mandatory"]})
     end
   end
 
@@ -88,6 +98,32 @@ RSpec.describe Mutations::Contracts::Update do
           expect { execution }.not_to change { contract.reload.attributes }
           expect_unprocessable_entity(execution, details: {currency: ["currency_does_not_match"]})
         end
+      end
+    end
+  end
+
+  context "with syncFromPlan" do
+    let(:input) { super().merge(syncFromPlan: false) }
+
+    it "stops following the plan" do
+      expect(execution["data"]["updateContract"]).to include("syncFromPlan" => false, "plan" => {"id" => catalog_plan.id})
+      expect(contract.reload.sync_from_plan).to be(false)
+    end
+
+    context "when the contract is active" do
+      let(:contract) { create(:contract, organization:, customer:, catalog_plan:) }
+
+      it "refuses it without updating the contract" do
+        expect { execution }.not_to change { contract.reload.attributes }
+        expect_unprocessable_entity(execution, details: {contract: ["contract_locked"]})
+      end
+    end
+
+    context "when it is the current one" do
+      let(:input) { super().merge(syncFromPlan: true) }
+
+      it "updates the contract" do
+        expect(execution["data"]["updateContract"]).to include("name" => "Renamed", "syncFromPlan" => true)
       end
     end
   end

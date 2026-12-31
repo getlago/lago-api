@@ -51,8 +51,7 @@ module Admin
 
     def message_text
       if audit_log.deletion_requested?
-        purge_at = OrganizationDeletionRequest.find_by(id: audit_log.feature_key)&.purge_at&.to_date
-        "[🗑️ Deletion requested] #{deletion_subject} by #{escape_mrkdwn(audit_log.actor_email)}, purge on #{purge_at}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
+        "[🗑️ Deletion requested] #{deletion_subject} by #{escape_mrkdwn(audit_log.actor_email)}, purged once its billing is settled, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       elsif audit_log.deletion_retried?
         "[🔁 Deletion retried] #{deletion_subject} by #{escape_mrkdwn(audit_log.actor_email)}, reason: \"#{escape_mrkdwn(audit_log.reason)}\""
       elsif audit_log.org_deactivated? || audit_log.org_reactivated?

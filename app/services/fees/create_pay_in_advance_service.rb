@@ -38,7 +38,8 @@ module Fees
           result.fees = persist_fees(fees.compact)
           result.cached_aggregations.each(&:save!) unless estimate
 
-          if !metered_item.invoiceable? && customer_provider_taxation?
+          # An estimate applies provider taxes itself, with a draft call, once the fees are built.
+          if !metered_item.invoiceable? && customer_provider_taxation? && !estimate
             Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
               customer: billing_context.customer, fees: result.fees, currency: metered_item.currency
             )
@@ -115,13 +116,9 @@ module Fees
         pricing_unit_usage: amount.pricing_unit_usage
       )
 
-      build_breakdowns_for_fee(
-        fee:,
-        selected_metered_item:,
-        presentation_breakdowns: remove_formated_grouped_by_keys(
-          aggregation_result.pay_in_advance_breakdowns,
-          selected_metered_item:
-        )
+      fee.build_presentation_breakdowns(
+        remove_formated_grouped_by_keys(aggregation_result.pay_in_advance_breakdowns, selected_metered_item:),
+        organization_id: selected_metered_item.organization_id
       )
 
       fee
@@ -157,16 +154,6 @@ module Fees
       return if estimate
 
       result.fees.each { |f| SendWebhookJob.perform_later("fee.created", f) }
-    end
-
-    def build_breakdowns_for_fee(fee:, selected_metered_item:, presentation_breakdowns:)
-      presentation_breakdowns.each do |breakdown|
-        fee.presentation_breakdowns.build(
-          presentation_by: breakdown[:groups],
-          units: breakdown[:value],
-          organization_id: selected_metered_item.organization_id
-        )
-      end
     end
 
     def cache_aggregation_result(selected_metered_item:, aggregation_result:)

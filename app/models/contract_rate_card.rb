@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class ContractRateCard < ApplicationRecord
+  include BillingPausable
   include PaperTrailTraceable
   include Discard::Model
 
@@ -27,7 +28,7 @@ class ContractRateCard < ApplicationRecord
 
   enum :billing_scope, BILLING_SCOPES, default: :cycle, prefix: true, validate: true
 
-  attr_readonly :billing_timezone
+  attr_readonly :billing_timezone, :added_to_active_contract_at
 
   belongs_to :organization
   belongs_to :contract
@@ -83,6 +84,11 @@ class ContractRateCard < ApplicationRecord
   validates :rate_card_id, uniqueness: {scope: :contract_id, conditions: -> { where(deleted_at: nil) }},
     if: :validate_rate_card_uniqueness?
 
+  # Orders the cards pricing usage from before their addition (Contract#backdated_product_filters).
+  def self.backdated_rank(billing_timing:, added_at:)
+    [(billing_timing.to_s == "advance") ? 1 : 0, added_at.to_r]
+  end
+
   # The fallback to the customer is transitional: it serves legacy cards saved before the timezone was captured.
   def applicable_billing_timezone
     billing_timezone || contract.customer.applicable_timezone
@@ -122,10 +128,14 @@ class ContractRateCard < ApplicationRecord
     metric.max_agg? || metric.latest_agg?
   end
 
-  # Without an explicit contract anchor, the card inherits the local start day before rounding.
+  # Without an explicit contract anchor, a card inherits its contract's local start day, before
+  # any rounding. A card starting after that day inherited it too, so an anchor on its own start
+  # day was set on it. A card without a stored timezone starts with its contract: the customer's
+  # current timezone may no longer give the day it was seeded on.
   def inherited_billing_anchor?(contract_billing_anchor_date, contract_started_at: nil)
+    contract_start_day = contract_started_at.in_time_zone(billing_timezone).to_date if contract_started_at && billing_timezone
     default_anchor = contract_billing_anchor_date ||
-      (starts_on_next_billing_day?(contract_started_at) ? effective_date.prev_day : effective_date)
+      ((contract_start_day && effective_date > contract_start_day) ? contract_start_day : effective_date)
     billing_anchor_date == default_anchor
   end
 
@@ -165,6 +175,14 @@ class ContractRateCard < ApplicationRecord
       effective_date_in_billing_timezone < [contract.billing_ends_at, timestamp].compact.min
   end
 
+  def backdated_rank
+    self.class.backdated_rank(billing_timing: rate_card.billing_timing, added_at: added_to_active_contract_at)
+  end
+
+  def starts_before_contract_end?
+    contract.billing_ends_at.nil? || effective_date_in_billing_timezone < contract.billing_ends_at
+  end
+
   def edit_error_code
     "contract_locked" unless contract.editable?
   end
@@ -182,18 +200,19 @@ end
 # Table name: contract_rate_cards
 # Database name: primary
 #
-#  id                  :uuid             not null, primary key
-#  billing_anchor_date :date             not null
-#  billing_scope       :enum             default("cycle"), not null
-#  billing_timezone    :string
-#  deleted_at          :datetime
-#  effective_date      :date             not null
-#  next_billing_at     :datetime
-#  created_at          :datetime         not null
-#  updated_at          :datetime         not null
-#  contract_id         :uuid             not null
-#  organization_id     :uuid             not null
-#  rate_card_id        :uuid             not null
+#  id                          :uuid             not null, primary key
+#  added_to_active_contract_at :datetime
+#  billing_anchor_date         :date             not null
+#  billing_scope               :enum             default("cycle"), not null
+#  billing_timezone            :string
+#  deleted_at                  :datetime
+#  effective_date              :date             not null
+#  next_billing_at             :datetime
+#  created_at                  :datetime         not null
+#  updated_at                  :datetime         not null
+#  contract_id                 :uuid             not null
+#  organization_id             :uuid             not null
+#  rate_card_id                :uuid             not null
 #
 # Indexes
 #
