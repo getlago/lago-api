@@ -52,6 +52,36 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee.units).to eq(10)
       expect(result.fee.amount_cents).to eq(10_000) # 10 units * $10 = $100
     end
+
+    context "when the subscription has its own billing entity" do
+      let(:billing_entity) { create(:billing_entity, organization:) }
+      let(:subscription) do
+        create(
+          :subscription,
+          organization:,
+          customer:,
+          plan:,
+          billing_entity:,
+          status: :active,
+          started_at: Time.zone.parse("2024-03-01")
+        )
+      end
+
+      it "assigns the billing entity of the subscription" do
+        expect(billing_entity).not_to eq(organization.default_billing_entity)
+        expect(result.fee.billing_entity_id).to eq(billing_entity.id)
+      end
+    end
+
+    context "when the plan is in USD" do
+      let(:customer) { create_default(:customer, organization:, currency: "USD") }
+      let(:plan) { create(:plan, organization:, interval: "monthly", pay_in_advance: true, amount_currency: "USD") }
+
+      it "creates the fee in the currency of the plan" do
+        expect(result.fee.amount_currency).to eq("USD")
+        expect(result.fee.amount_cents).to eq(10_000) # 10 units * $10 = $100
+      end
+    end
   end
 
   context "when units increase (delta is positive)" do
@@ -94,6 +124,20 @@ RSpec.describe Fees::BuildPayInAdvanceFixedChargeService, :premium do
       expect(result.fee).to be_present
       expect(result.fee.units).to eq(5) # 15 - 10 = 5 delta units
       expect(result.fee.amount_cents).to eq(5_000) # 5 units * $10 = $50
+    end
+
+    it "stores the boundaries of the billing period" do
+      expect(result.fee.properties).to eq(
+        "from_datetime" => "2024-03-01T00:00:00.000Z",
+        "to_datetime" => "2024-03-31T23:59:59.999Z",
+        "charges_from_datetime" => nil,
+        "charges_to_datetime" => nil,
+        "charges_duration" => nil,
+        "timestamp" => "2024-03-15T00:00:00.000Z",
+        "fixed_charges_from_datetime" => "2024-03-01T00:00:00.000Z",
+        "fixed_charges_to_datetime" => "2024-03-31T23:59:59.999Z",
+        "fixed_charges_duration" => 31 # days of March
+      )
     end
 
     context "when the delta amount lands on half a cent" do

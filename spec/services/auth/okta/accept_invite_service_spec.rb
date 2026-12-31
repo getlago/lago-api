@@ -44,6 +44,47 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
       expect(decoded["sso_issuer"]).to eq(okta_integration.sso_issuer)
     end
 
+    context "when the state does not have the issued format" do
+      [
+        ["a value that is not a UUID", "not-a-uuid"],
+        ["a UUID followed by a newline", "7f3c1c1e-3f0b-4f43-9a55-0d8f5f6b2a10\n"],
+        ["an invalid UTF-8 string", "\xFF"]
+      ].each do |description, value|
+        context "with #{description}" do
+          subject(:service) { described_class.new(invite_token:, code:, state: value) }
+
+          before do
+            allow(Rails.cache).to receive(:read).and_call_original
+            allow(Rails.cache).to receive(:delete).and_call_original
+          end
+
+          it "returns state_not_found without using the cache" do
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages).to eq({base: ["state_not_found"]})
+            expect(Rails.cache).not_to have_received(:read)
+            expect(Rails.cache).not_to have_received(:delete)
+            expect(invite.reload).to be_pending
+          end
+        end
+      end
+    end
+
+    context "when the state was issued by the authorize service" do
+      let(:state) { Rack::Utils.parse_query(URI.parse(authorize_result.url).query)["state"] }
+      let(:authorize_result) { Auth::Okta::AuthorizeService.call(email: "foo@bar.com", invite_token:) }
+      let(:cached_state) { Rails.cache.read(state) }
+
+      it "accepts the invite" do
+        result = service.call
+
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(invite.reload).to be_accepted
+      end
+    end
+
     context "when the state holds a bare email (previous format)" do
       let(:cached_state) { "foo@bar.com" }
 

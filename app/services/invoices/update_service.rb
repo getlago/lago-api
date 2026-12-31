@@ -135,7 +135,7 @@ module Invoices
       return unless invoice.payment_succeeded?
       return if old_payment_status.to_s == "succeeded"
 
-      payment = invoice.payments.where(payable_payment_status: %w[pending processing]).first
+      payment = invoice.open_provider_payment
 
       if payment
         PaymentProviders::CancelPaymentJob.perform_after_commit(payment)

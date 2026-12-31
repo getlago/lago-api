@@ -14,8 +14,7 @@ module Organizations
     # integrations of the self-serve plan, on top of what an admin passes. A development or test install without
     # ClickHouse keeps the PostgreSQL store, which is the only one it can write events to.
     FEATURE_FLAGS = %w[
-      product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
-      recurring_aggregation_snapshots usage_prefilter_incremental
+      product_catalog charge_filters_single_scan incremental_charge_cache usage_prefilter_incremental
     ].freeze
     PREMIUM_INTEGRATIONS = %w[analytics_dashboards api_permissions issue_receipts multi_entities_pro revenue_analytics].freeze
 

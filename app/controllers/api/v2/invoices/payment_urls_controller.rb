@@ -14,7 +14,7 @@ module Api
           invoice = current_organization.invoices.visible.product_catalog.find_by(id: params[:id])
           return not_found_error(resource: "invoice") unless invoice
 
-          result = ::Invoices::Payments::GeneratePaymentUrlService.call(invoice:)
+          result = ::Invoices::Payments::GeneratePaymentUrlService.call(invoice:, success_redirect_url: params[:success_redirect_url])
 
           if result.success?
             render_payment_url(::V2::Invoices::PaymentUrlSerializer::PaymentUrl.new(invoice:, url: result.payment_url))

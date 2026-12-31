@@ -4,9 +4,10 @@ module Customers
   class GenerateCheckoutUrlService < BaseService
     Result = BaseResult
 
-    def initialize(customer:)
+    def initialize(customer:, success_redirect_url: nil)
       @customer = customer
       @provider_customer = customer&.provider_customer
+      @success_redirect_url = success_redirect_url
 
       super
     end
@@ -20,8 +21,13 @@ module Customers
         )
       end
 
+      url_result = ::PaymentProviders::ValidateSuccessRedirectUrlService.call(success_redirect_url:, provider_customer:)
+      return result.fail_with_error!(url_result.error) if url_result.failure?
+
+      # Only the Stripe service takes a success URL, and the check above refuses one for the others.
+      options = {send_webhook: false, success_redirect_url:}.compact
       PaymentProviderCustomers::Factory.for(provider_customer)
-        .call(:generate_checkout_url, provider_customer, send_webhook: false)
+        .call(:generate_checkout_url, provider_customer, **options)
     # The provider services raise these for the checkout URL jobs, which retry on them. A request
     # answers them at once.
     rescue ::Adyen::AdyenError => e
@@ -34,6 +40,6 @@ module Customers
 
     private
 
-    attr_reader :customer, :provider_customer
+    attr_reader :customer, :provider_customer, :success_redirect_url
   end
 end
