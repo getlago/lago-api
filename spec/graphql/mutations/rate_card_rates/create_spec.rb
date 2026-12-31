@@ -50,6 +50,15 @@ RSpec.describe Mutations::RateCardRates::Create do
     expect(result_data["rateModel"]).to eq("standard")
   end
 
+  context "with pricingGroupKeys in the rate properties" do
+    let(:input) { super().merge(rateProperties: {amount: "10", pricingGroupKeys: ["region"]}) }
+
+    it "rejects the field before creating a rate" do
+      expect { execution }.not_to change(RateCardRate, :count)
+      expect(execution.fetch("errors").first.dig("extensions", "problems").first.fetch("path")).to eq(%w[rateProperties pricingGroupKeys])
+    end
+  end
+
   context "with graduated tiers" do
     let(:input) do
       super().merge(
