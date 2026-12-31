@@ -62,7 +62,7 @@ module Customers
       return if wallet_ids.nil? && !customer.awaiting_wallet_refresh?
       # A refresh starts top-ups, alerts and webhooks: it waits for the reactivation, when the clock picks up the flag.
       return customer.flag_wallets_for_refresh if customer.organization.billing_paused?
-      return if customer.error_details.tax_error.exists?
+      return customer.flag_wallets_for_refresh if customer.error_details.tax_error.exists?
 
       address = customer.slice(*Customer::ADDRESS_FIELDS)
       Customers::RefreshWalletsService.call!(customer:)
@@ -71,24 +71,9 @@ module Customers
 
       raise unless tax_error.any? { |msg| Integrations::Aggregator::Taxes::ProviderFailures.customer_address_refused?(msg) }
 
-      # An address edit deletes the tax errors, so a refusal of the address it replaced would never be deleted.
-      customer.with_lock("FOR NO KEY UPDATE") do
-        # The flag lets the clock job refresh a top-up that was not flagged with the new address.
-        next customer.flag_wallets_for_refresh if customer.slice(*Customer::ADDRESS_FIELDS) != address
-
-        ErrorDetails::CreateService.call!(
-          owner: customer,
-          organization: customer.organization,
-          params: {
-            error_code: :tax_error,
-            details: {
-              tax_error: e.messages[:tax_error]&.first,
-              backtrace: e.backtrace,
-              error: e.inspect.to_json
-            }.compact
-          }
-        )
-      end
+      Customers::RecordAddressTaxErrorService.call!(customer:, address:, error: e, message: e.messages[:tax_error]&.first)
+      # The flag lets the clock job refresh a top-up that was not flagged, once the address is edited.
+      customer.flag_wallets_for_refresh
     end
   end
 end
