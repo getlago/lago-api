@@ -138,11 +138,16 @@ module Wallets
       # A billing period is known by its end, when it is billed: subscriptions billed on the same
       # invoice share it even when they started at different dates.
       def period(fee)
-        Time.zone.parse(fee.properties["charges_to_datetime"].to_s)&.utc&.iso8601
+        normalized_period_datetime(fee.properties["charges_to_datetime"])
       end
 
       def period_start(fee)
-        Time.zone.parse(fee.properties["charges_from_datetime"].to_s)&.utc&.iso8601
+        normalized_period_datetime(fee.properties["charges_from_datetime"])
+      end
+
+      def normalized_period_datetime(raw)
+        @normalized_period_datetimes ||= Hash.new { |datetimes, value| datetimes[value] = Time.zone.parse(value.to_s)&.utc&.iso8601 }
+        @normalized_period_datetimes[raw]
       end
 
       # Rounded on the running total, so the parts never add up to more than the wallet covers.
@@ -243,8 +248,9 @@ module Wallets
           remaining[key] += amount
 
           if with_billable_metric_amounts
-            period_nets[key][period(fee)][fee.subscription_id] += amount
-            period_starts[[period(fee), fee.subscription_id]] ||= period_start(fee)
+            fee_period = period(fee)
+            period_nets[key][fee_period][fee.subscription_id] += amount
+            period_starts[[fee_period, fee.subscription_id]] ||= period_start(fee)
           end
         end
       end

@@ -54,7 +54,7 @@ module Invoices
         elsif invoice.finalized?
           SendWebhookJob.perform_later("invoice.created", invoice)
           Utils::ActivityLog.produce(invoice, "invoice.created")
-          GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+          GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
           Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
           Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
           Invoices::Payments::CreateService.call_async(invoice:)
@@ -131,7 +131,7 @@ module Invoices
           # Saved with these taxes: once finalized, the purchase is sent to the provider with its issuing date.
           @purchase_issuing_date = invoice.issuing_date_on_finalization if invoice.credit_purchase?
           invoice.with(issuing_date: @purchase_issuing_date || invoice.issuing_date) do
-            Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+            TaxProviders.for_customer(customer).draft(invoice:, fees: invoice.fees)
           end
         else
           # Keep the projection on failure, and save the date sent to the provider on success.
@@ -229,11 +229,6 @@ module Invoices
           status: :satisfied
         )
         Subscriptions::ActivationRules::ResolveSubscriptionStatusService.call!(subscription: gated)
-      end
-
-      def should_deliver_email?
-        License.premium? &&
-          invoice.billing_entity.email_settings.include?("invoice.finalized")
       end
 
       def should_create_credit_note_credit?

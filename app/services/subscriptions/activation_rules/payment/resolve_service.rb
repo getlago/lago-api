@@ -40,7 +40,7 @@ module Subscriptions
           after_commit do
             SendWebhookJob.perform_later("invoice.created", invoice)
             Utils::ActivityLog.produce(invoice, "invoice.created")
-            Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+            Invoices::GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
             Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
             Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
             Integrations::Aggregator::Taxes::Invoices::CreateJob.perform_later(invoice:) if invoice.customer.tax_customer
@@ -61,22 +61,9 @@ module Subscriptions
           ActivationRules::ResolveSubscriptionStatusService.call!(subscription:)
           subscription.update!(cancellation_reason: :payment_failed)
 
+          # The credits are read after the commit, not only enqueued after it.
           after_commit do
-            enqueue_recredit_jobs
-          end
-        end
-
-        def enqueue_recredit_jobs
-          invoice.credits.coupon_kind.find_each do |credit|
-            AppliedCoupons::RecreditJob.perform_later(credit)
-          end
-
-          invoice.credits.credit_note_kind.find_each do |credit|
-            CreditNotes::RecreditJob.perform_later(credit)
-          end
-
-          invoice.wallet_transactions.outbound.find_each do |wallet_transaction|
-            WalletTransactions::RecreditJob.perform_later(wallet_transaction)
+            ActivationRules::RecreditInvoiceService.call!(invoice:)
           end
         end
 
@@ -89,11 +76,6 @@ module Subscriptions
             .where(payable_payment_status: :succeeded)
             .order(created_at: :desc)
             .first
-        end
-
-        def should_deliver_email?
-          License.premium? &&
-            invoice.billing_entity.email_settings.include?("invoice.finalized")
         end
       end
     end

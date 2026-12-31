@@ -106,6 +106,8 @@ staging:
     port: <%= ENV.fetch('LAGO_CLICKHOUSE_PORT', 8123) %>
     username: <%= ENV['LAGO_CLICKHOUSE_USERNAME'] %>
     password: <%= ENV['LAGO_CLICKHOUSE_PASSWORD'] %>
+    # Seconds to wait for a response, above which the query fails with a Net::ReadTimeout.
+    read_timeout: <%= ENV['LAGO_CLICKHOUSE_READ_TIMEOUT'].presence || 60 %>
     migrations_paths: db/clickhouse_migrate
     debug: false
     database_tasks: <% if ENV['LAGO_CLICKHOUSE_MIGRATIONS_ENABLED'].present? %> true <% else %> false <% end %>
@@ -149,6 +151,8 @@ production:
     pool: <%= ENV.fetch('DATABASE_POOL', 10) %>
     username: <%= ENV['LAGO_CLICKHOUSE_USERNAME'] %>
     password: <%= ENV['LAGO_CLICKHOUSE_PASSWORD'] %>
+    # Seconds to wait for a response, above which the query fails with a Net::ReadTimeout.
+    read_timeout: <%= ENV['LAGO_CLICKHOUSE_READ_TIMEOUT'].presence || 60 %>
     ssl: <%= ENV.fetch('LAGO_CLICKHOUSE_SSL', false) %>
     migrations_paths: db/clickhouse_migrate
     debug: false

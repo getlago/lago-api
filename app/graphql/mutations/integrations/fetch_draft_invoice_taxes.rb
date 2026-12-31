@@ -19,7 +19,7 @@ module Mutations
       def resolve(**args)
         customer = current_organization.customers.find_by(id: args[:customer_id])
 
-        result = ::Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(
+        result = ::TaxProviders.for_customer(customer).draft(
           invoice: invoice(customer, args),
           fees: fees(args)
         )

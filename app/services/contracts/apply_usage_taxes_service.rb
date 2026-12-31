@@ -24,7 +24,7 @@ module Contracts
         end
       else
         preload_local_taxes
-        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:, contract:, plan: contract.catalog_plan) }
+        fees.each { |fee| Fees::ApplyTaxesService.call!(fee:, customer:, contract:, plan: contract.synced_plan) }
         result
       end
     end
@@ -42,7 +42,7 @@ module Contracts
     def preload_local_taxes
       ActiveRecord::Associations::Preloader.new(records: fees, associations: {rate_card_rate: {rate_card: :taxes}}).call
       contract.taxes.load
-      contract.catalog_plan&.taxes&.load
+      contract.synced_plan&.taxes&.load
       customer.taxes.load
 
       billing_entity = contract.applicable_billing_entity
@@ -53,7 +53,7 @@ module Contracts
 
     # A customer linked to a tax provider is taxed by the provider alone, never by local taxes.
     def apply_provider_taxes(taxable_fees)
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice: draft_invoice, fees: taxable_fees, reuse_tax_rates:)
+      taxes_result = TaxProviders.for_customer(customer).draft(invoice: draft_invoice, fees: taxable_fees, reuse_tax_rates:)
       return taxes_result if taxes_result.failure? || taxable_fees.empty?
 
       taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(taxes_result.fees, key: :item_key)

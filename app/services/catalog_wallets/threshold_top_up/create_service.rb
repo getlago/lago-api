@@ -16,6 +16,9 @@ module CatalogWallets
       end
 
       def call
+        # The job was queued before the deactivation.
+        return result if wallet.organization.billing_paused?
+
         refresh_changed_balance
 
         # Same lock order as Contracts::TerminateService and CatalogWallets::Ledger: contract, customer, wallet.

@@ -41,7 +41,7 @@ module Invoices
       if invoice.finalized?
         SendWebhookJob.perform_later("invoice.paid_credit_added", result.invoice)
         Utils::ActivityLog.produce(invoice, "invoice.paid_credit_added")
-        GenerateDocumentsJob.perform_later(invoice:, notify: should_deliver_email?)
+        GenerateDocumentsJob.perform_later(invoice:, notify: invoice.should_deliver_finalized_email?)
         Integrations::Aggregator::Invoices::CreateJob.perform_later(invoice:) if invoice.should_sync_invoice?
         Integrations::Aggregator::Invoices::Hubspot::CreateJob.perform_later(invoice:) if invoice.should_sync_hubspot_invoice?
       end
@@ -113,11 +113,6 @@ module Invoices
       else
         Invoices::Payments::CreateService.call_async(invoice:)
       end
-    end
-
-    def should_deliver_email?
-      License.premium? &&
-        invoice.billing_entity.email_settings.include?("invoice.finalized")
     end
   end
 end

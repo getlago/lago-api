@@ -46,8 +46,7 @@ module Invoices
 
     # Dated as on its finalization, so the provider taxes the retry day rather than the failed purchase's.
     def reopen_invoice
-      invoice.issuing_date = invoice.issuing_date_on_finalization
-      invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+      invoice.assign_finalization_dates
       invoice.update!(status: :open, tax_status: :pending)
     end
 

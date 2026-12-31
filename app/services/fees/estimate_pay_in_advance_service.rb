@@ -68,14 +68,10 @@ module Fees
       @event
     end
 
+    # The customer of the priced subscription: a terminated subscription of another
+    # customer can share its external id.
     def customer
-      return @customer if @customer
-
-      @customer = if event_params[:external_subscription_id]
-        organization.subscriptions.find_by(external_id: event_params[:external_subscription_id])&.customer
-      else
-        Customer.find_by(external_id: event_params[:external_customer_id], organization_id: organization.id)
-      end
+      @customer ||= subscriptions.first&.customer
     end
 
     def subscriptions
@@ -134,11 +130,15 @@ module Fees
     def apply_taxes(fees)
       if customer&.tax_customer.present?
         Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
-          customer:, fees:, currency: subscriptions.first.plan.amount_currency
+          customer:, fees:, currency: subscriptions.first.plan.amount_currency, estimate: true
         )
       else
         fees.each { |fee| Fees::ApplyTaxesService.call!(fee:) }
       end
+    # A request cannot wait for the retries of the tax jobs: when the provider is unavailable, the
+    # estimate answers without provider taxes, as an invoice preview does.
+    rescue *Integrations::Aggregator::Taxes::ProviderFailures.errors => e
+      Integrations::Aggregator::Taxes::ProviderFailures.report(e, customer.tax_customer.integration.provider_key)
     end
   end
 end

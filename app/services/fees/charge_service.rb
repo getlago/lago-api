@@ -417,9 +417,8 @@ module Fees
       return @adjusted_fee[key] if @adjusted_fee.key?(key)
 
       scope = AdjustedFee
-        .where(invoice:, subscription_id: billing_context.subscription_id, charge: metered_item.charge, charge_filter:, fee_type: :charge)
-        .where("(properties->>'charges_from_datetime')::timestamptz = ?", metered_item.boundaries.charges_from_datetime&.iso8601(3))
-        .where("(properties->>'charges_to_datetime')::timestamptz = ?", metered_item.boundaries.charges_to_datetime&.iso8601(3))
+        .where(invoice:, subscription_id: billing_context.subscription_id, charge: metered_item.charge, charge_filter:)
+        .matching_charge_boundaries(metered_item.boundaries)
 
       scope = if grouped_by.present?
         scope.where(grouped_by:)

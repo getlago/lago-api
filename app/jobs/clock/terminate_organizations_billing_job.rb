@@ -16,11 +16,10 @@ module Clock
 
     def organizations_with_live_billing
       organizations = Organization.pending_deletion
-      subscriptions = Subscription.where(status: Organizations::TerminateBillingService::SUBSCRIPTION_STATUSES)
 
-      organizations.where(owned_by_organization(subscriptions))
-        .or(organizations.where(owned_by_organization(Contract.live)))
-        .or(organizations.where(owned_by_organization(Wallet.active)))
+      Organizations::TerminateBillingService.live_billing
+        .map { organizations.where(owned_by_organization(it)) }
+        .reduce(:or)
     end
 
     def owned_by_organization(relation)

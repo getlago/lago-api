@@ -52,7 +52,7 @@ module Fees
 
     def already_billed?
       # Check if fee exists on current invoice
-      return true if invoice.fees.fixed_charge.exists?(fixed_charge_id: fixed_charge.id)
+      return true if invoice.fees.fixed_charge.exists?(fixed_charge:, subscription:)
 
       # For pay_in_advance fixed charges, check if already billed in a previous invoice
       # for the same billing period (prevents double-billing when trial ends)
@@ -209,9 +209,11 @@ module Fees
       return @adjusted_fee if defined?(@adjusted_fee)
 
       @adjusted_fee = AdjustedFee
-        .where(invoice:, subscription:, fixed_charge:, fee_type: :fixed_charge)
-        .where("(properties->>'fixed_charges_from_datetime')::timestamptz = ?", boundaries[:fixed_charges_from_datetime]&.iso8601(3))
-        .where("(properties->>'fixed_charges_to_datetime')::timestamptz = ?", boundaries[:fixed_charges_to_datetime]&.iso8601(3))
+        .where(invoice:, subscription:, fixed_charge:)
+        .matching_fixed_charge_boundaries(
+          from_datetime: boundaries[:fixed_charges_from_datetime],
+          to_datetime: boundaries[:fixed_charges_to_datetime]
+        )
         .first
     end
 

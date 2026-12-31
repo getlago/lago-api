@@ -3819,7 +3819,8 @@ CREATE TABLE public.contract_rate_cards (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
-    billing_timezone character varying
+    billing_timezone character varying,
+    added_to_active_contract_at timestamp(6) without time zone
 );
 
 
@@ -3891,7 +3892,8 @@ CREATE TABLE public.contracts (
     skip_invoice_custom_sections boolean DEFAULT false NOT NULL,
     code character varying,
     awaiting_wallet_refresh boolean DEFAULT false NOT NULL,
-    currency character varying
+    currency character varying,
+    sync_from_plan boolean
 );
 
 
@@ -5434,7 +5436,8 @@ CREATE TABLE public.subscriptions (
     cancellation_reason public.subscription_cancellation_reasons,
     purchase_order_number character varying,
     billing_anchor_date date,
-    payment_term jsonb
+    payment_term jsonb,
+    start_recorded_at timestamp(6) without time zone
 );
 
 
@@ -7212,7 +7215,8 @@ CREATE TABLE public.organization_deletion_requests (
     deleted_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL
+    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL,
+    refund_hold_waived_at timestamp(6) without time zone
 );
 
 
@@ -7243,7 +7247,8 @@ CREATE TABLE public.payment_intents (
     expires_at timestamp(6) without time zone NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    provider_session_id character varying
+    provider_session_id character varying,
+    success_redirect_url character varying
 );
 
 
@@ -20238,6 +20243,10 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261230101329'),
+('20261230092438'),
+('20261228160000'),
+('20261223170512'),
 ('20261223144100'),
 ('20261222161258'),
 ('20261222161254'),
@@ -20247,6 +20256,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261218101148'),
 ('20261217122606'),
 ('20261216173449'),
+('20261216171733'),
 ('20261216164422'),
 ('20261216164401'),
 ('20261216164018'),

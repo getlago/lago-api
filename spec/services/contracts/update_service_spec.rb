@@ -266,6 +266,439 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  describe "sync_from_plan" do
+    let(:params) { {name: "Renamed", sync_from_plan:} }
+
+    %i[draft pending active].each do |status|
+      context "when the contract is #{status}" do
+        {true => false, false => true}.each do |current, other|
+          context "when it is #{current}" do
+            let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, sync_from_plan: current) }
+
+            context "with the current value, as a client resends the contract it read" do
+              let(:sync_from_plan) { current }
+
+              it "updates the contract and keeps it" do
+                expect(result).to be_success
+                expect(contract.reload).to have_attributes(name: "Renamed", sync_from_plan: current)
+              end
+            end
+
+            context "with the other value" do
+              let(:sync_from_plan) { other }
+
+              if status == :active
+                it "refuses it, as the contract is signed" do
+                  expect { result }.not_to change { contract.reload.attributes }
+                  expect(result.error.messages).to eq(contract: ["contract_locked"])
+                end
+              else
+                it "changes it and notifies" do
+                  expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).with("contract.updated", contract)
+                  expect(result).to be_success
+                  expect(contract.reload).to have_attributes(name: "Renamed", status: status.to_s, sync_from_plan: other, catalog_plan:)
+                end
+              end
+            end
+
+            [nil, "maybe"].each do |value|
+              context "with #{value.inspect}" do
+                let(:sync_from_plan) { value }
+
+                it "refuses it and leaves the contract" do
+                  expect { result }.not_to change { contract.reload.attributes }
+                  expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    context "when the contract stops following its plan" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:) }
+      let(:sync_from_plan) { false }
+      let(:plan_tax) { create(:tax, organization:) }
+      let(:own_tax) { create(:tax, organization:) }
+      let(:feature) { create(:feature, organization:) }
+      let(:card) { create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:)) }
+      let(:wallet) { create(:catalog_wallet, organization:, contract:, customer:) }
+
+      before do
+        create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax: plan_tax)
+        create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+        # The plan's own card and wallet, which the contract must not get.
+        create(:plan_rate_card, organization:, catalog_plan:, rate_card: create(:rate_card, organization:))
+        create(:plan_wallet, organization:, catalog_plan:)
+        card
+        wallet
+      end
+
+      it "copies the plan's taxes and entitlements, and keeps its rate cards, wallets and currency" do
+        expect { result }.not_to change { contract.reload.currency }
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(synced_plan: nil, taxes: [plan_tax], applied_rate_cards: [card], wallets: [wallet])
+        expect(contract.entitlements.sole.feature).to eq(feature)
+      end
+
+      context "with a new start" do
+        let(:params) { super().merge(started_at: "2027-03-01T00:00:00Z") }
+
+        it "moves its rate cards to it" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(sync_from_plan: false, applied_rate_cards: [card])
+          expect(card.reload.effective_date).to eq(Time.utc(2027, 3, 1))
+        end
+      end
+
+      it "locks the plan FOR SHARE, as its taxes and entitlements must not change during the copy" do
+        expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR SHARE\z/))
+      end
+
+      context "when it was created by a version older than the column" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: nil) }
+
+        it "stops following it" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(sync_from_plan: false, taxes: [plan_tax])
+        end
+      end
+
+      context "when it has its own taxes" do
+        before { create(:contract_applied_tax, organization:, contract:, tax: own_tax) }
+
+        it "keeps them, as they already replaced the plan's" do
+          expect(result).to be_success
+          expect(contract.reload.taxes).to eq([own_tax])
+        end
+      end
+
+      {"some" => :own_tax, "no" => nil}.each do |label, tax|
+        context "with #{label} tax codes" do
+          let(:params) { super().merge(tax_codes: tax ? [send(tax).code] : []) }
+
+          it "applies those instead of the plan's" do
+            expect(result).to be_success
+            expect(contract.reload.taxes).to eq(tax ? [send(tax)] : [])
+          end
+        end
+      end
+
+      context "when it overrides and removes entitlements of its plan" do
+        let(:max) { create(:privilege, organization:, feature:, code: "max", value_type: "integer") }
+        let(:min) { create(:privilege, organization:, feature:, code: "min", value_type: "integer") }
+        let(:removed_feature) { create(:feature, organization:) }
+
+        def granted
+          Entitlement::SubscriptionEntitlement.for_contract(Contract.find(contract.id))
+            .to_h { |entitlement| [entitlement.code, entitlement.privileges.to_h { [it.code, it.value] }] }
+        end
+
+        before do
+          plan_entitlement = catalog_plan.entitlements.sole
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: max, value: "10")
+          create(:entitlement_value, organization:, entitlement: plan_entitlement, privilege: min, value: "1")
+          create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature: removed_feature)
+          own_entitlement = create(:entitlement, :contract, organization:, contract:, feature:)
+          create(:entitlement_value, organization:, entitlement: own_entitlement, privilege: max, value: "50")
+          create(:subscription_feature_removal, :contract, organization:, contract:, entitlement_feature_id: removed_feature.id)
+        end
+
+        it "grants what it did" do
+          expect { result }.not_to change { granted }.from(feature.code => {"max" => "50", "min" => "1"})
+          expect(result).to be_success
+        end
+      end
+    end
+
+    context "when the contract follows its plan again" do
+      let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+      let(:sync_from_plan) { true }
+      let(:rate_card) { create(:rate_card, organization:) }
+      let(:old_card) { create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:)) }
+      let(:old_wallet) { create(:catalog_wallet, organization:, contract:, customer:, code: "old") }
+      let(:old_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: create(:feature, organization:)) }
+
+      before do
+        create(:rate_phase, organization:, plan_rate_card: create(:plan_rate_card, organization:, catalog_plan:, rate_card:, units: 3), code: "intro", position: 1)
+        create(:plan_wallet, organization:, catalog_plan:, code: "credits")
+        create(:contract_applied_tax, organization:, contract:, tax: create(:tax, organization:))
+        [old_card, old_wallet, old_entitlement]
+      end
+
+      it "replaces its rate cards and wallets with the plan's current ones, and drops its taxes and entitlements" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(synced_plan: catalog_plan, taxes: [], entitlements: [])
+        card = contract.applied_rate_cards.sole
+        expect(card).to have_attributes(rate_card:, rate_phases: [have_attributes(code: "intro")])
+        expect(card.terms.sole.units).to eq(3)
+        expect(contract.wallets.sole.code).to eq("credits")
+        expect([old_card, old_wallet, old_entitlement].map(&:reload)).to all(be_discarded)
+      end
+
+      it "keeps its status, start date and currency" do
+        expect { result }.not_to change { contract.reload.slice(:status, :started_at, :currency) }
+        expect(result).to be_success
+      end
+
+      it "locks the plan FOR KEY SHARE, so that its edits don't wait" do
+        expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR KEY SHARE\z/))
+      end
+
+      context "with tax codes" do
+        let(:own_tax) { create(:tax, organization:) }
+        let(:params) { super().merge(tax_codes: [own_tax.code]) }
+
+        it "gives the contract those taxes" do
+          expect(result).to be_success
+          expect(contract.reload.taxes).to eq([own_tax])
+        end
+      end
+
+      context "with a new start" do
+        let(:params) { super().merge(started_at: "2027-03-01T00:00:00Z") }
+
+        it "seeds the new rate cards from it" do
+          expect(result).to be_success
+          expect(contract.reload.started_at).to eq(Time.utc(2027, 3, 1))
+          expect(contract.applied_rate_cards.sole.effective_date).to eq(Time.utc(2027, 3, 1))
+        end
+      end
+
+      context "when the plan was deleted" do
+        before { CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan.id)) }
+
+        [{}, {resend: true}].each do |options|
+          context(options[:resend] ? "with the plan code" : "without the plan code") do
+            let(:params) { options[:resend] ? super().merge(plan_code: catalog_plan.code) : super() }
+
+            it "refuses it and keeps the contract as it is" do
+              expect { result }.not_to change { [contract.reload.attributes, contract.applied_rate_cards.ids, contract.wallets.ids] }
+              expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+            end
+          end
+        end
+      end
+    end
+
+    context "when a contract that follows its plan was edited, with true again" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:) }
+      let(:sync_from_plan) { true }
+      let(:card) { create(:contract_rate_card, organization:, contract:, rate_card: create(:rate_card, organization:)) }
+      let(:entitlement) { create(:entitlement, :contract, organization:, contract:, feature: create(:feature, organization:)) }
+
+      before { [card, entitlement] }
+
+      it "keeps the edits" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(applied_rate_cards: [card], entitlements: [entitlement])
+      end
+    end
+
+    context "when the contract has no plan" do
+      let(:contract) { create(:contract, :draft, organization:, customer:) }
+
+      context "with true" do
+        let(:sync_from_plan) { true }
+
+        it "refuses it, as there is nothing to follow" do
+          expect { result }.not_to change { contract.reload.attributes }
+          expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+        end
+      end
+
+      context "with false" do
+        let(:sync_from_plan) { false }
+
+        it "accepts it and stores nothing" do
+          expect(result).to be_success
+          expect(contract.reload.sync_from_plan).to be_nil
+        end
+      end
+    end
+
+    context "when the contract was created by a version older than the column" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, sync_from_plan: nil) }
+      let(:sync_from_plan) { true }
+
+      it "reads it as following its plan" do
+        expect(result).to be_success
+      end
+    end
+
+    context "when changing the plan" do
+      let(:other_plan) { create(:catalog_plan, organization:) }
+      let(:params) { {plan_code: other_plan.code} }
+      let(:old_tax) { create(:tax, organization:) }
+      let(:new_tax) { create(:tax, organization:) }
+      let(:new_feature) { create(:feature, organization:) }
+      let(:old_entitlement) { create(:entitlement, :contract, organization:, contract:, feature: create(:feature, organization:)) }
+      let(:old_value) { create(:entitlement_value, organization:, entitlement: old_entitlement, privilege: create(:privilege, organization:, feature: old_entitlement.feature)) }
+
+      before do
+        create(:contract_applied_tax, organization:, contract:, tax: old_tax)
+        old_value
+        create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan: other_plan, tax: new_tax)
+        create(:entitlement, :catalog_plan, organization:, catalog_plan: other_plan, feature: new_feature)
+      end
+
+      context "when the contract follows its plan" do
+        it "follows the new one, and keeps its own taxes and entitlements" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(synced_plan: other_plan, sync_from_plan: true, taxes: [old_tax], entitlements: [old_entitlement])
+        end
+
+        it "locks the new plan FOR KEY SHARE, so that its edits don't wait" do
+          expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR KEY SHARE\z/))
+        end
+
+        context "with false" do
+          let(:params) { super().merge(sync_from_plan: false) }
+
+          it "copies the new plan's entitlements next to its own, and keeps its own taxes" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [old_tax])
+            expect(contract.entitlements.map(&:feature)).to match_array([old_entitlement.feature, new_feature])
+          end
+
+          context "when the contract has no taxes of its own" do
+            before { contract.applied_taxes.destroy_all }
+
+            it "copies the new plan's taxes" do
+              expect(result).to be_success
+              expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+            end
+          end
+        end
+      end
+
+      context "when the contract doesn't follow its plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+
+        context "with true" do
+          let(:params) { super().merge(sync_from_plan: true) }
+
+          it "follows the new plan, without its copies" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(synced_plan: other_plan, taxes: [], entitlements: [])
+          end
+        end
+
+        it "replaces its copies with the new plan's, and still follows none" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+          expect(contract.entitlements.sole.feature).to eq(new_feature)
+          expect(Entitlement::EntitlementValue.with_discarded.find(old_value.id)).to be_discarded
+        end
+
+        context "with tax codes" do
+          let(:params) { super().merge(tax_codes: [old_tax.code]) }
+
+          it "gives the contract those taxes instead of the new plan's" do
+            expect(result).to be_success
+            expect(contract.reload.taxes).to eq([old_tax])
+          end
+        end
+
+        context "with empty tax codes" do
+          let(:params) { super().merge(tax_codes: []) }
+
+          it "leaves the contract without taxes instead of the new plan's" do
+            expect(result).to be_success
+            expect(contract.reload.taxes).to be_empty
+          end
+        end
+
+        it "locks the new plan FOR SHARE, as its taxes and entitlements must not change during the copy" do
+          expect(capture_sql { result }).to include(a_string_matching(/FROM "catalog_plans".* FOR SHARE\z/))
+        end
+
+        context "when the plan is removed" do
+          let(:params) { {plan_code: nil} }
+
+          it "leaves it none of its copies" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan: nil, sync_from_plan: nil, taxes: [], entitlements: [])
+          end
+        end
+
+        context "when the current plan is resent" do
+          let(:params) { {plan_code: catalog_plan.code, sync_from_plan: false} }
+
+          it "keeps its copies" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(taxes: [old_tax], entitlements: [old_entitlement])
+          end
+
+          it "keeps them once the plan is deleted" do
+            CatalogPlans::DestroyService.call!(catalog_plan: CatalogPlan.find(catalog_plan.id))
+
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan:, taxes: [old_tax], entitlements: [old_entitlement])
+          end
+        end
+      end
+
+      context "when the contract had no plan" do
+        let(:contract) { create(:contract, :draft, organization:, customer:) }
+
+        it "follows the plan, and keeps its own taxes and entitlements" do
+          expect(result).to be_success
+          expect(contract.reload).to have_attributes(synced_plan: other_plan, sync_from_plan: true, taxes: [old_tax], entitlements: [old_entitlement])
+        end
+
+        context "with true" do
+          let(:params) { super().merge(sync_from_plan: true) }
+
+          it "accepts it" do
+            expect(result).to be_success
+            expect(contract.reload.synced_plan).to eq(other_plan)
+          end
+        end
+
+        context "with false" do
+          let(:params) { super().merge(sync_from_plan: false) }
+
+          it "takes the plan without following it, and keeps its own taxes and entitlements" do
+            expect(result).to be_success
+            expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [old_tax])
+            expect(contract.entitlements.map(&:feature)).to match_array([old_entitlement.feature, new_feature])
+          end
+
+          context "when the contract has no taxes of its own" do
+            before { contract.applied_taxes.destroy_all }
+
+            it "copies the new plan's taxes" do
+              expect(result).to be_success
+              expect(contract.reload).to have_attributes(catalog_plan: other_plan, sync_from_plan: false, taxes: [new_tax])
+            end
+          end
+        end
+      end
+
+      context "when the plan is removed with true" do
+        let(:params) { {plan_code: nil, sync_from_plan: true} }
+
+        it "refuses it, as there is nothing left to follow" do
+          expect { result }.not_to change { contract.reload.attributes }
+          expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+        end
+      end
+
+      context "when the plan is unknown" do
+        let(:params) { {plan_code: "unknown", sync_from_plan: false} }
+
+        it "answers for the plan" do
+          expect(result.error).to be_a(BaseService::NotFoundFailure)
+          expect(result.error.resource).to eq("plan")
+        end
+      end
+    end
+  end
+
   context "when no serialized fields change" do
     let(:params) { {} }
 
@@ -355,6 +788,15 @@ RSpec.describe Contracts::UpdateService do
         expect(result).to be_success
         expect(contract.reload.name).to eq("Renamed")
       end
+
+      context "with the current sync_from_plan" do
+        let(:params) { super().merge(sync_from_plan: true) }
+
+        it "accepts the edit" do
+          expect(result).to be_success
+          expect(contract.reload.name).to eq("Renamed")
+        end
+      end
     end
 
     describe "end date" do
@@ -417,6 +859,84 @@ RSpec.describe Contracts::UpdateService do
           expect(contract.reload.ended_at).to be_nil
         end
       end
+
+      context "with a card added with a start on or after the end" do
+        let(:customer) { create(:customer, organization:, timezone: "UTC") }
+        let(:ended_at) { Time.utc(2026, 12, 14, 23, 59) }
+        let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 9, 1), ended_at:) }
+        let(:rate_card) { create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:)) }
+        let(:dormant_card) do
+          create(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "UTC",
+            effective_date: Date.new(2026, 12, 15), billing_anchor_date: Date.new(2026, 9, 1))
+        end
+        let(:stopped_card) do
+          create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC",
+            effective_date: Date.new(2026, 9, 1), billing_anchor_date: Date.new(2026, 9, 1),
+            rate_card: create(:rate_card, :advance, organization:, product: create(:product, :fixed, organization:)))
+        end
+        let(:now) { Time.utc(2026, 12, 15, 0, 2) }
+        let(:params) { {ended_at: "2027-03-01T00:00:00Z"} }
+
+        before do
+          travel_to(now)
+          [rate_card, stopped_card.rate_card].each { create(:rate_card_rate, organization:, rate_card: it, effective_from: Time.utc(2026, 1, 1)) }
+          # As the create service leaves a card starting after the end, and the clock one it stopped.
+          ContractRateCards::ResetBillingClockService.call!(contract_rate_card: dormant_card)
+          stopped_card.update!(next_billing_at: nil)
+        end
+
+        it "starts its clock from its start and schedules its due cycle after commit" do
+          expect { result }.to have_enqueued_job_after_commit(BillingOperations::ScheduleJob).with(customer.id)
+          expect(dormant_card.reload.next_billing_at).to eq(Time.utc(2026, 12, 15))
+          # A clock stopped at the previous end is not restarted here.
+          expect(stopped_card.reload.next_billing_at).to be_nil
+        end
+
+        context "when the end moves later but still before its start" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {ended_at: "2026-12-14T23:59:30Z"} }
+
+          it "leaves it without a clock" do
+            expect { result }.not_to have_enqueued_job(BillingOperations::ScheduleJob)
+            expect(dormant_card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "when only the name changes" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {name: "Renamed"} }
+
+          it "doesn't look for cards to start" do
+            contract
+
+            expect(capture_sql { result }.grep(/FROM "contract_rate_cards"/)).to be_empty
+            expect(result).to be_success
+          end
+        end
+
+        context "when the end moves earlier" do
+          let(:now) { Time.utc(2026, 12, 10) }
+          let(:params) { {ended_at: "2026-12-12T00:00:00Z"} }
+
+          it "leaves it without a clock" do
+            expect(result).to be_success
+            expect(dormant_card.reload.next_billing_at).to be_nil
+          end
+        end
+
+        context "with a billing-cycle credit allocation on its product" do
+          let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+          let(:catalog_wallet) { create(:catalog_wallet, organization:, customer:, contract:) }
+          let(:credit_allocation) { create(:catalog_wallet_credit_allocation, organization:, catalog_wallet:, product: rate_card.product) }
+
+          before { credit_allocation }
+
+          it "grants from its first cycle, after commit" do
+            expect { result }.to have_enqueued_job_after_commit(CatalogWallets::SettleDueGrantsJob).with(catalog_wallet.id)
+            expect(credit_allocation.reload.next_grant_at).to eq(Time.utc(2026, 12, 15))
+          end
+        end
+      end
     end
 
     context "when changing the plan" do
@@ -455,6 +975,18 @@ RSpec.describe Contracts::UpdateService do
         expect(result).not_to be_success
         expect(result.error.messages[:contract]).to eq(["contract_locked"])
         expect(contract.reload.name).to be_nil
+      end
+
+      [true, false].each do |sync_from_plan|
+        context "with sync_from_plan changed to #{!sync_from_plan}" do
+          let(:contract) { create(:contract, status, organization:, customer:, catalog_plan:, sync_from_plan:) }
+          let(:params) { {sync_from_plan: !sync_from_plan} }
+
+          it "refuses it and leaves the contract" do
+            expect { result }.not_to change { contract.reload.attributes }
+            expect(result.error.messages).to eq(contract: ["contract_locked"])
+          end
+        end
       end
     end
   end
@@ -1082,6 +1614,78 @@ RSpec.describe Contracts::UpdateService do
       end
     end
 
+    context "with a card starting on its own date" do
+      let(:dated_card) do
+        create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC", effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 15))
+      end
+
+      before { dated_card }
+
+      context "when the start moves earlier" do
+        let(:params) { {started_at: "2026-10-01T00:00:00"} }
+
+        it "keeps the card's date and moves the anchor it inherited, as the cards on the old start do" do
+          expect(result).to be_success
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 1))
+          expect(inherited_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 1), billing_anchor_date: Date.new(2026, 10, 1))
+        end
+      end
+
+      context "when the start moves later, before the card's date" do
+        let(:params) { {started_at: "2026-10-20T00:00:00"} }
+
+        it "keeps the card's date and moves its inherited anchor" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 20))
+        end
+      end
+
+      context "when the start moves past the card's date" do
+        it "starts the card on the new start, anchored on it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 11, 1), billing_anchor_date: Date.new(2026, 11, 1))
+        end
+      end
+
+      context "when an anchor is set on the contract" do
+        let(:params) { {billing_anchor_date: "2026-10-20"} }
+
+        it "moves the card's inherited anchor to it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 20))
+        end
+      end
+
+      context "when the card's own anchor is its start date" do
+        let(:dated_card) do
+          create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC", effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 25))
+        end
+        let(:params) { {started_at: "2026-10-01T00:00:00"} }
+
+        it "keeps it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 25))
+        end
+      end
+
+      context "when the card has an anchor of its own" do
+        let(:dated_card) do
+          create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC", effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 5))
+        end
+        let(:params) { {started_at: "2026-10-01T00:00:00"} }
+
+        it "keeps it" do
+          result
+
+          expect(dated_card.reload).to have_attributes(effective_date: Date.new(2026, 10, 25), billing_anchor_date: Date.new(2026, 10, 5))
+        end
+      end
+    end
+
     context "with a card left on a start date moved before cards followed it" do
       let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-20")) }
       let(:stale_card) do
@@ -1284,6 +1888,79 @@ RSpec.describe Contracts::UpdateService do
     end
   end
 
+  context "when moving the start of a plan-less pending contract to a passed date" do
+    let(:catalog_plan) { nil }
+    let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
+    let(:params) { {started_at: "2026-09-29T00:00:00"} }
+
+    around { |example| travel_to(Time.zone.parse("2026-09-30T12:00:00Z")) { example.run } }
+
+    it "refuses to activate it without any rate card" do
+      expect { result }.not_to have_enqueued_job(SendWebhookJob)
+      expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+      expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-15"))
+    end
+
+    context "with a rate card" do
+      before { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 15)) }
+
+      it "activates it" do
+        expect(result).to be_success
+        expect(contract.reload).to be_active
+      end
+    end
+
+    context "with tax codes" do
+      let(:tax) { create(:tax, organization:) }
+      let(:params) { super().merge(tax_codes: [tax.code]) }
+
+      it "leaves the taxes as they were too" do
+        expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+        expect(contract.reload.taxes).to be_empty
+      end
+    end
+
+    context "when the contract is a draft" do
+      let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
+
+      it "moves the start and keeps it a draft, which can still get rate cards" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "draft", started_at: Time.zone.parse("2026-09-29"))
+      end
+    end
+
+    context "when its start had already passed" do
+      let(:contract) { create(:contract, :pending, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-09-15")) }
+
+      it "corrects the start and keeps it pending" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-09-29"))
+      end
+    end
+
+    context "when moving it to another future date" do
+      let(:params) { {started_at: "2026-10-20T00:00:00"} }
+
+      it "moves the start and keeps it pending" do
+        expect(result).to be_success
+        expect(contract.reload).to have_attributes(status: "pending", started_at: Time.zone.parse("2026-10-20"))
+      end
+    end
+
+    context "when the plan is removed at the same time" do
+      let(:catalog_plan) { create(:catalog_plan, organization:) }
+      let(:params) { super().merge(plan_code: nil) }
+
+      before { create(:contract_rate_card, organization:, contract:, effective_date: Date.new(2026, 10, 15)) }
+
+      it "refuses it, as removing the plan removes its rate cards" do
+        expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
+        expect(contract.reload).to have_attributes(catalog_plan:, status: "pending")
+        expect(contract.applied_rate_cards.count).to eq(1)
+      end
+    end
+  end
+
   context "when the contract is a draft" do
     let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, started_at: Time.zone.parse("2026-10-15")) }
 
@@ -1410,6 +2087,51 @@ RSpec.describe Contracts::UpdateService do
       expect(result.error).to be_a(BaseService::NotFoundFailure)
       expect(result.error.resource).to eq("plan")
       expect(contract.reload.catalog_plan).to eq(catalog_plan)
+    end
+  end
+
+  context "when a feature copied from the plan is deleted during a plan change", transaction: false do
+    let(:contract) { create(:contract, :draft, organization:, customer:, catalog_plan:, sync_from_plan: false) }
+    let(:other_plan) { create(:catalog_plan, organization:) }
+    let(:feature) { create(:feature, organization:) }
+    let(:params) { {plan_code: other_plan.code} }
+    let(:locked) { Queue.new }
+    let(:release) { Queue.new }
+
+    before do
+      create(:entitlement, :contract, organization:, contract:, feature:)
+      create(:entitlement, :catalog_plan, organization:, catalog_plan: other_plan, feature:)
+    end
+
+    after { release << true }
+
+    # Holds the feature as its deletion does, then deletes it once the plan change waits.
+    def hold_feature_deletion(feature_id)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.transaction do
+            held_feature = Entitlement::Feature.lock.find(feature_id)
+            locked << true
+            release.pop
+            Entitlement::FeatureDestroyService.call!(feature: held_feature)
+          end
+        end
+      end
+    end
+
+    it "waits for the deletion without a deadlock, and leaves the feature out" do
+      holder = hold_feature_deletion(feature.id)
+      locked.pop
+
+      updater = Thread.new { ActiveRecord::Base.connection_pool.with_connection { result } }
+      expect(updater.join(0.5)).to be_nil
+
+      release << true
+      holder.join
+      updater.join
+      expect(result).to be_success
+      expect(contract.reload.catalog_plan).to eq(other_plan)
+      expect(contract.entitlements).to be_empty
     end
   end
 

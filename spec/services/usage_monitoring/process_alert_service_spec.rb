@@ -27,6 +27,21 @@ RSpec.describe UsageMonitoring::ProcessAlertService do
       end
     end
 
+    context "when the organization is deactivated" do
+      include_context "with self-serve enabled"
+
+      let(:organization) { create(:organization, :deactivated) }
+      let(:customer) { create(:customer, organization:) }
+      let(:subscription) { create(:subscription, organization:, customer:) }
+      let(:current_metrics) { instance_double(SubscriptionUsage, to_datetime: period_end, amount_cents: 15) }
+
+      it "triggers nothing and keeps the state of the alert" do
+        expect(result).to be_success
+        expect(organization.triggered_alerts.count).to eq 0
+        expect(alert.reload).to have_attributes(last_processed_at: nil, previous_value: 4)
+      end
+    end
+
     context "when the metric changed after the caller measured usage" do
       subject(:result) do
         described_class.call(alert:, alertable: subscription, current_metrics:, expected_billable_metric_id: measured_metric.id)

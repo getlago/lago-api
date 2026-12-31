@@ -14905,6 +14905,18 @@
               "deprecationReason": null
             },
             {
+              "name": "creditAllocationDeletedAt",
+              "description": null,
+              "args": [],
+              "type": {
+                "kind": "SCALAR",
+                "name": "ISO8601DateTime",
+                "ofType": null
+              },
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
               "name": "creditAllocationId",
               "description": null,
               "args": [],
@@ -19436,6 +19448,18 @@
               "type": {
                 "kind": "SCALAR",
                 "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "syncFromPlan",
+              "description": null,
+              "type": {
+                "kind": "SCALAR",
+                "name": "Boolean",
                 "ofType": null
               },
               "defaultValue": null,
@@ -42400,12 +42424,6 @@
               "deprecationReason": null
             },
             {
-              "name": "persisted_recurring_values",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
               "name": "skip_recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
@@ -42461,12 +42479,6 @@
             },
             {
               "name": "sso_cross_organization_sessions",
-              "description": null,
-              "isDeprecated": false,
-              "deprecationReason": null
-            },
-            {
-              "name": "recurring_aggregation_snapshots",
               "description": null,
               "isDeprecated": false,
               "deprecationReason": null
@@ -53793,7 +53805,7 @@
             },
             {
               "name": "adminRequestOrganizationDeletion",
-              "description": "Requests the deletion of an organization and its sandbox, purged 90 days later",
+              "description": "Requests the deletion of an organization and its sandbox, purged as soon as their billing is settled",
               "args": [
                 {
                   "name": "input",
@@ -75528,7 +75540,7 @@
             },
             {
               "name": "attributedUsage",
-              "description": "Query the attributed usage of one tree level of an active subscription",
+              "description": "Query the attributed usage of one tree level of an active or terminated subscription",
               "args": [
                 {
                   "name": "filters",
@@ -75584,7 +75596,7 @@
                 },
                 {
                   "name": "fromDatetime",
-                  "description": "Defaults to the current billing period",
+                  "description": "Defaults to the current billing period, or to the last one of a terminated subscription",
                   "type": {
                     "kind": "SCALAR",
                     "name": "ISO8601DateTime",
@@ -75596,7 +75608,7 @@
                 },
                 {
                   "name": "toDatetime",
-                  "description": "Defaults to the current billing period",
+                  "description": "Defaults to the current billing period, or to the last one of a terminated subscription",
                   "type": {
                     "kind": "SCALAR",
                     "name": "ISO8601DateTime",
@@ -77011,6 +77023,18 @@
                   "defaultValue": null,
                   "isDeprecated": false,
                   "deprecationReason": null
+                },
+                {
+                  "name": "searchTerm",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
                 }
               ],
               "type": {
@@ -77164,6 +77188,18 @@
                   "type": {
                     "kind": "SCALAR",
                     "name": "Int",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
+                  "name": "searchTerm",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
                     "ofType": null
                   },
                   "defaultValue": null,
@@ -83060,6 +83096,18 @@
                   "type": {
                     "kind": "SCALAR",
                     "name": "Int",
+                    "ofType": null
+                  },
+                  "defaultValue": null,
+                  "isDeprecated": false,
+                  "deprecationReason": null
+                },
+                {
+                  "name": "searchTerm",
+                  "description": null,
+                  "type": {
+                    "kind": "SCALAR",
+                    "name": "String",
                     "ofType": null
                   },
                   "defaultValue": null,
@@ -100282,6 +100330,18 @@
               "type": {
                 "kind": "SCALAR",
                 "name": "String",
+                "ofType": null
+              },
+              "defaultValue": null,
+              "isDeprecated": false,
+              "deprecationReason": null
+            },
+            {
+              "name": "syncFromPlan",
+              "description": null,
+              "type": {
+                "kind": "SCALAR",
+                "name": "Boolean",
                 "ofType": null
               },
               "defaultValue": null,

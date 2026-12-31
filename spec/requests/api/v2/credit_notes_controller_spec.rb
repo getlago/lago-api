@@ -12,7 +12,8 @@ RSpec.describe Api::V2::CreditNotesController do
 
   before { organization.enable_feature_flag!(:product_catalog) }
 
-  it_behaves_like "a contract credit note with a wallet adjustment", "/api/v2/credit_notes"
+  it_behaves_like "a contract credit note with a wallet adjustment", "/api/v2/credit_notes",
+    adjustment_key: :wallet_credits_before_tax_adjustment_amount_cents
 
   describe "GET /api/v2/credit_notes/:id" do
     subject(:request) { get_with_token(organization, "/api/v2/credit_notes/#{credit_note.id}") }
@@ -556,8 +557,10 @@ RSpec.describe Api::V2::CreditNotesController do
         subject
 
         expect(response).to have_http_status(:success)
-        expect(json[:estimated_credit_note][:lago_invoice_id]).to eq(invoice.id)
-        expect(json[:estimated_credit_note][:items].first[:amount_cents]).to eq(50)
+        estimate = json[:estimated_credit_note]
+        expect(estimate).to include(lago_invoice_id: invoice.id, wallet_credits_before_tax_adjustment_amount_cents: 0)
+        expect(estimate).not_to have_key(:wallet_credit_before_tax_adjustment_amount_cents)
+        expect(estimate[:items].first[:amount_cents]).to eq(50)
       end
 
       context "when the product catalog flag is disabled" do

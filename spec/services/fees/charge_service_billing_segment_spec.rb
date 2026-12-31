@@ -608,7 +608,6 @@ RSpec.describe Fees::ChargeService do
   end
 
   describe "recurring aggregation snapshots" do
-    let(:organization) { create(:organization, feature_flags: ["recurring_aggregation_snapshots"]) }
     let(:billable_metric) { create(:sum_billable_metric, :recurring, organization:, field_name: "value") }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:, effective_date: Date.new(2026, 8, 1)) }
     let(:snapshots) { ContractRecurringAggregationSnapshot.where(contract:, product:) }
@@ -770,7 +769,7 @@ RSpec.describe Fees::ChargeService do
     end
 
     context "with a weighted sum cached aggregation closing an earlier period, snapshots off" do
-      let(:organization) { create(:organization) }
+      let(:organization) { create(:organization, feature_flags: ["skip_recurring_aggregation_snapshots"]) }
       let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "value") }
 
       def close_month(card, month_start)
@@ -810,7 +809,6 @@ RSpec.describe Fees::ChargeService do
     end
 
     context "with a snapshot of the previous segment" do
-      let(:organization) { create(:organization, feature_flags: %w[recurring_aggregation_snapshots persisted_recurring_values]) }
       let(:previous_watermark) { watermark - 30.seconds } # after both events were ingested
       let(:previous_priced_ids) { [] }
       let(:previous_to_datetime) { BillingSegment.inclusive_end(billing_segment.started_at) }
