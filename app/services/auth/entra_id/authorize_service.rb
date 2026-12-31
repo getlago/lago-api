@@ -10,7 +10,6 @@ module Auth
       def initialize(email:, invite_token: nil)
         @email = email
         @invite_token = invite_token
-        initialize_state
 
         super
       end
@@ -18,6 +17,7 @@ module Auth
       def call
         check_invite(email) if invite_token.present?
         check_entra_id_integration(email)
+        store_sso_state(state, email:)
 
         params = {
           client_id: result.entra_id_integration.client_id,
@@ -42,10 +42,6 @@ module Auth
       private
 
       attr_reader :email, :invite_token
-
-      def initialize_state
-        Rails.cache.write(state, email, expires_in: 90.seconds)
-      end
 
       def state
         @state ||= SecureRandom.uuid

@@ -4,6 +4,7 @@ module Auth
   module EntraId
     class BaseService < BaseService
       include Auth::SsoIntegrationChecks
+      include Auth::SsoProviderRequests
 
       # Microsoft's OIDC userinfo endpoint. Azure AD exposes userinfo through
       # Microsoft Graph (not the tenant login host), so it is the same for every
@@ -20,10 +21,7 @@ module Auth
       def check_state
         raise ValidationError, "state_not_found" unless valid_state_format?
 
-        value = Rails.cache.read(state)
-        Rails.cache.delete(state)
-
-        result.email = sso_state_email(value) || raise(ValidationError, "state_not_found")
+        result.email = consume_sso_state(state) || raise(ValidationError, "state_not_found")
       end
 
       def check_entra_id_integration(email)
@@ -36,6 +34,7 @@ module Auth
           ::Integrations::EntraIdIntegration.with_domain(email_domain).order(:created_at).first
 
         raise ValidationError, "domain_not_configured" if entra_id_integration.blank?
+        raise ValidationError, "state_not_found" unless sso_state_issued_for?(entra_id_integration)
 
         result.entra_id_integration = entra_id_integration
       end
@@ -67,11 +66,14 @@ module Auth
           scope: "openid profile email"
         }
 
+        params[:code_verifier] = sso_code_verifier if sso_code_verifier
+
         token_client = LagoHttpClient::Client.new(
           "https://#{result.entra_id_integration.host}/#{result.entra_id_integration.tenant_id}/oauth2/v2.0/token",
           block_private_addresses: true
         )
-        response = token_client.post_url_encoded(params, {})
+        response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
+          raise(ValidationError, "entra_id_request_error")
         result.entra_id_access_token = response["access_token"]
       end
 
@@ -82,7 +84,8 @@ module Auth
       def check_userinfo(email)
         userinfo_client = LagoHttpClient::Client.new(MICROSOFT_GRAPH_USERINFO_URL)
         userinfo_headers = {"Authorization" => "Bearer #{result.entra_id_access_token}"}
-        response = userinfo_client.get(headers: userinfo_headers)
+        response = sso_provider_request("userinfo") { userinfo_client.get(headers: userinfo_headers) } ||
+          raise(ValidationError, "entra_id_request_error")
 
         response_email = response["email"] || response["preferred_username"]
         raise ValidationError, "entra_id_userinfo_error" unless response_email&.casecmp?(email)

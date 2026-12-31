@@ -4,6 +4,7 @@ module Auth
   module Okta
     class BaseService < BaseService
       include Auth::SsoIntegrationChecks
+      include Auth::SsoProviderRequests
 
       private
 
@@ -14,10 +15,7 @@ module Auth
       def check_state
         raise ValidationError, "state_not_found" unless valid_state_format?
 
-        value = Rails.cache.read(state)
-        Rails.cache.delete(state)
-
-        result.email = sso_state_email(value) || raise(ValidationError, "state_not_found")
+        result.email = consume_sso_state(state) || raise(ValidationError, "state_not_found")
       end
 
       def check_okta_integration(email)
@@ -28,6 +26,7 @@ module Auth
           .first
 
         raise ValidationError, "domain_not_configured" if okta_integration.blank?
+        raise ValidationError, "state_not_found" unless sso_state_issued_for?(okta_integration)
 
         result.okta_integration = okta_integration
       end
@@ -58,8 +57,11 @@ module Auth
           redirect_uri: "#{Rails.application.config.lago_front_url}/auth/okta/callback"
         }
 
+        params[:code_verifier] = sso_code_verifier if sso_code_verifier
+
         token_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/token", block_private_addresses: true)
-        response = token_client.post_url_encoded(params, {})
+        response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
+          raise(ValidationError, "okta_request_error")
         result.okta_access_token = response["access_token"]
       end
 
@@ -67,7 +69,8 @@ module Auth
       def check_userinfo(email)
         userinfo_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/userinfo", block_private_addresses: true)
         userinfo_headers = {"Authorization" => "Bearer #{result.okta_access_token}"}
-        response = userinfo_client.get(headers: userinfo_headers)
+        response = sso_provider_request("userinfo") { userinfo_client.get(headers: userinfo_headers) } ||
+          raise(ValidationError, "okta_request_error")
 
         raise ValidationError, "okta_userinfo_error" unless response["email"]&.casecmp?(email)
 

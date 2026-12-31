@@ -23,11 +23,15 @@ RSpec.describe Auth::Okta::AuthorizeService do
     context "when caching the state" do
       before { allow(Rails.cache).to receive(:write).and_call_original }
 
-      it "caches the bare email under the state for 90 seconds" do
+      it "caches the email and the integration id in a Hash under the state for 90 seconds" do
         result = service.call
         state = Rack::Utils.parse_query(URI.parse(result.url).query)["state"]
 
-        expect(Rails.cache).to have_received(:write).with(state, email, expires_in: 90.seconds)
+        expect(Rails.cache).to have_received(:write).with(
+          state,
+          {"email" => email, "integration_id" => okta_integration.id},
+          expires_in: 90.seconds
+        )
       end
     end
 
@@ -39,6 +43,14 @@ RSpec.describe Auth::Okta::AuthorizeService do
 
         expect(result).not_to be_success
         expect(result.error.messages.values.flatten).to include("domain_not_configured")
+      end
+
+      it "does not cache the state" do
+        allow(Rails.cache).to receive(:write).and_call_original
+
+        service.call
+
+        expect(Rails.cache).not_to have_received(:write)
       end
     end
 
@@ -64,6 +76,14 @@ RSpec.describe Auth::Okta::AuthorizeService do
           expect(result).not_to be_success
           expect(result.error.messages.values.flatten).to include("invite_email_mismatch")
         end
+
+        it "does not cache the state" do
+          allow(Rails.cache).to receive(:write).and_call_original
+
+          service.call
+
+          expect(Rails.cache).not_to have_received(:write)
+        end
       end
 
       context "when pending invite does not exists" do
@@ -74,6 +94,14 @@ RSpec.describe Auth::Okta::AuthorizeService do
 
           expect(result).not_to be_success
           expect(result.error.messages.values.flatten).to include("invite_not_found")
+        end
+
+        it "does not cache the state" do
+          allow(Rails.cache).to receive(:write).and_call_original
+
+          service.call
+
+          expect(Rails.cache).not_to have_received(:write)
         end
       end
     end

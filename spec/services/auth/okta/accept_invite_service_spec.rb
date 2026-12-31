@@ -117,6 +117,53 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
         expect(decoded["sso_organization_id"]).to eq(okta_integration.organization_id)
         expect(decoded["sso_issuer"]).to eq(okta_integration.sso_issuer)
       end
+
+      context "when the state has no integration_id" do
+        let(:cached_state) { {"email" => "foo@bar.com"} }
+
+        it "accepts the invite" do
+          result = service.call
+
+          expect(result).to be_success
+          expect(result.user.email).to eq("foo@bar.com")
+          expect(invite.reload).to be_accepted
+        end
+      end
+
+      context "when the state was issued for another integration" do
+        let(:cached_state) { {"email" => "foo@bar.com", "integration_id" => create(:okta_integration, domain: "other.com").id} }
+
+        it "returns state_not_found without calling the identity provider" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+          expect(lago_http_client).not_to have_received(:post_url_encoded)
+          expect(lago_http_client).not_to have_received(:get)
+          expect(Rails.cache.exist?(state)).to be(false)
+          expect(invite.reload).to be_pending
+        end
+      end
+
+      context "when the state was issued by the Entra ID authorize service" do
+        let(:state) { Rack::Utils.parse_query(URI.parse(authorize_result.url).query)["state"] }
+        let(:authorize_result) do
+          create(:entra_id_integration, domain: "bar.com")
+          Auth::EntraId::AuthorizeService.call(email: "foo@bar.com", invite_token:)
+        end
+        let(:cached_state) { Rails.cache.read(state) }
+
+        it "returns state_not_found without calling the identity provider" do
+          result = service.call
+
+          expect(result).not_to be_success
+          expect(result.error.messages).to eq({base: ["state_not_found"]})
+          expect(lago_http_client).not_to have_received(:post_url_encoded)
+          expect(lago_http_client).not_to have_received(:get)
+          expect(Rails.cache.exist?(state)).to be(false)
+          expect(invite.reload).to be_pending
+        end
+      end
     end
 
     context "when the state was already used" do
@@ -141,6 +188,67 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
 
           expect(result).not_to be_success
           expect(result.error.messages).to eq({base: ["state_not_found"]})
+        end
+      end
+    end
+
+    context "when another callback deletes the state after this one read it" do
+      before do
+        allow(Rails.cache).to receive(:delete).and_call_original
+        allow(Rails.cache).to receive(:delete).with(state).and_return(false)
+      end
+
+      it "returns state_not_found without calling the identity provider and keeps the invite pending" do
+        result = service.call
+
+        expect(result).not_to be_success
+        expect(result.error.messages).to eq({base: ["state_not_found"]})
+        expect(lago_http_client).not_to have_received(:post_url_encoded)
+        expect(lago_http_client).not_to have_received(:get)
+        expect(invite.reload).to be_pending
+      end
+    end
+
+    context "when two callbacks read the same state" do
+      before do
+        allow(Rails.cache).to receive(:read).and_call_original
+        allow(Rails.cache).to receive(:read).with(state).and_return(cached_state)
+      end
+
+      it "completes one acceptance and refuses the other" do
+        first_result = service.call
+        second_result = described_class.call(invite_token:, code:, state:)
+
+        expect(first_result).to be_success
+        expect(second_result).not_to be_success
+        expect(second_result.error.messages).to eq({base: ["state_not_found"]})
+        expect(lago_http_client).to have_received(:post_url_encoded).once
+      end
+    end
+
+    context "when the state holds a code_verifier" do
+      let(:cached_state) { {"email" => "foo@bar.com", "code_verifier" => "v" * 43} }
+
+      it "sends it in the token request" do
+        expect(service.call).to be_success
+        expect(lago_http_client).to have_received(:post_url_encoded).with(hash_including(code_verifier: "v" * 43), {})
+      end
+    end
+
+    context "when the state holds no usable code_verifier" do
+      [
+        ["a bare email", "foo@bar.com"],
+        ["a Hash without the key", {"email" => "foo@bar.com"}],
+        ["a blank code_verifier", {"email" => "foo@bar.com", "code_verifier" => ""}],
+        ["a non-String code_verifier", {"email" => "foo@bar.com", "code_verifier" => 1}]
+      ].each do |description, payload|
+        context "with #{description}" do
+          let(:cached_state) { payload }
+
+          it "accepts the invite without a code_verifier in the token request" do
+            expect(service.call).to be_success
+            expect(lago_http_client).to have_received(:post_url_encoded).with(hash_excluding(:code_verifier), {})
+          end
         end
       end
     end
@@ -325,6 +433,67 @@ RSpec.describe Auth::Okta::AcceptInviteService, :premium, cache: :memory do
         expect(result.user).to eq(user)
         expect(invite.reload).to be_accepted
         expect(user.memberships.active.where(organization:)).to exist
+      end
+    end
+
+    context "when a request to the identity provider fails" do
+      before { allow(Rails.logger).to receive(:warn) }
+
+      def provider_failure_log(endpoint, status: nil, provider_error_code: nil, error_class: nil)
+        {
+          message: "The request to the SSO provider failed",
+          event: "sso_provider_request_failed",
+          integration_id: okta_integration.id,
+          organization_id: okta_integration.organization_id,
+          endpoint:,
+          status:,
+          provider_error_code:,
+          error_class:
+        }.to_json
+      end
+
+      {"token" => :post_url_encoded, "userinfo" => :get}.each do |endpoint, request_method|
+        {
+          "an HTTP error" => [
+            LagoHttpClient::HttpError.new("400", {error: "invalid_grant"}.to_json, URI("https://idp.example.com")),
+            {status: "400", provider_error_code: "invalid_grant"}
+          ],
+          "a timeout" => [Net::ReadTimeout.new, {error_class: "Net::ReadTimeout"}],
+          "a DNS error" => [SocketError.new("getaddrinfo"), {error_class: "SocketError"}],
+          "a TLS error" => [OpenSSL::SSL::SSLError.new("handshake"), {error_class: "OpenSSL::SSL::SSLError"}],
+          "an unparsable response" => [JSON::ParserError.new("foo@bar.com"), {error_class: "JSON::ParserError"}],
+          "a blocked address" => [
+            LagoHttpClient::BlockedAddressError.new("idp.example.com"),
+            {error_class: "LagoHttpClient::BlockedAddressError"}
+          ]
+        }.each do |description, (error, logged_fields)|
+          it "returns the request error, logs one warning and keeps the invite pending with #{description} on the #{endpoint} request" do
+            allow(lago_http_client).to receive(request_method).and_raise(error)
+
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages[:base]).to eq(["okta_request_error"])
+            expect(Rails.logger).to have_received(:warn).once.with(provider_failure_log(endpoint, **logged_fields))
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect(invite.reload).to be_pending
+          end
+        end
+
+        [[], nil, "foo@bar.com", 42].each do |response|
+          it "returns the request error, logs one warning and keeps the invite pending when the #{endpoint} response is #{response.inspect}" do
+            allow(lago_http_client).to receive(request_method).and_return(response)
+
+            result = service.call
+
+            expect(result).not_to be_success
+            expect(result.error.messages[:base]).to eq(["okta_request_error"])
+            expect(Rails.logger).to have_received(:warn).once
+              .with(provider_failure_log(endpoint, error_class: "JSON::ParserError"))
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect(invite.reload).to be_pending
+          end
+        end
       end
     end
   end
