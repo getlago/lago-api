@@ -36,9 +36,9 @@ module Events
           windows = target_filter.precedence_windows(filter)
           next (child if (target_filter.filter_precedence(filter) <=> selected_precedence).negative?) unless windows
 
-          # A filter whose rank changes inside the window only takes precedence over the events of the
-          # parts where it ranks first.
-          preceding = windows.filter_map { |from, to, precedence| [from, to] if (precedence <=> selected_precedence).negative? }
+          # When a rank changes inside the window, the filter only takes precedence over the events of
+          # the parts where it ranks before the selected one.
+          preceding = windows.filter_map { |from, to, precedence, selected| [from, to] if (precedence <=> selected).negative? }
           next child if preceding.size == windows.size
 
           IgnoredFilter.within(child, preceding) if preceding.any?

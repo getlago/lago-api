@@ -3819,7 +3819,8 @@ CREATE TABLE public.contract_rate_cards (
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
     billing_scope public.contract_rate_card_billing_scope DEFAULT 'cycle'::public.contract_rate_card_billing_scope NOT NULL,
-    billing_timezone character varying
+    billing_timezone character varying,
+    added_to_active_contract_at timestamp(6) without time zone
 );
 
 
@@ -7214,7 +7215,8 @@ CREATE TABLE public.organization_deletion_requests (
     deleted_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL
+    versions_cursors jsonb DEFAULT '{}'::jsonb NOT NULL,
+    refund_hold_waived_at timestamp(6) without time zone
 );
 
 
@@ -20241,6 +20243,7 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261230101329'),
 ('20261230092438'),
 ('20261228160000'),
 ('20261223170512'),
@@ -20253,6 +20256,7 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20261218101148'),
 ('20261217122606'),
 ('20261216173449'),
+('20261216171733'),
 ('20261216164422'),
 ('20261216164401'),
 ('20261216164018'),

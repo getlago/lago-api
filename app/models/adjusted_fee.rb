@@ -43,6 +43,12 @@ class AdjustedFee < ApplicationRecord
       .where("(properties->>'charges_to_datetime')::timestamptz = ?", boundaries.charges_to_datetime&.iso8601(3))
   }
 
+  scope :matching_fixed_charge_boundaries, ->(from_datetime:, to_datetime:) {
+    where(fee_type: :fixed_charge)
+      .where("(properties->>'fixed_charges_from_datetime')::timestamptz = ?", from_datetime&.iso8601(3))
+      .where("(properties->>'fixed_charges_to_datetime')::timestamptz = ?", to_datetime&.iso8601(3))
+  }
+
   # Unparsable input keeps the zero price `.to_f` gave, including "NaN" and "Infinity", which `to_d` keeps.
   def self.parse_unit_precise_amount(value)
     parsed = value.to_s.to_d

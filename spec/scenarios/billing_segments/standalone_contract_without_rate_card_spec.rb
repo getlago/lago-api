@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# An active contract takes no rate card, so a contract without a plan waits for its first one, even past its start.
+# A contract without a plan waits for its first rate card, even past its start, then bills from that start.
 describe "A standalone contract waits for its first rate card" do
   let(:organization) { create(:organization, feature_flags: ["product_catalog"], webhook_url: nil) }
   let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR") }

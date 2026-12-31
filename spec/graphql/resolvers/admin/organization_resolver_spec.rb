@@ -93,14 +93,14 @@ RSpec.describe Resolvers::Admin::OrganizationResolver do
     let(:failed_at) { Time.zone.parse("2027-03-01T11:00:00Z") }
     let(:deletion_request) do
       create(:organization_deletion_request, organization_id: organization.id, status: :failed,
-        created_at: requested_at, purge_at: requested_at + 90.days, failed_at:,
+        created_at: requested_at, purge_at: requested_at, failed_at:,
         last_error: {"class" => "ActiveRecord::InvalidForeignKey", "table" => "fees"})
     end
     let(:expected_request) do
       {
         "id" => deletion_request.id,
         "status" => "failed",
-        "purgeAt" => "2027-03-01T10:00:00Z",
+        "purgeAt" => "2026-12-01T10:00:00Z",
         "requestedAt" => "2026-12-01T10:00:00Z",
         "purgedAt" => nil,
         "failedAt" => "2027-03-01T11:00:00Z",

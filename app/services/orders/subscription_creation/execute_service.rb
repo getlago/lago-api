@@ -3,8 +3,6 @@
 module Orders
   module SubscriptionCreation
     class ExecuteService < Orders::BaseExecuteService
-      CALENDAR_DATE = /\A\d{4}-\d{2}-\d{2}\z/
-
       private
 
       # Subscriptions come first: they settle the customer currency the coupons and wallets
@@ -90,7 +88,7 @@ module Orders
       # A string that only looks like a date is left alone for Subscriptions::ValidateService to
       # reject.
       def calendar_date(value)
-        return nil unless value.is_a?(String) && CALENDAR_DATE.match?(value)
+        return nil unless value.is_a?(String) && Regex::ISO8601_DATE.match?(value)
 
         Utils::Datetime.parse_iso8601_date(value)
       end

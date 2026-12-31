@@ -12,6 +12,11 @@ module Organizations
     # An incomplete subscription first: an active one whose next subscription is incomplete cannot be terminated.
     SUBSCRIPTION_STATUSES = %i[incomplete active pending].freeze
 
+    # Everything `call` ends, of any organization: what is left in it still has to be terminated.
+    def self.live_billing
+      [Subscription.where(status: SUBSCRIPTION_STATUSES), Contract.live, Wallet.active]
+    end
+
     def initialize(organization:)
       @organization = organization
       @failures = []

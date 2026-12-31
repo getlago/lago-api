@@ -760,3 +760,47 @@ RSpec.describe Customers::RefreshWalletJob, transaction: false do
     end
   end
 end
+
+# In its own group: the `before_all` transaction above would hide the customer from the editor thread.
+RSpec.describe Customers::RefreshWalletJob, transaction: false do
+  context "when an address edit commits only after the refusal" do
+    let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+    let(:wallet) { create(:wallet, customer:) }
+    let(:saved) { Queue.new }
+    let(:editor) do
+      Thread.new do
+        ApplicationRecord.connection_pool.with_connection do |connection|
+          ApplicationRecord.transaction do
+            Customer.find(customer.id).update!(city: "Lyon")
+            saved << true
+            100.times { job_waiting?(connection) ? break : sleep(0.02) }
+          end
+        end
+      end
+    end
+
+    before do
+      wallet
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        editor
+        saved.pop(timeout: 5)
+        Customers::RefreshWalletsService::Result.new
+          .validation_failure!(errors: {tax_error: ["validation: customer.country: Invalid value"]})
+          .raise_if_error!
+      end
+    end
+
+    def job_waiting?(connection)
+      connection.select_value("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").positive?
+    end
+
+    it "waits for the edit, records no tax error and flags the customer" do
+      described_class.perform_now(customer, wallet_ids: [wallet.id])
+      editor.join(5)
+
+      expect(customer.reload.city).to eq("Lyon")
+      expect(customer.error_details.count).to eq(0)
+      expect(customer.awaiting_wallet_refresh).to be(true)
+    end
+  end
+end

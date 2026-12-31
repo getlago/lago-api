@@ -29,7 +29,7 @@ RSpec.describe Contracts::ActivateService do
   context "without a plan" do
     let(:catalog_plan) { nil }
 
-    it "leaves it pending without any rate card, as an active contract takes none" do
+    it "leaves it pending without any rate card" do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result).to be_success
       expect(result.contract).to eq(contract)
@@ -408,8 +408,8 @@ RSpec.describe Contracts::ActivateService do
         :contract_rate_card,
         organization:,
         contract:,
-        effective_date: Date.new(2026, 10, 15),
-        billing_anchor_date: Date.new(2026, 10, 15)
+        effective_date: Date.new(2026, 9, 15),
+        billing_anchor_date: Date.new(2026, 9, 15)
       )
     end
     let(:anchored_card) do
@@ -417,7 +417,7 @@ RSpec.describe Contracts::ActivateService do
         :contract_rate_card,
         organization:,
         contract:,
-        effective_date: Date.new(2026, 10, 15),
+        effective_date: Date.new(2026, 9, 15),
         billing_anchor_date: Date.new(2026, 10, 1)
       )
     end
@@ -431,10 +431,15 @@ RSpec.describe Contracts::ActivateService do
       )
     end
 
+    let(:dated_card) do
+      create(:contract_rate_card, organization:, contract:, billing_timezone: "UTC", effective_date: Date.new(2026, 10, 15), billing_anchor_date: Date.new(2026, 9, 30))
+    end
+
     before do
       inherited_card
       anchored_card
       current_card
+      dated_card
     end
 
     it "starts them with the contract, keeping an anchor set on a card" do
@@ -448,6 +453,12 @@ RSpec.describe Contracts::ActivateService do
       result
 
       expect(current_card.reload).to have_attributes(effective_date: Date.new(2026, 9, 30), billing_anchor_date: Date.new(2026, 9, 20))
+    end
+
+    it "keeps the date of a card starting after the contract" do
+      result
+
+      expect(dated_card.reload.effective_date).to eq(Date.new(2026, 10, 15))
     end
 
     context "when the stale cards are priced" do

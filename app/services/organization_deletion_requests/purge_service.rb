@@ -3,9 +3,9 @@
 module OrganizationDeletionRequests
   # Runs one slice of the purge of a due deletion request, for OrganizationDeletionRequests::PurgeJob.
   #
-  # A pending request starts once its `purge_at` has passed, unless an invoice of the organization or its sandbox is
-  # still generating or a payment is pending: it then stays pending with the reason in `last_error`, and the hourly
-  # clock tries again, until HOLD_LIMIT after `purge_at`, when the request fails with that reason. A started request
+  # A pending request starts once its `purge_at` has passed, unless the billing of the organization or its sandbox is
+  # not settled (`OrganizationDeletionRequest#hold_reason`): it then stays pending with the reason in `last_error`, and the hourly
+  # clock tries again, until the limit of that reason (`#hold_limit_passed?`), when the request fails with it. A started request
   # disconnects what Lago keeps outside its database before any row is deleted, then purges the sandbox, then the
   # production, for at most `time_budget` per call; `resume` tells the job to run again. The transaction that deletes
   # the production row also marks the request purged. A run that finds another one purging the organization leaves
@@ -18,7 +18,6 @@ module OrganizationDeletionRequests
     Result = BaseResult[:deletion_request, :resume]
 
     TIME_BUDGET = 5.minutes
-    HOLD_LIMIT = 7.days
     MAX_TEMPORARY_FAILURES = 5
     # Errors a later run can get past: provider outages, timeouts and lock waits. An error with an HTTP status counts
     # only for a 429 or a 5xx.
@@ -74,7 +73,7 @@ module OrganizationDeletionRequests
         next false if deletion_request.purge_at.future?
 
         if (reason = deletion_request.hold_reason)
-          if Time.current >= deletion_request.purge_at + HOLD_LIMIT
+          if deletion_request.hold_limit_passed?(reason)
             mark_failed("reason" => reason)
           else
             hold(reason)

@@ -1622,6 +1622,27 @@ RSpec.describe Fee do
     end
   end
 
+  describe "#build_presentation_breakdowns" do
+    let(:fee) { build(:charge_fee, organization:) }
+    let(:organization_id) { SecureRandom.uuid }
+
+    it "builds one unsaved record per breakdown with the given organization" do
+      fee.build_presentation_breakdowns(
+        [
+          {groups: {"region" => "eu"}, value: BigDecimal("2.5")},
+          {groups: {"region" => nil}, value: BigDecimal(3)}
+        ],
+        organization_id:
+      )
+
+      expect(fee.presentation_breakdowns).to all(be_new_record)
+      expect(fee.presentation_breakdowns.map { [it.presentation_by, it.units, it.organization_id] }).to eq([
+        [{"region" => "eu"}, 2.5, organization_id],
+        [{"region" => nil}, 3, organization_id]
+      ])
+    end
+  end
+
   describe "#basic_rate_percentage?" do
     let(:fee) { create(:fee, fee_type: :charge, charge:, amount_cents: 1000, total_aggregated_units: 1) }
     let(:charge) { create(:standard_charge) }

@@ -32,7 +32,7 @@ RSpec.describe Mutations::Admin::RequestOrganizationDeletion do
       "id" => organization.id,
       "deletionRequest" => {
         "status" => "pending",
-        "purgeAt" => 90.days.from_now.iso8601,
+        "purgeAt" => Time.current.iso8601,
         "requestedAt" => Time.current.iso8601,
         "purgedAt" => nil,
         "failedAt" => nil,

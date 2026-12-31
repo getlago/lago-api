@@ -61,8 +61,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       expect(deletion_request.last_error).to eq("reason" => "payment_pending")
     end
 
-    context "when it has held the request for 6 days" do
-      let(:purge_at) { 6.days.ago }
+    context "when it has held the request for 29 days" do
+      let(:purge_at) { 29.days.ago }
 
       it "still holds it" do
         expect(result.resume).to be(false)
@@ -71,8 +71,8 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
       end
     end
 
-    context "when it has held the request for 7 days" do
-      let(:purge_at) { 7.days.ago }
+    context "when it has held the request for 30 days" do
+      let(:purge_at) { 30.days.ago }
 
       it "fails the request with the reason and alerts, before deleting anything" do
         freeze_time do
@@ -87,6 +87,18 @@ RSpec.describe OrganizationDeletionRequests::PurgeService do
         expect(Customer.exists?(customer.id)).to be(true)
         expect(OrganizationDeletionRequests::NotifyJob).to have_been_enqueued.with(deletion_request.id, "failed")
       end
+    end
+  end
+
+  context "when an invoice still generating has held the request for 7 days" do
+    let(:purge_at) { 7.days.ago }
+
+    before { create(:invoice, organization:, status: :generating) }
+
+    it "fails the request with the reason" do
+      expect(result.resume).to be(false)
+      expect(deletion_request.reload).to be_failed
+      expect(deletion_request.last_error).to eq("reason" => "invoice_generating")
     end
   end
 
