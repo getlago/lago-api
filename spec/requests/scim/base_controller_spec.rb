@@ -451,6 +451,14 @@ RSpec.describe Scim::BaseController do
         )
       end
 
+      it "removes the nulls of an array, like Rails, and keeps the others" do
+        body = '{"emails": [null], "phones": [{"value": null}, null], "title": null, "name": {"givenName": null}}'
+
+        expect(params_seen_by_action(body, content_type: "application/scim+json")).to include(
+          "emails" => [], "phones" => [{"value" => nil}], "title" => nil, "name" => {"givenName" => nil}
+        )
+      end
+
       it "strips the null bytes of the body" do
         body = '{"userName": "a\u0000b"}'
 

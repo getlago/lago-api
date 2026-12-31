@@ -48,7 +48,8 @@ module Scim
         body = parse_json_object(request.raw_post)
         return render_invalid_syntax unless body
 
-        request.request_parameters = body.with_indifferent_access
+        # Like Rails, it removes the nulls of the arrays, so an action never reads a nil item.
+        request.request_parameters = ActionDispatch::ParamBuilder.from_hash(body)
         # Both are memoized without the body. Rails merges the path parameters last, so they win over body keys.
         request.delete_header("action_dispatch.request.parameters")
         self.params = nil
