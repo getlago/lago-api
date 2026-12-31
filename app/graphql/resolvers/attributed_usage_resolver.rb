@@ -9,14 +9,14 @@ module Resolvers
 
     QUERY_LIMIT_ERRORS = %w[too_many_groups query_timeout memory_limit_exceeded].freeze
 
-    description "Query the attributed usage of one tree level of an active subscription"
+    description "Query the attributed usage of one tree level of an active or terminated subscription"
 
     argument :filters, [Types::AttributedUsage::FilterInput], required: false
     argument :group_by, String, required: true, description: "Code of the usage attribution type to list"
     argument :subscription_id, ID, required: true
 
-    argument :from_datetime, GraphQL::Types::ISO8601DateTime, required: false, description: "Defaults to the current billing period"
-    argument :to_datetime, GraphQL::Types::ISO8601DateTime, required: false, description: "Defaults to the current billing period"
+    argument :from_datetime, GraphQL::Types::ISO8601DateTime, required: false, description: "Defaults to the current billing period, or to the last one of a terminated subscription"
+    argument :to_datetime, GraphQL::Types::ISO8601DateTime, required: false, description: "Defaults to the current billing period, or to the last one of a terminated subscription"
 
     argument :basis, Types::AttributedUsage::BasisEnum, required: false
     argument :charge_ids, [ID], required: false, description: "Defaults to every charge of the plan"
@@ -31,7 +31,7 @@ module Resolvers
 
     def resolve(subscription_id:, group_by:, filters: [], from_datetime: nil, to_datetime: nil, basis: "units",
       charge_ids: nil, split_charge_id: nil, split_filters_offset: 0, limit: UsageAttributions::QueryService::DEFAULT_LIMIT, page: 1, search_term: nil)
-      subscription = current_organization.subscriptions.active.find_by(id: subscription_id)
+      subscription = current_organization.subscriptions.where(status: [:active, :terminated]).find_by(id: subscription_id)
       return not_found_error(resource: "subscription") unless subscription
       return validation_error(messages: {page: ["value_is_out_of_range"]}) unless page.positive?
 

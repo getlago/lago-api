@@ -66,8 +66,7 @@ RSpec.describe Organizations::CreateWithInviteService do
       sandbox = result.sandbox_organization
 
       flags = %w[
-        product_catalog charge_filters_single_scan incremental_charge_cache persisted_recurring_values
-        recurring_aggregation_snapshots usage_prefilter_incremental order_forms
+        product_catalog charge_filters_single_scan incremental_charge_cache usage_prefilter_incremental order_forms
       ]
       expect([production, sandbox].map { [it.name, it.environment, it.document_numbering, it.feature_flags] }).to eq([
         ["Hooli", "production", "per_customer", flags],

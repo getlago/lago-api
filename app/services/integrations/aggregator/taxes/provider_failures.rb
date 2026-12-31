@@ -5,11 +5,21 @@ module Integrations
     module Taxes
       # Turns the transient errors a tax provider call raises into the failure a request answers with.
       # The tax jobs retry on these errors instead, which a request cannot wait for.
+      # It also tells the wallet refresh jobs when a refusal is about the customer's address.
       module ProviderFailures
         UNAVAILABLE_MESSAGE = "The tax provider is temporarily unavailable. Try again later."
 
         def self.errors
           [BaseService::ThrottlingError, *Integrations::Aggregator::BaseService.retryable_errors]
+        end
+
+        # True when the provider refused the customer's address. An address edit is the only change that deletes
+        # a customer tax error, so any other refusal must stay false: the wallet refreshes would never restart.
+        def self.customer_address_refused?(message)
+          message = message.to_s
+
+          message.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID) ||
+            message.match?(Integrations::Fonoa::Client::CUSTOMER_ADDRESS_REFUSED)
         end
 
         # request_limit: :third_party answers a request limit as any other provider failure, for

@@ -178,6 +178,55 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     end
   end
 
+  context "when the same add-on is added twice" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, currency:, fees:}}
+      )
+    end
+
+    let(:fees) do
+      Array.new(2) do
+        {
+          addOnId: add_on_first.id,
+          unitAmountCents: 1000,
+          units: 1,
+          fromDatetime: current_time.utc.iso8601(3),
+          toDatetime: current_time.utc.iso8601(3)
+        }
+      end
+    end
+
+    it "sends one line per fee" do
+      expect(result["errors"]).to be_nil
+      expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee.slice("item_id", "amount_cents") }).to eq(
+        [
+          {"item_id" => add_on_first.id, "amount_cents" => 1000},
+          {"item_id" => add_on_first.id, "amount_cents" => 1000}
+        ]
+      )
+    end
+
+    context "when the customer uses Avalara" do
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+
+      it "sends one line per fee" do
+        expect(result["errors"]).to be_nil
+        expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee.slice("item_id", "amount") }).to eq(
+          [
+            {"item_id" => add_on_first.id, "amount" => "10.0"},
+            {"item_id" => add_on_first.id, "amount" => "10.0"}
+          ]
+        )
+      end
+    end
+  end
+
   context "when no fee has an amount" do
     let(:fees) do
       [

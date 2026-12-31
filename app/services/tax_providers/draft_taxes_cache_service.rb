@@ -8,7 +8,10 @@ module TaxProviders
   #
   # The provider can change taxes on its own side (a new registration, an exemption certificate, a
   # rate update), which Lago can't see. The TTL bounds how long a draft can lag behind such a
-  # change. Finalized invoices never go through this cache.
+  # change.
+  #
+  # Some invoices are taxed with a draft call and keep those taxes once finalized, so they can lag
+  # too: gated subscription invoices, credit purchases and regenerated advance charges invoices.
   class DraftTaxesCacheService < CacheService
     DEFAULT_TTL = 1.day
 

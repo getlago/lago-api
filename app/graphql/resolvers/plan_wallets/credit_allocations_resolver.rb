@@ -16,17 +16,19 @@ module Resolvers
 
       argument :limit, Integer, required: false
       argument :page, Integer, required: false
+      argument :search_term, String, required: false
 
       type Types::CatalogWallets::CreditAllocations::Object.collection_type, null: false
 
-      def resolve(plan_wallet_id:, page: nil, limit: nil)
+      def resolve(plan_wallet_id:, page: nil, limit: nil, search_term: nil)
         plan_wallet = ::PlanWallet.where(organization: current_organization).find_by(id: plan_wallet_id)
 
         if plan_wallet
           ::PlanWalletCreditAllocationsQuery.call(
             organization: current_organization,
             filters: {plan_wallet_id: plan_wallet.id},
-            pagination: {page:, limit:}
+            pagination: {page:, limit:},
+            search_term:
           ).credit_allocations
         else
           not_found_error(resource: "plan_wallet")
