@@ -23,9 +23,7 @@ module Invoices
 
         applied_tax = invoice.applied_taxes.new(
           organization: invoice.organization,
-          tax_description: tax.type,
-          tax_code: tax.name.parameterize(separator: "_"),
-          tax_name: tax.name,
+          **tax.applied_tax_attributes,
           tax_rate: tax_rate,
           amount_currency: invoice.currency
         )
@@ -111,7 +109,7 @@ module Invoices
 
     def fetch_provider_taxes_result
       taxes_result = if invoice.draft? || invoice.advance_charges?
-        Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:)
+        TaxProviders.for_customer(invoice.customer).draft(invoice:)
       else
         Integrations::Aggregator::Taxes::Invoices::CreateService.call(invoice:)
       end

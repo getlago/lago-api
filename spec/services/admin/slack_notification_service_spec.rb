@@ -50,8 +50,7 @@ RSpec.describe Admin::SlackNotificationService do
 
       context "when a deletion was requested" do
         let(:deletion_request) do
-          create(:organization_deletion_request, organization_id: organization.id,
-            purge_at: Time.zone.parse("2027-03-11T10:00:00Z"))
+          create(:organization_deletion_request, organization_id: organization.id)
         end
         let(:audit_log) do
           create(:cs_admin_audit_log, organization:, action: :deletion_requested, feature_type: "organization",
@@ -59,13 +58,13 @@ RSpec.describe Admin::SlackNotificationService do
             reason: "The customer asked for the deletion of their data")
         end
 
-        it "gives the ids of the organization and the request, never its name, and the purge date" do
+        it "gives the ids of the organization and the request, never its name" do
           service.call
 
           expect(a_request(:post, webhook_url).with { |req|
             JSON.parse(req.body)["blocks"].first["text"]["text"] ==
               "[🗑️ Deletion requested] organization `#{organization.id}` (request `#{deletion_request.id}`) " \
-              "by admin@lago.com, purge on 2027-03-11, reason: \"The customer asked for the deletion of their data\""
+              "by admin@lago.com, purged once its billing is settled, reason: \"The customer asked for the deletion of their data\""
           }).to have_been_made.once
         end
 

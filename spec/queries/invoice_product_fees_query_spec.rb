@@ -176,11 +176,22 @@ RSpec.describe InvoiceProductFeesQuery do
     end
   end
 
-  context "with a contract without a name or a plan" do
-    before { product_fee(create(:contract, organization:, customer:, name: nil, catalog_plan: nil), wine, amount_cents: 1) }
+  context "with contracts without a name or a plan" do
+    # The lower id goes to Z-100, so an order on ids alone would list it first.
+    let(:z_contract) { create(:contract, organization:, customer:, name: nil, catalog_plan: nil, code: "Z-100", id: "00000000-0000-4000-8000-000000000001") }
+    let(:a_contract) { create(:contract, organization:, customer:, name: nil, catalog_plan: nil, code: "A-200", id: "ffffffff-ffff-4fff-bfff-fffffffffffe") }
 
-    it "lists it first, as the PDF does" do
-      expect(amounts.first).to eq(1)
+    before do
+      product_fee(z_contract, wine, amount_cents: 1)
+      product_fee(a_contract, wine, amount_cents: 2)
+    end
+
+    it "sorts them on their code, as the PDF does" do
+      expect(amounts).to eq([2, 3_001, 14_000, 10_000, 5_000, 6_000, 3_000, 6_001, 1])
+    end
+
+    it "lists the groups in the order of the product catalog tree" do
+      expect(fee_groups).to eq(tree_groups & fee_groups)
     end
   end
 

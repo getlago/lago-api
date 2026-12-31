@@ -39,6 +39,19 @@ RSpec.describe UsageMonitoring::ProcessContractActivityService, :premium do
     allow(Contracts::CurrentUsageService).to receive(:call!).and_call_original
   end
 
+  context "when the organization was deactivated after the activity was enqueued" do
+    include_context "with self-serve enabled"
+
+    before { organization.update!(activation_status: :deactivated, deactivation_reason: "payment_overdue", deactivated_at: Time.current) }
+
+    it "computes nothing and leaves the activity to the sweep" do
+      expect(result).to be_success
+
+      expect(Contracts::CurrentUsageService).not_to have_received(:call!)
+      expect(contract_activity.reload).to have_attributes(enqueued: false, enqueued_at: nil)
+    end
+  end
+
   # The start of a window, as the alert stores it in the customer's timezone
   def window(started_at, value)
     {"started_at" => Time.zone.parse(started_at).strftime("%Y-%m-%dT%H:%M:%S.%6N"), "value" => BigDecimal(value).to_s("F")}

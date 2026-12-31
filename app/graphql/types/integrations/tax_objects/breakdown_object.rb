@@ -19,7 +19,7 @@ module Types
         end
 
         def tax_code
-          @tax_code ||= object.name&.parameterize(separator: "_")
+          object.tax_code if object.name
         end
 
         def enumed_tax_code

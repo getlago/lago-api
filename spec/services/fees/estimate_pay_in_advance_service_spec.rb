@@ -97,6 +97,82 @@ RSpec.describe Fees::EstimatePayInAdvanceService do
       end
     end
 
+    context "when customer has a tax provider integration" do
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        create(
+          :netsuite_collection_mapping,
+          integration:,
+          mapping_type: :fallback_item,
+          settings: {external_id: "1", external_account_code: "11", external_name: ""}
+        )
+
+        # Answers every fee of the request with the fixture taxes: 990 cents at 10%.
+        stub_request(:post, endpoint).to_return do |request|
+          body = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")))
+          taxed_invoice = body["succeededInvoices"].first
+          provider_fee = taxed_invoice["fees"].first
+          taxed_invoice["fees"] = JSON.parse(request.body).dig("input", 0, "fees").map do |fee|
+            provider_fee.merge("item_key" => fee["item_key"], "item_id" => fee["item_id"])
+          end
+          {body: body.to_json}
+        end
+      end
+
+      it "applies the taxes of a draft tax call and records no transaction" do
+        result = estimate_service.call
+
+        expect(result).to be_success
+        expect(result.fees.sole).to have_attributes(taxes_amount_cents: 990, taxes_rate: 10.0)
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-ephemeral-transaction")))
+          .to have_been_made.once
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
+          .not_to have_been_made
+      end
+
+      context "when a terminated subscription of another customer has the same external id" do
+        let(:subscription) { create(:subscription, customer:, plan:, started_at: 1.year.ago, external_id: "sub_shared") }
+
+        before do
+          create(
+            :subscription,
+            :terminated,
+            customer: create(:customer, organization:),
+            plan:,
+            external_id: "sub_shared",
+            started_at: 2.years.ago,
+            terminated_at: 1.year.ago - 1.day
+          )
+          subscription
+        end
+
+        it "applies the taxes of the priced subscription's customer" do
+          result = estimate_service.call
+
+          expect(result).to be_success
+          expect(result.fees.sole).to have_attributes(taxes_amount_cents: 990, taxes_rate: 10.0)
+        end
+      end
+
+      context "when the charge is not invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: false, properties: {amount: "100"}) }
+
+        it "calls the draft tax action once" do
+          result = estimate_service.call
+
+          expect(result).to be_success
+          expect(result.fees.sole).to have_attributes(taxes_amount_cents: 990, taxes_rate: 10.0)
+          expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-ephemeral-transaction")))
+            .to have_been_made.once
+          expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
+            .not_to have_been_made
+        end
+      end
+    end
+
     context "when charge model is dynamic" do
       let(:billable_metric) { create(:sum_billable_metric, organization:, field_name: "value") }
       let(:charge) { create(:dynamic_charge, :pay_in_advance, plan:, billable_metric:) }

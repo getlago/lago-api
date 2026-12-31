@@ -47,9 +47,7 @@ module Fees
     def build_applied_tax(tax)
       Fee::AppliedTax.new(
         organization_id: fee.organization_id,
-        tax_description: tax.type,
-        tax_code: tax.name.parameterize(separator: "_"),
-        tax_name: tax.name,
+        **tax.applied_tax_attributes,
         tax_rate: tax.rate.to_f * 100,
         amount_currency: fee.amount_currency
       )

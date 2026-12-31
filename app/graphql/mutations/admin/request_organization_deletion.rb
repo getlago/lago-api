@@ -6,7 +6,7 @@ module Mutations
       include AuthenticableAdminUser
 
       graphql_name "AdminRequestOrganizationDeletion"
-      description "Requests the deletion of an organization and its sandbox, purged 90 days later"
+      description "Requests the deletion of an organization and its sandbox, purged as soon as their billing is settled"
 
       input_object_class Types::Admin::RequestOrganizationDeletionInput
       type Types::Admin::OrganizationType

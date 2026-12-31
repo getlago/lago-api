@@ -379,7 +379,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
 
     context "without a plan" do
-      let(:params) { super().except(:plan_code) }
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       it "gives the plan-less contract its own taxes" do
         expect(result).to be_success
@@ -478,11 +478,171 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
   context "without a plan" do
     let(:params) { super().except(:plan_code) }
 
-    it "creates a plan-less contract with no rate cards" do
-      expect { result }.to change(Contract, :count).by(1)
+    it "refuses a contract that would start active without any rate card" do
+      expect { result }.not_to change(Contract, :count)
+      expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+    end
 
-      expect(result.contract.catalog_plan).to be_nil
-      expect(result.contract.applied_rate_cards).to be_empty
+    context "with a past start" do
+      let(:params) { super().merge(started_at: 1.month.ago.iso8601) }
+
+      it "refuses it" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+      end
+    end
+
+    context "with a blank plan code" do
+      let(:params) { super().merge(plan_code: "") }
+
+      it "refuses it as when the plan is omitted" do
+        expect { result }.not_to change(Contract, :count)
+        expect(result.error.messages).to eq(status: ["value_is_mandatory"])
+      end
+    end
+
+    context "when it starts in the future" do
+      let(:params) { super().merge(started_at: 1.month.from_now.iso8601) }
+
+      it "creates a pending plan-less contract with no rate cards" do
+        expect { result }.to change(Contract, :count).by(1)
+
+        expect(result.contract).to be_pending
+        expect(result.contract.catalog_plan).to be_nil
+        expect(result.contract.applied_rate_cards).to be_empty
+      end
+    end
+
+    context "when created as a draft whose start has passed" do
+      let(:params) { super().merge(status: "draft", started_at: 1.month.ago.iso8601) }
+
+      it "creates a plan-less draft with no rate cards" do
+        expect { result }.to change(Contract, :count).by(1)
+
+        expect(result.contract).to be_draft
+        expect(result.contract.catalog_plan).to be_nil
+        expect(result.contract.applied_rate_cards).to be_empty
+      end
+    end
+  end
+
+  describe "sync_from_plan" do
+    let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
+    let(:plan_tax) { create(:tax, organization:, code: "plan_tax") }
+    let(:feature) { create(:feature, organization:) }
+
+    before do
+      plan_rate_card = create(:plan_rate_card, organization:, catalog_plan:, rate_card: create(:rate_card, organization:), units: 5)
+      create(:rate_phase, organization:, plan_rate_card:, position: 1, rate_override: create(:rate_override, organization:))
+      create(:plan_wallet, organization:, catalog_plan:, code: "ai_credits")
+      create(:plan_applied_tax, :catalog_plan, organization:, catalog_plan:, tax: plan_tax)
+      create(:entitlement, :catalog_plan, organization:, catalog_plan:, feature:)
+    end
+
+    [{}, {sync_from_plan: nil}, {sync_from_plan: true}, {sync_from_plan: "true"}].each do |sync_params|
+      context "with #{sync_params}" do
+        let(:params) { super().merge(sync_params) }
+
+        it "creates a contract that follows its plan, without a copy of its taxes and entitlements" do
+          expect(result).to be_success
+          expect(result.contract.reload.read_attribute(:sync_from_plan)).to be(true)
+          expect(result.contract).to have_attributes(synced_plan: catalog_plan, taxes: [], entitlements: [])
+        end
+      end
+    end
+
+    [false, "false"].each do |sync_from_plan|
+      context "with #{sync_from_plan.inspect}" do
+        let(:params) { super().merge(sync_from_plan:) }
+
+        it "creates a contract with its own copy of everything the plan has" do
+          expect(result).to be_success
+
+          contract = result.contract.reload
+          expect(contract).to have_attributes(catalog_plan:, sync_from_plan: false, synced_plan: nil, currency: catalog_plan.currency, taxes: [plan_tax])
+          expect(contract.applied_rate_cards.sole.terms.sole.units).to eq(5)
+          expect(contract.applied_rate_cards.sole.rate_phases.sole.rate_override).to be_present
+          expect(contract.wallets.sole.code).to eq("ai_credits")
+          expect(contract.entitlements.sole.feature).to eq(feature)
+        end
+      end
+    end
+
+    context "with false and tax codes" do
+      let(:contract_tax) { create(:tax, organization:) }
+      let(:params) { super().merge(sync_from_plan: false, tax_codes: [contract_tax.code]) }
+
+      it "gives the contract those taxes instead of the plan's" do
+        expect(result.contract.reload.taxes).to eq([contract_tax])
+      end
+
+      context "when they are empty" do
+        let(:params) { super().merge(tax_codes: []) }
+
+        it "creates the contract without taxes of its own" do
+          expect(result).to be_success
+          expect(result.contract.reload.taxes).to be_empty
+        end
+      end
+
+      context "when they are null" do
+        let(:params) { super().merge(tax_codes: nil) }
+
+        it "copies the plan's taxes" do
+          expect(result.contract.reload.taxes).to eq([plan_tax])
+        end
+      end
+    end
+
+    ["maybe", "", 1, []].each do |sync_from_plan|
+      context "with #{sync_from_plan.inspect}" do
+        let(:params) { super().merge(sync_from_plan:) }
+
+        it "refuses it and creates nothing" do
+          expect { result }.not_to change(Contract, :count)
+          expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+        end
+      end
+    end
+
+    context "without a plan" do
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
+
+      [{}, {sync_from_plan: nil}, {sync_from_plan: false}].each do |sync_params|
+        context "with #{sync_params}" do
+          let(:params) { super().merge(sync_params) }
+
+          # An older version that later sets a plan doesn't write the column: null then reads as following it.
+          it "creates a contract that follows none, and stores no choice" do
+            expect(result).to be_success
+            expect(result.contract.reload).to have_attributes(sync_from_plan: nil, sync_from_plan?: false)
+          end
+        end
+      end
+
+      context "with true" do
+        let(:params) { super().merge(sync_from_plan: true) }
+
+        it "refuses it and creates nothing" do
+          expect { result }.not_to change(Contract, :count)
+          expect(result.error.messages).to eq(sync_from_plan: ["value_is_invalid"])
+        end
+      end
+    end
+
+    describe "the lock on the plan" do
+      {nil => "FOR KEY SHARE", false => "FOR SHARE"}.each do |sync_from_plan, lock|
+        context "with #{sync_from_plan.inspect}" do
+          let(:params) { super().merge(sync_from_plan:) }
+
+          it "takes it #{lock}" do
+            statements = capture_sql { result }
+
+            expect(result).to be_success
+            expect(statements).to include(a_string_matching(/FROM "catalog_plans".* #{lock}\z/))
+          end
+        end
+      end
     end
   end
 
@@ -559,7 +719,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
     end
 
     context "without a plan" do
-      let(:params) { super().except(:plan_code) }
+      let(:params) { super().except(:plan_code).merge(started_at: 1.month.from_now.iso8601) }
 
       it "stores the customer's currency" do
         expect(stored_currency).to eq("EUR")
@@ -950,6 +1110,7 @@ RSpec.describe Contracts::CreateService, :capture_kafka_messages do
         external_customer_id: customer.external_id,
         external_id: "contract-1",
         code: "initial",
+        plan_code: catalog_plan.code,
         billing_entity_id: billing_entity.id,
         consolidate_invoice: false,
         purchase_order_number: "PO-42",

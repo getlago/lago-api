@@ -6,9 +6,9 @@ module Integrations
       module Invoices
         # Caches the Anrok answer to a draft tax request, keyed on the request itself.
         #
-        # Wallet refresh, current usage, invoice preview and draft invoices ask for the same taxes
-        # many times while nothing has changed. Taxes can depend on the amount in some
-        # jurisdictions, so an answer is only reused for an identical request: the key covers
+        # Wallet refresh, current usage, invoice preview, draft invoices and fee estimates ask for
+        # the same taxes many times while nothing has changed. Taxes can depend on the amount in
+        # some jurisdictions, so an answer is only reused for an identical request: the key covers
         # everything sent to the provider (customer id, name and address, tax identification
         # number, currency, dates, and the mapped product code and amount of every line, in
         # order). Any change, down to one cent, is a miss.

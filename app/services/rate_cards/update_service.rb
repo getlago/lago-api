@@ -31,25 +31,28 @@ module RateCards
         return result.single_validation_failure!(field: :applied_pricing_unit_code, error_code: "value_is_invalid")
       end
 
-      if rate_card.rates.exists?
-        locked_field = LOCKED_WITH_RATES.find { params.key?(it) && params[it] != rate_card[it] }
-        if locked_field
-          return result.single_validation_failure!(field: locked_field, error_code: "not_editable_with_rates")
+      # Checked once locked: until then, the card can get a rate, be attached or be deleted.
+      rate_card.with_lock do
+        return result.not_found_failure!(resource: "rate_card") if rate_card.discarded?
+
+        if rate_card.rates.exists?
+          locked_field = LOCKED_WITH_RATES.find { params.key?(it) && params[it] != rate_card[it] }
+          if locked_field
+            return result.single_validation_failure!(field: locked_field, error_code: "not_editable_with_rates")
+          end
         end
-      end
 
-      # An attachment is created only when the card and its plan share a
-      # currency, so the currency freezes once the card is attached.
-      if params.key?(:currency) && params[:currency] != rate_card.currency && rate_card.attached_to_plan_or_subscription?
-        return result.single_validation_failure!(field: :currency, error_code: "attached_to_plan_or_subscription")
-      end
+        # An attachment is created only when the card and its plan share a
+        # currency, so the currency freezes once the card is attached.
+        if params.key?(:currency) && params[:currency] != rate_card.currency && rate_card.attached_to_plan_or_subscription?
+          return result.single_validation_failure!(field: :currency, error_code: "attached_to_plan_or_subscription")
+        end
 
-      # Code is identity: editable until the card is in a plan or subscription.
-      if params.key?(:code) && params[:code]&.strip != rate_card.code && rate_card.attached_to_plan_or_subscription?
-        return result.single_validation_failure!(field: :code, error_code: "attached_to_plan_or_subscription")
-      end
+        # Code is identity: editable until the card is in a plan or subscription.
+        if params.key?(:code) && params[:code]&.strip != rate_card.code && rate_card.attached_to_plan_or_subscription?
+          return result.single_validation_failure!(field: :code, error_code: "attached_to_plan_or_subscription")
+        end
 
-      ActiveRecord::Base.transaction do
         assign_attributes
         rate_card.save!
         apply_taxes

@@ -64,6 +64,8 @@ end
 ENV["STRIPE_API_VERSION"] ||= "2020-08-27"
 # Factories use Faker URLs, which would otherwise be resolved over DNS.
 ENV["LAGO_WEBHOOK_ALLOW_PRIVATE_URLS"] ||= "true"
+# A thread has its own connection and does not see the rows of the example, which are not committed.
+ENV["LAGO_PARALLEL_THREADS_COUNT"] = "0"
 
 Sentry.init do |config|
   config.dsn = "https://fake@sentry.io/123"

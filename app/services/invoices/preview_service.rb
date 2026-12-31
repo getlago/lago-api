@@ -371,14 +371,14 @@ module Invoices
     end
 
     def apply_provider_taxes
-      taxes_result = Integrations::Aggregator::Taxes::Invoices::CreateDraftService.call(invoice:, fees: invoice.fees)
+      taxes_result = TaxProviders.for_customer(customer).draft(invoice:, fees: invoice.fees)
 
       if taxes_result.success?
         result.fees_taxes = taxes_result.fees
-        invoice.fees.each do |fee|
-          fee_taxes = result.fees_taxes.find { |item| item.item_key == fee.item_key }
+        fee_taxes_by_key = Integrations::Aggregator::Taxes::TaxResult.index_first_by(result.fees_taxes, key: :item_key)
 
-          res = Fees::ApplyProviderTaxesService.call(fee:, fee_taxes:)
+        invoice.fees.each do |fee|
+          res = Fees::ApplyProviderTaxesService.call(fee:, fee_taxes: fee_taxes_by_key[fee.item_key])
           res.raise_if_error!
         end
 
