@@ -367,7 +367,7 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
           "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
             "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
         end
-        # The answer of the demo host to a US customer without zip code.
+        # The answer of the demo host to the refusal, by default the one of a US customer without zip code.
         let(:answer) do
           code, message = refusal.split(": ", 2)
           {status: 400, body: {errors: [{message:, code:, type: "validation"}]}.to_json}

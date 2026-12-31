@@ -295,7 +295,7 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
         end
       end
 
-      ["94105-1234", "941051234", "94105 1234"].each do |zipcode|
+      ["94105-1234", "941051234", "94105 1234", " 94105", "94105-", "A94105"].each do |zipcode|
         context "when a us customer has the zip code #{zipcode.inspect}" do
           let(:customer_attributes) { {country: "US", state: "CA", zipcode:, timezone: "UTC"} }
 

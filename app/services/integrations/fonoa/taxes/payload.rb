@@ -108,7 +108,7 @@ module Integrations
         def customer_party
           {
             taxable: integration_customer.fonoa_taxable?,
-            country: shipping_country.presence,
+            country: shipping_country,
             tax_region: (shipping[:state].presence if STATE_COUNTRIES.include?(shipping_country)),
             zip_code: (shipping[:zipcode].presence if shipping_country == "us")
           }.compact
