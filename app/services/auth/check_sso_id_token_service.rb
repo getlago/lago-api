@@ -2,7 +2,7 @@
 
 module Auth
   # Checks the ID token of an SSO callback and logs what is wrong with it. The result is always a success: the outcome
-  # says how the check ended. Each provider defines its keys, issuers and client id.
+  # says how the check ended. Each provider defines its discovery url, issuers and client id.
   class CheckSsoIdTokenService < ::BaseService
     Result = BaseResult[:outcome]
 
@@ -58,8 +58,7 @@ module Auth
 
     attr_reader :integration, :id_token, :nonce, :userinfo
 
-    # Returns the keys with this kid, [] when there is none, or nil when the keys are unavailable.
-    def signing_keys(kid)
+    def discovery_url
       raise NotImplementedError
     end
 
@@ -75,6 +74,15 @@ module Auth
     # One instance for the whole callback: it holds the time limit of the requests.
     def provider_keys
       @provider_keys ||= Auth::SsoProviderKeys.new(integration)
+    end
+
+    # Returns the keys with this kid, [] when there is none, or nil when the keys are unavailable.
+    def signing_keys(kid)
+      provider_keys.signing_keys(discovery["jwks_uri"], kid:) if discovery
+    end
+
+    def discovery
+      @discovery ||= provider_keys.discovery(discovery_url)
     end
 
     # Returns [] for an accepted token, or nil when the keys are unavailable, which is already logged.

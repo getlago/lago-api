@@ -9,10 +9,6 @@ module Auth
 
       private
 
-      def signing_keys(kid)
-        provider_keys.signing_keys(discovery["jwks_uri"], kid:) if discovery
-      end
-
       # A shared tenant can publish keys that are each limited to one issuer.
       def issuer_accepted?(claims, verifying_keys)
         issuer_matches?(discovery["issuer"], claims) &&
@@ -45,13 +41,9 @@ module Auth
       end
 
       # With the appid, Microsoft also publishes the keys of an application that has its own.
-      def discovery
-        @discovery ||= begin
-          query = {appid: integration.client_id}.to_query
-          provider_keys.discovery(
-            "https://#{integration.host}/#{integration.tenant_id}/v2.0/.well-known/openid-configuration?#{query}"
-          )
-        end
+      def discovery_url
+        query = {appid: integration.client_id}.to_query
+        "https://#{integration.host}/#{integration.tenant_id}/v2.0/.well-known/openid-configuration?#{query}"
       end
     end
   end
