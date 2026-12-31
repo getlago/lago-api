@@ -75,8 +75,17 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
     it "serves recreated fees from the cache with their own ids" do
       expect(result).to be_success
       invoice.fees.destroy_all
-      new_fees = fee_amounts.each_with_index.map do |cents, index|
-        create(:fee, invoice:, organization:, billing_entity:, amount_cents: cents, taxes_amount_cents: 0, created_at: index.minutes.from_now)
+      new_fees = fees.map.with_index do |fee, index|
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          billing_entity:,
+          amount_cents: fee.amount_cents,
+          taxes_amount_cents: 0,
+          invoice_display_name: fee.invoice_display_name,
+          created_at: index.minutes.from_now
+        )
       end
 
       second = described_class.call(invoice: Invoice.find(invoice.id), fees: new_fees)
