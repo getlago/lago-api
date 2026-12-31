@@ -177,6 +177,7 @@ class Contract < ApplicationRecord
   # active (or ended) they are signed, and an active one only takes new cards.
   # Unit changes on an active contract are a lifecycle concern priced by the
   # billing engine, not an authoring edit.
+  # The contract's own settings follow Contracts::UpdateService instead.
   def editable?
     draft? || pending?
   end
