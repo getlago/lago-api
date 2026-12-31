@@ -290,6 +290,42 @@ RSpec.describe CreditNotes::CreateFromTermination do
             fee: subscription_fee
           })
         end
+
+        context "when the customer timezone is ahead of UTC" do
+          let(:customer_timezone) { "Europe/Paris" }
+
+          it "refunds the full unused amount" do
+            # Terminated on Oct 15 in Paris: 15 days used (Oct 1-15), 16 unused (Oct 16-31) at €1.00 a day
+            # Used: €15.00 + 20% tax = €18.00, available for refund: €37.20 - €18.00 = €19.20
+            # Refund: min(€19.20, €19.20 total creditable) = €19.20, nothing left to credit
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 19_20,
+              credit_amount_cents: 0,
+              fee: subscription_fee
+            })
+          end
+        end
+
+        context "when the customer timezone is behind UTC" do
+          let(:customer_timezone) { "America/Los_Angeles" }
+
+          it "refunds the full unused amount" do
+            # Terminated on Oct 15 in Los Angeles: 15 days used (Oct 1-15), 16 unused (Oct 16-31) at €1.00 a day
+            # Used: €15.00 + 20% tax = €18.00, available for refund: €37.20 - €18.00 = €19.20
+            # Refund: min(€19.20, €19.20 total creditable) = €19.20, nothing left to credit
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 19_20,
+              credit_amount_cents: 0,
+              fee: subscription_fee
+            })
+          end
+        end
       end
 
       context "when invoice is partially paid" do
@@ -583,6 +619,52 @@ RSpec.describe CreditNotes::CreateFromTermination do
             credit_amount_cents: 4_80,
             fee: subscription_fee
           })
+        end
+
+        context "when the customer timezone is behind UTC and the trial started in the evening" do
+          let(:customer_timezone) { "America/Los_Angeles" }
+          let(:trial_period) { 9 }
+          let(:started_at) { Time.zone.parse("2022-10-02 03:00") }
+          let(:subscription_at) { started_at }
+          let(:paid_amount) { 12_00 }
+          let(:fee_and_invoice) { generate_invoice_and_fee(22_00, plan_amount_cents:) }
+
+          it "counts the used days from the end of the trial in that timezone" do
+            # Trial from Oct 1 to Oct 10 local time, billed: 22 days (Oct 10-31) at €1.00 a day
+            # Used: 6 days (Oct 10-15) = €6.00 + 20% tax = €7.20, available for refund: €12.00 - €7.20 = €4.80
+            # Total creditable: 16 unused days (Oct 16-31) = €16.00 + 20% tax = €19.20
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 4_80,
+              credit_amount_cents: 14_40,
+              fee: subscription_fee
+            })
+          end
+        end
+
+        context "when the customer timezone is ahead of UTC and the trial started just after midnight" do
+          let(:customer_timezone) { "Europe/Paris" }
+          let(:trial_period) { 9 }
+          let(:started_at) { Time.zone.parse("2022-09-30 22:30") }
+          let(:subscription_at) { started_at }
+          let(:paid_amount) { 12_00 }
+          let(:fee_and_invoice) { generate_invoice_and_fee(22_00, plan_amount_cents:) }
+
+          it "counts the used days from the end of the trial in that timezone" do
+            # Trial from Oct 1 to Oct 10 local time, billed: 22 days (Oct 10-31) at €1.00 a day
+            # Used: 6 days (Oct 10-15) = €6.00 + 20% tax = €7.20, available for refund: €12.00 - €7.20 = €4.80
+            # Total creditable: 16 unused days (Oct 16-31) = €16.00 + 20% tax = €19.20
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 4_80,
+              credit_amount_cents: 14_40,
+              fee: subscription_fee
+            })
+          end
         end
       end
     end
@@ -906,6 +988,52 @@ RSpec.describe CreditNotes::CreateFromTermination do
             offset_amount_cents: 4_80,
             fee: subscription_fee
           })
+        end
+
+        context "when the customer timezone is behind UTC and the trial started in the evening" do
+          let(:customer_timezone) { "America/Los_Angeles" }
+          let(:trial_period) { 9 }
+          let(:started_at) { Time.zone.parse("2022-10-02 03:00") }
+          let(:subscription_at) { started_at }
+          let(:paid_amount) { 12_00 }
+          let(:fee_and_invoice) { generate_invoice_and_fee(22_00, plan_amount_cents:) }
+
+          it "counts the used days from the end of the trial in that timezone" do
+            # Trial from Oct 1 to Oct 10 local time, billed: 22 days (Oct 10-31) at €1.00 a day
+            # Used: 6 days (Oct 10-15) = €6.00 + 20% tax = €7.20, available for refund: €12.00 - €7.20 = €4.80
+            # Total creditable: 16 unused days (Oct 16-31) = €16.00 + 20% tax = €19.20
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 4_80,
+              offset_amount_cents: 14_40,
+              fee: subscription_fee
+            })
+          end
+        end
+
+        context "when the customer timezone is ahead of UTC and the trial started just after midnight" do
+          let(:customer_timezone) { "Europe/Paris" }
+          let(:trial_period) { 9 }
+          let(:started_at) { Time.zone.parse("2022-09-30 22:30") }
+          let(:subscription_at) { started_at }
+          let(:paid_amount) { 12_00 }
+          let(:fee_and_invoice) { generate_invoice_and_fee(22_00, plan_amount_cents:) }
+
+          it "counts the used days from the end of the trial in that timezone" do
+            # Trial from Oct 1 to Oct 10 local time, billed: 22 days (Oct 10-31) at €1.00 a day
+            # Used: 6 days (Oct 10-15) = €6.00 + 20% tax = €7.20, available for refund: €12.00 - €7.20 = €4.80
+            # Total creditable: 16 unused days (Oct 16-31) = €16.00 + 20% tax = €19.20
+            test_credit_note_creation_from_termination(expectations: {
+              total_amount_cents: 19_20,
+              precise_item_amount_cents: 16_00,
+              tax_amount_cents: 3_20,
+              refund_amount_cents: 4_80,
+              offset_amount_cents: 14_40,
+              fee: subscription_fee
+            })
+          end
         end
       end
     end
