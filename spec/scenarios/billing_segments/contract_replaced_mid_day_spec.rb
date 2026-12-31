@@ -239,6 +239,19 @@ describe "A contract replaced during the day bills each usage event once", :prem
     end
   end
 
+  context "with usage billed in advance" do
+    let(:billing_timing) { "advance" }
+
+    it "bills no event dated before a contract that starts during the day" do
+      contract = create_contract(code: "first", at: replaced_at)
+      send_usage(at: replaced_at - 4.hours, quantity: 10)
+      send_usage(at: replaced_at, quantity: 3)
+      send_usage(at: replaced_at + 2.hours, quantity: 5)
+
+      expect(contract.fees.order(:created_at).pluck(:amount_cents)).to eq([300, 500])
+    end
+  end
+
   context "with graduated usage billed in advance" do
     let(:billing_timing) { "advance" }
     let(:rate) do
@@ -345,6 +358,26 @@ describe "A contract replaced during the day bills each usage event once", :prem
           expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_700) # (10 + 7) units * $1
           expect(contract.fees.sum(:amount_cents)).to eq(0)
         end
+      end
+    end
+
+    context "when a progressive invoice billed part of the month and the final invoice was skipped", transaction: false do
+      before do
+        organization.update!(premium_integrations: ["progressive_billing"])
+        create(:usage_threshold, plan: subscription.plan, amount_cents: 1_000)
+      end
+
+      it "bills only the usage sent after the progressive invoice on the contract" do
+        invoiced_at = zone.parse("2026-12-28 11:00:00")
+        travel_to(invoiced_at) { perform_usage_update }
+        send_usage(at: zone.parse("2026-12-28 12:00:00"), quantity: 4)
+        travel_to(replaced_at) { terminate_subscription(subscription, params: {on_termination_invoice: "skip"}) }
+        contract = create_contract(code: "second", at: replaced_at + 1.minute, started_at: started_at.iso8601)
+        bill_first_cycle(contract)
+
+        expect(contract.started_at).to eq(invoiced_at + 0.001r)
+        expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000) # 10 units * $1
+        expect(contract.fees.sum(:amount_cents)).to eq(400) # 4 units * $1
       end
     end
 

@@ -80,7 +80,10 @@ module Contracts
 
       closings = usage_closings(previous_contracts)
       in_advance_ids = contract.organization.contracts.where(id: previous_contracts.map(&:id) - closings.keys)
-        .where(Fee.where("fees.contract_id = contracts.id").arel.exists).ids
+        .where(
+          Fee.left_joins(:invoice).where("fees.contract_id = contracts.id").where(pay_in_advance: true)
+            .where("invoices.status IS DISTINCT FROM ?", Invoice.statuses.fetch("deleted")).arel.exists
+        ).ids
 
       previous_contracts.filter_map do |previous_contract|
         ends_at = previous_contract.billing_ends_at
@@ -94,8 +97,9 @@ module Contracts
       end.max&.ceil(3)
     end
 
-    # Per contract with billing operations: whether a final arrears invoice was deleted, which leaves
-    # its usage for the replacing contract, and until when the other arrears invoices billed.
+    # Whether each contract's final arrears invoice was deleted, which leaves its usage for the replacing
+    # contract, and until when its other arrears invoices billed. Contracts that billed nothing are left
+    # out: an operation processed without an invoice found nothing to bill.
     def usage_closings(previous_contracts)
       arrears = "billing_operations.action_type IN ('close_metered_arrears', 'close_fixed_arrears')"
       deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
@@ -104,7 +108,9 @@ module Contracts
       BillingOperation.joins(contract_rate_card: :contract).left_joins(:invoice)
         .where(organization_id: contract.organization_id, cancelled_at: nil, contracts: {id: previous_contracts.map(&:id)})
         .where(coverage_ended_at: contract.started_at.floor(3)..)
+        .where("billing_operations.processed_at IS NULL OR billing_operations.invoice_id IS NOT NULL")
         .group("contracts.id")
+        .having("BOOL_OR(NOT #{deleted}) OR BOOL_OR(#{arrears} AND #{final})")
         .pluck(
           "contracts.id",
           Arel.sql("BOOL_OR(#{arrears} AND #{deleted} AND #{final}) AS final_deleted"),
@@ -114,7 +120,8 @@ module Contracts
     end
 
     # Unlike a contract, a subscription bills an event at the instant it ends. When its final invoice
-    # was skipped or deleted, it billed until the end of its last invoiced period.
+    # was skipped or deleted, it billed until the end of its last invoiced period, or until its last
+    # progressive invoice.
     def first_unbilled_after_subscriptions
       previous_subscriptions = contract.organization.subscriptions.terminated
         .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..)
@@ -122,16 +129,18 @@ module Contracts
 
       deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
       reason = "invoice_subscriptions.invoicing_reason"
+      usage_invoices = "#{reason} IN ('subscription_periodic', 'subscription_terminating', 'progressive_billing')"
 
       billed_until = previous_subscriptions
-        .left_joins(invoice_subscriptions: :invoice)
+        .joins("LEFT JOIN invoice_subscriptions ON invoice_subscriptions.subscription_id = subscriptions.id AND #{usage_invoices}")
+        .joins("LEFT JOIN invoices ON invoices.id = invoice_subscriptions.invoice_id")
         .group("subscriptions.id")
         .pluck(
           :terminated_at,
           Arel.sql("subscriptions.on_termination_invoice = 'skip' OR COALESCE(BOOL_OR(#{reason} = 'subscription_terminating' AND #{deleted}), FALSE) AS final_missing"),
           Arel.sql(
-            "MAX(invoice_subscriptions.charges_to_datetime) " \
-            "FILTER (WHERE #{reason} IN ('subscription_periodic', 'subscription_terminating') AND NOT #{deleted}) AS billed_until"
+            "MAX(CASE #{reason} WHEN 'progressive_billing' THEN invoice_subscriptions.timestamp ELSE invoice_subscriptions.charges_to_datetime END) " \
+            "FILTER (WHERE NOT #{deleted}) AS billed_until"
           )
         )
         .filter_map { |terminated_at, final_missing, last_period_end| final_missing ? last_period_end : terminated_at }

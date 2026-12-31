@@ -761,7 +761,7 @@ RSpec.describe Contracts::ActivateService do
 
     it "starts the contract when the previous one ended if it only billed usage in advance" do
       create(
-        :product_fee, organization:, contract: previous_contract, contract_rate_card: previous_card, subscription: nil,
+        :product_fee, organization:, contract: previous_contract, contract_rate_card: previous_card, subscription: nil, pay_in_advance: true,
         invoice: create(:invoice, organization:, customer:)
       )
 
@@ -802,12 +802,59 @@ RSpec.describe Contracts::ActivateService do
       end
     end
 
-    it "starts the contract when the previous one ended if only the invoice of a card billed in advance was deleted" do
-      create_operation(to: ended_at + 10.days, status: :deleted, action_type: "renew_fixed_advance")
+    context "when only the invoice of a card billed in advance was deleted" do
+      before { create_operation(to: ended_at + 10.days, status: :deleted, action_type: "renew_fixed_advance") }
+
+      it "starts the contract when the previous one ended if its usage is still billed" do
+        create_operation(create(:contract_rate_card, organization:, contract: previous_contract))
+
+        result
+
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+      end
+
+      it "keeps the start if nothing else was billed" do
+        result
+
+        expect(contract.reload.started_at).to eq(started_at)
+      end
+    end
+
+    it "keeps the start when the previous contract closed without an invoice" do
+      create_operation.update!(invoice: nil, processed_at: ended_at)
+
+      result
+
+      expect(contract.reload.started_at).to eq(started_at)
+    end
+
+    it "starts the contract when the previous one ended while its final invoice is pending" do
+      create_operation.update!(invoice: nil)
 
       result
 
       expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+    end
+
+    it "starts the contract after the latest of a previous contract and a previous subscription" do
+      create_operation
+      create(:subscription, :terminated, organization:, customer:, external_id: contract.external_id, terminated_at: ended_at - 10.days)
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+    end
+
+    it "starts the contract after the subscription when only the later contract's invoice was deleted" do
+      create_operation(status: :deleted)
+      create(
+        :subscription, :terminated, organization:, customer:, external_id: contract.external_id,
+        terminated_at: Time.zone.parse("2026-10-10T14:00:00Z")
+      )
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-10T14:00:00.001Z"))
     end
 
     it "reads the billed coverage of every previous contract in one query" do
