@@ -107,11 +107,21 @@ RSpec.describe Mutations::Contracts::Create do
   context "without a plan" do
     let(:input) { super().except(:planCode) }
 
-    it "creates a plan-less contract" do
-      result_data = execution["data"]["createContract"]
+    it "refuses a contract that would start active without any rate card" do
+      expect { execution }.not_to change(Contract, :count)
+      expect_unprocessable_entity(execution, details: {status: ["value_is_mandatory"]})
+    end
 
-      expect(result_data["plan"]).to be_nil
-      expect(result_data["appliedRateCards"]).to be_empty
+    context "when created as a draft" do
+      let(:input) { super().merge(status: "draft", startedAt: 1.month.ago.iso8601) }
+
+      it "creates a plan-less draft" do
+        result_data = execution["data"]["createContract"]
+
+        expect(result_data["status"]).to eq("draft")
+        expect(result_data["plan"]).to be_nil
+        expect(result_data["appliedRateCards"]).to be_empty
+      end
     end
   end
 
@@ -141,7 +151,7 @@ RSpec.describe Mutations::Contracts::Create do
     end
 
     context "without a plan" do
-      let(:input) { super().except(:planCode) }
+      let(:input) { super().except(:planCode).merge(startedAt: 1.month.from_now.iso8601) }
 
       it "creates the contract in that currency" do
         expect(execution["data"]["createContract"]["currency"]).to eq("USD")
@@ -152,7 +162,7 @@ RSpec.describe Mutations::Contracts::Create do
   context "without a currency nor a plan" do
     let(:billing_entity) { create(:billing_entity, organization:, default_currency: "GBP") }
     let(:customer) { create(:customer, organization:, billing_entity:, currency: nil) }
-    let(:input) { super().except(:planCode) }
+    let(:input) { super().except(:planCode).merge(startedAt: 1.month.from_now.iso8601) }
 
     it "uses the billing entity's default currency, and gives it to the customer" do
       expect(execution["data"]["createContract"]["currency"]).to eq("GBP")

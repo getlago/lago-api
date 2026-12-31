@@ -23,7 +23,7 @@ RSpec.describe QuoteVersions::Validators::SubscriptionCreationValidator do
       "id" => plan.id,
       "localId" => "3d08b2df-4e4c-4d58-b415-a525c1663735",
       "type" => "plan",
-      "payload" => {"code" => plan.code, "startDate" => "2026-01-01", "endDate" => "2026-12-31"}
+      "payload" => {"code" => plan.code, "startDate" => Date.current.iso8601, "endDate" => 1.year.from_now.to_date.iso8601}
     }
   end
   let(:coupon_item) do
@@ -110,7 +110,7 @@ RSpec.describe QuoteVersions::Validators::SubscriptionCreationValidator do
               id: plan.id,
               localId: "3d08b2df-4e4c-4d58-b415-a525c1663735",
               type: "plan",
-              payload: {code: plan.code, startDate: "2026-01-01", endDate: "2026-12-31"}
+              payload: {code: plan.code, startDate: Date.current.iso8601, endDate: 1.year.from_now.to_date.iso8601}
             }
           ]
         }

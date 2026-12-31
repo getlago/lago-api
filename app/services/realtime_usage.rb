@@ -7,6 +7,14 @@ module RealtimeUsage
 
   BUCKET_DURATION = 15.minutes
 
+  # RisingWave ties an event to its subscription or contract, product and filters with the rows of the
+  # moment it processes it. The margin covers the replication lag of a change made just before.
+  DIMENSION_CHANGE_MARGIN = 15.minutes
+
+  # Subscriptions activated after their creation, by a clock or the billing run, before start_recorded_at
+  # existed: the longest delay measured between started_at and its write.
+  UNRECORDED_START_DELAY = 1.hour
+
   # What the ClickHouse driver raises on a connection it cannot use, plus the two errors the
   # retry helper and the row mapping raise on their own.
   READ_ERRORS = [
@@ -153,6 +161,17 @@ module RealtimeUsage
       (floor == time) ? floor : floor + BUCKET_DURATION
     end
 
+    # Events processed before the pipeline knew the subscription, or one of its charges, are missing
+    # from its buckets: they are complete from this bucket wall on. A plan override or a charge added
+    # later shows in the charge's created_at. Filter edits only move events between buckets of a charge,
+    # the drift the buckets accept.
+    def buckets_complete_from(subscription, charges)
+      start_recorded_at = subscription.start_recorded_at || unrecorded_start_written_at(subscription)
+      changed_at = [start_recorded_at, *charges.map(&:created_at)].max
+
+      ceil_to_bucket(changed_at + DIMENSION_CHANGE_MARGIN)
+    end
+
     def supported_charge?(charge)
       unsupported_reason(charge).nil?
     end
@@ -186,6 +205,18 @@ module RealtimeUsage
     end
 
     private
+
+    # A start up to a second after the creation was written with the row, as in almost every
+    # subscription; a later one was written by its activation.
+    def unrecorded_start_written_at(subscription)
+      started_at = subscription.started_at
+
+      if started_at.nil? || started_at <= subscription.created_at + 1.second
+        subscription.created_at
+      else
+        started_at + UNRECORDED_START_DELAY
+      end
+    end
 
     # Shared by a charge and a billing segment's metered item, which both answer these.
     def pricing_unsupported_reason(pricing)

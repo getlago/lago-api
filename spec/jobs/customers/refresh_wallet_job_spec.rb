@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Customers::RefreshWalletJob do
+RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDescribes
   before_all do
     create_default(:organization)
   end
@@ -80,6 +80,19 @@ RSpec.describe Customers::RefreshWalletJob do
         it "still refreshes the whole customer" do
           subject
           expect(Customers::RefreshWalletsService).to have_received(:call).with(customer:)
+        end
+
+        context "when a tax_error error_detail already exists" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+
+          before { create(:error_detail, owner: customer, organization:, error_code: :tax_error) }
+
+          it "refreshes nothing and flags the customer" do
+            subject
+
+            expect(Customers::RefreshWalletsService).not_to have_received(:call)
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
         end
       end
     end
@@ -337,6 +350,121 @@ RSpec.describe Customers::RefreshWalletJob do
           expect { subject }.to raise_error(BaseService::ValidationFailure)
         end
       end
+
+      context "with a Fonoa customer" do
+        let(:customer) { create(:customer, awaiting_wallet_refresh:, country: "US") }
+        let(:awaiting_wallet_refresh) { true }
+        let(:wallet) { create(:wallet, customer:) }
+        let(:integration) { create(:fonoa_integration, organization:) }
+        let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+        let(:plan) { create(:plan, interval: "monthly") }
+        let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
+        let(:subscription) { create(:subscription, plan:, customer:, started_at: 2.years.ago) }
+        let(:mapping) do
+          create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        end
+        let(:refusal) do
+          "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
+            "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
+        end
+        # The answer of the demo host to a US customer without zip code.
+        let(:answer) do
+          {status: 400, body: {errors: [{message: refusal.delete_prefix("001: "), code: "001", type: "validation"}]}.to_json}
+        end
+
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:).and_call_original
+          wallet
+          create(:fonoa_customer, integration:, customer:)
+          mapping
+          create(:standard_charge, plan:, billable_metric:, properties: {amount: "3"})
+          create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
+          stub_request(:post, calculations_url).to_return(answer)
+        end
+
+        it "records the refusal of the customer's address once and stops calling Fonoa" do
+          expect { subject }.not_to raise_error
+          expect(customer.error_details.tax_error.sole).to have_attributes(organization: customer.organization, error_code: "tax_error")
+          expect(customer.error_details.tax_error.sole.details).to match(
+            "tax_error" => "validation: #{refusal}",
+            "backtrace" => be_an(Array),
+            "error" => a_string_including("BaseService::ValidationFailure")
+          )
+
+          described_class.perform_now(customer.reload)
+
+          expect(customer.error_details.tax_error.count).to eq(1)
+          expect(WebMock).to have_requested(:post, calculations_url).once
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:awaiting_wallet_refresh) { false }
+          let(:wallet_ids) { [wallet.id] }
+
+          it "records the tax error and flags the customer" do
+            expect { subject }.not_to raise_error
+
+            expect(customer.error_details.tax_error.count).to eq(1)
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+
+        context "when the customer is renamed during the request" do
+          before do
+            stub_request(:post, calculations_url).to_return do
+              Customer.find(customer.id).update!(name: "Acme")
+              answer
+            end
+          end
+
+          it "records the tax error" do
+            expect { subject }.not_to raise_error
+
+            expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: #{refusal}")
+          end
+        end
+
+        {billing: {city: "Lyon"}, shipping: {shipping_city: "Lyon"}}.each do |address, change|
+          context "when the customer's #{address} address is edited during the request" do
+            before do
+              stub_request(:post, calculations_url).to_return do
+                Customer.find(customer.id).update!(change)
+                answer
+              end
+            end
+
+            it "records nothing, as the refusal is about the previous address, and keeps the customer flagged" do
+              expect { subject }.not_to raise_error
+
+              expect(WebMock).to have_requested(:post, calculations_url).once
+              expect(customer.error_details).to be_empty
+              expect(customer.reload.awaiting_wallet_refresh).to be(true)
+            end
+
+            context "when it is a top-up refresh of a customer not flagged before" do
+              let(:awaiting_wallet_refresh) { false }
+              let(:wallet_ids) { [wallet.id] }
+
+              it "records nothing and flags the customer" do
+                expect { subject }.not_to raise_error
+
+                expect(customer.error_details).to be_empty
+                expect(customer.reload.awaiting_wallet_refresh).to be(true)
+              end
+            end
+          end
+        end
+
+        context "when the fee has no tax category mapping" do
+          let(:mapping) { nil }
+
+          it "raises the error and records nothing" do
+            expect { subject }.to raise_error(BaseService::ValidationFailure, /tax_category_code_missing/)
+
+            expect(customer.error_details).to be_empty
+          end
+        end
+      end
     end
   end
 
@@ -519,6 +647,50 @@ RSpec.describe Customers::RefreshWalletJob do
           expect(wallet.reload.ongoing_balance_cents).to eq(1000)
         end
       end
+    end
+  end
+end
+
+# In its own group: the `before_all` transaction above would hide the customer from the editor thread.
+RSpec.describe Customers::RefreshWalletJob, transaction: false do
+  context "when an address edit commits only after the refusal" do
+    let(:customer) { create(:customer, awaiting_wallet_refresh: false) }
+    let(:wallet) { create(:wallet, customer:) }
+    let(:saved) { Queue.new }
+    let(:editor) do
+      Thread.new do
+        ApplicationRecord.connection_pool.with_connection do |connection|
+          ApplicationRecord.transaction do
+            Customer.find(customer.id).update!(city: "Lyon")
+            saved << true
+            100.times { job_waiting?(connection) ? break : sleep(0.02) }
+          end
+        end
+      end
+    end
+
+    before do
+      wallet
+      allow(Customers::RefreshWalletsService).to receive(:call!) do
+        editor
+        saved.pop(timeout: 5)
+        Customers::RefreshWalletsService::Result.new
+          .validation_failure!(errors: {tax_error: ["validation: customer.country: Invalid value"]})
+          .raise_if_error!
+      end
+    end
+
+    def job_waiting?(connection)
+      connection.select_value("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").positive?
+    end
+
+    it "waits for the edit, records no tax error and flags the customer" do
+      described_class.perform_now(customer, wallet_ids: [wallet.id])
+      editor.join(5)
+
+      expect(customer.reload.city).to eq("Lyon")
+      expect(customer.error_details.count).to eq(0)
+      expect(customer.awaiting_wallet_refresh).to be(true)
     end
   end
 end

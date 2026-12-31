@@ -490,6 +490,130 @@ RSpec.describe Api::V1::Customers::AttributedUsageController, clickhouse: true d
           status: :terminated, terminated_at: Time.zone.parse("2026-09-12"))
       end
 
+      it "returns the usage of its last period" do
+        subject
+
+        expect(response).to have_http_status(:success)
+        expect(json[:attributed_usage]).to include(
+          lago_subscription_id: subscription.id,
+          from_datetime: "2026-09-01T00:00:00Z",
+          to_datetime: "2026-09-12T00:00:00Z"
+        )
+        expect(json[:attributed_usage][:totals]).to include(events_count: 5)
+      end
+
+      context "when another subscription replaced it under the same external id" do
+        let(:new_plan) { create(:plan, organization:, interval: :monthly, amount_currency: "EUR") }
+        let(:new_subscription) do
+          create(:subscription, :calendar, customer:, plan: new_plan, external_id: subscription.external_id,
+            previous_subscription: subscription, started_at: subscription.terminated_at, subscription_at: started_at)
+        end
+
+        before { new_subscription }
+
+        it "returns the usage of the active subscription by default" do
+          subject
+
+          expect(json[:attributed_usage]).to include(
+            lago_subscription_id: new_subscription.id,
+            from_datetime: "2026-09-12T00:00:00Z",
+            to_datetime: "2026-09-30T23:59:59Z"
+          )
+          expect(json[:attributed_usage][:totals]).to include(events_count: 0)
+        end
+
+        context "when it is terminated too" do
+          before { new_subscription.update!(status: :terminated, terminated_at: Time.zone.parse("2026-09-14")) }
+
+          it "returns the usage of the last terminated subscription by default" do
+            subject
+
+            expect(json[:attributed_usage]).to include(
+              lago_subscription_id: new_subscription.id,
+              from_datetime: "2026-09-12T00:00:00Z",
+              to_datetime: "2026-09-14T00:00:00Z"
+            )
+          end
+
+          context "with a window before the change" do
+            let(:params) { super().merge(from_datetime: "2026-09-10T00:00:00Z", to_datetime: "2026-09-11T00:00:00Z") }
+
+            it "returns the usage of the first subscription" do
+              subject
+
+              expect(json[:attributed_usage]).to include(lago_subscription_id: subscription.id)
+              expect(json[:attributed_usage][:totals]).to include(events_count: 5)
+            end
+          end
+        end
+
+        context "with a window before the change" do
+          let(:params) { super().merge(from_datetime: "2026-09-10T00:00:00Z", to_datetime: "2026-09-11T00:00:00Z") }
+
+          it "returns the usage of the terminated subscription" do
+            subject
+
+            expect(json[:attributed_usage]).to include(lago_subscription_id: subscription.id, to_datetime: "2026-09-11T00:00:00Z")
+            expect(json[:attributed_usage][:totals]).to include(events_count: 5)
+          end
+        end
+
+        context "with a window ending at the change" do
+          let(:params) { super().merge(from_datetime: "2026-09-10T00:00:00Z", to_datetime: "2026-09-12T00:00:00Z") }
+
+          it "returns the usage of the terminated subscription" do
+            subject
+
+            expect(json[:attributed_usage]).to include(lago_subscription_id: subscription.id)
+          end
+        end
+
+        context "with a window across the change" do
+          let(:params) { super().merge(from_datetime: "2026-09-10T00:00:00Z", to_datetime: "2026-09-14T00:00:00Z") }
+
+          it "returns the usage of the active subscription, from its start" do
+            subject
+
+            expect(json[:attributed_usage]).to include(
+              lago_subscription_id: new_subscription.id,
+              from_datetime: "2026-09-12T00:00:00Z",
+              to_datetime: "2026-09-14T00:00:00Z"
+            )
+            expect(json[:attributed_usage][:totals]).to include(events_count: 0)
+          end
+        end
+
+        context "with a window between the two subscriptions" do
+          let(:new_subscription) do
+            create(:subscription, :calendar, customer:, plan: new_plan, external_id: subscription.external_id,
+              started_at: subscription.terminated_at + 3.days, subscription_at: subscription.terminated_at + 3.days)
+          end
+          let(:params) { super().merge(from_datetime: "2026-09-13T00:00:00Z", to_datetime: "2026-09-14T00:00:00Z") }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(to_datetime: ["invalid_date_range"])
+          end
+        end
+
+        context "with a window before both subscriptions" do
+          let(:params) { super().merge(from_datetime: "2026-07-01T00:00:00Z", to_datetime: "2026-07-10T00:00:00Z") }
+
+          it "returns a validation error" do
+            subject
+
+            expect(response).to have_http_status(:unprocessable_content)
+            expect(json[:error_details]).to eq(to_datetime: ["invalid_date_range"])
+          end
+        end
+      end
+    end
+
+    context "with a canceled subscription" do
+      let(:subscription) { create(:subscription, customer:, plan:, started_at:, status: :canceled) }
+
       it "returns a not found error" do
         subject
 

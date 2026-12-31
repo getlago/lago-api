@@ -19,7 +19,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
     expect(subject.graphql_name).to eq("ContractWalletTransaction")
     expect(subject.fields.keys).to match_array(
       %w[
-        id externalId walletId wallet creditAllocationId creditAllocationCode direction status reason allocationType
+        id externalId walletId wallet creditAllocationId creditAllocationCode creditAllocationDeletedAt direction status reason allocationType
         currency purchaseAmountCents invoiceRequiresSuccessfulPayment creditAmountCents creditAmount remainingCreditAmountCents remainingCreditAmount
         priority invoice metadata settledAt failedAt createdAt updatedAt
       ]
@@ -30,6 +30,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
     expect(subject).to have_field(:wallet).of_type("ContractWallet!")
     expect(subject).to have_field(:credit_allocation_id).of_type("ID")
     expect(subject).to have_field(:credit_allocation_code).of_type("String")
+    expect(subject).to have_field(:credit_allocation_deleted_at).of_type("ISO8601DateTime")
     expect(subject).to have_field(:direction).of_type("ContractWalletTransactionDirectionEnum!")
     expect(subject).to have_field(:status).of_type("ContractWalletTransactionStatusEnum!")
     expect(subject).to have_field(:reason).of_type("ContractWalletTransactionReasonEnum!")
@@ -61,6 +62,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
       expect(run_graphql_field("ContractWalletTransaction.priority", wallet_transaction)).to eq(10)
       expect(run_graphql_field("ContractWalletTransaction.invoiceRequiresSuccessfulPayment", wallet_transaction)).to be(true)
       expect(run_graphql_field("ContractWalletTransaction.creditAllocationCode", wallet_transaction)).to be_nil
+      expect(run_graphql_field("ContractWalletTransaction.creditAllocationDeletedAt", wallet_transaction)).to be_nil
       expect(run_graphql_field("ContractWalletTransaction.invoice", wallet_transaction)).to be_nil
       expect(run_graphql_field("ContractWalletTransaction.metadata", wallet_transaction)).to be_nil
     end
@@ -110,6 +112,7 @@ RSpec.describe Types::ContractWalletTransactions::Object do
     it "names its allocation" do
       expect(run_graphql_field("ContractWalletTransaction.creditAllocationId", wallet_transaction)).to eq(allocation.id)
       expect(run_graphql_field("ContractWalletTransaction.creditAllocationCode", wallet_transaction)).to eq("monthly")
+      expect(run_graphql_field("ContractWalletTransaction.creditAllocationDeletedAt", wallet_transaction)).to be_nil
       expect(run_graphql_field("ContractWalletTransaction.allocationType", wallet_transaction)).to eq("billing_cycle")
       expect(run_graphql_field("ContractWalletTransaction.reason", wallet_transaction)).to eq("credit_allocation")
     end
@@ -120,6 +123,11 @@ RSpec.describe Types::ContractWalletTransactions::Object do
       it "still names it" do
         expect(run_graphql_field("ContractWalletTransaction.creditAllocationCode", CatalogWalletTransaction.find(wallet_transaction.id)))
           .to eq("monthly")
+      end
+
+      it "returns when it was removed" do
+        expect(run_graphql_field("ContractWalletTransaction.creditAllocationDeletedAt", CatalogWalletTransaction.find(wallet_transaction.id)))
+          .to eq(allocation.reload.deleted_at)
       end
     end
   end

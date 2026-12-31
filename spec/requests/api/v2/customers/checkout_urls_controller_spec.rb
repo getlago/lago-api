@@ -7,7 +7,9 @@ RSpec.describe Api::V2::Customers::CheckoutUrlsController do
   let(:customer) { create(:customer, organization:) }
 
   describe "POST /api/v2/customers/:external_id/checkout_url" do
-    subject { post_with_token(organization, "/api/v2/customers/#{customer.external_id}/checkout_url") }
+    subject { post_with_token(organization, "/api/v2/customers/#{customer.external_id}/checkout_url", params) }
+
+    let(:params) { {} }
 
     include_examples "requires API permission", "customer", "write"
 
@@ -34,6 +36,38 @@ RSpec.describe Api::V2::Customers::CheckoutUrlsController do
             checkout_url: "https://example.com"
           }
         )
+        expect(::Stripe::Checkout::Session).to have_received(:create)
+          .with(hash_including(success_url: stripe_provider.success_redirect_url), anything)
+      end
+
+      context "with a success_redirect_url" do
+        let(:params) { {success_redirect_url: "https://app.eu.getlago.com/activate-production"} }
+        let(:allowed_origins) { ["https://app.eu.getlago.com"] }
+
+        before do
+          allow(Rails.application.config).to receive(:success_redirect_allowed_origins).and_return(allowed_origins)
+        end
+
+        it "creates a session that returns to this URL" do
+          subject
+
+          expect(response).to have_http_status(:success)
+          expect(json[:checkout_url][:checkout_url]).to eq("https://example.com")
+          expect(::Stripe::Checkout::Session).to have_received(:create)
+            .with(hash_including(success_url: "https://app.eu.getlago.com/activate-production"), anything)
+        end
+
+        include_examples "refuses an invalid success_redirect_url"
+
+        context "with a customer of another organization" do
+          subject { post_with_token(create(:organization, feature_flags: ["product_catalog"]), "/api/v2/customers/#{customer.external_id}/checkout_url", params) }
+
+          it "returns a not found error" do
+            subject
+
+            expect(response).to be_v2_not_found_error("customer")
+          end
+        end
       end
     end
 
@@ -61,6 +95,26 @@ RSpec.describe Api::V2::Customers::CheckoutUrlsController do
           code: "provider_error",
           details: [{code: "provider_error", field: "base", meta: {provider_name: "adyen", provider_error_code: "validation"}}]
         )
+      end
+
+      context "with a success_redirect_url" do
+        let(:params) { {success_redirect_url: "https://app.eu.getlago.com/activate-production"} }
+        let(:allowed_origins) { ["https://app.eu.getlago.com"] }
+
+        before do
+          allow(Rails.application.config).to receive(:success_redirect_allowed_origins).and_return(allowed_origins)
+        end
+
+        it "refuses it without calling Adyen" do
+          subject
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(json).to eq(
+            code: "validation_errors",
+            details: [{code: "not_supported_by_payment_provider", field: "success_redirect_url", meta: {}}]
+          )
+          expect(payment_links_api).not_to have_received(:payment_links)
+        end
       end
     end
 

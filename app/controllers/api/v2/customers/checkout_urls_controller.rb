@@ -7,7 +7,7 @@ module Api
         serializable_with ::V2::Customers::CheckoutUrlSerializer, root: :checkout_url
 
         def create
-          result = ::Customers::GenerateCheckoutUrlService.call(customer:)
+          result = ::Customers::GenerateCheckoutUrlService.call(customer:, success_redirect_url: params[:success_redirect_url])
 
           if result.success?
             render_checkout_url(::V2::Customers::CheckoutUrlSerializer::CheckoutUrl.new(customer:, url: result.checkout_url))

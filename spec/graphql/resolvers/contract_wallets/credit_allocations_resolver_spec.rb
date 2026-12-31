@@ -9,7 +9,7 @@ RSpec.describe Resolvers::ContractWallets::CreditAllocationsResolver do
       current_organization: organization,
       permissions: required_permission,
       query:,
-      variables: {contractWalletId: contract_wallet_id, page:, limit:}
+      variables: {contractWalletId: contract_wallet_id, page:, limit:, searchTerm: search_term}
     )
   end
 
@@ -59,10 +59,11 @@ RSpec.describe Resolvers::ContractWallets::CreditAllocationsResolver do
   let(:contract_wallet_id) { contract_wallet.id }
   let(:page) { nil }
   let(:limit) { nil }
+  let(:search_term) { nil }
   let(:query) do
     <<~GQL
-      query($contractWalletId: ID!, $page: Int, $limit: Int) {
-        contractWalletCreditAllocations(contractWalletId: $contractWalletId, page: $page, limit: $limit) {
+      query($contractWalletId: ID!, $page: Int, $limit: Int, $searchTerm: String) {
+        contractWalletCreditAllocations(contractWalletId: $contractWalletId, page: $page, limit: $limit, searchTerm: $searchTerm) {
           collection {
             id walletId code trigger productCode productFilterCode
             creditAmount thresholdCredits purchaseAmountCents invoiceRequiresSuccessfulPayment
@@ -199,6 +200,17 @@ RSpec.describe Resolvers::ContractWallets::CreditAllocationsResolver do
           ["unlimited_credits", "api_calls", nil, 1, nil],
           ["monthly_credits", "api_calls", nil, 2, 1]
         ])
+    end
+  end
+
+  context "with a search term" do
+    let(:search_term) { "MONTHLY" }
+
+    it "returns only the credit allocations whose code contains it, ignoring case" do
+      response = execution["data"]["contractWalletCreditAllocations"]
+
+      expect(response["collection"].pluck("id")).to eq([monthly_allocation.id])
+      expect(response["metadata"]).to eq("currentPage" => 1, "totalCount" => 1)
     end
   end
 
