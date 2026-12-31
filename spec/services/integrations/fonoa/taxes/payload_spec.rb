@@ -69,6 +69,14 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
       end
     end
 
+    context "when the invoice is not stored" do
+      let(:invoice) { build(:invoice, organization:, billing_entity:, customer:, issuing_date:, currency: "EUR") }
+
+      it "sends lago_draft as description" do
+        expect(body[:transaction][:description]).to eq("lago_draft")
+      end
+    end
+
     context "when the customer has a tax identification number" do
       let(:customer_attributes) { super().merge(tax_identification_number: "FR123") }
 
@@ -268,6 +276,42 @@ RSpec.describe Integrations::Fonoa::Taxes::Payload do
           expect { calculate_with_client }.to raise_error(Integrations::Fonoa::Taxes::Error) { |error|
             expect(error.code).to eq("validation")
             expect(error.message).to eq("customer.zip_code: Missing parameter")
+          }
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      ["ABC", "9410", "94105-12"].each do |zipcode|
+        context "when a us customer has the zip code #{zipcode.inspect}" do
+          let(:customer_attributes) { {country: "US", state: "CA", zipcode:, timezone: "UTC"} }
+
+          it "raises validation and sends nothing" do
+            expect { calculate_with_client }.to raise_error(Integrations::Fonoa::Taxes::Error) { |error|
+              expect(error.code).to eq("validation")
+              expect(error.message).to eq("customer.zip_code: Must have 5 or 9 digits")
+            }
+            expect(WebMock).not_to have_requested(:post, calculations_url)
+          end
+        end
+      end
+
+      ["94105-1234", "941051234", "94105 1234", " 94105", "94105-", "A94105"].each do |zipcode|
+        context "when a us customer has the zip code #{zipcode.inspect}" do
+          let(:customer_attributes) { {country: "US", state: "CA", zipcode:, timezone: "UTC"} }
+
+          it "sends the zip code as it is" do
+            expect(payload.body[:customer][:zip_code]).to eq(zipcode)
+          end
+        end
+      end
+
+      context "when the customer has no country" do
+        let(:customer_attributes) { {country: nil, zipcode: "75002", timezone: "UTC"} }
+
+        it "raises validation and sends nothing" do
+          expect { calculate_with_client }.to raise_error(Integrations::Fonoa::Taxes::Error) { |error|
+            expect(error.code).to eq("validation")
+            expect(error.message).to eq("customer.country: Missing parameter")
           }
           expect(WebMock).not_to have_requested(:post, calculations_url)
         end

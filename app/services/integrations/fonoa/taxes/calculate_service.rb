@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+module Integrations
+  module Fonoa
+    module Taxes
+      # Asks Fonoa for the taxes of a draft and maps them to one TaxResult per line.
+      # A draft calculation has no transaction id, so Fonoa records nothing, and Lago stores nothing.
+      class CalculateService < BaseService
+        include Integrations::Aggregator::Taxes::TaxableFees
+
+        Result = BaseResult[:fees]
+
+        def initialize(invoice:, fees:)
+          @invoice = invoice
+          @fees = fees
+
+          super
+        end
+
+        def call
+          if integration_customer.nil? || taxable_fees.empty?
+            result.fees = []
+            return result
+          end
+
+          client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
+          unless client_result.success?
+            error = client_result.error
+            return fail_with(code: error.error_code, message: error.error_message)
+          end
+
+          result.fees = ResponseMapper.new(payload:, calculation: client_result.calculation).call
+          result
+        rescue Integrations::Fonoa::Taxes::Error => e
+          fail_with(code: e.code, message: e.message)
+        end
+
+        private
+
+        attr_reader :invoice, :fees
+
+        delegate :customer, to: :invoice
+
+        # Read in memory: an invoice preview builds an unsaved customer whose link is not stored.
+        def integration_customer
+          @integration_customer ||= customer.integration_customers.find { |link| link.is_a?(IntegrationCustomers::FonoaCustomer) }
+        end
+
+        def integration
+          integration_customer.integration
+        end
+
+        def payload
+          @payload ||= Payload.new(integration:, integration_customer:, invoice:, fees: taxable_fees)
+        end
+
+        def fail_with(code:, message:)
+          deliver_tax_error_webhook(code:, message:) if notify_tax_error?
+          result.service_failure!(code:, message:)
+        end
+
+        # A preview customer is not stored, and a refused credit purchase hears of it when its close commits.
+        def notify_tax_error?
+          customer.persisted? && !invoice.credit_purchase?
+        end
+
+        def deliver_tax_error_webhook(code:, message:)
+          SendWebhookJob.perform_later(
+            "customer.tax_provider_error",
+            customer,
+            **Integrations::Aggregator::BaseService.tax_error_webhook_options(integration:, code:, message:)
+          )
+        end
+      end
+    end
+  end
+end

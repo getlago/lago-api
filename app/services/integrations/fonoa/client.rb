@@ -25,6 +25,18 @@ module Integrations
 
       THIRD_PARTY = "Fonoa"
 
+      # Matches the failure message of a 400, `validation: field: message; field: message`. An error without field
+      # starts with its code: `validation: 001: Error: customer_zip_code: message`. The last two texts do not name the
+      # customer, but Fonoa words the refusal of a supplier address or of a tax category code in another way.
+      CUSTOMER_ADDRESS_REFUSED = /
+        (?:\Avalidation:[ ]|;[ ])(?:\d+:[ ])?(?:Error:[ ])?
+        (?:
+          customer[._](?:country|tax_region|zip_code): |
+          [Ii]nvalid[ ]zip[ ]code |
+          ServiceTypeForCategoryLookup:[ ]No[ ]tax[ ]rates[ ]spec[ ]found
+        )
+      /x
+
       # BigDecimal#to_json writes a string, and Fonoa expects a number: the fragment writes the exact decimal as one.
       def self.unit_price(amount_cents, currency)
         amount = BigDecimal(amount_cents.to_s) / Money::Currency.new(currency).subunit_to_unit

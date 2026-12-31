@@ -9,6 +9,7 @@ module Integrations
         MAX_CURRENCY_EXPONENT = 2
         DESCRIPTION_LIMIT = 128
         STATE_COUNTRIES = %w[us ca].freeze
+        US_ZIP_CODE_DIGITS = [5, 9].freeze
 
         Line = Data.define(:line_id, :fee, :amount_cents, :tax_category_code)
 
@@ -71,8 +72,24 @@ module Integrations
             raise Error.new(code: "tax_category_code_missing", message: "A fee has no Fonoa tax category code")
           end
 
-          if shipping_country == "us" && shipping[:zipcode].blank?
+          validate_customer_address!
+        end
+
+        # Fonoa refuses these addresses too, but its message does not always name the field.
+        def validate_customer_address!
+          if shipping_country.blank?
+            raise Error.new(code: "validation", message: "customer.country: Missing parameter")
+          end
+
+          return unless shipping_country == "us"
+
+          if shipping[:zipcode].blank?
             raise Error.new(code: "validation", message: "customer.zip_code: Missing parameter")
+          end
+
+          # Fonoa reads only the digits: it accepts "94105 1234".
+          unless US_ZIP_CODE_DIGITS.include?(shipping[:zipcode].scan(/\d/).size)
+            raise Error.new(code: "validation", message: "customer.zip_code: Must have 5 or 9 digits")
           end
         end
 
@@ -91,7 +108,7 @@ module Integrations
         def customer_party
           {
             taxable: integration_customer.fonoa_taxable?,
-            country: shipping_country.presence,
+            country: shipping_country,
             tax_region: (shipping[:state].presence if STATE_COUNTRIES.include?(shipping_country)),
             zip_code: (shipping[:zipcode].presence if shipping_country == "us")
           }.compact
@@ -112,7 +129,14 @@ module Integrations
         end
 
         def description
-          finalized ? "lago_invoice:#{invoice.id} #{invoice.number}" : "lago_invoice:#{invoice.id}"
+          if !invoice.try(:persisted?)
+            # A usage invoice, a preview or a form has no stored invoice to point to.
+            "lago_draft"
+          elsif finalized
+            "lago_invoice:#{invoice.id} #{invoice.number}"
+          else
+            "lago_invoice:#{invoice.id}"
+          end
         end
 
         # Rounding each line on its own can miss the invoice subtotal by a cent per line when a coupon is split

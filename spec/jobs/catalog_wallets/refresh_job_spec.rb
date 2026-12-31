@@ -379,6 +379,43 @@ describe CatalogWallets::RefreshJob do
       end
     end
 
+    context "with a Fonoa customer" do
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+      let(:mapping) do
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+      end
+
+      before do
+        wallet
+        create(:fonoa_customer, integration:, customer:)
+        mapping
+        stub_request(:post, calculations_url)
+          .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+      end
+
+      it "records the refusal of the customer's address once and stops calling Fonoa" do
+        expect { perform }.not_to raise_error
+        expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: customer.country: Invalid value")
+
+        described_class.perform_now(contract.reload)
+
+        expect(customer.error_details.tax_error.count).to eq(1)
+        expect(contract.reload.awaiting_wallet_refresh).to be(true)
+        expect(WebMock).to have_requested(:post, calculations_url).once
+      end
+
+      context "when the fee has no tax category mapping" do
+        let(:mapping) { nil }
+
+        it "raises the error and records nothing" do
+          expect { perform }.to raise_error(BaseService::ThirdPartyFailure, /tax_category_code_missing/)
+
+          expect(customer.error_details).to be_empty
+        end
+      end
+    end
+
     context "when a second ledger move lands while the first one's refresh ends" do
       let(:organization) { create(:organization, feature_flags: %w[product_catalog catalog_wallets]) }
       let(:awaiting_wallet_refresh) { false }
@@ -446,6 +483,8 @@ describe CatalogWallets::RefreshJob do
             error_class.new("bad gateway", "https://api.nango.dev/action/trigger")
           elsif error_class == Integrations::Aggregator::RequestLimitError
             error_class.new(LagoHttpClient::HttpError.new(429, "limit", "https://api.nango.dev/action/trigger"))
+          elsif error_class == Integrations::Fonoa::TransientError
+            error_class.new("Fonoa answered 503", http_status: 503)
           else
             error_class.new
           end
