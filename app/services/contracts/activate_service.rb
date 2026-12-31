@@ -76,40 +76,66 @@ module Contracts
         .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..).to_a
       return if previous_contracts.empty?
 
-      coverage_ends = billed_coverage_ends(previous_contracts)
-      previous_contracts.filter_map { billed_until(it, coverage_ends.fetch(it.id, [])) }.max&.ceil(3)
+      closings = usage_closings(previous_contracts)
+      in_advance_ids = contract.organization.contracts.where(id: previous_contracts.map(&:id) - closings.keys)
+        .where(Fee.where("fees.contract_id = contracts.id").arel.exists).ids
+
+      previous_contracts.filter_map do |previous_contract|
+        ends_at = previous_contract.billing_ends_at
+        final_deleted, billed_until = closings[previous_contract.id]
+
+        if final_deleted
+          [billed_until, ends_at].min if billed_until
+        elsif closings.key?(previous_contract.id) || in_advance_ids.include?(previous_contract.id)
+          ends_at
+        end
+      end.max&.ceil(3)
     end
 
-    # Deleting the final draft invoice leaves its usage unbilled, for the replacing contract to take
-    # over from the end of the coverage still billed on the same card.
-    def billed_until(previous_contract, coverage_ends)
-      ends_at = previous_contract.billing_ends_at
-      reopened = coverage_ends.select { |_, last_end, billed_end| last_end >= ends_at && (billed_end.nil? || billed_end < ends_at) }
+    # Per contract with billing operations: whether a final arrears invoice was deleted, which leaves
+    # its usage for the replacing contract, and until when the other arrears invoices billed.
+    def usage_closings(previous_contracts)
+      arrears = "billing_operations.action_type IN ('close_metered_arrears', 'close_fixed_arrears')"
+      deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
+      final = "billing_operations.coverage_ended_at >= LEAST(contracts.ended_at, contracts.terminated_at)"
 
-      reopened.empty? ? ends_at : reopened.filter_map(&:last).max
-    end
-
-    # Per card of each contract: the end of its coverage, and of its coverage outside deleted invoices.
-    def billed_coverage_ends(previous_contracts)
-      deleted = Invoice.statuses.fetch("deleted")
-
-      BillingOperation.joins(:contract_rate_card).left_joins(:invoice)
-        .where(organization_id: contract.organization_id, cancelled_at: nil, contract_rate_cards: {contract_id: previous_contracts.map(&:id)})
-        .group("contract_rate_cards.contract_id", :contract_rate_card_id)
+      BillingOperation.joins(contract_rate_card: :contract).left_joins(:invoice)
+        .where(organization_id: contract.organization_id, cancelled_at: nil, contracts: {id: previous_contracts.map(&:id)})
+        .where(coverage_ended_at: contract.started_at.floor(3)..)
+        .group("contracts.id")
         .pluck(
-          "contract_rate_cards.contract_id",
-          Arel.sql("MAX(billing_operations.coverage_ended_at) AS last_end"),
-          Arel.sql("MAX(billing_operations.coverage_ended_at) FILTER (WHERE invoices.status IS DISTINCT FROM #{deleted}) AS billed_end")
+          "contracts.id",
+          Arel.sql("BOOL_OR(#{arrears} AND #{deleted} AND #{final}) AS final_deleted"),
+          Arel.sql("MAX(billing_operations.coverage_ended_at) FILTER (WHERE #{arrears} AND NOT #{deleted}) AS billed_until")
         )
-        .group_by(&:first)
+        .to_h { |id, *closing| [id, closing] }
     end
 
-    # Unlike a contract, a subscription bills an event at the instant it ends.
+    # Unlike a contract, a subscription bills an event at the instant it ends. When its final invoice
+    # was skipped or deleted, it billed until the end of its last invoiced period.
     def first_unbilled_after_subscriptions
-      terminated_at = contract.organization.subscriptions.terminated
-        .where(external_id: contract.external_id, on_termination_invoice: :generate)
-        .maximum(:terminated_at)
-      terminated_at.floor(3) + 0.001r if terminated_at
+      previous_subscriptions = contract.organization.subscriptions.terminated
+        .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..)
+      return if previous_subscriptions.none?
+
+      deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
+      reason = "invoice_subscriptions.invoicing_reason"
+
+      billed_until = previous_subscriptions
+        .left_joins(invoice_subscriptions: :invoice)
+        .group("subscriptions.id")
+        .pluck(
+          :terminated_at,
+          Arel.sql("subscriptions.on_termination_invoice = 'skip' OR COALESCE(BOOL_OR(#{reason} = 'subscription_terminating' AND #{deleted}), FALSE) AS final_missing"),
+          Arel.sql(
+            "MAX(invoice_subscriptions.charges_to_datetime) " \
+            "FILTER (WHERE #{reason} IN ('subscription_periodic', 'subscription_terminating') AND NOT #{deleted}) AS billed_until"
+          )
+        )
+        .filter_map { |terminated_at, final_missing, last_period_end| final_missing ? last_period_end : terminated_at }
+        .max
+
+      billed_until.floor(3) + 0.001r if billed_until
     end
 
     # Cards seeded before a pending contract's start moved still start on the old

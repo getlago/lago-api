@@ -671,16 +671,17 @@ RSpec.describe Contracts::ActivateService do
       create(:contract_rate_card, organization:, contract:, effective_date: started_at.to_date, billing_anchor_date: started_at.to_date)
     end
 
-    def delete_final_invoice
+    let(:previous_card) { create(:contract_rate_card, organization:, contract: previous_contract) }
+
+    def create_operation(card = previous_card, to: ended_at, status: :finalized, action_type: "close_metered_arrears")
       create(
-        :billing_operation, organization:, customer:, invoice: create(:invoice, organization:, customer:, status: :deleted),
-        contract_rate_card: create(:contract_rate_card, organization:, contract: previous_contract),
-        coverage_started_at: started_at, coverage_ended_at: ended_at
+        :billing_operation, organization:, customer:, contract_rate_card: card, action_type:,
+        invoice: create(:invoice, organization:, customer:, status:), coverage_started_at: previous_contract.started_at, coverage_ended_at: to
       )
     end
 
     it "starts the contract when the previous one ended and keeps its billing anchor" do
-      previous_contract
+      create_operation
       contract_rate_card
 
       expect(result).to be_success
@@ -694,6 +695,7 @@ RSpec.describe Contracts::ActivateService do
 
     it "starts the contract at the planned end of the previous one when it was terminated later" do
       previous_contract.update!(ended_at: Time.zone.parse("2026-10-20T13:00:00Z"))
+      create_operation(to: previous_contract.ended_at)
 
       result
 
@@ -701,42 +703,70 @@ RSpec.describe Contracts::ActivateService do
     end
 
     it "keeps the start when the final invoice of the previous contract was deleted" do
-      delete_final_invoice
+      create_operation(status: :deleted)
 
       result
 
       expect(contract.reload).to have_attributes(started_at:, billing_anchor_date: nil)
     end
 
-    context "when the previous contract billed coverage before its deleted final invoice" do
-      let(:previous_card) { create(:contract_rate_card, organization:, contract: previous_contract) }
+    it "keeps the start when the previous contract billed nothing" do
+      previous_card
 
-      def create_operation(card, from:, to:, status:)
-        create(
-          :billing_operation, organization:, customer:, contract_rate_card: card,
-          invoice: create(:invoice, organization:, customer:, status:), coverage_started_at: from, coverage_ended_at: to
-        )
-      end
+      result
 
-      before do
-        create_operation(previous_card, from: started_at, to: Time.zone.parse("2026-10-10T00:00:00Z"), status: :finalized)
-        create_operation(previous_card, from: Time.zone.parse("2026-10-10T00:00:00Z"), to: ended_at, status: :deleted)
-      end
+      expect(contract.reload.started_at).to eq(started_at)
+    end
 
-      it "starts the contract at the end of the billed coverage" do
+    it "starts the contract when the previous one ended if it only billed usage in advance" do
+      create(
+        :product_fee, organization:, contract: previous_contract, contract_rate_card: previous_card, subscription: nil,
+        invoice: create(:invoice, organization:, customer:)
+      )
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+    end
+
+    context "when the final invoice of one card was deleted" do
+      let(:other_card) { create(:contract_rate_card, organization:, contract: previous_contract) }
+      let(:billed_until) { Time.zone.parse("2026-10-10T00:00:00Z") }
+
+      before { create_operation(status: :deleted) }
+
+      it "starts the contract at the end of the usage billed before it" do
+        create_operation(to: billed_until)
+
         result
 
-        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-10T00:00:00Z"))
+        expect(contract.reload.started_at).to eq(billed_until)
       end
 
-      it "ignores the coverage another card billed up to the end" do
-        other_card = create(:contract_rate_card, organization:, contract: previous_contract)
-        create_operation(other_card, from: started_at, to: ended_at, status: :finalized)
+      it "starts the contract when the previous one ended if another card billed its usage until then" do
+        create_operation(other_card)
 
         result
 
-        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-10T00:00:00Z"))
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
       end
+
+      it "ignores the coverage of a card billed in advance" do
+        create_operation(to: billed_until)
+        create_operation(other_card, to: ended_at + 10.days, action_type: "renew_fixed_advance")
+
+        result
+
+        expect(contract.reload.started_at).to eq(billed_until)
+      end
+    end
+
+    it "starts the contract when the previous one ended if only the invoice of a card billed in advance was deleted" do
+      create_operation(to: ended_at + 10.days, status: :deleted, action_type: "renew_fixed_advance")
+
+      result
+
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
     end
 
     it "reads the billed coverage of every previous contract in one query" do
@@ -744,7 +774,7 @@ RSpec.describe Contracts::ActivateService do
         create(:billing_operation, organization:, customer:, contract_rate_card: create(:contract_rate_card, organization:, contract: previous))
       end
       coverage_queries = []
-      counter = ->(*, payload) { coverage_queries << payload[:sql] if payload[:sql].include?("AS billed_end") }
+      counter = ->(*, payload) { coverage_queries << payload[:sql] if payload[:sql].match?(/FROM "billing_operations".*GROUP BY/m) }
 
       ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { result }
 
@@ -756,7 +786,7 @@ RSpec.describe Contracts::ActivateService do
       let(:started_at) { Time.zone.parse("2026-10-20T14:00:00.123789Z") }
 
       it "starts the contract at the next millisecond" do
-        previous_contract
+        create_operation
 
         result
 
@@ -769,7 +799,7 @@ RSpec.describe Contracts::ActivateService do
       let(:ended_at) { started_at }
 
       it "keeps the start after a contract" do
-        previous_contract
+        create_operation
 
         result
 

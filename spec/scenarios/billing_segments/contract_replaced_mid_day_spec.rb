@@ -295,7 +295,6 @@ describe "A contract replaced during the day bills each usage event once", :prem
 
   context "when the contract replaces a subscription" do
     let(:subscription) { customer.subscriptions.find_by!(external_id: "replaced-contract") }
-    let(:usage_at_replacement) { 0 }
 
     before do
       metric = organization.billable_metrics.find_by!(code: "api-calls")
@@ -308,37 +307,88 @@ describe "A contract replaced during the day bills each usage event once", :prem
         })
       end
       send_usage(at: zone.parse("2026-12-28 10:00:00"), quantity: 10)
-      send_usage(at: replaced_at, quantity: usage_at_replacement)
-      travel_to(replaced_at) { terminate_subscription(subscription) }
     end
 
-    it "bills the usage before the replacement on the subscription only" do
-      contract = create_contract(code: "second", at: replaced_at)
-      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
-      bill_first_cycle(contract)
+    context "when it ends during its first month" do
+      let(:usage_at_replacement) { 0 }
 
-      expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
-      expect(contract.fees.sum(:amount_cents)).to eq(500)
-    end
+      before do
+        send_usage(at: replaced_at, quantity: usage_at_replacement)
+        travel_to(replaced_at) { terminate_subscription(subscription) }
+      end
 
-    it "bills it once when the contract starts before the end of the subscription" do
-      contract = create_contract(code: "second", at: replaced_at + 1.minute, started_at: "2026-12-28T00:00:00Z")
-      send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
-      bill_first_cycle(contract)
-
-      expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
-      expect(contract.fees.sum(:amount_cents)).to eq(500)
-    end
-
-    context "with an event at the instant of the replacement" do
-      let(:usage_at_replacement) { 7 }
-
-      it "bills it on the subscription only" do
+      it "bills the usage before the replacement on the subscription only" do
         contract = create_contract(code: "second", at: replaced_at)
+        send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
         bill_first_cycle(contract)
 
-        expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_700) # (10 + 7) units * $1
-        expect(contract.fees.sum(:amount_cents)).to eq(0)
+        expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
+        expect(contract.fees.sum(:amount_cents)).to eq(500)
+      end
+
+      it "bills it once when the contract starts before the end of the subscription" do
+        contract = create_contract(code: "second", at: replaced_at + 1.minute, started_at: "2026-12-28T00:00:00Z")
+        send_usage(at: zone.parse("2026-12-28 16:00:00"), quantity: 5)
+        bill_first_cycle(contract)
+
+        expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_000)
+        expect(contract.fees.sum(:amount_cents)).to eq(500)
+      end
+
+      context "with an event at the instant of the replacement" do
+        let(:usage_at_replacement) { 7 }
+
+        it "bills it on the subscription only" do
+          contract = create_contract(code: "second", at: replaced_at)
+          bill_first_cycle(contract)
+
+          expect(subscription.fees.charge.sum(:amount_cents)).to eq(1_700) # (10 + 7) units * $1
+          expect(contract.fees.sum(:amount_cents)).to eq(0)
+        end
+      end
+    end
+
+    context "when an earlier month was invoiced and the last one was not" do
+      let(:replaced_at) { zone.parse("2027-01-10 14:00:00") }
+
+      def invoice_december
+        travel_to(zone.parse("2027-01-01 12:00:00")) { perform_billing }
+        travel_to(zone.parse("2027-01-05 12:00:00")) { perform_finalize_refresh }
+        send_usage(at: zone.parse("2027-01-08 10:00:00"), quantity: 4)
+      end
+
+      def expect_january_on_the_contract
+        contract = create_contract(code: "second", at: replaced_at + 1.minute, started_at: started_at.iso8601)
+
+        expect(contract.started_at).to eq(zone.parse("2027-01-01 00:00:00"))
+
+        travel_to(zone.parse("2027-02-01 00:10:00")) do
+          clock_job { Clock::ScheduleBillingOperationsJob.perform_later }
+        end
+
+        expect(subscription.fees.charge.joins(:invoice).merge(Invoice.finalized).sum(:amount_cents)).to eq(1_000) # 10 units * $1
+        expect(contract.fees.sum(:amount_cents)).to eq(400) # 4 units * $1
+      end
+
+      it "bills only the last month on the contract after a termination without an invoice" do
+        invoice_december
+        travel_to(replaced_at) { terminate_subscription(subscription, params: {on_termination_invoice: "skip"}) }
+
+        expect_january_on_the_contract
+      end
+
+      context "with a grace period" do
+        let(:invoice_grace_period) { 3 }
+
+        it "bills only the last month on the contract after its draft invoice was deleted" do
+          invoice_december
+          travel_to(replaced_at) { terminate_subscription(subscription) }
+          travel_to(replaced_at + 30.seconds) do
+            api_call { delete_with_token(organization, "/api/v1/invoices/#{subscription.invoices.draft.sole.id}") }
+          end
+
+          expect_january_on_the_contract
+        end
       end
     end
   end

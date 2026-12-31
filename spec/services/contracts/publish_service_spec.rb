@@ -64,6 +64,23 @@ RSpec.describe Contracts::PublishService do
       create(:rate_card_rate, organization:, rate_card:, effective_from: started_at, billing_interval_count: 1, billing_interval_unit: "month")
     end
 
+    it "starts it when the contract it replaces ended, and keeps the requested billing anchor" do
+      ended_at = Time.zone.parse("2026-10-20T14:00:00Z")
+      previous_contract = create(
+        :contract, :terminated, organization:, customer:, external_id: contract.external_id, started_at:, terminated_at: ended_at
+      )
+      create(
+        :billing_operation, organization:, customer:, action_type: "close_metered_arrears",
+        contract_rate_card: create(:contract_rate_card, organization:, contract: previous_contract),
+        coverage_started_at: started_at, coverage_ended_at: ended_at
+      )
+
+      travel_to(ended_at + 1.hour) { result }
+
+      expect(contract.reload).to have_attributes(status: "active", started_at: ended_at, billing_anchor_date: started_at.to_date)
+      expect(contract_rate_card.reload.effective_date).to eq(ended_at.to_date)
+    end
+
     it "activates it and schedules billing from its start, catching up the elapsed periods" do
       expect { result }.to have_enqueued_job_after_commit(SendWebhookJob).exactly(2).times
 
