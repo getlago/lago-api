@@ -30,8 +30,8 @@ require "super_diff/rspec-rails"
 
 DatabaseCleaner.allow_remote_database_url = true
 
-# Coverage slows the specs down. `COVERAGE=true` writes the report to `coverage/`.
-if ActiveModel::Type::Boolean.new.cast(ENV["COVERAGE"])
+# Coverage slows the specs down. `LAGO_TEST_COVERAGE=true` writes the report to `coverage/`.
+if ActiveModel::Type::Boolean.new.cast(ENV["LAGO_TEST_COVERAGE"])
   require "simplecov"
 
   SimpleCov.start do
