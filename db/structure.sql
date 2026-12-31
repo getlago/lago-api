@@ -5435,7 +5435,8 @@ CREATE TABLE public.subscriptions (
     cancellation_reason public.subscription_cancellation_reasons,
     purchase_order_number character varying,
     billing_anchor_date date,
-    payment_term jsonb
+    payment_term jsonb,
+    start_recorded_at timestamp(6) without time zone
 );
 
 
@@ -7244,7 +7245,8 @@ CREATE TABLE public.payment_intents (
     expires_at timestamp(6) without time zone NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    provider_session_id character varying
+    provider_session_id character varying,
+    success_redirect_url character varying
 );
 
 
@@ -20239,6 +20241,8 @@ ALTER TABLE ONLY public.scim_group_roles
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261230092438'),
+('20261228160000'),
 ('20261223170512'),
 ('20261223144100'),
 ('20261222161258'),

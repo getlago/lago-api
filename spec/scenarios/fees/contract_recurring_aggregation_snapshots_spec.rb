@@ -240,8 +240,6 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
   # A read that ignores the stored values bills the full history, as every other example expects
   shared_examples "bills from the stored snapshot" do
     context "with a snapshot edited after it was written" do
-      let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
-
       def bill_at(time)
         super.tap do
           next unless time == edited_after
@@ -280,7 +278,7 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     end
 
     context "with the skip_recurring_aggregation_snapshots feature flag" do
-      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots recurring_aggregation_snapshots persisted_recurring_values] }
+      let(:snapshot_flags) { %w[skip_recurring_aggregation_snapshots] }
 
       it "bills from the full history without writing snapshots" do
         expect(bill.slice(*billed.keys)).to eq(billed)
@@ -748,7 +746,6 @@ describe "Contract recurring aggregation snapshots", :premium, transaction: fals
     let(:metric_params) { super().merge(filters: [{key: "region", values: %w[eu us]}]) }
     let(:aggregation_type) { "weighted_sum_agg" }
     let(:weighted_interval) { "seconds" }
-    let(:snapshot_flags) { %w[recurring_aggregation_snapshots persisted_recurring_values] }
 
     def bill
       bill_with_a_product_filter_created_in_april

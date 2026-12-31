@@ -45,6 +45,14 @@ RSpec.describe ProductCatalogReceiptHelper do
     it "groups the product fees by contract, sorted by contract name" do
       expect(contracts.map { |contract, fees| [contract.name, fees.map(&:invoiceable)] }).to eq([["Analytics", [storage]], ["Platform", [compute]]])
     end
+
+    context "with a contract without a plan or a name" do
+      let(:analytics) { create(:contract, organization:, customer:, name: nil, code: "zeta") }
+
+      it "sorts it by its code" do
+        expect(contracts.map { |contract, _| contract.invoice_name }).to eq(%w[Platform zeta])
+      end
+    end
   end
 
   describe ".periods" do

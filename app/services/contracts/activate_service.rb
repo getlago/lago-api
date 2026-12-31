@@ -22,6 +22,8 @@ module Contracts
           # Re-read under lock: a contract canceled since it was loaded stays canceled.
           contract.lock!
           next unless contract.activation_due?(at: timestamp)
+          # Stays pending, so it can still get its cards. Adding or removing one takes this row lock too.
+          next if contract.awaiting_first_rate_card?
 
           if active_sibling?
             return result.single_validation_failure!(field: :external_id, error_code: "active_contract_exists")

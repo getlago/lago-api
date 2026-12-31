@@ -78,10 +78,7 @@ module Subscriptions
       end
 
       def enqueue_psp_cancel(invoice)
-        # A partial unique index allows at most one payment in (pending, processing) per invoice.
-        payment = invoice.payments
-          .where(payable_payment_status: %w[pending processing])
-          .first
+        payment = invoice.open_provider_payment
         return unless payment
 
         PaymentProviders::CancelPaymentJob.perform_after_commit(payment)

@@ -18,7 +18,7 @@ module Auth
       end
 
       def check_state
-        raise ValidationError, "state_not_found" if state.blank?
+        raise ValidationError, "state_not_found" unless valid_state_format?
 
         value = Rails.cache.read(state)
         Rails.cache.delete(state)

@@ -557,6 +557,15 @@ RSpec.describe PaymentProviderCustomers::StripeService do
       )
     end
 
+    it "returns to the success URL of the request instead of the provider's" do
+      allow(::Stripe::Checkout::Session).to receive(:create).and_return({"url" => "https://example.com"})
+
+      described_class.call(:generate_checkout_url, stripe_customer, success_redirect_url: "https://app.eu.getlago.com")
+
+      expect(::Stripe::Checkout::Session).to have_received(:create)
+        .with(hash_including(success_url: "https://app.eu.getlago.com"), anything)
+    end
+
     context "when consent collection is enabled on the provider" do
       let(:stripe_provider) { create(:stripe_provider, require_terms_of_service_consent: true) }
 

@@ -91,11 +91,11 @@ class InvoiceProductFeesQuery < BaseQuery
   end
 
   # The names compare bytewise (COLLATE "C"), as the PDF and the tree compare them in Ruby, whatever the
-  # collation of the database. A blank name falls back as `.presence` does there, and a contract without
-  # a name or a plan sorts as an empty name, first.
+  # collation of the database. A blank name falls back as `.presence` does there, and a contract falls
+  # back as `Contract#invoice_name` does: name, plan display name, plan name, then code.
   def ordered(scope)
     scope.order(
-      Arel.sql("LOWER(COALESCE(#{presence_sql("contracts.name")}, #{presence_sql("catalog_plans.invoice_display_name")}, catalog_plans.name, '')) COLLATE \"C\""),
+      Arel.sql("LOWER(COALESCE(#{presence_sql("contracts.name")}, #{presence_sql("catalog_plans.invoice_display_name")}, #{presence_sql("catalog_plans.name")}, #{presence_sql("contracts.code")}, '')) COLLATE \"C\""),
       Arel.sql("contracts.id"),
       Arel.sql("product_categories.id IS NULL"),
       Arel.sql("LOWER(COALESCE(#{presence_sql("product_categories.invoice_display_name")}, product_categories.name)) COLLATE \"C\""),
