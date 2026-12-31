@@ -23,9 +23,7 @@ module Invoices
 
         applied_tax = invoice.applied_taxes.new(
           organization: invoice.organization,
-          tax_description: tax.type,
-          tax_code: tax.name.parameterize(separator: "_"),
-          tax_name: tax.name,
+          **tax.applied_tax_attributes,
           tax_rate: tax_rate,
           amount_currency: invoice.currency
         )
