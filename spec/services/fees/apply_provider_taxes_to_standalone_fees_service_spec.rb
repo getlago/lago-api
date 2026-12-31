@@ -58,6 +58,13 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
         allow(response).to receive(:body).and_return(body)
       end
 
+      it "calls the finalized tax action" do
+        service.call
+
+        expect(lago_client).to have_received(:post_with_response)
+          .with(hash_including(action_name: "anrok-create-or-update-transaction"), anything)
+      end
+
       it "applies provider taxes to each fee" do
         result = service.call
 
@@ -148,6 +155,135 @@ RSpec.describe Fees::ApplyProviderTaxesToStandaloneFeesService do
             error_code: "customerAddressCouldNotResolve"
           }
         )
+      end
+    end
+
+    context "when estimating the fees" do
+      subject(:service) { described_class.new(customer:, fees:, currency: "EUR", estimate: true) }
+
+      before do
+        allow(lago_client).to receive(:post_with_response).and_return(response)
+        allow(response).to receive(:body).and_return(body)
+      end
+
+      context "when provider returns taxes successfully" do
+        let(:body) do
+          {
+            succeededInvoices: [{
+              id: "inv_123",
+              fees: [
+                {item_id: fee1.id, item_code: "code_1", amount_cents: 1000, tax_amount_cents: 100,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 100, type: "tax"}]},
+                {item_id: fee2.id, item_code: "code_2", amount_cents: 500, tax_amount_cents: 50,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 50, type: "tax"}]}
+              ]
+            }],
+            failedInvoices: []
+          }.to_json
+        end
+
+        it "applies the taxes of the draft tax action" do
+          result = service.call
+
+          expect(result).to be_success
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-ephemeral-transaction"), anything).once
+          expect(lago_client).not_to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-or-update-transaction"), anything)
+          expect(fee1.taxes_amount_cents).to eq(100)
+          expect(fee2.taxes_amount_cents).to eq(50)
+        end
+      end
+
+      context "when provider refuses the fees" do
+        let(:body) do
+          {
+            succeededInvoices: [],
+            failedInvoices: [{validation_errors: {type: "customerAddressCouldNotResolve"}}]
+          }.to_json
+        end
+
+        it "returns success without applying taxes and sends the tax provider error webhook" do
+          result = nil
+          expect { result = service.call }.to have_enqueued_job(SendWebhookJob).exactly(:once).with(
+            "customer.tax_provider_error",
+            customer,
+            provider: "anrok",
+            provider_code: integration.code,
+            provider_error: {
+              message: "Service failure",
+              error_code: "customerAddressCouldNotResolve"
+            }
+          )
+
+          expect(result).to be_success
+          expect(fee1.applied_taxes).to be_empty
+          expect(fee2.applied_taxes).to be_empty
+        end
+      end
+
+      context "when provider returns a server error" do
+        let(:body) { nil }
+
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .and_raise(LagoHttpClient::HttpError.new(500, "error", "http://test"))
+        end
+
+        it "raises the server error" do
+          expect { service.call }.to raise_error(Integrations::Aggregator::ServerError)
+        end
+      end
+
+      context "when provider returns a client error" do
+        let(:body) { nil }
+
+        before do
+          allow(lago_client).to receive(:post_with_response)
+            .and_raise(LagoHttpClient::HttpError.new(422, "error", "http://test"))
+        end
+
+        it "returns success without applying taxes" do
+          expect(service.call).to be_success
+          expect(fee1.applied_taxes).to be_empty
+          expect(fee2.applied_taxes).to be_empty
+        end
+      end
+
+      context "with the draft taxes cache", cache: :memory do
+        let(:body) do
+          {
+            succeededInvoices: [{
+              id: "inv_123",
+              fees: [
+                {item_id: fee1.id, item_code: "code_1", amount_cents: 1000, tax_amount_cents: 100,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 100, type: "tax"}]},
+                {item_id: fee2.id, item_code: "code_2", amount_cents: 500, tax_amount_cents: 50,
+                 tax_breakdown: [{name: "VAT", rate: "0.10", tax_amount: 50, type: "tax"}]}
+              ]
+            }],
+            failedInvoices: []
+          }.to_json
+        end
+
+        it "asks the provider once for identical estimates" do
+          described_class.call(customer:, fees:, currency: "EUR", estimate: true)
+          service.call
+
+          expect(lago_client).to have_received(:post_with_response).once
+        end
+
+        context "when the rates cache is on" do
+          before { stub_const("ENV", ENV.to_h.merge("LAGO_DRAFT_TAX_RATES_CACHE_TTL_SECONDS" => "3600")) }
+
+          it "asks the provider again for other amounts" do
+            described_class.call(customer:, fees:, currency: "EUR", estimate: true)
+            fee1.update!(amount_cents: 1100, precise_amount_cents: 1100)
+            service.call
+
+            expect(lago_client).to have_received(:post_with_response).twice
+          end
+        end
       end
     end
 

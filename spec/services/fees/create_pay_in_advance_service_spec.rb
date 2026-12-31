@@ -1371,6 +1371,15 @@ RSpec.describe Fees::CreatePayInAdvanceService do
           allow(response).to receive(:body) { body }
         end
 
+        it "calls the finalized tax action" do
+          fee_service.call
+
+          expect(lago_client).to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-or-update-transaction"), anything).once
+          expect(lago_client).not_to have_received(:post_with_response)
+            .with(hash_including(action_name: "anrok-create-ephemeral-transaction"), anything)
+        end
+
         it "applies provider taxes instead of local taxes" do
           result = fee_service.call
 
@@ -1387,6 +1396,19 @@ RSpec.describe Fees::CreatePayInAdvanceService do
             ["GST/HST", 10.0, 1], # 10 cents * 10%
             ["Reverse charge", 0.0, 0]
           ])
+        end
+
+        context "when estimating" do
+          let(:estimate) { true }
+
+          it "leaves the provider taxes to the estimate" do
+            result = fee_service.call
+
+            expect(result).to be_success
+            expect(lago_client).not_to have_received(:post_with_response)
+            expect(result.fees.sole).to have_attributes(taxes_amount_cents: 0, taxes_rate: 0)
+            expect(result.fees.sole.applied_taxes).to be_empty
+          end
         end
       end
     end

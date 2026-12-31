@@ -1039,6 +1039,64 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "when customer has a tax provider integration" do
+      let(:endpoint) { "https://api.nango.dev/action/trigger" }
+      let(:integration) { create(:anrok_integration, organization:) }
+
+      before do
+        create(:anrok_customer, integration:, customer:)
+        create(
+          :netsuite_collection_mapping,
+          integration:,
+          mapping_type: :fallback_item,
+          settings: {external_id: "1", external_account_code: "11", external_name: ""}
+        )
+
+        # Answers every fee of the request with the fixture taxes: 990 cents at 10%.
+        stub_request(:post, endpoint).to_return do |request|
+          body = JSON.parse(File.read(Rails.root.join("spec/fixtures/integration_aggregator/taxes/invoices/success_response.json")))
+          taxed_invoice = body["succeededInvoices"].first
+          provider_fee = taxed_invoice["fees"].first
+          taxed_invoice["fees"] = JSON.parse(request.body).dig("input", 0, "fees").map do |fee|
+            provider_fee.merge("item_key" => fee["item_key"], "item_id" => fee["item_id"])
+          end
+          {body: body.to_json}
+        end
+      end
+
+      it "returns fees with the provider taxes of a draft tax call" do
+        subject
+
+        expect(response).to have_http_status(:success)
+
+        fee = json[:fees].sole
+        expect(fee[:taxes_amount_cents]).to eq(990)
+        expect(fee[:taxes_rate]).to eq(10.0)
+        expect(fee[:applied_taxes].map { |tax| [tax[:tax_name], tax[:tax_rate], tax[:amount_cents]] }).to match_array([
+          ["GST/HST", 10.0, 990],
+          ["Reverse charge", 0.0, 0]
+        ])
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-ephemeral-transaction")))
+          .to have_been_made.once
+        expect(a_request(:post, endpoint).with(body: hash_including(action_name: "anrok-create-or-update-transaction")))
+          .not_to have_been_made
+      end
+
+      context "when the tax provider is unavailable" do
+        before { stub_request(:post, endpoint).to_return(status: 503, body: "") }
+
+        it "returns the fees without taxes" do
+          subject
+
+          expect(response).to have_http_status(:success)
+
+          fee = json[:fees].sole
+          expect(fee[:taxes_amount_cents]).to eq(0)
+          expect(fee[:applied_taxes]).to be_empty
+        end
+      end
+    end
+
     context "with missing customer id" do
       let(:event_params) do
         {

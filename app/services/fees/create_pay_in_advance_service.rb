@@ -38,7 +38,8 @@ module Fees
           result.fees = persist_fees(fees.compact)
           result.cached_aggregations.each(&:save!) unless estimate
 
-          if !metered_item.invoiceable? && customer_provider_taxation?
+          # An estimate applies provider taxes itself, with a draft call, once the fees are built.
+          if !metered_item.invoiceable? && customer_provider_taxation? && !estimate
             Fees::ApplyProviderTaxesToStandaloneFeesService.call!(
               customer: billing_context.customer, fees: result.fees, currency: metered_item.currency
             )
