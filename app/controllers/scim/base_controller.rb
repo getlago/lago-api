@@ -4,14 +4,21 @@ module Scim
   # Entry point of the SCIM API under /scim/v2. Every answer, errors included, uses the RFC 7644 envelope. The
   # organization comes only from the token, never from headers, path or params. The token is never logged.
   class BaseController < ApplicationController
+    include Scim::RequestParsing
+    include Scim::RequestScrubbing
+
     # Rails picks the handler declared last, so the not-found rescues are redeclared after the catch-all.
     rescue_from StandardError, with: :internal_error
     rescue_from ActionController::RoutingError, ActiveRecord::RecordNotFound, with: :not_found
+
+    # It reads the params, so the body, before authentication. Scim::RequestParsing sets the format instead.
+    skip_before_action :set_json_format
 
     before_action :authenticate
     before_action :throttle_token
     before_action :authorize_organization
     before_action :track_usage
+    before_action :parse_body
 
     # Every allowed path without a SCIM resource route lands here, and so do the RecordNotFound and RoutingError that
     # ApplicationController rescues with this method, so the Lago envelope is never rendered under /scim/v2.
@@ -22,6 +29,19 @@ module Scim
     private
 
     attr_reader :scim_token
+
+    # The instrumentation of Rails reads the params, the path and the format before any callback.
+    def process_action(*)
+      scrub_request
+      prepare_request
+      super
+    end
+
+    # Lograge adds custom_payload to the log line. The id comes from the token as sent, so a 401 has it too.
+    def append_info_to_payload(payload)
+      super
+      payload[:custom_payload] = {scim_token_id: ScimToken.parse(bearer_token)&.first}
+    end
 
     def current_organization
       scim_token&.organization
@@ -78,7 +98,7 @@ module Scim
       end
     end
 
-    # Last, so a request answered 429 or 403 does not count as a use of the token.
+    # After the refusals, so a request answered 429 or 403 does not count as a use of the token.
     def track_usage
       ScimTokens::TrackUsageService.call(scim_token:)
     end
@@ -90,12 +110,13 @@ module Scim
 
     def internal_error(error)
       Sentry.capture_exception(error) if ENV["SENTRY_DSN"].present?
-      Rails.logger.error("[SCIM] #{error.class}: #{error.message}")
+      Rails.logger.error(["[SCIM] #{error.class}: #{safe_error_message(error)}", *error.backtrace].join("\n"))
       render_scim_error(status: 500, detail: "Internal server error")
     end
 
-    def render_scim_error(status:, detail:)
-      render(json: Scim::ErrorSerializer.new(status:, detail:).serialize, status:, content_type: "application/scim+json")
+    def render_scim_error(status:, detail:, scim_type: nil)
+      body = Scim::ErrorSerializer.new(status:, detail:, scim_type:).serialize
+      render(json: body, status:, content_type: "application/scim+json")
     end
   end
 end
