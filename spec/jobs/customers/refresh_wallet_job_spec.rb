@@ -337,49 +337,88 @@ RSpec.describe Customers::RefreshWalletJob do
           expect { subject }.to raise_error(BaseService::ValidationFailure)
         end
       end
-    end
-  end
 
-  context "with a Fonoa customer" do
-    subject(:perform) { described_class.perform_now(customer) }
+      context "with a Fonoa customer" do
+        let(:customer) { create(:customer, awaiting_wallet_refresh:, country: "US") }
+        let(:awaiting_wallet_refresh) { true }
+        let(:wallet) { create(:wallet, customer:) }
+        let(:integration) { create(:fonoa_integration, organization:) }
+        let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+        let(:plan) { create(:plan, interval: "monthly") }
+        let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
+        let(:subscription) { create(:subscription, plan:, customer:, started_at: 2.years.ago) }
+        let(:mapping) do
+          create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        end
+        let(:refusal) do
+          "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
+            "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
+        end
+        # The answer of the demo host to a US customer without zip code.
+        let(:answer) do
+          {status: 400, body: {errors: [{message: refusal.delete_prefix("001: "), code: "001", type: "validation"}]}.to_json}
+        end
 
-    let(:customer) { create(:customer, awaiting_wallet_refresh: true, country: "FR") }
-    let(:integration) { create(:fonoa_integration, organization: customer.organization) }
-    let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
-    let(:plan) { create(:plan, interval: "monthly") }
-    let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
-    let(:subscription) { create(:subscription, plan:, customer:, started_at: 2.years.ago) }
-    let(:mapping) do
-      create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
-    end
+        before do
+          allow(Customers::RefreshWalletsService).to receive(:call).with(customer:).and_call_original
+          wallet
+          create(:fonoa_customer, integration:, customer:)
+          mapping
+          create(:standard_charge, plan:, billable_metric:, properties: {amount: "3"})
+          create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
+          stub_request(:post, calculations_url).to_return(answer)
+        end
 
-    before do
-      create(:wallet, customer:)
-      create(:fonoa_customer, integration:, customer:)
-      mapping
-      create(:standard_charge, plan:, billable_metric:, properties: {amount: "3"})
-      create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
-      stub_request(:post, calculations_url)
-        .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
-    end
+        it "records the refusal of the customer's address once and stops calling Fonoa" do
+          expect { subject }.not_to raise_error
+          expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: #{refusal}")
 
-    it "records the refusal of the customer's address once and stops calling Fonoa" do
-      expect { perform }.not_to raise_error
-      expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: customer.country: Invalid value")
+          described_class.perform_now(customer.reload)
 
-      described_class.perform_now(customer.reload)
+          expect(customer.error_details.tax_error.count).to eq(1)
+          expect(WebMock).to have_requested(:post, calculations_url).once
+        end
 
-      expect(customer.error_details.tax_error.count).to eq(1)
-      expect(WebMock).to have_requested(:post, calculations_url).once
-    end
+        {billing: {city: "Lyon"}, shipping: {shipping_city: "Lyon"}}.each do |address, change|
+          context "when the customer's #{address} address is edited during the request" do
+            before do
+              stub_request(:post, calculations_url).to_return do
+                Customer.find(customer.id).update!(change)
+                answer
+              end
+            end
 
-    context "when the fee has no tax category mapping" do
-      let(:mapping) { nil }
+            it "records nothing, as the refusal is about the previous address, and keeps the customer flagged" do
+              expect { subject }.not_to raise_error
 
-      it "raises the error and records nothing" do
-        expect { perform }.to raise_error(BaseService::ValidationFailure, /tax_category_code_missing/)
+              expect(WebMock).to have_requested(:post, calculations_url).once
+              expect(customer.error_details).to be_empty
+              expect(customer.reload.awaiting_wallet_refresh).to be(true)
+            end
 
-        expect(customer.error_details).to be_empty
+            context "when it is a top-up refresh of a customer not flagged before" do
+              let(:awaiting_wallet_refresh) { false }
+              let(:wallet_ids) { [wallet.id] }
+
+              it "records nothing and flags the customer" do
+                expect { subject }.not_to raise_error
+
+                expect(customer.error_details).to be_empty
+                expect(customer.reload.awaiting_wallet_refresh).to be(true)
+              end
+            end
+          end
+        end
+
+        context "when the fee has no tax category mapping" do
+          let(:mapping) { nil }
+
+          it "raises the error and records nothing" do
+            expect { subject }.to raise_error(BaseService::ValidationFailure, /tax_category_code_missing/)
+
+            expect(customer.error_details).to be_empty
+          end
+        end
       end
     end
   end
