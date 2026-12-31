@@ -340,6 +340,50 @@ RSpec.describe Customers::RefreshWalletJob do
     end
   end
 
+  context "with a Fonoa customer" do
+    subject(:perform) { described_class.perform_now(customer) }
+
+    let(:customer) { create(:customer, awaiting_wallet_refresh: true, country: "FR") }
+    let(:integration) { create(:fonoa_integration, organization: customer.organization) }
+    let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+    let(:plan) { create(:plan, interval: "monthly") }
+    let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
+    let(:subscription) { create(:subscription, plan:, customer:, started_at: 2.years.ago) }
+    let(:mapping) do
+      create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+    end
+
+    before do
+      create(:wallet, customer:)
+      create(:fonoa_customer, integration:, customer:)
+      mapping
+      create(:standard_charge, plan:, billable_metric:, properties: {amount: "3"})
+      create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
+      stub_request(:post, calculations_url)
+        .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+    end
+
+    it "records the refusal of the customer's address once and stops calling Fonoa" do
+      expect { perform }.not_to raise_error
+      expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: customer.country: Invalid value")
+
+      described_class.perform_now(customer.reload)
+
+      expect(customer.error_details.tax_error.count).to eq(1)
+      expect(WebMock).to have_requested(:post, calculations_url).once
+    end
+
+    context "when the fee has no tax category mapping" do
+      let(:mapping) { nil }
+
+      it "raises the error and records nothing" do
+        expect { perform }.to raise_error(BaseService::ValidationFailure, /tax_category_code_missing/)
+
+        expect(customer.error_details).to be_empty
+      end
+    end
+  end
+
   describe "retry_on" do
     context "when the tax provider fails to answer the draft tax request" do
       let(:customer) { create(:customer, awaiting_wallet_refresh:) }

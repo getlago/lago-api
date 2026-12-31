@@ -11,6 +11,39 @@ RSpec.describe Integrations::Aggregator::Taxes::ProviderFailures do
     end
   end
 
+  describe ".customer_address_refused?" do
+    [
+      "customerAddressCouldNotResolve",
+      "customerAddressCouldNotResolve: Customer address could not resolve",
+      "customer.zip_code: Missing parameter",
+      "validation: customer.zip_code: Missing parameter",
+      "validation: customer.country: Invalid value",
+      "validation: customer.tax_region: Invalid value",
+      "validation: transaction.date: Invalid value; customer.country: Invalid value"
+    ].each do |message|
+      it "is true for #{message.inspect}" do
+        expect(described_class.customer_address_refused?(message)).to be(true)
+      end
+    end
+
+    [
+      nil,
+      "tax_category_code_missing: A fee has no Fonoa tax category code",
+      "too_many_lines: Fonoa accepts at most 100 lines per calculation",
+      "amount_mismatch: Fonoa net total does not match the lines sent",
+      "validation: supplier.country: Invalid value",
+      "validation: supplier.zip_code: Missing parameter",
+      "validation: transaction.currency: Invalid value",
+      "validation: customer.taxable: Invalid value",
+      "validation: customer.country_code: Invalid value",
+      "validation: transaction.date: Must match the date of customer.country: FR"
+    ].each do |message|
+      it "is false for #{message.inspect}" do
+        expect(described_class.customer_address_refused?(message)).to be(false)
+      end
+    end
+  end
+
   describe ".fail!" do
     subject(:failure) { described_class.fail!(result: BaseService::Result.new, error:, provider: "anrok") }
 

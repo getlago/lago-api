@@ -58,7 +58,7 @@ module CatalogWallets
       address = contract.customer.slice(*Customer::ADDRESS_FIELDS)
       CatalogWallets::OngoingBalance::RefreshService.call!(contract:)
     rescue BaseService::ThirdPartyFailure => e
-      raise unless e.error_message.to_s.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID)
+      raise unless Integrations::Aggregator::Taxes::ProviderFailures.customer_address_refused?(e.error_message)
 
       create_tax_error(contract, e, address)
     end

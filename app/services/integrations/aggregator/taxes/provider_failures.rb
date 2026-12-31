@@ -8,8 +8,20 @@ module Integrations
       module ProviderFailures
         UNAVAILABLE_MESSAGE = "The tax provider is temporarily unavailable. Try again later."
 
+        # The failed draft reaches the jobs as `validation: field: message; field: message`.
+        FONOA_CUSTOMER_ADDRESS_REFUSED = /(?:\A(?:validation: )?|; )customer\.(?:country|tax_region|zip_code):/
+
         def self.errors
           [BaseService::ThrottlingError, *Integrations::Aggregator::BaseService.retryable_errors]
+        end
+
+        # True when the provider refused the customer's address. An address edit is the only change that deletes
+        # a customer tax error, so any other refusal must stay false: the wallet refreshes would never restart.
+        def self.customer_address_refused?(message)
+          message = message.to_s
+
+          message.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID) ||
+            message.match?(FONOA_CUSTOMER_ADDRESS_REFUSED)
         end
 
         # request_limit: :third_party answers a request limit as any other provider failure, for

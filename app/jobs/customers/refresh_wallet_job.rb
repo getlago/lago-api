@@ -68,7 +68,7 @@ module Customers
     rescue BaseService::ValidationFailure => e
       tax_error = Array(e.messages[:tax_error])
 
-      raise unless tax_error.any? { |msg| msg.include?(Integrations::Aggregator::Taxes::BaseService::CUSTOMER_ADDRESS_INVALID) }
+      raise unless tax_error.any? { |msg| Integrations::Aggregator::Taxes::ProviderFailures.customer_address_refused?(msg) }
 
       ErrorDetails::CreateService.call!(
         owner: customer,
