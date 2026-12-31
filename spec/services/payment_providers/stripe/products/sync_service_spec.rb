@@ -42,14 +42,16 @@ RSpec.describe PaymentProviders::Stripe::Products::SyncService do
     it "replaces the stored products with the active products of the account" do
       expect(result).to be_success
 
-      expect(result.items.map { |item| [item.external_id, item.external_name, item.external_account_code] }).to eq(
+      expect(result.items.map { |item| [item.external_id, item.external_name] }).to eq(
         [
-          ["prod_005", "Capture telephony top-up", "txcd_10000000"],
-          ["prod_003", "Capture platform fee", nil],
-          ["prod_002", "Capture AI credits", "txcd_10103001"],
-          ["prod_001", "Capture telephony usage", "txcd_10000000"]
+          ["prod_005", "Capture telephony top-up"],
+          ["prod_003", "Capture platform fee"],
+          ["prod_002", "Capture AI credits"],
+          ["prod_001", "Capture telephony usage"]
         ]
       )
+      # Tax stays in Stripe: the tax code of a product is not copied.
+      expect(result.items.map(&:external_account_code)).to eq([nil, nil, nil, nil])
       expect(integration.integration_items.where(item_type: :standard)).to match_array(result.items)
       expect(result.items.map(&:organization_id).uniq).to eq([organization.id])
       expect(IntegrationItem.where.not(integration_id: integration.id).or(IntegrationItem.where.not(item_type: :standard)))

@@ -107,10 +107,10 @@ RSpec.describe Mutations::IntegrationItems::FetchItems do
     it "returns the active products of the Stripe account, without any request to Nango" do
       expect(result["data"]["fetchIntegrationItems"]["collection"]).to eq(
         [
-          {"externalId" => "prod_005", "externalName" => "Capture telephony top-up", "externalAccountCode" => "txcd_10000000"},
+          {"externalId" => "prod_005", "externalName" => "Capture telephony top-up", "externalAccountCode" => nil},
           {"externalId" => "prod_003", "externalName" => "Capture platform fee", "externalAccountCode" => nil},
-          {"externalId" => "prod_002", "externalName" => "Capture AI credits", "externalAccountCode" => "txcd_10103001"},
-          {"externalId" => "prod_001", "externalName" => "Capture telephony usage", "externalAccountCode" => "txcd_10000000"}
+          {"externalId" => "prod_002", "externalName" => "Capture AI credits", "externalAccountCode" => nil},
+          {"externalId" => "prod_001", "externalName" => "Capture telephony usage", "externalAccountCode" => nil}
         ]
       )
       expect(integration.integration_items.where(item_type: :standard).pluck(:external_id))

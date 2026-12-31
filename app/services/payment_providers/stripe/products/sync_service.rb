@@ -71,7 +71,6 @@ module PaymentProviders
               integration_id: integration.id,
               external_id: product.id,
               external_name: product.name,
-              external_account_code: product.tax_code,
               item_type: IntegrationItem.item_types[:standard]
             }
           end
