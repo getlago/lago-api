@@ -2,7 +2,8 @@
 
 module Scim
   # A SCIM request carries emails in its body, query string, path and error messages. This keeps them out of the log
-  # line, the metrics, the Sentry events and the request spans: call scrub_request before process_action.
+  # line, the metrics, the Sentry events and the request span: call scrub_request before process_action. The database
+  # spans are not cleaned.
   module RequestScrubbing
     extend ActiveSupport::Concern
 

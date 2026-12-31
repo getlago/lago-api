@@ -109,4 +109,18 @@ RSpec.describe "SCIM isolation", type: :request do # rubocop:disable RSpec/Descr
       )
     end
   end
+
+  # The router refuses it while it sets the path parameters, so the SCIM controller never runs.
+  describe "SCIM path with an invalid UTF-8 byte", :premium do
+    let(:organization) { create(:organization, premium_integrations: ["scim"]) }
+    let(:scim_token) { create(:scim_token, organization:) }
+
+    it "gets the empty 400 of Rails, with or without a valid token" do
+      [{"Authorization" => "Bearer #{scim_token.token}"}, {}].each do |headers|
+        with_production_errors { get("/scim/v2/Users/foo%ff", headers:) }
+
+        expect([response.status, response.media_type, response.body]).to eq([400, "text/html", ""])
+      end
+    end
+  end
 end
