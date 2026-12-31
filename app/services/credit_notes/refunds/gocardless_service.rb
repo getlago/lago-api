@@ -6,6 +6,7 @@ module CreditNotes
       Result = BaseResult[:credit_note, :refund]
 
       include Customers::PaymentProviderFinder
+      include CreditNotes::Refunds::MissingRefund
 
       PENDING_STATUSES = %w[created pending_submission submitted refund_settled].freeze
       SUCCESS_STATUSES = %w[paid].freeze
@@ -59,7 +60,7 @@ module CreditNotes
 
       def update_status(organization_id:, provider_refund_id:, status:, metadata: {})
         refund = Refund.find_by(provider_refund_id:, organization_id:)
-        return handle_missing_refund(organization_id, metadata) unless refund
+        return handle_missing_refund(organization_id, metadata, resource: "gocardless_refund") unless refund
 
         result.refund = refund
         @credit_note = result.credit_note = refund.credit_note
@@ -153,16 +154,6 @@ module CreditNotes
         return "failed" if FAILED_STATUSES.include?(status)
 
         status
-      end
-
-      def handle_missing_refund(organization_id, metadata)
-        # NOTE: Refund was not initiated by lago
-        return result unless metadata&.key?(:lago_invoice_id)
-
-        # NOTE: Invoice does not belong to this lago organization
-        return result unless Invoice.find_by(id: metadata[:lago_invoice_id], organization_id:)
-
-        result.not_found_failure!(resource: "gocardless_refund")
       end
     end
   end

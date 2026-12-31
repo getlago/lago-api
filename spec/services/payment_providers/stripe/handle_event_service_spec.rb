@@ -97,6 +97,40 @@ RSpec.describe PaymentProviders::Stripe::HandleEventService do
     end
   end
 
+  context "when refund updated event is unknown to lago" do
+    let(:invoice) { create(:invoice, organization:) }
+    let(:metadata) { {lago_invoice_id: invoice.id} }
+
+    let(:event_json) do
+      get_stripe_fixtures("webhooks/charge_refund_updated.json") do |event|
+        event[:livemode] = true
+        event[:data][:object][:metadata] = metadata
+      end
+    end
+
+    context "when its metadata has only lago_invoice_id of the organization" do
+      it "ignores the refund" do
+        result = event_service.call
+
+        expect(result).to be_success
+        expect(Refund.count).to eq(0)
+      end
+    end
+
+    context "when its metadata has lago_credit_note_id" do
+      let(:metadata) { {lago_invoice_id: invoice.id, lago_credit_note_id: SecureRandom.uuid} }
+
+      it "returns a not found failure" do
+        result = event_service.call
+
+        expect(result).not_to be_success
+        expect(result.error).to be_a(BaseService::NotFoundFailure)
+        expect(result.error.message).to eq("stripe_refund_not_found")
+        expect(Refund.count).to eq(0)
+      end
+    end
+  end
+
   context "when event does not match an expected event type" do
     let(:event_json) do
       {
