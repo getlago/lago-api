@@ -224,7 +224,7 @@ RSpec.describe Contracts::PublishService do
     let(:catalog_plan) { nil }
     let(:started_at) { 1.month.ago }
 
-    it "refuses to activate it without any rate card, as an active contract takes none" do
+    it "refuses to activate it without any rate card" do
       expect { result }.not_to have_enqueued_job(SendWebhookJob)
       expect(result.error.messages).to eq(applied_rate_cards: ["value_is_mandatory"])
       expect(contract.reload).to be_draft

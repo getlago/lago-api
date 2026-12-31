@@ -967,7 +967,7 @@ RSpec.describe Api::V2::ContractsController do
       let(:catalog_plan) { nil }
       let(:update_params) { {started_at: 1.month.ago.iso8601} }
 
-      it "refuses it, as an active contract takes no rate card" do
+      it "refuses it, as it has no rate card to bill" do
         expect { subject }.not_to change { contract.reload.attributes }
 
         expect(response).to have_http_status(:unprocessable_content)
@@ -1371,7 +1371,7 @@ RSpec.describe Api::V2::ContractsController do
       context "without a plan nor a rate card" do
         let(:catalog_plan) { nil }
 
-        it "refuses it, as an active contract takes no rate card" do
+        it "refuses it, as it has no rate card to bill" do
           subject
 
           expect(response).to have_http_status(:unprocessable_content)

@@ -88,17 +88,39 @@ class BillingSegment
 
   # The product filters a card of the contract prices during the segment, each with the windows it
   # prices them in (Contract#priced_product_filters). The segment's own card prices its filter over
-  # the whole segment.
+  # the whole segment, or from its addition when it was added to the active contract later.
   def priced_product_filters
     @priced_product_filters ||= begin
       priced = contract.priced_product_filters(product_id:, started_at:, ended_at:)
       own_filter_id = contract_rate_card.rate_card.product_filter_id
-      whole_segment = [[started_at, nil]].freeze
+      own_from = [started_at, contract_rate_card.added_to_active_contract_at].compact.max
+      own_windows = [[own_from, nil]].freeze if own_from <= ended_at
 
-      if own_filter_id.nil? || priced[own_filter_id] == whole_segment
+      # A product can have a segment per filter: they share the contract's hash unless theirs differs.
+      if own_filter_id.nil? || priced[own_filter_id] == own_windows
         priced
+      elsif own_windows
+        priced.merge(own_filter_id => own_windows).freeze
       else
-        priced.merge(own_filter_id => whole_segment).freeze
+        priced.except(own_filter_id).freeze
+      end
+    end
+  end
+
+  # The filters of the cards added to the active contract later than they start, with the parts of the
+  # segment before their addition (Contract#backdated_product_filters). The segment's own card covers
+  # the segment's start.
+  def backdated_product_filters
+    @backdated_product_filters ||= begin
+      backdated = contract.backdated_product_filters(product_id:, started_at:, ended_at:)
+      own_filter_id = contract_rate_card.rate_card.product_filter_id
+      added_at = contract_rate_card.added_to_active_contract_at
+
+      if own_filter_id && added_at && added_at > started_at
+        own_windows = [[started_at, (added_at if added_at <= ended_at), contract_rate_card.backdated_rank]].freeze
+        (backdated[own_filter_id] == own_windows) ? backdated : backdated.merge(own_filter_id => own_windows).freeze
+      else
+        backdated
       end
     end
   end
