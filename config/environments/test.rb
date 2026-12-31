@@ -11,7 +11,8 @@ Rails.application.configure do
     "Cache-Control" => "public, max-age=#{1.hour.to_i}"
   }
 
-  if ENV["CI"].present?
+  # Writing `log/test.log` slows the specs down. `LAGO_TEST_LOG=true` turns it on for a local run.
+  if ENV["CI"].present? || !ActiveModel::Type::Boolean.new.cast(ENV["LAGO_TEST_LOG"])
     config.logger = Logger.new(nil)
     config.log_level = :fatal
   end
