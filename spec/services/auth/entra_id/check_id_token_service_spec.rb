@@ -44,7 +44,7 @@ RSpec.describe Auth::EntraId::CheckIdTokenService, cache: :memory do
     keys_request
     %i[info warn error].each do |level|
       allow(Rails.logger).to receive(level) do |message|
-        logged_events << [level, message] if message.to_s.start_with?("sso_")
+        logged_events << [level, message] if message.to_s.include?('"event":"sso_')
       end
     end
   end
@@ -54,8 +54,7 @@ RSpec.describe Auth::EntraId::CheckIdTokenService, cache: :memory do
   end
 
   def expect_only_event(level, name, **fields)
-    details = {integration_id: integration.id, organization_id: integration.organization_id, **fields}
-    expect(logged_events).to eq([[level, "#{name} #{details.to_json}"]])
+    expect(logged_events).to eq([[level, sso_event_log(name, integration, **fields)]])
     expect(logged_events.join).not_to include("state-nonce-value", "entra-user-sub", "jane@foo.test", id_token)
   end
 
@@ -166,7 +165,7 @@ RSpec.describe Auth::EntraId::CheckIdTokenService, cache: :memory do
 
           it "refuses the token" do
             expect(result.outcome).to eq(:refused)
-            expect(logged_events.sole.last).to include("sso_id_token_refused", '"reason":"issuer"')
+            expect(logged_events.sole.last).to include('"event":"sso_id_token_refused"', '"reason":"issuer"')
           end
         end
       end

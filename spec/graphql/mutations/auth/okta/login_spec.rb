@@ -241,10 +241,7 @@ RSpec.describe Mutations::Auth::Okta::Login, :premium, cache: :memory do
       end
 
       def id_token_events
-        log_output.string.lines.grep(/sso_/).map do |line|
-          name, details = line.match(/(sso_[a-z_]+) (\{.*\})/).captures
-          [name, JSON.parse(details)]
-        end
+        log_output.string.lines(chomp: true).grep(/"event":"sso_/)
       end
 
       def expect_completed_without_exposure
@@ -259,16 +256,7 @@ RSpec.describe Mutations::Auth::Okta::Login, :premium, cache: :memory do
 
       it "completes the login and logs the accepted token" do
         expect_completed_without_exposure
-        expect(id_token_events).to eq([
-          [
-            "sso_id_token_accepted",
-            {
-              "integration_id" => okta_integration.id,
-              "organization_id" => okta_integration.organization_id,
-              "nonce_checked" => true
-            }
-          ]
-        ])
+        expect(id_token_events).to eq([sso_event_log("sso_id_token_accepted", okta_integration, nonce_checked: true)])
         expect(keys_request).to have_been_requested.once
       end
 
@@ -290,7 +278,7 @@ RSpec.describe Mutations::Auth::Okta::Login, :premium, cache: :memory do
 
           expect(response["user"]["email"]).to eq("foo@bar.com")
           expect(response["token"]).to be_present
-          expect(log_output.string.scan(/sso_id_token_accepted .*"nonce_checked":true/).size).to eq(2)
+          expect(log_output.string.scan(/"event":"sso_id_token_accepted".*"nonce_checked":true/).size).to eq(2)
           expect(keys_request).to have_been_requested.once
         end
       end
@@ -300,17 +288,7 @@ RSpec.describe Mutations::Auth::Okta::Login, :premium, cache: :memory do
 
         it "completes the login and logs the nonce" do
           expect_completed_without_exposure
-          expect(id_token_events).to eq([
-            [
-              "sso_id_token_refused",
-              {
-                "integration_id" => okta_integration.id,
-                "organization_id" => okta_integration.organization_id,
-                "mode" => "observed",
-                "reason" => "nonce"
-              }
-            ]
-          ])
+          expect(id_token_events).to eq([sso_event_log("sso_id_token_refused", okta_integration, mode: "observed", reason: "nonce")])
         end
       end
     end

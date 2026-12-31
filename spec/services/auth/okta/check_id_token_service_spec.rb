@@ -41,14 +41,13 @@ RSpec.describe Auth::Okta::CheckIdTokenService, cache: :memory do
     keys_request
     %i[info warn error].each do |level|
       allow(Rails.logger).to receive(level) do |message|
-        logged_events << [level, message] if message.to_s.start_with?("sso_")
+        logged_events << [level, message] if message.to_s.include?('"event":"sso_')
       end
     end
   end
 
   def expect_only_event(level, name, **fields)
-    details = {integration_id: integration.id, organization_id: integration.organization_id, **fields}
-    expect(logged_events).to eq([[level, "#{name} #{details.to_json}"]])
+    expect(logged_events).to eq([[level, sso_event_log(name, integration, **fields)]])
 
     private_values = ["state-nonce-value", "okta-user-sub", "jane@foo.test"]
     private_values << id_token if id_token.is_a?(String) && id_token != ""

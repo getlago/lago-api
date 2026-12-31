@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Auth::SsoProviderKeys, cache: :memory do
+  include SsoIdTokenHelper
+
   subject(:provider_keys) { described_class.new(integration) }
 
   let(:integration) { build_stubbed(:okta_integration) }
@@ -15,15 +17,7 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
   before { allow(Rails.logger).to receive(:warn) }
 
   def failure_log(endpoint, status: nil, provider_error_code: nil, error_class: nil)
-    details = {
-      integration_id: integration.id,
-      organization_id: integration.organization_id,
-      endpoint:,
-      status:,
-      provider_error_code:,
-      error_class:
-    }
-    "sso_provider_request_failed #{details.to_json}"
+    sso_event_log("sso_provider_request_failed", integration, endpoint:, status:, provider_error_code:, error_class:)
   end
 
   def stub_document(url, document)

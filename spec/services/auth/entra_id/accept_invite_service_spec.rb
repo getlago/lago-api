@@ -533,7 +533,7 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
 
         %i[info warn error].each do |level|
           allow(Rails.logger).to receive(level) do |message|
-            logged_events << message if message.to_s.start_with?("sso_")
+            logged_events << message if message.to_s.include?('"event":"sso_')
           end
         end
       end
@@ -552,12 +552,7 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
       end
 
       def expect_only_event(name, **fields)
-        details = {
-          integration_id: entra_id_integration.id,
-          organization_id: entra_id_integration.organization_id,
-          **fields
-        }
-        expect(logged_events).to eq(["#{name} #{details.to_json}"])
+        expect(logged_events).to eq([sso_event_log(name, entra_id_integration, **fields)])
       end
 
       it "accepts the invite and logs that the token is accepted" do

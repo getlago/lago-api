@@ -257,18 +257,13 @@ RSpec.describe Mutations::Auth::EntraId::AcceptInvite, :premium, cache: :memory 
       end
 
       def sso_events
-        log_output.string.lines(chomp: true).grep(/\Asso_/)
+        log_output.string.lines(chomp: true).grep(/"event":"sso_/)
       end
 
       it "completes the invite acceptance and logs that the token is accepted" do
         expect_completed(complete_flow)
 
-        details = {
-          integration_id: entra_id_integration.id,
-          organization_id: entra_id_integration.organization_id,
-          nonce_checked: true
-        }
-        expect(sso_events).to eq(["sso_id_token_accepted #{details.to_json}"])
+        expect(sso_events).to eq([sso_event_log("sso_id_token_accepted", entra_id_integration, nonce_checked: true)])
         expect(discovery_request).to have_been_requested.once
         expect(keys_request).to have_been_requested.once
         expect_no_private_value
@@ -277,13 +272,7 @@ RSpec.describe Mutations::Auth::EntraId::AcceptInvite, :premium, cache: :memory 
       it "completes the invite acceptance and logs the reason when the token has another nonce" do
         expect_completed(complete_flow(nonce: "other-nonce-value"))
 
-        details = {
-          integration_id: entra_id_integration.id,
-          organization_id: entra_id_integration.organization_id,
-          mode: "observed",
-          reason: "nonce"
-        }
-        expect(sso_events).to eq(["sso_id_token_refused #{details.to_json}"])
+        expect(sso_events).to eq([sso_event_log("sso_id_token_refused", entra_id_integration, mode: "observed", reason: "nonce")])
         expect_no_private_value
       end
     end

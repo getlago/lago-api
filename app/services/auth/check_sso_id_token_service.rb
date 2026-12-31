@@ -11,6 +11,12 @@ module Auth
     REFUSED_EVENT = "sso_id_token_refused"
     CHECK_FAILED_EVENT = "sso_id_token_check_failed"
 
+    MESSAGES = {
+      ACCEPTED_EVENT => "The SSO ID token passed every check",
+      REFUSED_EVENT => "The SSO ID token failed at least one check",
+      CHECK_FAILED_EVENT => "The check of the SSO ID token raised an unexpected error"
+    }.freeze
+
     ALGORITHM = "RS256"
     MAX_ID_TOKEN_BYTES = 64.kilobytes
     MAX_LOGGED_ISSUER_LENGTH = 255
@@ -178,10 +184,16 @@ module Auth
       nil
     end
 
+    # One JSON object per line, so log queries can filter on its keys.
     # Never the token, the nonce, the sub or the email.
     def log_event(level, event, **details)
-      details = {integration_id: integration.id, organization_id: integration.organization_id, **details}
-      Rails.logger.public_send(level, "#{event} #{details.to_json}")
+      Rails.logger.public_send(level, {
+        message: MESSAGES.fetch(event),
+        event:,
+        integration_id: integration.id,
+        organization_id: integration.organization_id,
+        **details
+      }.to_json)
     end
   end
 end

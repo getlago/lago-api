@@ -785,7 +785,7 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
 
         %i[info warn error].each do |level|
           allow(Rails.logger).to receive(level) do |message|
-            logged_events << [level, message] if message.to_s.start_with?("sso_")
+            logged_events << [level, message] if message.to_s.include?('"event":"sso_')
           end
         end
       end
@@ -807,8 +807,7 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
       end
 
       def expect_only_event(level, name, **fields)
-        details = {integration_id: okta_integration.id, organization_id: okta_integration.organization_id, **fields}
-        expect(logged_events).to eq([[level, "#{name} #{details.to_json}"]])
+        expect(logged_events).to eq([[level, sso_event_log(name, okta_integration, **fields)]])
       end
 
       def expect_failed_keys_request(status: nil, error_class: nil)
