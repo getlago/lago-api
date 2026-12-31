@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe PlanWalletCreditAllocationsQuery do
-  subject(:result) { described_class.call(organization:, pagination:, filters:) }
+  subject(:result) { described_class.call(organization:, pagination:, filters:, search_term:) }
 
   let_it_be(:organization) { create(:organization) }
   let_it_be(:plan_wallet) { create(:plan_wallet, organization:) }
@@ -16,6 +16,7 @@ RSpec.describe PlanWalletCreditAllocationsQuery do
 
   let(:pagination) { nil }
   let(:filters) { {plan_wallet_id: plan_wallet.id} }
+  let(:search_term) { nil }
 
   before_all do
     create(:plan_wallet_credit_allocation, organization:, plan_wallet: create(:plan_wallet, organization:))
@@ -38,6 +39,24 @@ RSpec.describe PlanWalletCreditAllocationsQuery do
     it "returns that page" do
       expect(result.credit_allocations).to eq([older_allocation])
       expect(result.credit_allocations.total_count).to eq(2)
+    end
+  end
+
+  context "with a search term" do
+    let(:search_term) { "OLD" }
+
+    before { create(:plan_wallet_credit_allocation, organization:, plan_wallet: create(:plan_wallet, organization:), code: "older") }
+
+    it "returns the credit allocations of the wallet whose code contains it, ignoring case" do
+      expect(result.credit_allocations).to eq([older_allocation])
+    end
+
+    context "when no code contains it" do
+      let(:search_term) { "unknown" }
+
+      it "returns no credit allocation" do
+        expect(result.credit_allocations).to be_empty
+      end
     end
   end
 

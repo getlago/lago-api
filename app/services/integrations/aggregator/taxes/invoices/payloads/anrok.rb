@@ -43,13 +43,17 @@ module Integrations
                 "item_key" => fee.item_key,
                 "item_id" => fee.id || fee.item_id,
                 "item_code" => mapped_item(fee)&.external_id,
-                "amount_cents" => fee.sub_total_excluding_taxes_amount_cents&.to_i
+                "amount_cents" => amounts_cents.fetch(fee)
               }
             end
 
             private
 
             attr_reader :customer, :integration_customer, :invoice, :fees
+
+            def amounts_cents
+              @amounts_cents ||= round_line_amounts(fees)
+            end
 
             def issuing_date
               # NOTE: Anrok API requires issuing date to be 30 days in the future at  most.

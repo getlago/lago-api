@@ -23,7 +23,7 @@ module Contracts
       lock_plan!(catalog_plan, lock: synced ? "FOR KEY SHARE" : "FOR SHARE")
     end
 
-    # The taxes that a contract which doesn't follow its plan takes a copy of, unless the request has its own.
+    # The taxes that a contract which doesn't follow its plan takes a copy of, unless the request or the contract has its own.
     # None without a plan.
     def plan_tax_codes
       @plan_tax_codes ||= catalog_plan ? catalog_plan.taxes.pluck(:code) : []

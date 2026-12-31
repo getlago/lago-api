@@ -45,6 +45,13 @@ Yabeda.configure do
       tags: %i[lane],
       buckets: [0.1, 0.25, 0.5, 1, 2, 5]
 
+    # part is head (before the buckets are complete), tail (a termination inside a bucket), head_and_tail or whole.
+    histogram :raw_window_read_duration,
+      comment: "Time spent reading the events of the windows a subscription's usage buckets cannot answer",
+      unit: :seconds,
+      tags: %i[part],
+      buckets: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5]
+
     # caller is rest, graphql, alerts (the sweep) or realtime_alerts; path is events, buckets, mixed or none (no metered segment).
     histogram :contract_usage_duration,
       comment: "Time spent computing a contract's current usage for the API and the alerts, taxes excluded",
