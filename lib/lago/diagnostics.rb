@@ -538,6 +538,7 @@ module Lago
         setting("Database", "LAGO_CLICKHOUSE_DATABASE")
         setting("Username", "LAGO_CLICKHOUSE_USERNAME")
         setting("SSL", "LAGO_CLICKHOUSE_SSL")
+        setting("Read timeout", "LAGO_CLICKHOUSE_READ_TIMEOUT")
         setting("Migrations enabled", "LAGO_CLICKHOUSE_MIGRATIONS_ENABLED")
 
         if enabled && ENV["LAGO_CLICKHOUSE_MIGRATIONS_ENABLED"] == "true"
