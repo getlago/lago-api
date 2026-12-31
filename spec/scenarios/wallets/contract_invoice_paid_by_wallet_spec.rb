@@ -20,6 +20,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
   let(:rate_change_at) { nil }
   let(:terminated_at) { nil }
   let(:pricing_unit) { nil }
+  let(:tax) { nil }
 
   around do |example|
     travel_to(started_at - 1.day)
@@ -40,7 +41,7 @@ describe "A contract invoice paid by its contract wallet", :premium do
     api_call do
       post_with_token(organization, "/api/v2/rate_cards", {rate_card: {
         name: "Platform", code: "platform-card", product_code: "platform", currency: "USD", billing_timing:,
-        applied_pricing_unit_code: pricing_unit&.code,
+        applied_pricing_unit_code: pricing_unit&.code, tax_codes: tax && [tax.code],
         rates: [{
           code: "platform-rate", effective_from: started_at.iso8601, rate_model: "standard",
           applied_pricing_unit_conversion_rate: pricing_unit && "0.50",
@@ -156,21 +157,33 @@ describe "A contract invoice paid by its contract wallet", :premium do
 
   context "with before-tax and after-tax wallets" do
     let(:before_tax_top_up_credit) { "30" }
+    let(:tax) { create(:tax, organization:, rate: 20) }
 
-    it "reports each wallet's share of the finalized invoice at its tax stage" do
+    it "reports the tax and each wallet's share on the finalized invoice and its fee" do
       invoice_id = customer.invoices.sole.id
       invoice = api_call do
-        get_with_token(organization, "/api/v2/invoices/#{invoice_id}", {expands: %w[applied_wallet_credits]})
+        get_with_token(organization, "/api/v2/invoices/#{invoice_id}", {expands: %w[fees applied_wallet_credits]})
       end.fetch(:invoice)
 
-      expect(invoice).to include(
-        status: "finalized", fees_amount_cents: 10_000, wallet_credit_before_tax_amount_cents: 3_000,
-        wallet_credit_after_tax_amount_cents: 6_000, total_amount_cents: 10_000 - 3_000 - 6_000
-      )
+      taxable_amount_cents = 10_000 - 3_000 # $100 fee less $30 before-tax credit
+      taxes_amount_cents = taxable_amount_cents * 20 / 100
+      taxed_amount_cents = taxable_amount_cents + taxes_amount_cents
+      amounts = {
+        wallet_credits_before_tax_amount_cents: 3_000, sub_total_excluding_taxes_amount_cents: taxable_amount_cents,
+        taxes_amount_cents:, sub_total_including_taxes_amount_cents: taxed_amount_cents,
+        wallet_credits_after_tax_amount_cents: 6_000, total_amount_cents: taxed_amount_cents - 6_000
+      }
+      expect(invoice).to include(status: "finalized", fees_amount_cents: 10_000, **amounts)
+      expect(invoice.fetch(:fees).sole).to include(amount_cents: 10_000, **amounts)
+
       before_tax_consumption = wallet_consumptions(before_tax_wallet_path).sole
       after_tax_consumption = wallet_consumptions.sole
-      expect(before_tax_consumption).to include(lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credit_before_tax_amount_cents))
-      expect(after_tax_consumption).to include(lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credit_after_tax_amount_cents))
+      expect(before_tax_consumption).to include(
+        lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credits_before_tax_amount_cents)
+      )
+      expect(after_tax_consumption).to include(
+        lago_invoice_id: invoice_id, credit_amount_cents: invoice.fetch(:wallet_credits_after_tax_amount_cents)
+      )
       expect(invoice.fetch(:applied_wallet_credits)).to contain_exactly(
         {
           lago_wallet_id: before_tax_consumption.fetch(:lago_wallet_id), wallet_code: "service_credits", tax_application: "tax_on_purchase",
@@ -295,9 +308,10 @@ describe "A contract invoice paid by its contract wallet", :premium do
       expect(wallet[:balance_cents]).to eq(50_000 - 30_000)
 
       payload = api_call { get_with_token(organization, "/api/v2/invoices/#{invoice.id}", {expands: %w[fees applied_wallet_credits]}) }[:invoice]
-      expect(payload[:wallet_credit_after_tax_amount_cents]).to eq(10_000 + 20_000)
-      expect(payload[:fees].pluck(:wallet_credit_after_tax_amount_cents, :total_amount_cents, :total_after_credits_amount_cents))
-        .to match_array([[10_000, 10_000, 0], [20_000, 20_000, 0]])
+      expect(payload[:wallet_credits_after_tax_amount_cents]).to eq(10_000 + 20_000)
+      expect(payload[:fees].pluck(:wallet_credits_after_tax_amount_cents, :total_amount_cents))
+        .to match_array([[10_000, 0], [20_000, 0]])
+      expect(payload[:fees].flat_map(&:keys)).not_to include(:total_after_credits_amount_cents)
       expect(payload[:applied_wallet_credits].sole).to include(
         tax_application: "tax_on_consumption", free_credit_amount: "300.00", purchased_credit_amount: "0.00", total_credit_amount: "300.00"
       )

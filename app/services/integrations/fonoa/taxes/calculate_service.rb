@@ -6,6 +6,8 @@ module Integrations
       # Asks Fonoa for the taxes of a draft and maps them to one TaxResult per line.
       # A draft calculation has no transaction id, so Fonoa records nothing, and Lago stores nothing.
       class CalculateService < BaseService
+        include Integrations::Aggregator::Taxes::TaxableFees
+
         Result = BaseResult[:fees]
 
         def initialize(invoice:, fees:)
@@ -22,8 +24,6 @@ module Integrations
           end
 
           calculation = cache.call { request_calculation }
-          return fail_with(code: client_error.error_code, message: client_error.error_message) if calculation.nil?
-
           result.fees = ResponseMapper.new(payload:, calculation:).call
           result
         rescue Integrations::Fonoa::Taxes::Error => e
@@ -32,7 +32,7 @@ module Integrations
 
         private
 
-        attr_reader :invoice, :fees, :client_error
+        attr_reader :invoice, :fees
 
         delegate :customer, to: :invoice
 
@@ -53,13 +53,11 @@ module Integrations
           DraftTaxesCacheService.new(integration:, payload: payload.body)
         end
 
-        # Returns nil when Fonoa refuses the request. A refused answer raises in the mapper,
-        # so neither is stored in the cache.
+        # Raises when Fonoa refuses the request or the mapper refuses the answer, so neither is cached.
         def request_calculation
           client_result = Integrations::Fonoa::Client.new(integration:).calculate(payload.body)
           unless client_result.success?
-            @client_error = client_result.error
-            return
+            raise Error.new(code: client_result.error.error_code, message: client_result.error.error_message)
           end
 
           ResponseMapper.new(payload:, calculation: client_result.calculation).call
@@ -82,18 +80,6 @@ module Integrations
             customer,
             **Integrations::Aggregator::BaseService.tax_error_webhook_options(integration:, code:, message:)
           )
-        end
-
-        # A fee with no taxable base incurs no tax and is left out. One fee stands in for an invoice
-        # with nothing taxable, as for the other providers.
-        def taxable_fees
-          @taxable_fees ||= ordered_fees.select(&:taxable?).presence || Array(ordered_fees.first)
-        end
-
-        def ordered_fees
-          @ordered_fees ||= fees.sort_by.with_index do |fee, index|
-            [fee.created_at || Time.at(0).utc, fee.id.to_s, index]
-          end
         end
       end
     end

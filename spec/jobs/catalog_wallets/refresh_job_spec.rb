@@ -383,6 +383,9 @@ describe CatalogWallets::RefreshJob do
       let(:customer) { create(:customer, organization:, timezone: "UTC", currency: "EUR", country: "FR") }
       let(:integration) { create(:fonoa_integration, organization:) }
       let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+      let(:mapping) do
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+      end
       # One event on the 150 EUR card, taxed at 10 %.
       let(:calculation) do
         {
@@ -398,7 +401,7 @@ describe CatalogWallets::RefreshJob do
 
       before do
         create(:fonoa_customer, integration:, customer:)
-        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        mapping
         stub_request(:post, calculations_url)
           .to_return(status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"})
       end
@@ -436,6 +439,34 @@ describe CatalogWallets::RefreshJob do
 
           expect(contract.reload.awaiting_wallet_refresh).to be(true)
           expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+      end
+
+      context "when Fonoa refuses the customer's address" do
+        before do
+          stub_request(:post, calculations_url)
+            .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+        end
+
+        it "records the refusal once and stops calling Fonoa" do
+          expect { perform }.not_to raise_error
+          expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: customer.country: Invalid value")
+
+          described_class.perform_now(contract.reload)
+
+          expect(customer.error_details.tax_error.count).to eq(1)
+          expect(contract.reload.awaiting_wallet_refresh).to be(true)
+          expect(WebMock).to have_requested(:post, calculations_url).once
+        end
+      end
+
+      context "when the fee has no tax category mapping" do
+        let(:mapping) { nil }
+
+        it "raises the error and records nothing" do
+          expect { perform }.to raise_error(BaseService::ThirdPartyFailure, /tax_category_code_missing/)
+
+          expect(customer.error_details).to be_empty
         end
       end
     end

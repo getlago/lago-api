@@ -178,6 +178,55 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
     end
   end
 
+  context "when the same add-on is added twice" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, currency:, fees:}}
+      )
+    end
+
+    let(:fees) do
+      Array.new(2) do
+        {
+          addOnId: add_on_first.id,
+          unitAmountCents: 1000,
+          units: 1,
+          fromDatetime: current_time.utc.iso8601(3),
+          toDatetime: current_time.utc.iso8601(3)
+        }
+      end
+    end
+
+    it "sends one line per fee" do
+      expect(result["errors"]).to be_nil
+      expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee.slice("item_id", "amount_cents") }).to eq(
+        [
+          {"item_id" => add_on_first.id, "amount_cents" => 1000},
+          {"item_id" => add_on_first.id, "amount_cents" => 1000}
+        ]
+      )
+    end
+
+    context "when the customer uses Avalara" do
+      let(:integration) { create(:avalara_integration, organization:) }
+      let(:integration_customer) { create(:avalara_customer, integration:, customer:) }
+
+      it "sends one line per fee" do
+        expect(result["errors"]).to be_nil
+        expect(nango_action_payloads.sole.dig("input", 0, "fees").map { |fee| fee.slice("item_id", "amount") }).to eq(
+          [
+            {"item_id" => add_on_first.id, "amount" => "10.0"},
+            {"item_id" => add_on_first.id, "amount" => "10.0"}
+          ]
+        )
+      end
+    end
+  end
+
   context "when no fee has an amount" do
     let(:fees) do
       [
@@ -304,17 +353,117 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
           current_organization: organization,
           permissions: required_permission,
           query: mutation,
-          variables: {input: {customerId: fonoa_customer.id, billingEntityId: billing_entity.id, currency:, fees:}}
+          variables: {input: {customerId: fonoa_customer.id, billingEntityId: billing_entity_id, currency:, fees:}}
         )
       end
 
       let(:billing_entity) { create(:billing_entity, organization:, code: "entity_de", country: "DE") }
+      let(:billing_entity_id) { billing_entity.id }
 
       it "sends that billing entity as the supplier" do
         result
 
         expect(WebMock).to have_requested(:post, calculations_url).with { |request|
           JSON.parse(request.body)["supplier"].values_at("id", "country") == ["entity_de", "de"]
+        }.once
+      end
+
+      context "when the billing entity id is blank" do
+        let(:billing_entity_id) { "" }
+        let(:customer_billing_entity) { create(:billing_entity, organization:, code: "entity_it", country: "IT") }
+        let(:fonoa_customer) { create(:customer, organization:, country: "FR", billing_entity: customer_billing_entity) }
+
+        it "sends the billing entity of the customer as the supplier" do
+          result
+
+          expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+            JSON.parse(request.body)["supplier"].values_at("id", "country") == ["entity_it", "it"]
+          }.once
+        end
+      end
+
+      context "when the billing entity does not exist" do
+        let(:billing_entity_id) { SecureRandom.uuid }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the billing entity belongs to another organization" do
+        let(:billing_entity) { create(:billing_entity, organization: create(:organization)) }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+
+      context "when the billing entity is archived" do
+        let(:billing_entity) { create(:billing_entity, :archived, organization:) }
+
+        it "returns a not found error without calling Fonoa" do
+          expect_not_found(result, details: {billingEntity: ["not_found"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+    end
+
+    context "when the form has no currency" do
+      subject(:result) do
+        execute_graphql(
+          current_user: membership.user,
+          current_organization: organization,
+          permissions: required_permission,
+          query: mutation,
+          variables: {input: {customerId: fonoa_customer.id, fees:}}
+        )
+      end
+
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: "USD") }
+
+      it "fetches the taxes in the currency of the customer" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "USD"
+        }.once
+      end
+
+      context "when the customer has no currency either" do
+        let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: nil) }
+
+        it "returns a validation error without calling Fonoa" do
+          expect_unprocessable_entity(result, details: {currency: ["value_is_mandatory"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
+    end
+
+    context "when the form names a currency other than the customer's" do
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: "USD") }
+
+      it "fetches the taxes in the currency of the form" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "EUR"
+        }.once
+      end
+    end
+
+    context "when only the form has a currency" do
+      let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: nil) }
+
+      it "fetches the taxes in the currency of the form" do
+        collection = result["data"]["fetchDraftInvoiceTaxes"]["collection"]
+
+        expect(collection.map { |fee| fee["taxAmountCents"] }).to eq(["480", "80"])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body)["transaction"]["currency"] == "EUR"
         }.once
       end
     end
@@ -355,6 +504,38 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
         expect(response["code"]).to eq("unprocessable_entity")
         expect(response["details"]).to eq("taxError" => ["validation"])
       end
+    end
+  end
+
+  context "when the billing entity of the form does not exist" do
+    it "returns a not found error without calling the provider" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, billingEntityId: SecureRandom.uuid, currency:, fees:}}
+      )
+
+      expect_not_found(result, details: {billingEntity: ["not_found"]})
+      expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
+    end
+  end
+
+  context "when neither the form nor the customer has a currency" do
+    let(:customer) { create(:customer, organization:, currency: nil) }
+
+    it "returns a validation error without calling the provider" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, fees:}}
+      )
+
+      expect_unprocessable_entity(result, details: {currency: ["value_is_mandatory"]})
+      expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
     end
   end
 
