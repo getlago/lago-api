@@ -116,6 +116,10 @@ module Scim
 
     def render_scim_error(status:, detail:, scim_type: nil)
       body = Scim::ErrorSerializer.new(status:, detail:, scim_type:).serialize
+      render_scim(body, status:)
+    end
+
+    def render_scim(body, status: :ok)
       render(json: body, status:, content_type: "application/scim+json")
     end
   end
