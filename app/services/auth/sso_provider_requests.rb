@@ -5,6 +5,8 @@ module Auth
   module SsoProviderRequests
     # Counted in production: keep it the same for every provider and endpoint.
     PROVIDER_REQUEST_FAILED_EVENT = "sso_provider_request_failed"
+    # For the token and userinfo responses.
+    MAX_RESPONSE_BYTES = 1.megabyte
     PROVIDER_ERROR_CODE_FORMAT = /\A[A-Za-z0-9_.-]{1,64}\z/
     PROVIDER_CONNECTION_ERRORS = [
       *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
@@ -25,7 +27,8 @@ module Auth
       end
     rescue LagoHttpClient::HttpError => e
       log_provider_request_failure(endpoint, status: e.error_code, provider_error_code: provider_error_code(e.error_body))
-    rescue LagoHttpClient::BlockedAddressError, JSON::ParserError, *PROVIDER_CONNECTION_ERRORS => e
+    rescue LagoHttpClient::BlockedAddressError, LagoHttpClient::ResponseTooLargeError, JSON::ParserError,
+      *PROVIDER_CONNECTION_ERRORS => e
       log_provider_request_failure(endpoint, error_class: e.class.name)
     end
 

@@ -62,7 +62,11 @@ module Auth
 
         params[:code_verifier] = sso_code_verifier if sso_code_verifier
 
-        token_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/token", block_private_addresses: true)
+        token_client = LagoHttpClient::Client.new(
+          "https://#{result.okta_integration.host}/oauth2/v1/token",
+          max_response_bytes: MAX_RESPONSE_BYTES,
+          block_private_addresses: true
+        )
         response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
           raise(ValidationError, "okta_request_error")
         @sso_id_token = response["id_token"]
@@ -71,7 +75,11 @@ module Auth
 
       # NOTE: Okta casing is not guaranteed to match the typed email.
       def check_userinfo(email)
-        userinfo_client = LagoHttpClient::Client.new("https://#{result.okta_integration.host}/oauth2/v1/userinfo", block_private_addresses: true)
+        userinfo_client = LagoHttpClient::Client.new(
+          "https://#{result.okta_integration.host}/oauth2/v1/userinfo",
+          max_response_bytes: MAX_RESPONSE_BYTES,
+          block_private_addresses: true
+        )
         userinfo_headers = {"Authorization" => "Bearer #{result.okta_access_token}"}
         response = sso_provider_request("userinfo") { userinfo_client.get(headers: userinfo_headers) } ||
           raise(ValidationError, "okta_request_error")

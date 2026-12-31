@@ -73,6 +73,7 @@ module Auth
 
         token_client = LagoHttpClient::Client.new(
           "https://#{result.entra_id_integration.host}/#{result.entra_id_integration.tenant_id}/oauth2/v2.0/token",
+          max_response_bytes: MAX_RESPONSE_BYTES,
           block_private_addresses: true
         )
         response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
@@ -86,7 +87,7 @@ module Auth
       #       `preferred_username` (the UPN). Comparison is case-insensitive as
       #       Entra ID casing is not guaranteed to match the typed email.
       def check_userinfo(email)
-        userinfo_client = LagoHttpClient::Client.new(MICROSOFT_GRAPH_USERINFO_URL)
+        userinfo_client = LagoHttpClient::Client.new(MICROSOFT_GRAPH_USERINFO_URL, max_response_bytes: MAX_RESPONSE_BYTES)
         userinfo_headers = {"Authorization" => "Bearer #{result.entra_id_access_token}"}
         response = sso_provider_request("userinfo") { userinfo_client.get(headers: userinfo_headers) } ||
           raise(ValidationError, "entra_id_request_error")

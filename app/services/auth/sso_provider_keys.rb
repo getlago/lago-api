@@ -22,7 +22,8 @@ module Auth
     KEY_FIELDS = %w[kid kty n e use issuer].freeze
     REQUIRED_KEY_FIELDS = %w[kid n e].freeze
 
-    # Well above what a provider publishes. They bound the cached keys and the signature checks of a callback.
+    # Well above what a provider publishes. They bound the cached entries and the signature checks of a callback.
+    MAX_DOCUMENT_BYTES = 512.kilobytes
     MAX_KEYS = 100
     MAX_KEYS_PER_KID = 10
     MODULUS_BITS = 2048..4096
@@ -141,6 +142,7 @@ module Auth
         read_timeout: CONNECTION_TIMEOUT,
         write_timeout: CONNECTION_TIMEOUT,
         max_retries: 0,
+        max_response_bytes: MAX_DOCUMENT_BYTES,
         block_private_addresses: true
       )
       # Only the HTTP call: interrupting a cache or database call can corrupt its pooled connection.

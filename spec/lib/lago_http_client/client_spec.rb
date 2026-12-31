@@ -175,6 +175,130 @@ RSpec.describe LagoHttpClient::Client do
     end
   end
 
+  describe "max_response_bytes" do
+    let(:server) { TCPServer.new("127.0.0.1", 0) }
+    let(:url) { "http://127.0.0.1:#{server.addr[1]}/document" }
+    let(:client_options) { {max_response_bytes: 1_000, read_timeout: 5, retry_on_transient_errors: true} }
+    let(:connections) { Queue.new }
+    let(:status) { "200 OK" }
+    let(:gzip) { true }
+    let(:json_bytes) { 1_001 }
+    let(:json) { {data: "a" * (json_bytes - {data: ""}.to_json.bytesize)}.to_json }
+    let(:sent_body) { gzip ? ActiveSupport::Gzip.compress(json) : json }
+    let(:content_length) { sent_body.bytesize }
+    let(:answer) do
+      encoding = "Content-Encoding: gzip\r\n" if gzip
+      "HTTP/1.1 #{status}\r\nContent-Length: #{content_length}\r\n#{encoding}\r\n".b + sent_body
+    end
+
+    before do
+      # Even for a real connection, WebMock reads the whole body before the client gets it.
+      WebMock.disable!
+      serve(server, connections, answer)
+    end
+
+    after do
+      WebMock.enable!
+      server.close
+      connections.pop.close until connections.empty?
+    end
+
+    # The connections stay open, so that only the client can end an answer that is not complete.
+    def serve(server, connections, answer)
+      Thread.new do
+        loop do
+          connection = server.accept
+          connections << connection
+          nil until connection.gets == "\r\n"
+          connection.write(answer)
+        end
+      rescue IOError, SystemCallError
+        nil
+      end
+    end
+
+    it "refuses a compressed body that is over the limit once decompressed, without a retry" do
+      expect(sent_body.bytesize).to be < 100
+
+      expect { client.get }.to raise_error(LagoHttpClient::ResponseTooLargeError, /over 1000 bytes/)
+      expect(connections.size).to eq(1)
+    end
+
+    it "applies to the other request methods" do
+      expect { client.post_url_encoded({}, {}) }.to raise_error(LagoHttpClient::ResponseTooLargeError)
+      expect { client.post_with_response({}, {}) }.to raise_error(LagoHttpClient::ResponseTooLargeError)
+    end
+
+    context "when the compressed body is exactly at the limit once decompressed" do
+      let(:json_bytes) { 1_000 }
+
+      it "returns the parsed body" do
+        expect(client.get).to eq(JSON.parse(json))
+      end
+    end
+
+    context "when the body is not compressed" do
+      let(:gzip) { false }
+
+      it "refuses a body over the limit" do
+        expect { client.get }.to raise_error(LagoHttpClient::ResponseTooLargeError)
+      end
+
+      context "when it is exactly at the limit" do
+        let(:json_bytes) { 1_000 }
+
+        it "returns the parsed body" do
+          expect(client.get).to eq(JSON.parse(json))
+        end
+      end
+    end
+
+    context "when the rest of the body never comes" do
+      let(:gzip) { false }
+      let(:json_bytes) { 100_000 }
+      let(:content_length) { 1_000_000 }
+
+      it "stops reading once the limit is exceeded" do
+        expect { client.get }.to raise_error(LagoHttpClient::ResponseTooLargeError)
+      end
+    end
+
+    context "when the response is an error" do
+      let(:status) { "503 Service Unavailable" }
+
+      it "refuses a body over the limit, without a retry" do
+        expect { client.get }.to raise_error(LagoHttpClient::ResponseTooLargeError)
+        expect(connections.size).to eq(1)
+      end
+
+      context "when the body is within the limit" do
+        let(:json_bytes) { 1_000 }
+
+        it "raises an HttpError with the body" do
+          expect { client.get }.to raise_error(LagoHttpClient::HttpError) { |error| expect(error.error_body).to eq(json) }
+        end
+      end
+    end
+
+    context "when the response has no body" do
+      let(:status) { "204 No Content" }
+      let(:gzip) { false }
+      let(:sent_body) { "" }
+
+      it "returns an empty object" do
+        expect(client.get).to eq({})
+      end
+    end
+
+    context "without the option" do
+      let(:client_options) { {} }
+
+      it "returns a body of any size" do
+        expect(client.get).to eq(JSON.parse(json))
+      end
+    end
+  end
+
   describe "#post" do
     let(:request_body) { {data: "test"} }
     let(:request_headers) { [{"Authorization" => "Bearer token"}, {"X-Custom" => "value"}] }

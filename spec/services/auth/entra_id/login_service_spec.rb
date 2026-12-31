@@ -39,13 +39,16 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
       expect(UserDevices::RegisterService).to have_received(:call!).with(user: result.user)
     end
 
-    it "protects the token request against private addresses" do
+    it "protects the token request against private addresses and limits the responses to 1 MB" do
       service.call
 
       expect(LagoHttpClient::Client).to have_received(:new).with(
         "https://login.microsoftonline.com/#{entra_id_integration.tenant_id}/oauth2/v2.0/token",
+        max_response_bytes: 1.megabyte,
         block_private_addresses: true
       )
+      expect(LagoHttpClient::Client).to have_received(:new)
+        .with("https://graph.microsoft.com/oidc/userinfo", max_response_bytes: 1.megabyte)
     end
 
     it "creates user, membership and authenticate user" do
@@ -825,6 +828,56 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
 
       it "keeps the token out of the result" do
         expect(service.call.instance_values.to_s).not_to include(id_token)
+      end
+
+      %w[token userinfo].each do |endpoint|
+        context "when the #{endpoint} response is over 1 MB" do
+          before do
+            if endpoint == "token"
+              entra_id_token_response["padding"] = "a" * 1.megabyte
+              stub_request(:post, "#{tenant_url}/oauth2/v2.0/token").to_return(body: entra_id_token_response.to_json)
+            else
+              entra_id_userinfo_response["padding"] = "a" * 1.megabyte
+              stub_request(:get, "https://graph.microsoft.com/oidc/userinfo")
+                .to_return(body: entra_id_userinfo_response.to_json)
+            end
+          end
+
+          it "returns the request error and logs one warning" do
+            expect(service.call.error.messages[:base]).to eq(["entra_id_request_error"])
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect_only_event(
+              "sso_provider_request_failed", endpoint:, status: nil, provider_error_code: nil,
+              error_class: "LagoHttpClient::ResponseTooLargeError"
+            )
+          end
+        end
+      end
+
+      context "when the discovery response is over 512 KB" do
+        let(:discovery_response) { {body: {issuer: "#{tenant_url}/v2.0", padding: "a" * 512.kilobytes}.to_json} }
+
+        it "completes the login and logs one warning" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "discovery", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
+      context "when the keys response is over 512 KB" do
+        let(:keys_request) do
+          stub_request(:get, "#{tenant_url}/keys").to_return(body: {keys: [], padding: "a" * 512.kilobytes}.to_json)
+        end
+
+        it "completes the login and logs one warning" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "keys", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
       end
 
       context "when the token response has no ID token" do

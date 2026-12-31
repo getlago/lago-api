@@ -25,8 +25,10 @@ module LagoHttpClient
     # No byte was sent when connecting fails this way, so the next address cannot receive the request twice.
     CONNECT_FALLBACK_ERRORS = [Errno::ENETUNREACH, Errno::EHOSTUNREACH, Errno::EADDRNOTAVAIL, Errno::ECONNREFUSED].freeze
 
-    attr_reader :uri, :retries_on, :retry_on_transient_errors, :block_private_addresses
+    attr_reader :uri, :retries_on, :retry_on_transient_errors, :block_private_addresses, :max_response_bytes
 
+    # `max_response_bytes` limits the response body once decompressed, whatever the status. Over it, the request raises
+    # a ResponseTooLargeError. It does not apply to `post_with_stream`, which never holds the whole body.
     def initialize(
       url,
       open_timeout: nil,
@@ -35,7 +37,8 @@ module LagoHttpClient
       max_retries: nil,
       retries_on: [],
       retry_on_transient_errors: false,
-      block_private_addresses: false
+      block_private_addresses: false,
+      max_response_bytes: nil
     )
       @uri = URI(url)
       @open_timeout = open_timeout
@@ -46,6 +49,7 @@ module LagoHttpClient
       @retries_on = retries_on
       @retry_on_transient_errors = retry_on_transient_errors
       @block_private_addresses = block_private_addresses
+      @max_response_bytes = max_response_bytes
     end
 
     def post(body, headers)
@@ -235,7 +239,7 @@ module LagoHttpClient
 
       begin
         attempt += 1
-        response = with_pinned_addresses(req) { http_client.request(req, params) }
+        response = with_pinned_addresses(req) { send_request(req, params) }
         raise_error(response) unless RESPONSE_SUCCESS_CODES.include?(response.code.to_i)
         response
       rescue => e
@@ -246,6 +250,27 @@ module LagoHttpClient
 
         raise
       end
+    end
+
+    def send_request(req, params)
+      if max_response_bytes
+        http_client.request(req, params) { |response| read_limited_body(response) }
+      else
+        http_client.request(req, params)
+      end
+    end
+
+    # Net::HTTP yields the decompressed body in small chunks, and closes the connection when the block raises.
+    def read_limited_body(response)
+      body = +""
+
+      response.read_body do |chunk|
+        raise ResponseTooLargeError, max_response_bytes if body.bytesize + chunk.bytesize > max_response_bytes
+
+        body << chunk
+      end
+
+      response.body = body
     end
 
     # An error is retryable when its class was explicitly opted in through

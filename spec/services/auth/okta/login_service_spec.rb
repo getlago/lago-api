@@ -39,13 +39,13 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
       expect(UserDevices::RegisterService).to have_received(:call!).with(user: result.user)
     end
 
-    it "protects the Okta requests against private addresses" do
+    it "protects the Okta requests against private addresses and limits their responses to 1 MB" do
       service.call
 
       expect(LagoHttpClient::Client).to have_received(:new)
-        .with("https://foo.okta.com/oauth2/v1/token", block_private_addresses: true)
+        .with("https://foo.okta.com/oauth2/v1/token", max_response_bytes: 1.megabyte, block_private_addresses: true)
       expect(LagoHttpClient::Client).to have_received(:new)
-        .with("https://foo.okta.com/oauth2/v1/userinfo", block_private_addresses: true)
+        .with("https://foo.okta.com/oauth2/v1/userinfo", max_response_bytes: 1.megabyte, block_private_addresses: true)
     end
 
     it "creates user, membership and authenticate user" do
@@ -824,6 +824,50 @@ RSpec.describe Auth::Okta::LoginService, cache: :memory do
 
       it "keeps the token out of the result" do
         expect(service.call.instance_values.to_s).not_to include(id_token)
+      end
+
+      {
+        "token" => [:post, "https://foo.okta.com/oauth2/v1/token"],
+        "userinfo" => [:get, "https://foo.okta.com/oauth2/v1/userinfo"]
+      }.each do |endpoint, (request_method, url)|
+        context "when the #{endpoint} response is over 1 MB" do
+          let(:valid_response) { (endpoint == "token") ? JSON.parse(token_response[:body]) : userinfo }
+
+          before do
+            stub_request(request_method, url)
+              .to_return(body: valid_response.merge("padding" => "a" * 1.megabyte).to_json)
+          end
+
+          it "returns the request error and logs one warning" do
+            expect(service.call.error.messages[:base]).to eq(["okta_request_error"])
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect_only_event(
+              :warn, "sso_provider_request_failed", endpoint:, status: nil, provider_error_code: nil,
+              error_class: "LagoHttpClient::ResponseTooLargeError"
+            )
+          end
+        end
+      end
+
+      context "when the discovery response is over 512 KB" do
+        let(:discovery_response) { {body: {issuer: "https://foo.okta.com", padding: "a" * 512.kilobytes}.to_json} }
+
+        it "logs the user in and logs one warning" do
+          expect_completed_login
+          expect_only_event(
+            :warn, "sso_provider_request_failed", endpoint: "discovery", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
+      context "when the keys response is over 512 KB" do
+        let(:keys_response) { {body: {keys: [], padding: "a" * 512.kilobytes}.to_json} }
+
+        it "logs the user in and logs one warning" do
+          expect_completed_login
+          expect_failed_keys_request(error_class: "LagoHttpClient::ResponseTooLargeError")
+        end
       end
 
       context "without the ID token" do

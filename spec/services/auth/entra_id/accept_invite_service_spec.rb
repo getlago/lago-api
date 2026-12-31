@@ -560,6 +560,57 @@ RSpec.describe Auth::EntraId::AcceptInviteService, :premium, cache: :memory do
         expect_only_event("sso_id_token_accepted", nonce_checked: true)
       end
 
+      %w[token userinfo].each do |endpoint|
+        context "when the #{endpoint} response is over 1 MB" do
+          before do
+            if endpoint == "token"
+              entra_id_token_response["padding"] = "a" * 1.megabyte
+              stub_request(:post, "#{tenant_url}/oauth2/v2.0/token").to_return(body: entra_id_token_response.to_json)
+            else
+              entra_id_userinfo_response["padding"] = "a" * 1.megabyte
+              stub_request(:get, "https://graph.microsoft.com/oidc/userinfo")
+                .to_return(body: entra_id_userinfo_response.to_json)
+            end
+          end
+
+          it "returns the request error and logs one warning" do
+            expect(service.call.error.messages[:base]).to eq(["entra_id_request_error"])
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect(invite.reload).to be_pending
+            expect_only_event(
+              "sso_provider_request_failed", endpoint:, status: nil, provider_error_code: nil,
+              error_class: "LagoHttpClient::ResponseTooLargeError"
+            )
+          end
+        end
+      end
+
+      context "when the discovery response is over 512 KB" do
+        let(:discovery_response) { {body: {issuer: "#{tenant_url}/v2.0", padding: "a" * 512.kilobytes}.to_json} }
+
+        it "accepts the invite and logs one warning" do
+          expect_same_acceptance(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "discovery", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
+      context "when the keys response is over 512 KB" do
+        let(:keys_request) do
+          stub_request(:get, "#{tenant_url}/keys").to_return(body: {keys: [], padding: "a" * 512.kilobytes}.to_json)
+        end
+
+        it "accepts the invite and logs one warning" do
+          expect_same_acceptance(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "keys", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
       context "when the token response has no ID token" do
         let(:entra_id_token_response) { {"access_token" => "access_token"} }
 

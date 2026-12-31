@@ -403,6 +403,22 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
         end
       end
 
+      context "when the document is over 512 KB" do
+        let(:request) { stub_document(url, valid_document.merge("padding" => "a" * 512.kilobytes)) }
+
+        before { request }
+
+        it "returns nil, logs one warning and caches nothing" do
+          expect(call.call(provider_keys, url)).to be_nil
+          expect(request).to have_been_requested.once
+          expect(Rails.logger).to have_received(:warn).once
+            .with(failure_log(endpoint, error_class: "LagoHttpClient::ResponseTooLargeError"))
+
+          stub_document(url, valid_document)
+          expect(call.call(provider_keys, url)).to eq(valid_result)
+        end
+      end
+
       it "refuses an http url without requesting it" do
         expect(call.call(provider_keys, url.sub("https", "http"))).to be_nil
         expect(a_request(:any, /idp/)).not_to have_been_made
@@ -441,6 +457,7 @@ RSpec.describe Auth::SsoProviderKeys, cache: :memory do
             read_timeout: 1,
             write_timeout: 1,
             max_retries: 0,
+            max_response_bytes: 512.kilobytes,
             block_private_addresses: true
           )
         end
