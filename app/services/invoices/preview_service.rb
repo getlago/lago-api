@@ -321,7 +321,7 @@ module Invoices
         Coupons::PreviewService.call(invoice:, applied_coupons:)
       end
 
-      invoice.sub_total_excluding_taxes_amount_cents = invoice.fees_amount_cents - invoice.coupons_amount_cents
+      invoice.sub_total_excluding_taxes_amount_cents = Invoices::Totals.sub_total_excluding_taxes_amount_cents(invoice)
 
       if provider_taxation? && invoice.fees.any?
         apply_provider_taxes
@@ -329,13 +329,8 @@ module Invoices
         apply_taxes
       end
 
-      invoice.sub_total_including_taxes_amount_cents = (
-        invoice.sub_total_excluding_taxes_amount_cents + invoice.taxes_amount_cents
-      )
-
-      invoice.total_amount_cents = (
-        invoice.sub_total_including_taxes_amount_cents - invoice.credit_notes_amount_cents
-      )
+      invoice.sub_total_including_taxes_amount_cents = Invoices::Totals.sub_total_including_taxes_amount_cents(invoice)
+      invoice.total_amount_cents = Invoices::Totals.total_amount_cents(invoice)
 
       create_credit_note_credits
       create_applied_prepaid_credits
