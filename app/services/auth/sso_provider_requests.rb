@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
 module Auth
-  # Shared by the Okta and Entra ID services, which define `sso_integration`.
+  # Shared by the Okta and Entra ID services and SsoProviderKeys, which define `sso_integration`.
   module SsoProviderRequests
     # Counted in production: keep it the same for every provider and endpoint.
     PROVIDER_REQUEST_FAILED_EVENT = "sso_provider_request_failed"
+    # For the token and userinfo responses.
+    MAX_RESPONSE_BYTES = 1.megabyte
     PROVIDER_ERROR_CODE_FORMAT = /\A[A-Za-z0-9_.-]{1,64}\z/
     PROVIDER_CONNECTION_ERRORS = [
       *LagoHttpClient::Client::TRANSIENT_ERROR_CLASSES,
@@ -14,8 +16,8 @@ module Auth
 
     private
 
-    # Returns the parsed response of the block, or nil once its failure is logged. The caller raises its own error
-    # after the rescue, so that error has no `cause` holding the response body.
+    # Returns the parsed response of the block, or nil once its failure is logged. The caller handles the nil: one that
+    # raises its own error does so outside the rescue, so that error has no `cause` holding the response body.
     def sso_provider_request(endpoint)
       response = yield
       if response.is_a?(Hash)
@@ -25,7 +27,8 @@ module Auth
       end
     rescue LagoHttpClient::HttpError => e
       log_provider_request_failure(endpoint, status: e.error_code, provider_error_code: provider_error_code(e.error_body))
-    rescue LagoHttpClient::BlockedAddressError, JSON::ParserError, *PROVIDER_CONNECTION_ERRORS => e
+    rescue LagoHttpClient::BlockedAddressError, LagoHttpClient::ResponseTooLargeError, JSON::ParserError,
+      *PROVIDER_CONNECTION_ERRORS => e
       log_provider_request_failure(endpoint, error_class: e.class.name)
     end
 

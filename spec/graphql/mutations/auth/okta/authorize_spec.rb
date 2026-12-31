@@ -51,6 +51,22 @@ RSpec.describe Mutations::Auth::Okta::Authorize do
     expect(result.to_h.to_json).not_to include(code_verifier)
   end
 
+  it "returns the nonce of the cached state", cache: :memory do
+    result = execute_graphql(
+      query: mutation,
+      variables: {
+        input: {
+          email: "foo@#{okta_integration.domain}"
+        }
+      }
+    )
+
+    url_params = Rack::Utils.parse_query(URI.parse(result["data"]["oktaAuthorize"]["url"]).query)
+
+    expect(url_params["nonce"]).to be_present
+    expect(url_params["nonce"]).to eq(Rails.cache.read(url_params["state"])["nonce"])
+  end
+
   context "when email domain is not configured with an integration" do
     it "returns an error" do
       result = execute_graphql(
@@ -86,6 +102,23 @@ RSpec.describe Mutations::Auth::Okta::Authorize do
       response = result["data"]["oktaAuthorize"]
 
       expect(response["url"]).to include(okta_integration.organization_name.downcase)
+    end
+
+    it "returns the nonce of the cached state", cache: :memory do
+      result = execute_graphql(
+        query: mutation,
+        variables: {
+          input: {
+            email: "foo@#{okta_integration.domain}",
+            inviteToken: invite.token
+          }
+        }
+      )
+
+      url_params = Rack::Utils.parse_query(URI.parse(result["data"]["oktaAuthorize"]["url"]).query)
+
+      expect(url_params["nonce"]).to be_present
+      expect(url_params["nonce"]).to eq(Rails.cache.read(url_params["state"])["nonce"])
     end
   end
 end

@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Mutations::Auth::Okta::AcceptInvite, :premium, cache: :memory do
+  include SsoIdTokenHelper
+
   let_it_be(:organization, refind: true) { create_default(:organization, premium_integrations: ["okta"]) }
   let(:invite) { create(:invite, email: "foo@bar.com", organization:) }
   let(:okta_integration) { create(:okta_integration, domain: "bar.com", organization_name: "foo", organization:) }
@@ -197,6 +199,78 @@ RSpec.describe Mutations::Auth::Okta::AcceptInvite, :premium, cache: :memory do
         expect(log_output.string).to include("sso_provider_request_failed")
         expect(log_output.string).not_to include(code_verifier)
         expect(callback_result.to_h.to_json).not_to include(code_verifier)
+      end
+    end
+
+    context "when Okta answers with an ID token" do
+      let(:log_output) { StringIO.new }
+      let(:nonce) { authorize_params["nonce"] }
+      let(:claims) do
+        {
+          "iss" => "https://foo.okta.com",
+          "aud" => okta_integration.client_id,
+          "exp" => 5.minutes.from_now.to_i,
+          "nonce" => nonce,
+          "sub" => "okta-user-sub",
+          "email" => "foo@bar.com"
+        }
+      end
+      let(:id_token) { sign_sso_id_token(claims) }
+      let(:discovery_request) do
+        stub_request(:get, "https://foo.okta.com/.well-known/openid-configuration")
+          .with(query: {client_id: okta_integration.client_id})
+          .to_return(
+            status: 200,
+            body: {issuer: "https://foo.okta.com", jwks_uri: "https://foo.okta.com/oauth2/v1/keys"}.to_json
+          )
+      end
+      let(:keys_request) do
+        stub_request(:get, "https://foo.okta.com/oauth2/v1/keys")
+          .to_return(status: 200, body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json)
+      end
+
+      before do
+        allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output, level: :info))
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
+        stub_token_response(id_token)
+        stub_request(:get, "https://foo.okta.com/oauth2/v1/userinfo")
+          .to_return(status: 200, body: {sub: "okta-user-sub", email: "foo@bar.com"}.to_json)
+        discovery_request
+        keys_request
+      end
+
+      def stub_token_response(id_token)
+        stub_request(:post, "https://foo.okta.com/oauth2/v1/token")
+          .to_return(status: 200, body: {access_token: "access_token", id_token:}.to_json)
+      end
+
+      def id_token_events
+        log_output.string.lines(chomp: true).grep(/"event":"sso_/)
+      end
+
+      def expect_completed_without_exposure
+        expect(callback_result["errors"]).to be_nil
+        expect(callback_result["data"]["oktaAcceptInvite"]).to match("user" => {"email" => "foo@bar.com"}, "token" => be_present)
+
+        [authorize_result, callback_result].each { |result| expect(result.to_h.to_json).not_to include(id_token) }
+        [id_token, authorize_params["nonce"], nonce, "okta-user-sub", "foo@bar.com"].each do |private_value|
+          expect(log_output.string).not_to include(private_value)
+        end
+      end
+
+      it "completes the invite acceptance and logs the accepted token" do
+        expect_completed_without_exposure
+        expect(id_token_events).to eq([sso_event_log("sso_id_token_accepted", okta_integration, nonce_checked: true)])
+        expect(keys_request).to have_been_requested.once
+      end
+
+      context "with another nonce in the ID token" do
+        let(:nonce) { "another-nonce" }
+
+        it "completes the invite acceptance and logs the nonce" do
+          expect_completed_without_exposure
+          expect(id_token_events).to eq([sso_event_log("sso_id_token_refused", okta_integration, mode: "observed", reason: "nonce")])
+        end
       end
     end
   end

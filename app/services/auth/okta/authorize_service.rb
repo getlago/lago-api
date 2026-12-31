@@ -17,7 +17,7 @@ module Auth
       def call
         check_invite(email) if invite_token.present?
         check_okta_integration(email)
-        pkce_params = store_sso_state(state, email:)
+        flow_params = issue_sso_state(state, email:)
 
         params = {
           client_id: result.okta_integration.client_id,
@@ -26,7 +26,7 @@ module Auth
           scope: "openid profile email",
           redirect_uri: "#{Rails.application.config.lago_front_url}/auth/okta/callback",
           state:,
-          **pkce_params
+          **flow_params
         }
         result.url = URI::HTTPS.build(
           host: result.okta_integration.host,

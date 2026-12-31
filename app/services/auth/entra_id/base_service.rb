@@ -14,6 +14,9 @@ module Auth
 
       private
 
+      # Set by `query_entra_id_access_token`. Kept off `result`, as it is a secret and holds personal data.
+      attr_reader :sso_id_token
+
       def check_code
         raise ValidationError, "code_not_found" if code.blank?
       end
@@ -70,11 +73,13 @@ module Auth
 
         token_client = LagoHttpClient::Client.new(
           "https://#{result.entra_id_integration.host}/#{result.entra_id_integration.tenant_id}/oauth2/v2.0/token",
+          max_response_bytes: MAX_RESPONSE_BYTES,
           block_private_addresses: true
         )
         response = sso_provider_request("token") { token_client.post_url_encoded(params, {}) } ||
           raise(ValidationError, "entra_id_request_error")
         result.entra_id_access_token = response["access_token"]
+        @sso_id_token = response["id_token"]
       end
 
       # NOTE: Entra ID only returns the `email` claim when the account has a mail
@@ -82,7 +87,7 @@ module Auth
       #       `preferred_username` (the UPN). Comparison is case-insensitive as
       #       Entra ID casing is not guaranteed to match the typed email.
       def check_userinfo(email)
-        userinfo_client = LagoHttpClient::Client.new(MICROSOFT_GRAPH_USERINFO_URL)
+        userinfo_client = LagoHttpClient::Client.new(MICROSOFT_GRAPH_USERINFO_URL, max_response_bytes: MAX_RESPONSE_BYTES)
         userinfo_headers = {"Authorization" => "Bearer #{result.entra_id_access_token}"}
         response = sso_provider_request("userinfo") { userinfo_client.get(headers: userinfo_headers) } ||
           raise(ValidationError, "entra_id_request_error")
@@ -91,6 +96,16 @@ module Auth
         raise ValidationError, "entra_id_userinfo_error" unless response_email&.casecmp?(email)
 
         result.userinfo = response
+      end
+
+      # The check only observes: it logs its outcome and never changes the result of the callback.
+      def check_id_token
+        CheckIdTokenService.call(
+          integration: result.entra_id_integration,
+          id_token: sso_id_token,
+          nonce: sso_nonce,
+          userinfo: result.userinfo
+        )
       end
     end
 

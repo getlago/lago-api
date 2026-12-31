@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Mutations::Auth::EntraId::Login, :premium, cache: :memory do
+  include SsoIdTokenHelper
+
   let(:entra_id_integration) { create(:entra_id_integration, domain: "bar.com") }
   let(:lago_http_client) { instance_double(LagoHttpClient::Client) }
   let(:entra_id_token_response) { {"access_token" => "access_token"} }
@@ -193,6 +195,89 @@ RSpec.describe Mutations::Auth::EntraId::Login, :premium, cache: :memory do
         expect(log_output.string).to include("sso_provider_request_failed")
         expect(log_output.string).not_to include(code_verifier)
         expect(callback_result.to_h.to_json).not_to include(code_verifier)
+      end
+    end
+
+    context "when the identity provider returns an ID token" do
+      let(:log_output) { StringIO.new }
+      let(:tenant_url) { "https://login.microsoftonline.com/#{entra_id_integration.tenant_id}" }
+      let(:id_tokens) { [] }
+      let(:token_nonces) { [] }
+      let(:responses) { [] }
+      let(:discovery_request) do
+        stub_request(:get, "#{tenant_url}/v2.0/.well-known/openid-configuration?appid=#{entra_id_integration.client_id}")
+          .to_return(body: {issuer: "#{tenant_url}/v2.0", jwks_uri: "#{tenant_url}/keys"}.to_json)
+      end
+      let(:keys_request) do
+        stub_request(:get, "#{tenant_url}/keys")
+          .to_return(body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json)
+      end
+
+      before do
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
+        allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(log_output))
+        stub_request(:post, "#{tenant_url}/oauth2/v2.0/token")
+          .to_return { {body: {access_token: "access_token", id_token: id_tokens.last}.to_json} }
+        stub_request(:get, "https://graph.microsoft.com/oidc/userinfo")
+          .to_return(body: {email: "foo@bar.com", sub: "entra-user-sub"}.to_json)
+        discovery_request
+        keys_request
+      end
+
+      # Runs both mutations, as the front does, with a token holding the nonce of the authorize url or the given one.
+      def complete_flow(nonce: nil)
+        authorize_response = execute_graphql(query: authorize_mutation, variables: {input: {email: "foo@bar.com"}})
+        url_params = Rack::Utils.parse_query(URI.parse(authorize_response["data"]["entraIdAuthorize"]["url"]).query)
+        token_nonces << (nonce || url_params["nonce"])
+        claims = {
+          "iss" => "#{tenant_url}/v2.0",
+          "aud" => entra_id_integration.client_id,
+          "exp" => 5.minutes.from_now.to_i,
+          "nonce" => token_nonces.last,
+          "sub" => "entra-user-sub",
+          "email" => "foo@bar.com"
+        }
+        id_tokens << sign_sso_id_token(claims)
+        responses << execute_graphql(query: mutation, variables: {input: {state: url_params["state"], code: "code"}})
+        responses.last
+      end
+
+      def expect_completed(result)
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["entraIdLogin"]).to match("user" => {"email" => "foo@bar.com"}, "token" => be_present)
+      end
+
+      def expect_no_private_value
+        expect(log_output.string).not_to include(*id_tokens, *token_nonces, "entra-user-sub", "foo@bar.com")
+        expect(responses.map(&:to_h).to_json).not_to include(*id_tokens)
+      end
+
+      def sso_events
+        log_output.string.lines(chomp: true).grep(/"event":"sso_/)
+      end
+
+      it "completes the login and logs that the token is accepted" do
+        expect_completed(complete_flow)
+
+        expect(sso_events).to eq([sso_event_log("sso_id_token_accepted", entra_id_integration, nonce_checked: true)])
+        expect(discovery_request).to have_been_requested.once
+        expect(keys_request).to have_been_requested.once
+        expect_no_private_value
+      end
+
+      it "makes no discovery or keys request for a second login" do
+        2.times { expect(complete_flow.dig("data", "entraIdLogin", "token")).to be_present }
+
+        expect(log_output.string.scan("sso_id_token_accepted").size).to eq(2)
+        expect(discovery_request).to have_been_requested.once
+        expect(keys_request).to have_been_requested.once
+      end
+
+      it "completes the login and logs the reason when the token has another nonce" do
+        expect_completed(complete_flow(nonce: "other-nonce-value"))
+
+        expect(sso_events).to eq([sso_event_log("sso_id_token_refused", entra_id_integration, mode: "observed", reason: "nonce")])
+        expect_no_private_value
       end
     end
   end

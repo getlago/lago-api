@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Auth::EntraId::LoginService, cache: :memory do
+  include SsoIdTokenHelper
+
   let(:service) { described_class.new(code:, state:) }
   let(:entra_id_integration) { create(:entra_id_integration, domain: "bar.com") }
   let(:lago_http_client) { instance_double(LagoHttpClient::Client) }
@@ -37,13 +39,16 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
       expect(UserDevices::RegisterService).to have_received(:call!).with(user: result.user)
     end
 
-    it "protects the token request against private addresses" do
+    it "protects the token request against private addresses and limits the responses to 1 MB" do
       service.call
 
       expect(LagoHttpClient::Client).to have_received(:new).with(
         "https://login.microsoftonline.com/#{entra_id_integration.tenant_id}/oauth2/v2.0/token",
+        max_response_bytes: 1.megabyte,
         block_private_addresses: true
       )
+      expect(LagoHttpClient::Client).to have_received(:new)
+        .with("https://graph.microsoft.com/oidc/userinfo", max_response_bytes: 1.megabyte)
     end
 
     it "creates user, membership and authenticate user" do
@@ -756,6 +761,240 @@ RSpec.describe Auth::EntraId::LoginService, cache: :memory do
           expect(result.error.messages[:base]).to eq(["entra_id_request_error"])
           expect(Rails.logger).to have_received(:warn).once
             .with(provider_failure_log("token", status: "401", provider_error_code:))
+        end
+      end
+    end
+
+    context "with an ID token" do
+      let(:cached_state) { {"email" => "foo@bar.com", "nonce" => "state-nonce-value"} }
+      let(:tenant_url) { "https://login.microsoftonline.com/#{entra_id_integration.tenant_id}" }
+      let(:claims) do
+        {
+          "iss" => "#{tenant_url}/v2.0",
+          "aud" => entra_id_integration.client_id,
+          "exp" => 5.minutes.from_now.to_i,
+          "nonce" => "state-nonce-value",
+          "sub" => "entra-user-sub"
+        }
+      end
+      let(:id_token) { sign_sso_id_token(claims) }
+      let(:entra_id_token_response) { {"access_token" => "access_token", "id_token" => id_token} }
+      let(:entra_id_userinfo_response) { {"email" => "foo@bar.com", "sub" => "entra-user-sub"} }
+      let(:discovery_response) { {body: {issuer: "#{tenant_url}/v2.0", jwks_uri: "#{tenant_url}/keys"}.to_json} }
+      let(:discovery_request) do
+        stub_request(:get, "#{tenant_url}/v2.0/.well-known/openid-configuration?appid=#{entra_id_integration.client_id}")
+          .to_return(**discovery_response)
+      end
+      let(:keys_request) do
+        stub_request(:get, "#{tenant_url}/keys")
+          .to_return(body: {keys: [sso_public_jwk(sso_signing_key, kid: "key-1")]}.to_json)
+      end
+      let(:logged_events) { [] }
+
+      before do
+        allow(LagoHttpClient::Client).to receive(:new).and_call_original
+        stub_request(:post, "#{tenant_url}/oauth2/v2.0/token").to_return(body: entra_id_token_response.to_json)
+        stub_request(:get, "https://graph.microsoft.com/oidc/userinfo").to_return(body: entra_id_userinfo_response.to_json)
+        discovery_request
+        keys_request
+
+        %i[info warn error].each do |level|
+          allow(Rails.logger).to receive(level) do |message|
+            logged_events << message if message.to_s.include?('"event":"sso_')
+          end
+        end
+      end
+
+      def expect_same_login(result)
+        expect(result).to be_success
+        expect(result.user.email).to eq("foo@bar.com")
+        expect(result.user.memberships.active.where(organization: entra_id_integration.organization)).to exist
+        expect(Utils::AuthToken.decode(token: result.token)).to include(
+          "sub" => result.user.id,
+          "login_method" => "entra_id",
+          "sso_organization_id" => entra_id_integration.organization_id,
+          "sso_issuer" => entra_id_integration.sso_issuer
+        )
+      end
+
+      def expect_only_event(name, **fields)
+        expect(logged_events).to eq([sso_event_log(name, entra_id_integration, **fields)])
+      end
+
+      it "completes the login and logs that the token is accepted" do
+        expect_same_login(service.call)
+        expect_only_event("sso_id_token_accepted", nonce_checked: true)
+      end
+
+      it "keeps the token out of the result" do
+        expect(service.call.instance_values.to_s).not_to include(id_token)
+      end
+
+      %w[token userinfo].each do |endpoint|
+        context "when the #{endpoint} response is over 1 MB" do
+          before do
+            if endpoint == "token"
+              entra_id_token_response["padding"] = "a" * 1.megabyte
+              stub_request(:post, "#{tenant_url}/oauth2/v2.0/token").to_return(body: entra_id_token_response.to_json)
+            else
+              entra_id_userinfo_response["padding"] = "a" * 1.megabyte
+              stub_request(:get, "https://graph.microsoft.com/oidc/userinfo")
+                .to_return(body: entra_id_userinfo_response.to_json)
+            end
+          end
+
+          it "returns the request error and logs one warning" do
+            expect(service.call.error.messages[:base]).to eq(["entra_id_request_error"])
+            expect(User.where(email: "foo@bar.com")).not_to exist
+            expect_only_event(
+              "sso_provider_request_failed", endpoint:, status: nil, provider_error_code: nil,
+              error_class: "LagoHttpClient::ResponseTooLargeError"
+            )
+          end
+        end
+      end
+
+      context "when the discovery response is over 512 KB" do
+        let(:discovery_response) { {body: {issuer: "#{tenant_url}/v2.0", padding: "a" * 512.kilobytes}.to_json} }
+
+        it "completes the login and logs one warning" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "discovery", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
+      context "when the keys response is over 512 KB" do
+        let(:keys_request) do
+          stub_request(:get, "#{tenant_url}/keys").to_return(body: {keys: [], padding: "a" * 512.kilobytes}.to_json)
+        end
+
+        it "completes the login and logs one warning" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed", endpoint: "keys", status: nil, provider_error_code: nil,
+            error_class: "LagoHttpClient::ResponseTooLargeError"
+          )
+        end
+      end
+
+      context "when the token response has no ID token" do
+        let(:entra_id_token_response) { {"access_token" => "access_token"} }
+
+        it "completes the login and logs the reason" do
+          expect_same_login(service.call)
+          expect_only_event("sso_id_token_refused", mode: "observed", reason: "missing")
+        end
+      end
+
+      context "when the signature and every claim are wrong" do
+        let(:id_token) { sign_sso_id_token({"iss" => "https://other.test"}, key: OpenSSL::PKey::RSA.new(2048)) }
+
+        it "completes the login and logs the reason" do
+          expect_same_login(service.call)
+          expect_only_event("sso_id_token_refused", mode: "observed", reason: "signature")
+        end
+      end
+
+      context "when the sub of the userinfo is different" do
+        let(:entra_id_userinfo_response) { {"email" => "foo@bar.com", "sub" => "other-sub"} }
+
+        it "completes the login and logs the reason" do
+          expect_same_login(service.call)
+          expect_only_event("sso_id_token_refused", mode: "observed", reason: "subject")
+        end
+      end
+
+      context "when the discovery request fails" do
+        let(:discovery_response) { {status: 500, body: "{}"} }
+
+        it "completes the login and logs the failed request" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed",
+            endpoint: "discovery",
+            status: "500",
+            provider_error_code: nil,
+            error_class: nil
+          )
+        end
+      end
+
+      context "when the keys request exceeds the time limit" do
+        let(:keys_request) do
+          stub_request(:get, "#{tenant_url}/keys").to_return do
+            sleep(1)
+            {body: "{}"}
+          end
+        end
+
+        before { stub_const("Auth::SsoProviderKeys::REQUESTS_TIME_LIMIT", 0.2) }
+
+        it "completes the login and logs the abandoned request" do
+          expect_same_login(service.call)
+          expect_only_event(
+            "sso_provider_request_failed",
+            endpoint: "keys",
+            status: nil,
+            provider_error_code: nil,
+            error_class: "Timeout::Error"
+          )
+        end
+      end
+
+      context "when the check raises an unexpected error" do
+        before { allow(Auth::SsoProviderKeys).to receive(:new).and_raise(StandardError, "foo@bar.com") }
+
+        it "completes the login and logs the class of the error" do
+          expect_same_login(service.call)
+          expect_only_event("sso_id_token_check_failed", error_class: "StandardError")
+        end
+      end
+
+      {
+        "a bare email" => "foo@bar.com",
+        "a Hash without a nonce" => {"email" => "foo@bar.com"}
+      }.each do |description, payload|
+        context "when the state holds #{description}" do
+          let(:cached_state) { payload }
+
+          it "completes the login and logs that the nonce was not checked" do
+            expect_same_login(service.call)
+            expect_only_event("sso_id_token_accepted", nonce_checked: false)
+          end
+
+          context "when the audience is wrong" do
+            let(:claims) { super().merge("aud" => "other-client") }
+
+            it "completes the login and logs the reason" do
+              expect_same_login(service.call)
+              expect_only_event("sso_id_token_refused", mode: "observed", reason: "audience")
+            end
+          end
+        end
+      end
+
+      context "when the login method is not allowed" do
+        before { entra_id_integration.organization.disable_entra_id_authentication! }
+
+        it "returns the same error and logs that the token is accepted" do
+          expect(service.call.error.messages).to eq({entra_id: ["login_method_not_authorized"]})
+          expect_only_event("sso_id_token_accepted", nonce_checked: true)
+        end
+      end
+
+      context "when the userinfo email is different" do
+        let(:entra_id_userinfo_response) { {"email" => "foo@test.com", "sub" => "entra-user-sub"} }
+
+        it "refuses the callback without checking the token" do
+          result = service.call
+
+          expect(result.error.messages).to eq({base: ["entra_id_userinfo_error"]})
+          expect(logged_events).to be_empty
+          expect(discovery_request).not_to have_been_requested
+          expect(keys_request).not_to have_been_requested
         end
       end
     end
