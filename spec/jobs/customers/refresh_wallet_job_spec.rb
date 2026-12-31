@@ -416,6 +416,27 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
           end
         end
 
+        context "when Lago refuses the address before the call" do
+          {
+            "a US zip code without 5 or 9 digits" => [{country: "US", zipcode: "ABC"}, "validation: customer.zip_code: Must have 5 or 9 digits"],
+            "no country" => [{country: nil}, "validation: customer.country: Missing parameter"]
+          }.each do |description, (address, tax_error)|
+            context "when the customer has #{description}" do
+              let(:customer) { create(:customer, awaiting_wallet_refresh:, **address) }
+
+              it "records the refusal once without calling Fonoa" do
+                expect { subject }.not_to raise_error
+                expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq(tax_error)
+
+                described_class.perform_now(customer.reload)
+
+                expect(customer.error_details.tax_error.count).to eq(1)
+                expect(WebMock).not_to have_requested(:post, calculations_url)
+              end
+            end
+          end
+        end
+
         context "when it is a top-up refresh of a customer not flagged before" do
           let(:awaiting_wallet_refresh) { false }
           let(:wallet_ids) { [wallet.id] }
