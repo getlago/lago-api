@@ -62,33 +62,54 @@ module Contracts
     # As for subscriptions, a backdated start does not reopen what was already billed under the
     # same external id. The billing cycles keep the day the caller asked for.
     def move_start_past_billed_usage
-      billed_until = [last_billed_contract_end, last_billed_subscription_end].compact.max
-      return if billed_until.nil? || billed_until <= contract.started_at
+      first_unbilled_at = [first_unbilled_after_contracts, first_unbilled_after_subscriptions].compact.max
+      return if first_unbilled_at.nil? || first_unbilled_at <= contract.started_at.floor(3)
 
       billing_anchor_date = contract.effective_billing_anchor_date
-      # Events are dated to the millisecond: one in the last billed millisecond is already billed.
-      contract.started_at = billed_until.ceil(3)
+      contract.started_at = first_unbilled_at
       contract.billing_anchor_date = billing_anchor_date if billing_anchor_date != contract.effective_billing_anchor_date
     end
 
-    # Deleting the final draft invoice leaves its usage unbilled, for the replacing contract to take over.
-    def last_billed_contract_end
-      contract.organization.contracts.terminated
-        .where(external_id: contract.external_id, terminated_at: contract.started_at..)
-        .reject { final_invoice_deleted?(it) }
-        .filter_map(&:billing_ends_at).max
+    # Events are dated to the millisecond. A contract does not bill an event at the instant it ends.
+    def first_unbilled_after_contracts
+      previous_contracts = contract.organization.contracts.terminated
+        .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..).to_a
+      return if previous_contracts.empty?
+
+      coverage_ends = billed_coverage_ends(previous_contracts)
+      previous_contracts.filter_map { billed_until(it, coverage_ends.fetch(it.id, [])) }.max&.ceil(3)
     end
 
-    def final_invoice_deleted?(previous_contract)
-      BillingOperation.joins(:invoice).merge(Invoice.deleted)
-        .where(organization_id: previous_contract.organization_id, contract_rate_card_id: previous_contract.applied_rate_cards.select(:id))
-        .exists?(coverage_ended_at: previous_contract.billing_ends_at..)
+    # Deleting the final draft invoice leaves its usage unbilled, for the replacing contract to take
+    # over from the end of the coverage still billed on the same card.
+    def billed_until(previous_contract, coverage_ends)
+      ends_at = previous_contract.billing_ends_at
+      reopened = coverage_ends.select { |_, last_end, billed_end| last_end >= ends_at && (billed_end.nil? || billed_end < ends_at) }
+
+      reopened.empty? ? ends_at : reopened.filter_map(&:last).max
     end
 
-    def last_billed_subscription_end
-      contract.organization.subscriptions.terminated
+    # Per card of each contract: the end of its coverage, and of its coverage outside deleted invoices.
+    def billed_coverage_ends(previous_contracts)
+      deleted = Invoice.statuses.fetch("deleted")
+
+      BillingOperation.joins(:contract_rate_card).left_joins(:invoice)
+        .where(organization_id: contract.organization_id, cancelled_at: nil, contract_rate_cards: {contract_id: previous_contracts.map(&:id)})
+        .group("contract_rate_cards.contract_id", :contract_rate_card_id)
+        .pluck(
+          "contract_rate_cards.contract_id",
+          Arel.sql("MAX(billing_operations.coverage_ended_at) AS last_end"),
+          Arel.sql("MAX(billing_operations.coverage_ended_at) FILTER (WHERE invoices.status IS DISTINCT FROM #{deleted}) AS billed_end")
+        )
+        .group_by(&:first)
+    end
+
+    # Unlike a contract, a subscription bills an event at the instant it ends.
+    def first_unbilled_after_subscriptions
+      terminated_at = contract.organization.subscriptions.terminated
         .where(external_id: contract.external_id, on_termination_invoice: :generate)
         .maximum(:terminated_at)
+      terminated_at.floor(3) + 0.001r if terminated_at
     end
 
     # Cards seeded before a pending contract's start moved still start on the old

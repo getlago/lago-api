@@ -708,6 +708,83 @@ RSpec.describe Contracts::ActivateService do
       expect(contract.reload).to have_attributes(started_at:, billing_anchor_date: nil)
     end
 
+    context "when the previous contract billed coverage before its deleted final invoice" do
+      let(:previous_card) { create(:contract_rate_card, organization:, contract: previous_contract) }
+
+      def create_operation(card, from:, to:, status:)
+        create(
+          :billing_operation, organization:, customer:, contract_rate_card: card,
+          invoice: create(:invoice, organization:, customer:, status:), coverage_started_at: from, coverage_ended_at: to
+        )
+      end
+
+      before do
+        create_operation(previous_card, from: started_at, to: Time.zone.parse("2026-10-10T00:00:00Z"), status: :finalized)
+        create_operation(previous_card, from: Time.zone.parse("2026-10-10T00:00:00Z"), to: ended_at, status: :deleted)
+      end
+
+      it "starts the contract at the end of the billed coverage" do
+        result
+
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-10T00:00:00Z"))
+      end
+
+      it "ignores the coverage another card billed up to the end" do
+        other_card = create(:contract_rate_card, organization:, contract: previous_contract)
+        create_operation(other_card, from: started_at, to: ended_at, status: :finalized)
+
+        result
+
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-10T00:00:00Z"))
+      end
+    end
+
+    it "reads the billed coverage of every previous contract in one query" do
+      create_list(:contract, 3, :terminated, **previous_attributes, terminated_at: ended_at).each do |previous|
+        create(:billing_operation, organization:, customer:, contract_rate_card: create(:contract_rate_card, organization:, contract: previous))
+      end
+      coverage_queries = []
+      counter = ->(*, payload) { coverage_queries << payload[:sql] if payload[:sql].include?("AS billed_end") }
+
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { result }
+
+      expect(coverage_queries.size).to eq(1)
+      expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+    end
+
+    context "when the previous contract ended within the millisecond of the start" do
+      let(:started_at) { Time.zone.parse("2026-10-20T14:00:00.123789Z") }
+
+      it "starts the contract at the next millisecond" do
+        previous_contract
+
+        result
+
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+      end
+    end
+
+    context "when the previous one ended on the millisecond of the start" do
+      let(:started_at) { Time.zone.parse("2026-10-20T14:00:00.123Z") }
+      let(:ended_at) { started_at }
+
+      it "keeps the start after a contract" do
+        previous_contract
+
+        result
+
+        expect(contract.reload.started_at).to eq(started_at)
+      end
+
+      it "starts the contract at the next millisecond after a subscription" do
+        create(:subscription, :terminated, organization:, customer:, external_id: contract.external_id, terminated_at: ended_at)
+
+        result
+
+        expect(contract.reload.started_at).to eq(Time.zone.parse("2026-10-20T14:00:00.124Z"))
+      end
+    end
+
     it "ignores the contracts of another external id or organization" do
       create(:contract, :terminated, **previous_attributes, external_id: "other", terminated_at: ended_at)
       create(:contract, :terminated, external_id: contract.external_id, terminated_at: ended_at)
