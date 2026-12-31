@@ -416,6 +416,171 @@ RSpec.describe Events::Stores::ChargeFiltersScan, clickhouse: true do
     end
   end
 
+  describe "a pre-grouped scan" do
+    subject(:scan) { described_class.new(charge: loaded_charge, pregrouped: true) }
+
+    let(:queries) { [] }
+
+    def record_queries(&)
+      ActiveSupport::Notifications.subscribed(->(*, payload) { queries << payload[:sql] }, "sql.active_record", &)
+    end
+
+    it_behaves_like "the filter stores"
+
+    it "attributes the combinations of the properties the filters read" do
+      record_queries { pricing_buckets.each { scanned_store(it).sum } }
+
+      expect(queries.grep(/ARRAY JOIN/).sole).to include("GROUP BY p_0, p_1 )")
+    end
+
+    context "with a backslash and a question mark in the filter keys" do
+      let(:region) { create(:billable_metric_filter, billable_metric:, key: "region\\", values: ["us\\", "eu", "apac"]) }
+      let(:model) { create(:billable_metric_filter, billable_metric:, key: "model?", values: %w[a b c]) }
+      let(:filter_values) { super().merge(us: {region => ["us\\"]}, us_a: {region => ["us\\"], model => %w[a]}) }
+      let(:events) do
+        super().map do |properties, value|
+          properties = properties.transform_keys("region" => "region\\", "model" => "model?")
+          properties["region\\"] = "us\\" if properties["region\\"] == "us"
+          [properties, value]
+        end
+      end
+
+      it_behaves_like "the filter stores"
+
+      it "counts an event in the one filter it is billed on" do
+        totals = pricing_buckets.to_h { [it.charge_filter.id, scanned_store(it).sum.value] }
+
+        expect(totals.values).to match_array([4, 3, 32, 72, 144 + 256])
+      end
+    end
+
+    context "with a duplicated event" do
+      before do
+        Clickhouse::EventsEnriched.create!(
+          transaction_id: "tr_0",
+          organization_id: organization.id,
+          external_subscription_id: subscription.external_id,
+          code: billable_metric.code,
+          timestamp: boundaries[:from_datetime],
+          properties: {"region" => "eu", "model" => "a", "value" => "1"},
+          value: "1",
+          decimal_value: 1,
+          enriched_at: Time.current + 1.second
+        )
+      end
+
+      it_behaves_like "the filter stores"
+    end
+
+    context "with pricing group keys" do
+      let(:charge_properties) { {"amount" => "1", "pricing_group_keys" => ["user"]} }
+      let(:filter_properties) { {us_a: {"pricing_group_keys" => %w[user model]}, b: {"pricing_group_keys" => []}} }
+      let(:watermark) { (Time.current + 1.minute).floor(3) }
+
+      it_behaves_like "the filter stores"
+
+      it "groups every filter by its own keys as its own store does" do
+        pricing_buckets.reject { filter_store(it).grouped_by.blank? }.each do |item|
+          store = filter_store(item)
+
+          expect(sorted(scanned_store(item).grouped_sum)).to eq(sorted(store.grouped_sum))
+          expect(sorted(scanned_store(item).grouped_count)).to eq(sorted(store.grouped_count))
+        end
+      end
+
+      context "with an event ingested after the watermark of a recurring sum" do
+        before do
+          Clickhouse::EventsEnriched.create!(
+            transaction_id: "tr_late",
+            organization_id: organization.id,
+            external_subscription_id: subscription.external_id,
+            code: billable_metric.code,
+            timestamp: boundaries[:from_datetime] - 10.days,
+            properties: {"region" => "us", "user" => "u1", "value" => "512"},
+            value: "512",
+            decimal_value: 512,
+            enriched_at: watermark + 1.minute
+          )
+        end
+
+        it "answers every filter as its own store does" do
+          pricing_buckets.each do |item|
+            scanned = scanned_store(item).tap { it.use_from_boundary = false }
+            store = filter_store(item).tap { it.use_from_boundary = false }
+
+            expect(scanned.recurring_sum(watermark:)).to eq(store.recurring_sum(watermark:))
+            next if store.grouped_by.blank?
+
+            expect(sorted(scanned.grouped_recurring_sum(watermark:))).to eq(sorted(store.grouped_recurring_sum(watermark:)))
+          end
+        end
+      end
+    end
+
+    context "when a filter is ignored in a part of the window only" do
+      let(:pricing_buckets) { [*super()[...-1], default_bucket] }
+      let(:default_bucket) do
+        bucket = Fees::ChargeService::Sources::Charge.new(charge: loaded_charge, boundaries: nil).pricing_buckets.last
+        filters = bucket.matching_and_ignored_filters
+
+        instance_double(
+          bucket.class,
+          charge_filter: bucket.charge_filter,
+          pricing_group_keys: bucket.pricing_group_keys,
+          matching_and_ignored_filters: instance_double(filters.class, matching_filters: {}, ignored_filters: [ignored_filter])
+        )
+      end
+
+      # The eu events are sent at hours 4, 5 and 6: the first one is outside of the window.
+      let(:ignored_filter) do
+        Events::BillingPeriodFilters::IgnoredFilter.within(
+          {"region" => ["eu"]},
+          [[boundaries[:from_datetime] + 5.hours, boundaries[:from_datetime] + 7.hours]]
+        )
+      end
+
+      before do
+        source = instance_double(Fees::ChargeService::Sources::Charge, pricing_buckets:)
+        allow(Fees::ChargeService::Sources::Charge).to receive(:new).and_return(source)
+      end
+
+      it_behaves_like "the filter stores"
+
+      it "attributes every event" do
+        record_queries { expect(scanned_store(default_bucket).sum.value).to eq(511 - 32 - 64) }
+
+        expect(queries.grep(/ARRAY JOIN/).sole).not_to include("GROUP BY p_0")
+      end
+    end
+
+    context "with several batches of filters" do
+      before do
+        stub_const("#{described_class}::FILTERS_PER_PREGROUPED_SCAN", 2)
+        allow(Events::Stores::Utils::ClickhouseConnection).to receive(:connection_with_retry).and_call_original
+      end
+
+      it_behaves_like "the filter stores"
+
+      it "reads the events once per batch" do
+        pricing_buckets.each { scanned_store(it).sum }
+
+        expect(Events::Stores::Utils::ClickhouseConnection).to have_received(:connection_with_retry).exactly(3).times
+      end
+    end
+
+    context "with a max charge" do
+      let(:billable_metric) { create(:max_billable_metric, organization:, field_name: "value") }
+
+      it "attributes every event" do
+        record_queries do
+          pricing_buckets.each { expect(scanned_store(it).max).to eq(filter_store(it).max) }
+        end
+
+        expect(queries.grep(/ARRAY JOIN/).sole).not_to include("GROUP BY p_0")
+      end
+    end
+  end
+
   describe "a sum above the limit of Decimal(38, 26)" do
     let(:charge_properties) { {"amount" => "1", "pricing_group_keys" => ["user"]} }
     let(:events) { Array.new(250) { [{"region" => "us", "user" => "u1"}, 8_000_000_000] } }

@@ -45,6 +45,13 @@ module Events
       # many filters the charge holds, and only the batches holding a filter to aggregate are read.
       FILTERS_PER_SCAN = 100
 
+      # A pre-grouped scan evaluates the conditions once per combination of properties instead of
+      # once per event, so a larger batch costs little and saves whole reads of the events.
+      FILTERS_PER_PREGROUPED_SCAN = 300
+
+      # The aggregates a pre-grouped scan can sum over the combinations of properties.
+      PREGROUPED_AGGREGATION_TYPES = %w[count_agg sum_agg].freeze
+
       # The default filter is not persisted: it has no id to attribute its events to.
       DEFAULT_FILTER_KEY = "default"
 
@@ -95,10 +102,14 @@ module Events
       #
       # With an `incremental` cache, the events older than its cut are answered from the rows it
       # kept and only the most recent ones are read (see IncrementalCache).
-      def initialize(charge:, filter_ids: nil, incremental: nil)
+      #
+      # With `pregrouped`, a count or sum charge aggregates its events by the properties its filters
+      # read before attributing them (see #pregrouped_events_sql).
+      def initialize(charge:, filter_ids: nil, incremental: nil, pregrouped: false)
         @charge = charge
         @filter_keys = filter_ids&.to_set { filter_key(it) }
         @incremental = incremental
+        @pregrouped = pregrouped && PREGROUPED_AGGREGATION_TYPES.include?(aggregation_type)
         @buckets = {}
         @rows = {}
         @resent = {}
@@ -218,7 +229,7 @@ module Events
 
       private
 
-      attr_reader :charge, :filter_keys, :incremental
+      attr_reader :charge, :filter_keys, :incremental, :pregrouped
 
       def aggregation_type
         charge.billable_metric.aggregation_type
@@ -267,13 +278,17 @@ module Events
       end
 
       def batch_index
-        @batch_index ||= pricing_buckets.keys.each_slice(FILTERS_PER_SCAN).with_index.each_with_object({}) do |(keys, index), acc|
+        @batch_index ||= pricing_buckets.keys.each_slice(filters_per_scan).with_index.each_with_object({}) do |(keys, index), acc|
           keys.each { acc[it] = index }
         end
       end
 
       def batch_keys(index)
-        pricing_buckets.keys.slice(index * FILTERS_PER_SCAN, FILTERS_PER_SCAN)
+        pricing_buckets.keys.slice(index * filters_per_scan, filters_per_scan)
+      end
+
+      def filters_per_scan
+        pregrouped ? FILTERS_PER_PREGROUPED_SCAN : FILTERS_PER_SCAN
       end
 
       # What decides which events each filter of the batch keeps, as the scan reads it.
@@ -442,15 +457,58 @@ module Events
           "#{store.sanitized_property_name(key)} AS g_#{index}"
         end
         group_names = Array.new(group_keys.size) { "g_#{it}" }
+        aggregates = watermark ? recurring_aggregates_sql(watermark) : aggregates_sql
+
+        if pregroup?(batch)
+          events_sql = pregrouped_events_sql(store, batch, events_sql:, aggregates:)
+          aggregates = Array.new(aggregates.size) { "sum(events_enriched.a_#{it})" }
+        end
 
         <<~SQL.squish
           SELECT
-            #{["filter_position", *group_columns].join(", ")},
-            #{watermark ? recurring_aggregates_sql(watermark) : aggregates_sql}
+            #{["filter_position", *group_columns, *aggregates].join(", ")}
           FROM (#{events_sql}) AS events_enriched
           ARRAY JOIN #{filter_positions_sql(store, batch)} AS filter_position
           GROUP BY #{["filter_position", *group_names].join(", ")}
         SQL
+      end
+
+      # The events aggregated by the properties the batch reads, with these properties only, so that
+      # the filters are attributed once per combination: a subscription sends millions of events
+      # but few distinct combinations of them. A property an event does not have reads back as an
+      # empty string, as it does from the event.
+      def pregrouped_events_sql(store, batch, events_sql:, aggregates:)
+        keys = property_keys(batch)
+        columns = keys.map.with_index { |key, index| "#{store.sanitized_property_name(key)} AS p_#{index}" }
+        names = Array.new(keys.size) { "p_#{it}" }
+        properties = keys.zip(names).map { |key, name| "#{sanitize_clickhouse_sql(["?", key])}, #{name}" }
+
+        <<~SQL
+          SELECT map(#{properties.join(", ")}) AS properties, #{Array.new(aggregates.size) { "a_#{it}" }.join(", ")}
+          FROM (
+            SELECT #{[*columns, *aggregates.map.with_index { |sql, index| "#{sql} AS a_#{index}" }].join(", ")}
+            FROM (#{events_sql}) AS events_enriched
+            GROUP BY #{names.join(", ")}
+          )
+        SQL
+      end
+
+      # A filter ignored in parts of the window only is told apart by the timestamp of the events,
+      # which their grouping loses: its batch attributes every event.
+      def pregroup?(batch)
+        pregrouped && property_keys(batch).any? && batch_keys(batch).none? do |key|
+          bucket(key).ignored_filters.any? { BillingPeriodFilters::IgnoredFilter.split(it).last }
+        end
+      end
+
+      def property_keys(batch)
+        filters = batch_keys(batch).flat_map do |key|
+          bucket = bucket(key)
+
+          [bucket.matching_filters, *bucket.ignored_filters.map { BillingPeriodFilters::IgnoredFilter.split(it).first }]
+        end
+
+        (filters.flat_map(&:keys) + group_keys).map(&:to_s).uniq
       end
 
       # The value, the events count and, for the latest value, its timestamp. The value is wrapped
@@ -459,27 +517,27 @@ module Events
       def aggregates_sql
         case aggregation_type
         when "max_agg"
-          "max(events_enriched.decimal_value), count()"
+          ["max(events_enriched.decimal_value)", "count()"]
         when "latest_agg"
-          <<~SQL.squish
-            tupleElement(argMax(tuple(events_enriched.decimal_value), events_enriched.timestamp), 1),
-            count(),
-            toUnixTimestamp64Milli(max(events_enriched.timestamp))
-          SQL
+          [
+            "tupleElement(argMax(tuple(events_enriched.decimal_value), events_enriched.timestamp), 1)",
+            "count()",
+            "toUnixTimestamp64Milli(max(events_enriched.timestamp))"
+          ]
         else
-          "sum(#{wide_decimal_sql("events_enriched.decimal_value")}), count()"
+          ["sum(#{wide_decimal_sql("events_enriched.decimal_value")})", "count()"]
         end
       end
 
       def recurring_aggregates_sql(watermark)
         ingested_before_watermark = ActiveRecord::Base.sanitize_sql_for_conditions(["events_enriched.enriched_at <= ?", watermark])
 
-        <<~SQL.squish
-          sum(#{wide_decimal_sql("events_enriched.decimal_value")}),
-          sumIf(#{wide_decimal_sql("events_enriched.decimal_value")}, #{ingested_before_watermark}),
-          count(),
-          countIf(#{ingested_before_watermark})
-        SQL
+        [
+          "sum(#{wide_decimal_sql("events_enriched.decimal_value")})",
+          "sumIf(#{wide_decimal_sql("events_enriched.decimal_value")}, #{ingested_before_watermark})",
+          "count()",
+          "countIf(#{ingested_before_watermark})"
+        ]
       end
 
       # The positions in the batch of the filters an event counts in. An event none of them keeps

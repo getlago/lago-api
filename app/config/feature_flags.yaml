@@ -42,6 +42,10 @@ charge_filters_single_scan:
   description: "Aggregate every filter of a count or sum charge in one ClickHouse read instead of one read per filter"
   owners: ["@jdenquin"]
 
+charge_filters_pregrouped_scan:
+  description: "Group the events of a count or sum charge by the properties its filters read before attributing them to its filters, on top of charge_filters_single_scan or incremental_charge_cache"
+  owners: ["@jdenquin"]
+
 skip_recurring_aggregation_snapshots:
   description: "Opt an organization out of recurring aggregation snapshots: invoices neither write nor read them and recurring aggregations scan the full event history (a manual backfill still writes)"
   owners: ["@vincent-pochet"]
