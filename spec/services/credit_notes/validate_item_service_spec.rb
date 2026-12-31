@@ -127,32 +127,12 @@ RSpec.describe CreditNotes::ValidateItemService do
       end
     end
 
-    context "with offset amounts" do
-      it "includes offset amounts in total credit note calculation" do
-        create(:credit_note, invoice:, customer:,
-          credit_amount_cents: 30, refund_amount_cents: 20, offset_amount_cents: 15, status: :finalized)
-        item.amount_cents = 20
-        expect(validator).to be_valid
-      end
-
-      it "validates successfully when within remaining amount after offsets" do
+    context "when another credit note of the invoice has offset amounts" do
+      # The total credited on the invoice is checked by CreditNotes::ValidateService, not per item.
+      it "does not count them" do
         create(:credit_note, invoice:, customer:,
           credit_amount_cents: 30, refund_amount_cents: 20, offset_amount_cents: 40, status: :finalized)
         item.amount_cents = 50
-        expect(validator).to be_valid
-      end
-
-      it "considers only offset amounts when credit and refund are zero" do
-        create(:credit_note, invoice:, customer:,
-          credit_amount_cents: 0, refund_amount_cents: 0, offset_amount_cents: 25, status: :finalized)
-        item.amount_cents = 15
-        expect(validator).to be_valid
-      end
-
-      it "ignores draft credit notes with offset amounts" do
-        create(:credit_note, invoice:, customer:,
-          credit_amount_cents: 50, refund_amount_cents: 30, offset_amount_cents: 20, status: :draft)
-        item.amount_cents = 30
         expect(validator).to be_valid
       end
     end

@@ -24,6 +24,23 @@ RSpec.describe Integrations::Fonoa::Taxes::DraftTaxesCacheService do
   end
   let(:calculation) { {"data" => {"result" => {"total_net" => BigDecimal("100"), "items" => []}}} }
 
+  # Two lines, answered in another order than sent.
+  let(:line) { payload[:transaction][:items].first }
+  let(:two_line_payload) { with_items([line.merge(id: "fee_1"), line.merge(id: "fee_2", unit_price: JSON::Fragment.new("50.0"))]) }
+  let(:refreshed_payload) { with_items([line.merge(id: "new_1"), line.merge(id: "new_2", unit_price: JSON::Fragment.new("50.0"))]) }
+  let(:two_line_calculation) do
+    items = [{"id" => "fee_2", "indirect_tax_amount" => "10.00"}, {"id" => "fee_1", "indirect_tax_amount" => "20.00"}]
+    {"data" => {"id" => "calc_1", "result" => {"total_net" => BigDecimal("150"), "items" => items}}}
+  end
+
+  def with_items(items)
+    payload.merge(transaction: payload[:transaction].merge(items:))
+  end
+
+  def key_for(payload)
+    described_class.new(integration:, payload:).cache_key
+  end
+
   before do
     allow(Rails).to receive(:cache).and_return(cache)
     allow(counter).to receive(:increment)
@@ -37,9 +54,31 @@ RSpec.describe Integrations::Fonoa::Taxes::DraftTaxesCacheService do
     end
 
     it "changes with the request body" do
-      other_payload = payload.deep_merge(transaction: {date: "2027-01-02T00:00:00+01:00"})
+      [
+        {supplier: {country: "de"}},
+        {customer: {country: "de"}},
+        {transaction: {currency: "USD"}},
+        {transaction: {date: "2027-01-02T00:00:00+01:00"}},
+        {transaction: {description: "lago_invoice:1"}}
+      ].each do |change|
+        expect(key_for(payload.deep_merge(change))).not_to eq(cache_service.cache_key), "same key with #{change}"
+      end
+    end
 
-      expect(cache_service.cache_key).not_to eq(described_class.new(integration:, payload: other_payload).cache_key)
+    it "ignores the item ids" do
+      expect(key_for(refreshed_payload)).to eq(key_for(two_line_payload))
+    end
+
+    it "changes with the amount of a line" do
+      expect(key_for(with_items([line.merge(unit_price: JSON::Fragment.new("100.01"))]))).not_to eq(cache_service.cache_key)
+    end
+
+    it "changes with the tax category of a line" do
+      expect(key_for(with_items([line.merge(tax_category_code: "other")]))).not_to eq(cache_service.cache_key)
+    end
+
+    it "changes with the order of the lines" do
+      expect(key_for(with_items(two_line_payload[:transaction][:items].reverse))).not_to eq(key_for(two_line_payload))
     end
 
     it "changes when a new environment is saved" do
@@ -63,10 +102,31 @@ RSpec.describe Integrations::Fonoa::Taxes::DraftTaxesCacheService do
       expect(counter).to have_received(:increment).with({provider: "fonoa", outcome: :hit})
     end
 
-    it "does not store a refusal" do
+    it "puts the ids of the current request on the items they belong to" do
+      answer = two_line_calculation.deep_dup
+      expect(described_class.new(integration:, payload: two_line_payload).call { answer }).to eq(two_line_calculation)
+
+      refreshed = described_class.new(integration:, payload: refreshed_payload)
+      expected = two_line_calculation.deep_dup
+      expected["data"]["result"]["items"] = [
+        {"id" => "new_2", "indirect_tax_amount" => "10.00"},
+        {"id" => "new_1", "indirect_tax_amount" => "20.00"}
+      ]
+
+      expect(refreshed.call { raise "Fonoa was called" }).to eq(expected)
+      expect(refreshed.read).to eq(expected)
+    end
+
+    it "does not store a nil answer" do
       cache_service.call { nil }
 
-      expect(cache.read(cache_service.cache_key)).to be_nil
+      expect(cache.exist?(cache_service.cache_key)).to be(false)
+    end
+
+    it "does not store an answer that is not a calculation" do
+      cache_service.call { [] }
+
+      expect(cache.exist?(cache_service.cache_key)).to be(false)
     end
 
     context "when the TTL is configured" do

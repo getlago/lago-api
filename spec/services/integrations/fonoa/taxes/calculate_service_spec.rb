@@ -67,7 +67,32 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
       expect(result).to be_success
       second = calculate_again
 
-      expect(second.fees.map(&:tax_amount_cents)).to eq(result.fees.map(&:tax_amount_cents))
+      expect(second.fees.map { |tax| [tax.item_id, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(line_ids.zip([10_000, 5_000], [2_000, 1_000]))
+      expect(WebMock).to have_requested(:post, calculations_url).once
+    end
+
+    it "serves recreated fees from the cache with their own ids" do
+      expect(result).to be_success
+      invoice.fees.destroy_all
+      new_fees = fees.map.with_index do |fee, index|
+        create(
+          :fee,
+          invoice:,
+          organization:,
+          billing_entity:,
+          amount_cents: fee.amount_cents,
+          taxes_amount_cents: 0,
+          invoice_display_name: fee.invoice_display_name,
+          created_at: index.minutes.from_now
+        )
+      end
+
+      second = described_class.call(invoice: Invoice.find(invoice.id), fees: new_fees)
+
+      expect(new_fees.map(&:id) & line_ids).to be_empty
+      expect(second.fees.map { |tax| [tax.item_id, tax.item_key, tax.amount_cents, tax.tax_amount_cents] })
+        .to eq(new_fees.map(&:id).zip(new_fees.map(&:item_key), [10_000, 5_000], [2_000, 1_000]))
       expect(WebMock).to have_requested(:post, calculations_url).once
     end
 
@@ -157,6 +182,61 @@ RSpec.describe Integrations::Fonoa::Taxes::CalculateService do
 
       expect(WebMock).to have_requested(:post, calculations_url)
         .with { |req| JSON.parse(req.body)["transaction"]["items"].pluck("id") == [fees.last.id] }.once
+    end
+  end
+
+  context "when one of the fees has no amount" do
+    let(:fee_amounts) { [10_000, 0] }
+    let(:total_net) { "100.00" }
+    let(:items) do
+      [{id: fees.first.id, indirect_tax_amount: "20.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "20.00", type: "vat"}]}]
+    end
+
+    it "sends and maps only the fee with an amount" do
+      expect(result).to be_success
+      expect(result.fees.map { |tax| [tax.item_id, tax.tax_amount_cents] }).to eq([[fees.first.id, 2_000]])
+      expect(WebMock).to have_requested(:post, calculations_url)
+        .with { |req| JSON.parse(req.body)["transaction"]["items"].pluck("id") == [fees.first.id] }.once
+    end
+  end
+
+  context "when a fee is negative" do
+    let(:fee_amounts) { [10_000, -2_000] }
+    let(:total_net) { "80.00" }
+    let(:items) do
+      [
+        {id: fees.first.id, indirect_tax_amount: "20.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "20.00", type: "vat"}]},
+        {id: fees.last.id, indirect_tax_amount: "-4.00", tax_breakdown: [{name: "VAT", rate: "0.2", amount: "-4.00", type: "vat"}]}
+      ]
+    end
+
+    it "sends a negative line and maps a negative tax" do
+      expect(result).to be_success
+      expect(result.fees.to_h { |tax| [tax.item_id, tax.tax_amount_cents] }).to eq(fees.first.id => 2_000, fees.last.id => -400)
+      expect(WebMock).to have_requested(:post, calculations_url).with { |req|
+        JSON.parse(req.body)["transaction"]["items"].to_h { |item| item.values_at("id", "unit_price") } ==
+          {fees.first.id => 100.0, fees.last.id => -20.0}
+      }.once
+    end
+  end
+
+  context "with more than 100 taxable fees" do
+    let(:fees) do
+      subscription = build_stubbed(:subscription, customer:, organization:)
+      build_stubbed_list(:fee, 101, invoice:, organization:, billing_entity:, subscription:, amount_cents: 100)
+    end
+
+    it "fails with too_many_lines without calling Fonoa and sends the tax error webhook" do
+      expect(result).not_to be_success
+      expect(result.error.code).to eq("too_many_lines")
+      expect(WebMock).not_to have_requested(:post, calculations_url)
+      expect(SendWebhookJob).to have_been_enqueued.with(
+        "customer.tax_provider_error",
+        customer,
+        provider: "fonoa",
+        provider_code: integration.code,
+        provider_error: {message: "Fonoa accepts at most 100 lines per calculation", error_code: "too_many_lines"}
+      )
     end
   end
 

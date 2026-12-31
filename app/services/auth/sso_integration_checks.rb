@@ -5,6 +5,12 @@ module Auth
   module SsoIntegrationChecks
     private
 
+    # Whether the state has the format issued by the authorize services. The encoding comes first: matching a
+    # string with an invalid one raises.
+    def valid_state_format?
+      state.is_a?(String) && state.valid_encoding? && state.match?(Regex::UUID)
+    end
+
     # The cached SSO state is either a bare email String (old shape) or a Hash with an "email" key (new shape).
     # Returns nil when no usable email is found. Never logs or raises with the value, which holds the email.
     def sso_state_email(value)

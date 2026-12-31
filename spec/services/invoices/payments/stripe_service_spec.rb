@@ -243,6 +243,87 @@ RSpec.describe Invoices::Payments::StripeService do
     end
   end
 
+  describe ".call(:close_payment_url)" do
+    subject(:result) { described_class.call(:close_payment_url, invoice, payment_intent) }
+
+    let(:payment_intent) { create(:payment_intent, invoice:, provider_session_id: "cs_123") }
+    let(:session_status) { "open" }
+
+    before do
+      stripe_payment_provider
+      stripe_customer
+
+      allow(::Stripe::Checkout::Session).to receive(:retrieve)
+        .and_return(::Stripe::Checkout::Session.construct_from(status: session_status))
+      allow(::Stripe::Checkout::Session).to receive(:expire)
+    end
+
+    it "expires the open session" do
+      expect(result.closed).to be(true)
+      expect(::Stripe::Checkout::Session).to have_received(:expire)
+        .with("cs_123", {}, {api_key: stripe_payment_provider.secret_key})
+    end
+
+    context "when the session has expired" do
+      let(:session_status) { "expired" }
+
+      it "reports it closed without calling expire" do
+        expect(result.closed).to be(true)
+        expect(::Stripe::Checkout::Session).not_to have_received(:expire)
+      end
+    end
+
+    context "when the payer completed the session" do
+      let(:session_status) { "complete" }
+
+      it "reports it not closed" do
+        expect(result.closed).to be(false)
+        expect(::Stripe::Checkout::Session).not_to have_received(:expire)
+      end
+    end
+
+    context "when the Stripe account does not hold the session" do
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:retrieve)
+          .and_raise(::Stripe::InvalidRequestError.new("No such checkout session", "id", code: "resource_missing"))
+      end
+
+      it "reports it not closed" do
+        expect(result).to be_success
+        expect(result.closed).to be(false)
+      end
+    end
+
+    context "when Stripe refuses to expire the session" do
+      before do
+        allow(::Stripe::Checkout::Session).to receive(:expire)
+          .and_raise(::Stripe::InvalidRequestError.new("Only open sessions can be expired", nil))
+      end
+
+      it "returns a third-party failure" do
+        expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(result.error).to have_attributes(third_party: "Stripe", error_message: "Only open sessions can be expired")
+      end
+    end
+
+    context "when Stripe cannot be reached" do
+      before { allow(::Stripe::Checkout::Session).to receive(:retrieve).and_raise(::Stripe::APIConnectionError.new("Connection refused")) }
+
+      it "returns a third-party failure" do
+        expect(result.error).to be_a(BaseService::ThirdPartyFailure)
+        expect(result.error.error_message).to eq("Connection refused")
+      end
+    end
+
+    context "when Stripe limits the request rate" do
+      before { allow(::Stripe::Checkout::Session).to receive(:retrieve).and_raise(::Stripe::RateLimitError.new("Too many requests")) }
+
+      it "raises the Stripe error" do
+        expect { result }.to raise_error(::Stripe::RateLimitError)
+      end
+    end
+  end
+
   describe ".call(:update_payment_status)" do
     let(:payment) do
       create(

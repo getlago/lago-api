@@ -851,6 +851,34 @@ RSpec.describe Invoice do
       it { expect(invoice).not_to be_product_catalog }
     end
 
+    context "when only some fees of the invoice are attached to a contract" do
+      before do
+        create(:fee, invoice:, organization:)
+        contract_fee
+      end
+
+      it { expect(invoice).to be_product_catalog }
+    end
+
+    context "when the contract fee is discarded" do
+      before { contract_fee.discard! }
+
+      it { expect(invoice).not_to be_product_catalog }
+    end
+
+    context "when the fees are not loaded" do
+      before { contract_fee }
+
+      it "finds them by invoice only, without a condition on the contract" do
+        fresh_invoice = described_class.find(invoice.id)
+        queries = capture_sql { fresh_invoice.product_catalog? }
+
+        expect(queries.size).to eq(1)
+        expect(queries.first).to include('"fees"."invoice_id" =')
+        expect(queries.first).not_to include("IS NOT NULL")
+      end
+    end
+
     context "when the fees are already loaded" do
       before { contract_fee }
 
@@ -1377,6 +1405,32 @@ RSpec.describe Invoice do
           it "returns false" do
             expect(method_call).to eq(false)
           end
+        end
+      end
+    end
+  end
+
+  describe "#should_deliver_finalized_email?" do
+    subject(:method_call) { invoice.should_deliver_finalized_email? }
+
+    let(:invoice) { create(:invoice, organization:, billing_entity:) }
+    let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["invoice.finalized"]) }
+
+    it "returns false without a premium license" do
+      expect(method_call).to eq(false)
+    end
+
+    context "with a premium license", :premium do
+      it "returns true when the billing entity emails finalized invoices" do
+        expect(method_call).to eq(true)
+      end
+
+      context "when the billing entity does not email finalized invoices" do
+        # The organization and the billing entity of the customer keep the setting (factory default).
+        let(:billing_entity) { create(:billing_entity, organization:, email_settings: ["credit_note.created"]) }
+
+        it "returns false" do
+          expect(method_call).to eq(false)
         end
       end
     end
@@ -2606,6 +2660,89 @@ RSpec.describe Invoice do
     end
   end
 
+  describe "#assign_pending_tax_statuses" do
+    subject(:assign_statuses) { invoice.assign_pending_tax_statuses(finalizing:) }
+
+    let(:finalizing) { true }
+    let(:status) { :generating }
+    let(:subscription) { create(:subscription) }
+    let(:gated_subscription) do
+      create(:subscription, :incomplete, :with_activation_rules,
+        activation_rules_config: [{type: "payment", timeout_hours: 48, status: "pending"}])
+    end
+    let(:invoice) do
+      create(
+        :invoice,
+        :with_subscriptions,
+        status:,
+        subscriptions: [subscription],
+        organization: subscription.organization,
+        customer: subscription.customer
+      )
+    end
+
+    it "assigns both statuses without saving the invoice" do
+      assign_statuses
+
+      expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      expect(described_class.find(invoice.id)).to have_attributes(status: "generating", tax_status: nil)
+    end
+
+    context "when the invoice is open and its subscription is not gated" do
+      let(:status) { :open }
+
+      it "assigns the pending status" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
+    context "when the invoice is open and its subscription is gated" do
+      let(:status) { :open }
+      let(:subscription) { gated_subscription }
+
+      it "keeps the invoice open" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "open", tax_status: "pending")
+      end
+    end
+
+    context "when the invoice is not open and its subscription is gated" do
+      let(:subscription) { gated_subscription }
+
+      # Only an open invoice counts as gated.
+      it "assigns the pending status to the invoice" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
+    context "when the invoice is an open credit purchase" do
+      let(:invoice) { create(:invoice, :credit_purchase, status:) }
+      let(:status) { :open }
+
+      it "assigns the pending status to the credit purchase" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "pending", tax_status: "pending")
+      end
+    end
+
+    context "when not finalizing" do
+      let(:finalizing) { false }
+      let(:status) { :draft }
+
+      it "keeps the status of the invoice" do
+        assign_statuses
+
+        expect(invoice).to have_attributes(status: "draft", tax_status: "pending")
+      end
+    end
+  end
+
   describe "#receipt_awaits_finalization?" do
     subject(:receipt_awaits_finalization?) { invoice.receipt_awaits_finalization? }
 
@@ -3312,6 +3449,82 @@ RSpec.describe Invoice do
       before { create(:payment, payable: payment_request, payable_payment_status: "succeeded") }
 
       it { is_expected.to be_nil }
+    end
+  end
+
+  describe "#open_provider_payment" do
+    subject(:open_provider_payment) { invoice.open_provider_payment }
+
+    let(:invoice) { create(:invoice, organization:) }
+
+    context "without payments" do
+      it "returns nil" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
+    context "with settled payments only" do
+      before do
+        create(:payment, payable: invoice, payable_payment_status: "failed")
+        create(:payment, payable: invoice, payable_payment_status: "succeeded")
+      end
+
+      it "ignores the settled payments" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
+    context "with a pending payment" do
+      let(:payment) { create(:payment, payable: invoice, payable_payment_status: "pending") }
+
+      before { payment }
+
+      it "returns the pending payment" do
+        expect(open_provider_payment).to eq(payment)
+      end
+
+      context "when it fails after a first read" do
+        before do
+          invoice.payments.load
+          invoice.open_provider_payment
+          Payment.find(payment.id).update!(payable_payment_status: "failed")
+        end
+
+        it "reads the current status" do
+          expect(open_provider_payment).to be_nil
+        end
+      end
+    end
+
+    context "with a processing payment" do
+      let(:payment) { create(:payment, payable: invoice, payable_payment_status: "processing") }
+
+      before { payment }
+
+      it "returns the processing payment" do
+        expect(open_provider_payment).to eq(payment)
+      end
+    end
+
+    context "with an open payment that is not a provider payment" do
+      let(:invoice) { create(:invoice, organization:, total_amount_cents: 200) }
+
+      before { create(:payment, :x402_payment, payable: invoice, payable_payment_status: "pending") }
+
+      it "ignores the payment" do
+        expect(open_provider_payment).to be_nil
+      end
+    end
+
+    context "with an open payment on a payment request covering the invoice" do
+      let(:payment_request) { create(:payment_request, customer: invoice.customer, invoices: [invoice]) }
+
+      before { create(:payment, payable: payment_request, payable_payment_status: "pending") }
+
+      # Current behaviour: only the payments attached to the invoice itself are read.
+      it "ignores the payment of the request" do
+        expect(open_provider_payment).to be_nil
+      end
     end
   end
 
@@ -4087,7 +4300,7 @@ RSpec.describe Invoice do
     let(:fixed_charge2) { create(:fixed_charge, plan:) }
 
     before do
-      create(:fixed_charge_fee, fixed_charge: fixed_charge1, invoice:)
+      create(:fixed_charge_fee, fixed_charge: fixed_charge1, invoice:, subscription:)
       fixed_charge2
     end
 
@@ -4095,10 +4308,27 @@ RSpec.describe Invoice do
 
     context "when all fixed charges have fees" do
       before do
-        create(:fixed_charge_fee, fixed_charge: fixed_charge2, invoice:)
+        create(:fixed_charge_fee, fixed_charge: fixed_charge2, invoice:, subscription:)
       end
 
       it { expect(invoice).to be_all_fixed_charges_have_fees }
+
+      context "when the invoice includes another subscription on the same plan" do
+        let(:other_subscription) { create(:subscription, plan:, customer: subscription.customer) }
+        let(:invoice) { create(:invoice, :subscription, subscriptions: [subscription, other_subscription]) }
+
+        it { expect(invoice).not_to be_all_fixed_charges_have_fees }
+
+        context "when both subscriptions have fees for each fixed charge" do
+          before do
+            [fixed_charge1, fixed_charge2].each do |fixed_charge|
+              create(:fixed_charge_fee, fixed_charge:, invoice:, subscription: other_subscription)
+            end
+          end
+
+          it { expect(invoice).to be_all_fixed_charges_have_fees }
+        end
+      end
     end
 
     context "without subscription" do
@@ -4187,6 +4417,87 @@ RSpec.describe Invoice do
 
       it "returns issuing_date value" do
         expect(subject).to eq(invoice.issuing_date)
+      end
+    end
+  end
+
+  describe "#assign_finalization_dates" do
+    subject(:assign_dates) do
+      # 2026-03-11T05:00Z is 2026-03-10T22:00 in Los Angeles (UTC-7)
+      travel_to(Time.utc(2026, 3, 11, 5)) { invoice.assign_finalization_dates }
+    end
+
+    let(:invoice) do
+      create(:invoice, organization:, customer:, issuing_date: Date.new(2026, 3, 1),
+        payment_due_date: Date.new(2026, 3, 1), payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+    end
+    let(:customer) do
+      create(:customer, organization:, timezone: "America/Los_Angeles", subscription_invoice_issuing_date_adjustment:)
+    end
+    let(:subscription_invoice_issuing_date_adjustment) { "align_with_finalization_date" }
+
+    it "issues the invoice on the customer's day and computes the due date from it" do
+      assign_dates
+
+      expect(invoice).to have_attributes(
+        issuing_date: Date.new(2026, 3, 10),
+        payment_due_date: Date.new(2026, 4, 9) # 2026-03-10 + net 30 days
+      )
+    end
+
+    it "does not save the invoice" do
+      assign_dates
+
+      expect(invoice).to have_changes_to_save
+      expect(invoice.reload).to have_attributes(
+        issuing_date: Date.new(2026, 3, 1),
+        payment_due_date: Date.new(2026, 3, 1)
+      )
+    end
+
+    context "when a recurring invoice keeps its anchor date" do
+      let(:subscription_invoice_issuing_date_adjustment) { "keep_anchor" }
+
+      before { create(:invoice_subscription, organization:, invoice:, recurring: true) }
+
+      it "keeps the issuing date and computes the due date from it" do
+        assign_dates
+
+        expect(invoice).to have_attributes(
+          issuing_date: Date.new(2026, 3, 1),
+          payment_due_date: Date.new(2026, 3, 31) # 2026-03-01 + net 30 days
+        )
+      end
+    end
+
+    context "when a recurring contract invoice was created in another timezone than the customer's" do
+      subject(:assign_dates) { travel_to(Time.utc(2026, 2, 4, 12)) { invoice.assign_finalization_dates } }
+
+      let(:invoice) do
+        create(:invoice, :pending, organization:, customer:, invoice_type: :contract, timezone: "America/Los_Angeles",
+          issuing_date: Date.new(2026, 1, 31), payment_due_date: Date.new(2026, 3, 2),
+          payment_term: {term_type: "net", days: 30}, net_payment_term: 30)
+      end
+      let(:customer) do
+        create(:customer, organization:, timezone: "UTC", subscription_invoice_issuing_date_adjustment: "keep_anchor")
+      end
+      let(:contract) { create(:contract, organization:, customer:) }
+
+      before do
+        # Both instants are on 2026-02-01 in Los Angeles (UTC-8): 00:00 and 18:00
+        create(:billing_operation, organization:, invoice:, reason: :periodic_continuation,
+          contract_rate_card: create(:contract_rate_card, organization:, contract:),
+          billing_at: Time.utc(2026, 2, 1, 8), target_cycle_started_at: Time.utc(2026, 2, 1, 8),
+          processed_at: Time.utc(2026, 2, 2, 2))
+      end
+
+      it "issues the invoice on the processing day in the invoice's timezone" do
+        assign_dates
+
+        expect(invoice).to have_attributes(
+          issuing_date: Date.new(2026, 2, 1),
+          payment_due_date: Date.new(2026, 3, 3) # 2026-02-01 + net 30 days
+        )
       end
     end
   end
