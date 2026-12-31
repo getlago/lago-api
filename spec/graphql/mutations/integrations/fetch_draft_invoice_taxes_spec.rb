@@ -382,6 +382,15 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
           JSON.parse(request.body)["transaction"]["currency"] == "USD"
         }.once
       end
+
+      context "when the customer has no currency either" do
+        let(:fonoa_customer) { create(:customer, organization:, country: "FR", currency: nil) }
+
+        it "returns a validation error without calling Fonoa" do
+          expect_unprocessable_entity(result, details: {currency: ["value_is_mandatory"]})
+          expect(WebMock).not_to have_requested(:post, calculations_url)
+        end
+      end
     end
 
     context "when the form names a currency other than the customer's" do
@@ -447,6 +456,23 @@ RSpec.describe Mutations::Integrations::FetchDraftInvoiceTaxes do
       )
 
       expect_not_found(result, details: {billingEntity: ["not_found"]})
+      expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
+    end
+  end
+
+  context "when neither the form nor the customer has a currency" do
+    let(:customer) { create(:customer, organization:, currency: nil) }
+
+    it "returns a validation error without calling the provider" do
+      result = execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query: mutation,
+        variables: {input: {customerId: customer.id, fees:}}
+      )
+
+      expect_unprocessable_entity(result, details: {currency: ["value_is_mandatory"]})
       expect(a_request(:post, nango_action_endpoint)).not_to have_been_made
     end
   end

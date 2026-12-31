@@ -24,8 +24,11 @@ module Mutations
           return not_found_error(resource: "billing_entity") unless billing_entity
         end
 
+        currency = args[:currency] || customer.currency
+        return validation_error(messages: {currency: ["value_is_mandatory"]}) if currency.blank?
+
         result = ::TaxProviders.for_customer(customer).draft(
-          invoice: invoice(customer, billing_entity, args),
+          invoice: invoice(customer, billing_entity, currency),
           fees: fees(args)
         )
 
@@ -79,10 +82,10 @@ module Mutations
         def taxable? = !sub_total_excluding_taxes_amount_cents.zero?
       end
 
-      def invoice(customer, billing_entity, args)
+      def invoice(customer, billing_entity, currency)
         DraftInvoice.new(
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
-          currency: args[:currency] || customer.currency,
+          currency:,
           customer:,
           # The invoice is created for the billing entity chosen in the form, the customer's one by default.
           billing_entity: billing_entity || customer.billing_entity
