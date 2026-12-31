@@ -367,9 +367,10 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
           "001: Error: customer_zip_code: Missing parameter | Label: lookup if customer zip is an army base | " \
             "Code: [usDigitalServiceLogic-usDigitalServiceLogic:26]"
         end
-        # The answer of the demo host to a US customer without zip code.
+        # The answer of the demo host to the refusal, by default the one of a US customer without zip code.
         let(:answer) do
-          {status: 400, body: {errors: [{message: refusal.delete_prefix("001: "), code: "001", type: "validation"}]}.to_json}
+          code, message = refusal.split(": ", 2)
+          {status: 400, body: {errors: [{message:, code:, type: "validation"}]}.to_json}
         end
 
         before do
@@ -395,6 +396,45 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
 
           expect(customer.error_details.tax_error.count).to eq(1)
           expect(WebMock).to have_requested(:post, calculations_url).once
+        end
+
+        context "when Fonoa has no tax rates for the customer's country" do
+          let(:customer) { create(:customer, awaiting_wallet_refresh:, country: "KP") }
+          let(:refusal) do
+            "999: Error: ServiceTypeForCategoryLookup: No tax rates spec found for kp - federal | Label: lookup service type | " \
+              "Code: [vatGstLogic-vatGstLogic:240]"
+          end
+
+          it "records the refusal once and stops calling Fonoa" do
+            expect { subject }.not_to raise_error
+            expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq("validation: #{refusal}")
+
+            described_class.perform_now(customer.reload)
+
+            expect(customer.error_details.tax_error.count).to eq(1)
+            expect(WebMock).to have_requested(:post, calculations_url).once
+          end
+        end
+
+        context "when Lago refuses the address before the call" do
+          {
+            "a US zip code without 5 or 9 digits" => [{country: "US", zipcode: "ABC"}, "validation: customer.zip_code: Must have 5 or 9 digits"],
+            "no country" => [{country: nil}, "validation: customer.country: Missing parameter"]
+          }.each do |description, (address, tax_error)|
+            context "when the customer has #{description}" do
+              let(:customer) { create(:customer, awaiting_wallet_refresh:, **address) }
+
+              it "records the refusal once without calling Fonoa" do
+                expect { subject }.not_to raise_error
+                expect(customer.error_details.tax_error.sole.details["tax_error"]).to eq(tax_error)
+
+                described_class.perform_now(customer.reload)
+
+                expect(customer.error_details.tax_error.count).to eq(1)
+                expect(WebMock).not_to have_requested(:post, calculations_url)
+              end
+            end
+          end
         end
 
         context "when it is a top-up refresh of a customer not flagged before" do
