@@ -42,18 +42,30 @@ RSpec.describe "Usage before a contract's start time" do
     end
   end
 
-  it "excludes the event before the contract's start from current usage" do
-    usage = Contracts::CurrentUsageService.call!(contract:, timestamp: Time.zone.parse("2027-01-15 16:00:00"))
+  def current_usage_amount_cents
+    travel_to(Time.zone.parse("2027-01-15 16:00:00")) do
+      get_with_token(organization, "/api/v2/contracts/#{contract.external_id}/current_usage")
+    end
+    expect(response).to have_http_status(:success)
+    json[:current_usage][:amount_cents]
+  end
 
-    expect(usage.amount_cents).to eq(200) # 2 units at $1: the 13:00 and 15:00 UTC events
+  # The first cycle closes at local midnight on Feb 15, Feb 14 23:00 UTC.
+  def bill_first_cycle
+    travel_to(Time.zone.parse("2027-02-14 23:05:00")) do
+      perform_enqueued_jobs do
+        Clock::ScheduleBillingOperationsJob.perform_now
+        Clock::ProcessBillingOperationsJob.perform_now
+      end
+    end
+  end
+
+  it "excludes the event before the contract's start from current usage" do
+    expect(current_usage_amount_cents).to eq(200) # 2 units at $1: the 13:00 and 15:00 UTC events
   end
 
   it "invoices only the usage from the contract's start" do
-    # The first cycle closes at local midnight on Feb 15, Feb 14 23:00 UTC.
-    travel_to(Time.zone.parse("2027-02-14 23:05:00")) do
-      BillingOperations::ScheduleService.call!(customer:, timestamp: Time.current)
-      BillingOperations::ProcessService.call!(customer:, timestamp: Time.current)
-    end
+    bill_first_cycle
 
     fee = Fee.where(contract:, fee_type: :product).sole
     expect(fee).to have_attributes(units: 2, amount_cents: 200)
@@ -71,9 +83,19 @@ RSpec.describe "Usage before a contract's start time" do
     end
 
     it "bills nothing for the segment that ends before the contract's start" do
-      usage = Contracts::CurrentUsageService.call!(contract:, timestamp: Time.zone.parse("2027-01-15 16:00:00"))
+      expect(current_usage_amount_cents).to eq(600) # 2 units at $3, none at the $1 rate in force until 11:00 UTC
+    end
+  end
 
-      expect(usage.amount_cents).to eq(600) # 2 units at $3, none at the $1 rate in force until 11:00 UTC
+  context "with a recurring weighted sum" do
+    let(:billable_metric) { create(:weighted_sum_billable_metric, :recurring, organization:, field_name: "units") }
+
+    it "weights the units held before the contract's start from the start instant" do
+      bill_first_cycle
+
+      # Hours until the cycle's end, over the 744 of its 31 days: 730 from 13:00 UTC for the unit held at the start
+      # and the one added then, 728 for the 15:00 UTC one, at $1
+      expect(Fee.where(contract:, fee_type: :product).sole.amount_cents).to eq(((730 + 730 + 728) * 100.fdiv(744)).round)
     end
   end
 

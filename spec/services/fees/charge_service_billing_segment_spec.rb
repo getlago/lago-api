@@ -660,6 +660,15 @@ RSpec.describe Fees::ChargeService do
         # 4 units from July over 6 days (Aug 1 to Aug 6) of 31, at 2 USD, units ceiled to 5 decimals
         expect(result.fees.sole.precise_amount_cents.round(3)).to eq((4 * 6.fdiv(31)).ceil(5) * 200)
       end
+
+      context "with pricing group keys" do
+        let(:rate_properties) { {"amount" => "2", "pricing_group_keys" => ["region"]} }
+
+        it "bills the units each group held at the start for every day of the segment" do
+          fee = result.fees.find { it.grouped_by == {"region" => "eu"} }
+          expect(fee.precise_amount_cents.round(3)).to eq((4 * 6.fdiv(31)).ceil(5) * 200) # The eu units from July, as above
+        end
+      end
     end
 
     context "with the skip_recurring_aggregation_snapshots feature flag" do
