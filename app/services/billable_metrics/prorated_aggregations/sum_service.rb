@@ -196,7 +196,7 @@ module BillableMetrics
         else
           persisted_event_store_instance.prorated_sum(
             period_duration:,
-            persisted_duration: billing_context.date_diff_with_timezone(from_datetime, to_datetime)
+            persisted_duration:
           )
         end
       end
@@ -288,7 +288,7 @@ module BillableMetrics
         else
           persisted_event_store_instance.grouped_prorated_sum(
             period_duration:,
-            persisted_duration: billing_context.date_diff_with_timezone(from_datetime, to_datetime)
+            persisted_duration:
           )
         end
       end

@@ -46,7 +46,7 @@ module Fees
       Fee.where(product_fee_match_attributes(item))
         .where(organization_id: item.organization_id, invoice_id: nil, fee_type: :product,
           payment_status: :succeeded, pay_in_advance: true, succeeded_at: billing_at)
-        .where("(fees.properties ->> 'charges_from_datetime')::timestamptz = ?", item.billing_segment.started_at.iso8601(6))
+        .where("(fees.properties ->> 'from_datetime')::timestamptz = ?", item.billing_segment.started_at.iso8601(6))
     end
 
     private

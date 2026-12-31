@@ -80,16 +80,16 @@ module RealtimeUsage
       end
     end
 
-    # Segments start on customer-local midnights, so this only rules out the unexpected.
+    # Segments start on customer-local midnights, but the first usage window opens at the contract's start instant.
     def on_bucket_walls?(segment)
-      [segment.started_at, BillingSegment.exclusive_end(segment.ended_at)].all? do |time|
+      [segment.usage_started_at, BillingSegment.exclusive_end(segment.ended_at)].all? do |time|
         RealtimeUsage.floor_to_bucket(time) == time
       end
     end
 
     def dimensions_changed?(segment)
       changed_at = dimensions_changed_at.fetch(product_id_of(segment))
-      changed_at.present? && changed_at > segment.started_at - DIMENSION_CHANGE_MARGIN
+      changed_at.present? && changed_at > segment.usage_started_at - DIMENSION_CHANGE_MARGIN
     end
 
     # Per product, the latest change to what the pipeline matched its events with: the contract
@@ -248,7 +248,7 @@ module RealtimeUsage
     end
 
     def window(segment)
-      Range.new(segment.started_at, BillingSegment.exclusive_end(segment.ended_at), true)
+      Range.new(segment.usage_started_at, BillingSegment.exclusive_end(segment.ended_at), true)
     end
 
     def in_windows_sql

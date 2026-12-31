@@ -81,7 +81,7 @@ module Fees
           BillingPeriodBoundaries.new(
             from_datetime: billing_segment.started_at,
             to_datetime: billing_segment.ended_at,
-            charges_from_datetime: billing_segment.started_at,
+            charges_from_datetime: billing_segment.usage_started_at,
             charges_to_datetime: billing_segment.ended_at,
             charges_duration: duration_in_days,
             timestamp: billing_segment.billing_at,

@@ -233,6 +233,48 @@ RSpec.describe BillingSegment do
     end
   end
 
+  describe "#usage_started_at" do
+    subject(:usage_started_at) { segment.usage_started_at }
+
+    let(:contract) { build(:contract, started_at: contract_started_at) }
+    let(:segment) do
+      build(:billing_segment, organization: contract.organization, contract:,
+        started_at: Time.utc(2026, 2, 1), ended_at: described_class.inclusive_end(Time.utc(2026, 3, 1)))
+    end
+
+    context "when the contract starts during the segment" do
+      let(:contract_started_at) { Time.utc(2026, 2, 1, 13, 0, 0, 123_456) }
+
+      it "returns the contract's start, floored to the millisecond as events are dated" do
+        expect(usage_started_at).to eq(Time.utc(2026, 2, 1, 13, 0, 0, 123_000))
+      end
+    end
+
+    context "when the contract started before the segment" do
+      let(:contract_started_at) { Time.utc(2026, 1, 31, 13) }
+
+      it "returns the segment's start" do
+        expect(usage_started_at).to eq(Time.utc(2026, 2, 1))
+      end
+    end
+
+    context "when the segment ends before the contract starts" do
+      let(:contract_started_at) { Time.utc(2026, 3, 1, 13) }
+
+      it "returns the segment's end, leaving it no usage" do
+        expect(usage_started_at).to eq(Time.utc(2026, 3, 1))
+      end
+    end
+
+    context "without a contract start" do
+      let(:contract_started_at) { nil }
+
+      it "returns the segment's start" do
+        expect(usage_started_at).to eq(Time.utc(2026, 2, 1))
+      end
+    end
+  end
+
   describe "#priced_product_filters" do
     let(:customer) { create(:customer, timezone: "Europe/Paris") }
     let(:organization) { customer.organization }

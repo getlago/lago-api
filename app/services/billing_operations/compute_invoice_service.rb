@@ -164,7 +164,7 @@ module BillingOperations
 
     def build_metered_item(segment, operation)
       max_timestamp = if segment.recurring_advance_invoiceable?
-        ::BillingSegment.inclusive_end(segment.started_at)
+        ::BillingSegment.inclusive_end(segment.usage_started_at)
       end
 
       ::Fees::ChargeService::MeteredItem.from_billing_segment(

@@ -11,7 +11,8 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
   end
   let(:product) { build(:product, organization:, billable_metric:) }
   let(:rate_card) { build(:rate_card, organization:, product:, currency: "USD", proration: true) }
-  let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:) }
+  let(:contract) { build(:contract, organization:, started_at: Time.utc(2026, 1, 1)) }
+  let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:) }
   let(:rate_properties) { {"amount" => "30"} }
   let(:segment_rate_properties) do
     {"amount" => "20", "free_units_per_events" => "2", "free_units_per_total_aggregation" => "3"}
@@ -69,6 +70,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
       build(
         :billing_segment,
         organization:,
+        contract:,
         contract_rate_card:,
         rate_card_rate:,
         rate_override:,
@@ -84,6 +86,19 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
         charges_from_datetime: billing_segment.started_at,
         charges_to_datetime: billing_segment.ended_at
       )
+    end
+
+    context "when the contract starts during the segment" do
+      let(:contract_started_at) { Time.zone.parse("2027-01-15 13:00:00") }
+      let(:contract) { build(:contract, organization:, started_at: contract_started_at) }
+
+      it "counts usage from the contract's start and keeps the segment's whole first day" do
+        expect(boundaries).to have_attributes(
+          from_datetime: billing_segment.started_at,
+          charges_from_datetime: contract_started_at,
+          charges_duration: 17 # Jan 15 to Jan 31, both included
+        )
+      end
     end
 
     context "with an advance card" do
@@ -120,6 +135,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
           build(
             :billing_segment,
             organization:,
+            contract:,
             contract_rate_card:,
             rate_card_rate:,
             cycle_started_at: Time.zone.parse("2026-10-01"),
@@ -245,6 +261,7 @@ RSpec.describe Fees::ChargeService::Sources::BillingSegment do
         build(
           :billing_segment,
           organization:,
+          contract:,
           contract_rate_card:,
           rate_card_rate:,
           cycle_started_at: Time.zone.parse("2026-10-01"),

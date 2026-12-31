@@ -11,7 +11,7 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
   let(:timestamp) { Time.zone.parse("2027-01-15 12:00:00") }
   let(:billable_metric) { create(:billable_metric, organization:) }
   let(:contract_status) { :active }
-  let(:contract) { create(:contract, organization:, customer:, status: contract_status) }
+  let(:contract) { create(:contract, organization:, customer:, status: contract_status, started_at: Time.utc(2026, 1, 1)) }
   let(:external_subscription_id) { contract.external_id }
   let(:event) do
     Events::Common.new(organization_id: organization.id, external_subscription_id:,
@@ -61,6 +61,27 @@ RSpec.describe Events::PayInAdvanceBillingSegmentResolver do
     expect(restored.billing_segment).not_to respond_to(:persisted?)
     expect(restored.billing_segment).to have_attributes(rate_card_rate: second_rate,
       started_at: rate_changed_at, ended_at: BillingSegment.inclusive_end(Time.zone.parse("2027-02-01")))
+  end
+
+  context "when the contract starts during the card's first day" do
+    let(:contract) do
+      create(:contract, organization:, customer:, status: contract_status, started_at: Time.zone.parse("2027-01-01 13:00:00"))
+    end
+    let(:timestamp) { Time.zone.parse("2027-01-01 09:00:00") }
+
+    it "returns no segment for an event before the contract's start" do
+      expect(billing_segments).to eq([])
+    end
+
+    context "when the event is at the contract's start" do
+      let(:timestamp) { Time.zone.parse("2027-01-01 13:00:00") }
+
+      it "returns the segment, still opening with the card's day" do
+        expect(billing_segments.sole).to have_attributes(
+          rate_card_rate: first_rate, started_at: Time.zone.parse("2027-01-01"), usage_started_at: timestamp
+        )
+      end
+    end
   end
 
   ContractRateCard::BILLING_SCOPES.each_value do |scope|

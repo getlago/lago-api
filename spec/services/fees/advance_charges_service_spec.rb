@@ -133,7 +133,7 @@ RSpec.describe Fees::AdvanceChargesService do
           regroup_paid_fees: :invoice
         )
       end
-      let(:contract) { create(:contract, organization:, customer:) }
+      let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
       let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
       let(:rate_card_rate) { create(:rate_card_rate, organization:, rate_card:) }
       let(:rate_override) { create(:rate_override, organization:) }

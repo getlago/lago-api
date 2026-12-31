@@ -59,6 +59,16 @@ RSpec.describe RecurringAggregationSnapshots::ContractAuditService do
     expect(result.periods_without_invoice).to be_empty
   end
 
+  context "with a contract starting during the day" do
+    let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 2, 1, 13)) }
+
+    it "finds the fee of the first period" do
+      # 3 in January + 2 in February, recurring
+      expect(result.rows.sole).to have_attributes(to_datetime: february_end, snapshot_units: 5, fee_units: 5, fee_events_count: 2)
+      expect(result.differences).to be_empty
+    end
+  end
+
   context "with a filtered rate card priced by group, next to an unfiltered one on the same product" do
     let(:region) { create(:billable_metric_filter, organization:, billable_metric: metric, key: "region", values: %w[eu us]) }
     let(:eu_filter) { create(:product_filter, organization:, product:) }

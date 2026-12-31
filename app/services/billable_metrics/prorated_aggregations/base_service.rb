@@ -101,7 +101,14 @@ module BillableMetrics
       #       we want to bill the persisted metrics at prorata of the full period duration.
       #       ie: the number of day of the terminated period divided by number of days without termination
       def persisted_pro_rata
-        billing_context.date_diff_with_timezone(from_datetime, to_datetime).fdiv(period_duration)
+        persisted_duration.fdiv(period_duration)
+      end
+
+      # Days are counted from the segment's start: a contract's usage can start later on its first day,
+      # which is still billed whole.
+      def persisted_duration
+        starts_at = metered_item.billing_segment&.started_at || from_datetime
+        billing_context.date_diff_with_timezone(starts_at, to_datetime)
       end
 
       attr_accessor :options

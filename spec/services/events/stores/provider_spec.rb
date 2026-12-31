@@ -1009,6 +1009,22 @@ RSpec.describe Events::Stores::Provider do
       expect(provider.may_precompute_charge?(metered_item: segment_item, boundaries: segment_boundaries)).to be(true)
     end
 
+    context "when the contract starts during the segment's first day" do
+      let(:contract) { create(:contract, organization:, started_at: Time.current.beginning_of_day + 13.hours) }
+
+      it "serves the segment from the product buckets" do
+        expect(store).to be_a(Events::Stores::UsageBucketStore)
+      end
+
+      context "when the organization is served from the buckets since that morning" do
+        before { organization.update!(realtime_usage_serving_starts_at: contract.started_at - 1.hour) }
+
+        it "serves the segment from the product buckets" do
+          expect(store).to be_a(Events::Stores::UsageBucketStore)
+        end
+      end
+    end
+
     it "reads the buckets once, for every segment it was given" do
       provider.store_for(metered_item: segment_item, boundaries: segment_boundaries)
       provider.store_for(metered_item: segment_item, boundaries: segment_boundaries)

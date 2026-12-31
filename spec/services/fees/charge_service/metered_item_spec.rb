@@ -45,7 +45,8 @@ RSpec.describe Fees::ChargeService::MeteredItem do
     end
     let(:product) { build(:product, organization:, billable_metric:) }
     let(:rate_card) { build(:rate_card, organization:, product:, currency: "USD", proration: true) }
-    let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:) }
+    let(:contract) { build(:contract, organization:, started_at: Time.utc(2026, 1, 1)) }
+    let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:) }
     let(:rate_card_rate) do
       build(:rate_card_rate, organization:, rate_card:, rate_model: "standard", rate_properties: {"amount" => "42"})
     end
@@ -78,7 +79,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
       let(:rate_card) { build(:rate_card, organization:, product:, billing_timing: :arrears) }
       let(:cycle_coverage_window) { Time.utc(2027, 1, 1)...Time.utc(2027, 2, 1) }
       let(:billing_segment) do
-        build(:billing_segment, organization:, customer: contract_rate_card.contract.customer, contract_rate_card:, rate_card_rate:,
+        build(:billing_segment, organization:, customer: contract.customer, contract:, contract_rate_card:, rate_card_rate:,
           started_at: Time.utc(2027, 1, 16), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
       end
       let(:max_timestamp) { Time.utc(2027, 1, 17) }
@@ -92,11 +93,11 @@ RSpec.describe Fees::ChargeService::MeteredItem do
 
       context "when the customer's timezone differs from the card's" do
         let(:customer) { build(:customer, organization:, timezone: "Africa/Johannesburg") }
-        let(:contract) { build(:contract, organization:, customer:) }
+        let(:contract) { build(:contract, organization:, customer:, started_at: Time.utc(2026, 1, 1)) }
         let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:, billing_timezone: "Europe/Paris") }
         let(:cycle_coverage_window) { Time.utc(2027, 2, 28, 23)...Time.utc(2027, 3, 31, 22) }
         let(:billing_segment) do
-          build(:billing_segment, organization:, customer:, contract_rate_card:, rate_card_rate:,
+          build(:billing_segment, organization:, customer:, contract:, contract_rate_card:, rate_card_rate:,
             started_at: Time.utc(2027, 3, 15, 23), ended_at: BillingSegment.inclusive_end(cycle_coverage_window.end))
         end
         let(:max_timestamp) { Time.utc(2027, 3, 17) }
@@ -115,7 +116,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
         end
 
         context "with a saved full-cycle duration and segment scope" do
-          let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
+          let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:, billing_scope: :segment) }
           let(:cycle_duration_in_days) { 31 }
           let(:cycle_coverage_window) { Time.utc(2027, 1, 16)...Time.utc(2027, 2, 1) }
 
@@ -128,7 +129,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
       end
 
       context "when the card bills per segment" do
-        let(:contract_rate_card) { build(:contract_rate_card, organization:, rate_card:, billing_scope: :segment) }
+        let(:contract_rate_card) { build(:contract_rate_card, organization:, contract:, rate_card:, billing_scope: :segment) }
 
         it "keeps the segment denominator and ordinary event cutoff" do
           expect(bucket.aggregation_boundaries).to eq(from_datetime: billing_segment.started_at, to_datetime: billing_segment.ended_at,
@@ -251,7 +252,7 @@ RSpec.describe Fees::ChargeService::MeteredItem do
       end
       let(:rate_override) { nil }
       let(:billing_segment) do
-        build(:billing_segment, organization:, contract_rate_card:, rate_card_rate:, rate_override:,
+        build(:billing_segment, organization:, contract:, contract_rate_card:, rate_card_rate:, rate_override:,
           cycle_started_at: Time.zone.parse("2027-01-01"),
           started_at: Time.zone.parse("2027-01-15"),
           ended_at: Time.zone.parse("2027-01-31 23:59:59.999999"))
