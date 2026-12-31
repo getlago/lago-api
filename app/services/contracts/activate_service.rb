@@ -64,7 +64,7 @@ module Contracts
     # As for subscriptions, a backdated start does not reopen what was already billed under the
     # same external id. The billing cycles keep the day the caller asked for.
     def move_start_past_billed_usage
-      first_unbilled_at = [first_unbilled_after_contracts, first_unbilled_after_subscriptions].compact.max
+      first_unbilled_at = first_unbilled_after_previous_contracts
       return if first_unbilled_at.nil? || first_unbilled_at <= contract.started_at.floor(3)
 
       billing_anchor_date = contract.effective_billing_anchor_date
@@ -73,7 +73,7 @@ module Contracts
     end
 
     # Events are dated to the millisecond. A contract does not bill an event at the instant it ends.
-    def first_unbilled_after_contracts
+    def first_unbilled_after_previous_contracts
       previous_contracts = contract.organization.contracts.terminated
         .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..).to_a
       return if previous_contracts.empty?
@@ -117,36 +117,6 @@ module Contracts
           Arel.sql("MAX(billing_operations.coverage_ended_at) FILTER (WHERE #{arrears} AND NOT #{deleted}) AS billed_until")
         )
         .to_h { |id, *closing| [id, closing] }
-    end
-
-    # Unlike a contract, a subscription bills an event at the instant it ends. When its final invoice
-    # was skipped or deleted, it billed until the end of its last invoiced period, or until its last
-    # progressive invoice.
-    def first_unbilled_after_subscriptions
-      previous_subscriptions = contract.organization.subscriptions.terminated
-        .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..)
-      return if previous_subscriptions.none?
-
-      deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
-      reason = "invoice_subscriptions.invoicing_reason"
-      usage_invoices = "#{reason} IN ('subscription_periodic', 'subscription_terminating', 'progressive_billing')"
-
-      billed_until = previous_subscriptions
-        .joins("LEFT JOIN invoice_subscriptions ON invoice_subscriptions.subscription_id = subscriptions.id AND #{usage_invoices}")
-        .joins("LEFT JOIN invoices ON invoices.id = invoice_subscriptions.invoice_id")
-        .group("subscriptions.id")
-        .pluck(
-          :terminated_at,
-          Arel.sql("subscriptions.on_termination_invoice = 'skip' OR COALESCE(BOOL_OR(#{reason} = 'subscription_terminating' AND #{deleted}), FALSE) AS final_missing"),
-          Arel.sql(
-            "MAX(CASE #{reason} WHEN 'progressive_billing' THEN invoice_subscriptions.timestamp ELSE invoice_subscriptions.charges_to_datetime END) " \
-            "FILTER (WHERE NOT #{deleted}) AS billed_until"
-          )
-        )
-        .filter_map { |terminated_at, final_missing, last_period_end| final_missing ? last_period_end : terminated_at }
-        .max
-
-      billed_until.floor(3) + 0.001r if billed_until
     end
 
     # Cards seeded before a pending contract's start moved later still start on the

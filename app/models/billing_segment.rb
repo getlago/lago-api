@@ -135,7 +135,7 @@ class BillingSegment
   end
 
   # Coverage opens at the local midnight of the contract's first day, usage only at the contract's start:
-  # an earlier event belongs to the contract or subscription it replaced under the same external id.
+  # an earlier event belongs to the contract it replaced under the same external id.
   # Recurring usage carries over from before the contract, so it has no such start.
   def usage_started_at
     return started_at if contract.started_at.nil? || contract_rate_card.rate_card.product.billable_metric&.recurring?
