@@ -46,6 +46,23 @@ RSpec.describe Subscriptions::OrganizationBillingService do
         .with(subscriptions, date)
     end
 
+    context "when periodic non-invoiceable fees are disabled" do
+      let(:billing_at) { DateTime.parse("01 Jul 2022") }
+
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("LAGO_DISABLE_PERIODIC_NON_INVOICEABLE_FEES").and_return("true")
+      end
+
+      it "only enqueues the BillSubscriptionJob" do
+        billing_service.call
+
+        expect(BillSubscriptionJob).to have_been_enqueued
+          .with([subscription], billing_at.to_i, invoicing_reason: :subscription_periodic)
+        expect(BillNonInvoiceableFeesJob).not_to have_been_enqueued
+      end
+    end
+
     [
       {interval: :weekly, billing_time: :calendar, billed_on: ["20 Jun 2022", "27 Jun 2022", "04 Jul 2022"]},
       {interval: :weekly, billing_time: :anniversary, billed_on: ["25 Jun 2022", "02 Jul 2022", "09 Jul 2022"]},

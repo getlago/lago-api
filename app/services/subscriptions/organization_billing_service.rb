@@ -40,7 +40,7 @@ module Subscriptions
             invoicing_reason: :subscription_periodic
           )
 
-          BillNonInvoiceableFeesJob.perform_later(subscriptions, today)
+          BillNonInvoiceableFeesJob.perform_later(subscriptions, today) unless non_invoiceable_fees_disabled?
         end
       end
 
@@ -50,6 +50,12 @@ module Subscriptions
     private
 
     attr_reader :today, :organization
+
+    # NOTE: Operational switch to relieve the billing queue. While it is on, fees paid on non-invoiceable charges stay
+    #       without an invoice until the next billing run of their subscription. Terminations and upgrades still bill them.
+    def non_invoiceable_fees_disabled?
+      ActiveModel::Type::Boolean.new.cast(ENV["LAGO_DISABLE_PERIODIC_NON_INVOICEABLE_FEES"])
+    end
 
     # NOTE: Retrieve list of subscriptions that should be billed today.
     # The rendered SQL (~28 KB) exceeds RDS Proxy's 16 KB pin threshold,
