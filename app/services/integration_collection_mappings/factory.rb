@@ -20,6 +20,8 @@ module IntegrationCollectionMappings
         IntegrationCollectionMappings::QuickbooksCollectionMapping
       when "Integrations::FonoaIntegration"
         IntegrationCollectionMappings::FonoaCollectionMapping
+      when "Integrations::StripeInvoicingIntegration"
+        IntegrationCollectionMappings::StripeCollectionMapping
       else
         raise(NotImplementedError)
       end

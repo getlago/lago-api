@@ -44,6 +44,9 @@ RSpec.describe Product do
       expect(product).to have_many(:quickbooks_mappings)
         .class_name("IntegrationMappings::QuickbooksMapping")
         .dependent(:destroy)
+      expect(product).to have_many(:stripe_mappings)
+        .class_name("IntegrationMappings::StripeMapping")
+        .dependent(:destroy)
     end
 
     context "with contract alerts" do

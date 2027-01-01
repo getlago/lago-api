@@ -251,6 +251,7 @@ class Organization < ApplicationRecord
   has_many :quickbooks_integrations, class_name: "Integrations::QuickbooksIntegration"
   has_one :salesforce_integration, class_name: "Integrations::SalesforceIntegration"
   has_many :agent_storefront_integrations, class_name: "Integrations::AgentStorefrontIntegration"
+  has_many :stripe_invoicing_integrations, class_name: "Integrations::StripeInvoicingIntegration"
 
   has_one :applied_dunning_campaign, -> { where(applied_to_organization: true) }, class_name: "DunningCampaign"
   has_one :default_billing_entity, -> { active.order(created_at: :asc) }, class_name: "BillingEntity"

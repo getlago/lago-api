@@ -163,4 +163,19 @@ FactoryBot.define do
       {payment_provider_code: stripe_provider.code, scope: "#{code}:use"}
     end
   end
+
+  factory :stripe_invoicing_integration, class: "Integrations::StripeInvoicingIntegration" do
+    organization
+    type { "Integrations::StripeInvoicingIntegration" }
+    code { "stripe-invoicing-#{stripe_provider.id}" }
+    name { stripe_provider.name }
+
+    transient do
+      stripe_provider { association(:stripe_provider, organization:, strategy: :create) }
+    end
+
+    settings do
+      {payment_provider_id: stripe_provider.id}
+    end
+  end
 end

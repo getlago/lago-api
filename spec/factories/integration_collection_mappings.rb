@@ -114,4 +114,18 @@ FactoryBot.define do
       end
     end
   end
+
+  factory :stripe_collection_mapping, class: "IntegrationCollectionMappings::StripeCollectionMapping" do
+    association :integration, factory: :stripe_invoicing_integration
+    mapping_type { :prepaid_credit }
+    organization { integration&.organization || association(:organization) }
+    billing_entity { nil }
+
+    settings do
+      {
+        external_id: "prod_123",
+        external_name: "Credits and Discounts"
+      }
+    end
+  end
 end

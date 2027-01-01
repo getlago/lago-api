@@ -44,4 +44,18 @@ FactoryBot.define do
       end
     end
   end
+
+  factory :stripe_mapping, class: "IntegrationMappings::StripeMapping" do
+    association :integration, factory: :stripe_invoicing_integration
+    association :mappable, factory: :product
+    organization { integration&.organization || association(:organization) }
+    billing_entity { nil }
+
+    settings do
+      {
+        external_id: "prod_123",
+        external_name: "Telephony"
+      }
+    end
+  end
 end

@@ -237,6 +237,36 @@ RSpec.describe PaymentProviders::StripeProvider do
     end
   end
 
+  describe "#invoicing_integration" do
+    subject(:stripe_provider) { create(:stripe_provider) }
+
+    let(:other_connection) { create(:stripe_provider) }
+    let(:other_integration) { create(:stripe_invoicing_integration, stripe_provider: other_connection) }
+    let(:other_organization_integration) do
+      create(:stripe_invoicing_integration, organization: create(:organization), stripe_provider:)
+    end
+
+    before do
+      other_integration
+      other_organization_integration
+    end
+
+    it "returns nil when this connection has no row in its organization" do
+      expect(stripe_provider.invoicing_integration).to be_nil
+    end
+
+    context "when the connection has a row" do
+      let(:integration) { create(:stripe_invoicing_integration, stripe_provider:) }
+
+      before { integration }
+
+      it "returns its own row next to the row of a second connection" do
+        expect(stripe_provider.invoicing_integration).to eq(integration)
+        expect(other_connection.invoicing_integration).to eq(other_integration)
+      end
+    end
+  end
+
   describe "#test_mode_credentials?" do
     it "is false for a live secret or restricted key" do
       expect(build(:stripe_provider, secret_key: "sk_live_123")).not_to be_test_mode_credentials

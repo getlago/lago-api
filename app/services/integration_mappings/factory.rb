@@ -20,6 +20,8 @@ module IntegrationMappings
         IntegrationMappings::QuickbooksMapping
       when "Integrations::FonoaIntegration"
         IntegrationMappings::FonoaMapping
+      when "Integrations::StripeInvoicingIntegration"
+        IntegrationMappings::StripeMapping
       else
         raise(NotImplementedError)
       end
