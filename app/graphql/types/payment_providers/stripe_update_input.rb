@@ -7,6 +7,7 @@ module Types
 
       description "Stripe update input arguments"
 
+      argument :invoice_in_stripe, Boolean, required: false
       argument :secret_key, String, required: false
     end
   end

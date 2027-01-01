@@ -9,6 +9,7 @@ module Types
       field :id, ID, null: false
       field :name, String, null: false
 
+      field :invoice_in_stripe, Boolean, null: false
       field :require_terms_of_service_consent, Boolean, null: true
       field :secret_key, ObfuscatedStringType, null: true, permission: "organization:integrations:view"
       field :seller_profile, String, null: true, permission: "organization:integrations:view"
