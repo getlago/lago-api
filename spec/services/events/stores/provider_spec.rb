@@ -820,6 +820,20 @@ RSpec.describe Events::Stores::Provider do
       expect(store.precomputed?).to be(false)
     end
 
+    context "with the pre-grouped scan feature flag" do
+      let(:organization) do
+        create(:organization, clickhouse_events_store: true, feature_flags: %w[charge_filters_single_scan charge_filters_pregrouped_scan])
+      end
+
+      before { allow(Events::Stores::ChargeFiltersScan).to receive(:new).and_call_original }
+
+      it "pre-groups the scan" do
+        store
+
+        expect(Events::Stores::ChargeFiltersScan).to have_received(:new).with(hash_including(pregrouped: true))
+      end
+    end
+
     context "with several filters of one charge" do
       before { allow(Events::Stores::ChargeFiltersScan).to receive(:new).and_call_original }
 
@@ -838,7 +852,7 @@ RSpec.describe Events::Stores::Provider do
         provider.store_for(metered_item:, boundaries:, filters:, aggregated_filter_ids: [charge_filter.id, nil])
 
         expect(Events::Stores::ChargeFiltersScan).to have_received(:new)
-          .with(charge: metered_item.charge, filter_ids: [charge_filter.id, nil], incremental: nil)
+          .with(charge: metered_item.charge, filter_ids: [charge_filter.id, nil], incremental: nil, pregrouped: false)
       end
     end
 
@@ -851,7 +865,12 @@ RSpec.describe Events::Stores::Provider do
         store
 
         expect(Events::Stores::ChargeFiltersScan).to have_received(:new)
-          .with(charge: metered_item.charge, filter_ids: nil, incremental: an_instance_of(Events::Stores::ChargeFiltersScan::IncrementalCache))
+          .with(
+            charge: metered_item.charge,
+            filter_ids: nil,
+            incremental: an_instance_of(Events::Stores::ChargeFiltersScan::IncrementalCache),
+            pregrouped: false
+          )
       end
 
       context "without the single scan feature flag" do

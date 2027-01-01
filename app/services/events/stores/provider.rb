@@ -259,7 +259,12 @@ module Events
         return @charge_filters_scans[key] if @charge_filters_scans.key?(key)
 
         @charge_filters_scans[key] = if ChargeFiltersScan.supported_charge?(charge, incremental: incremental_charge_cache)
-          ChargeFiltersScan.new(charge:, filter_ids: aggregated_filter_ids, incremental: incremental_cache(charge))
+          ChargeFiltersScan.new(
+            charge:,
+            filter_ids: aggregated_filter_ids,
+            incremental: incremental_cache(charge),
+            pregrouped: organization.feature_flag_enabled?(:charge_filters_pregrouped_scan)
+          )
         end
       end
 
