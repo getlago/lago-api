@@ -2213,5 +2213,71 @@ RSpec.describe Invoices::ProviderTaxes::PullTaxesAndApplyService do
         end
       end
     end
+
+    context "when the customer is linked to Fonoa" do
+      let(:customer) { create(:customer, organization:, billing_entity:, country: "FR") }
+      let(:integration_tax) { create(:fonoa_integration, organization:) }
+      let(:integration_customer_tax) { create(:fonoa_customer, integration: integration_tax, customer:) }
+      let(:integration_collection_mapping) do
+        create(:fonoa_collection_mapping, integration: integration_tax, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+      end
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+
+      before do
+        invoice.update!(status: :draft)
+
+        # Taxes every line at 10 %.
+        stub_request(:post, calculations_url).to_return do |request|
+          items = JSON.parse(request.body, decimal_class: BigDecimal).dig("transaction", "items")
+          taxed = items.map do |item|
+            tax = (item["unit_price"] * BigDecimal("0.1")).round(2).to_s("F")
+            {id: item["id"], indirect_tax_amount: tax, tax_breakdown: [{name: "VAT", rate: "0.1", amount: tax, type: "vat"}]}
+          end
+          total_net = items.sum { |item| item["unit_price"] }.to_s("F")
+          total_tax = taxed.sum { |item| BigDecimal(item[:indirect_tax_amount]) }.to_s("F")
+          body = {data: {result: {total_net:, total_taxes: [{type: "indirect", tax_type: "VAT", amount: total_tax}], items: taxed}}}
+          {status: 200, body: body.to_json, headers: {"Content-Type" => "application/json"}}
+        end
+      end
+
+      it "applies the taxes of a Fonoa draft calculation and keeps the invoice as a draft" do
+        result = pull_taxes_service.call
+
+        expect(result).to be_success
+        expect(result.invoice.reload).to have_attributes(status: "draft", tax_status: "succeeded", taxes_amount_cents: 300)
+        expect(fee_subscription.reload.applied_taxes.sole).to have_attributes(tax_name: "VAT", tax_rate: 10.0, amount_cents: 200)
+        expect(invoice.error_details.tax_error).to be_empty
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          transaction = JSON.parse(request.body)["transaction"]
+          !transaction.key?("id") && transaction["description"] == "lago_invoice:#{invoice.id}"
+        }.once
+      end
+
+      context "when Fonoa refuses the taxes" do
+        before do
+          stub_request(:post, calculations_url)
+            .to_return(status: 400, body: {errors: [{field: "customer.country", message: "Invalid value"}]}.to_json)
+        end
+
+        it "records the tax error and keeps the invoice as a draft" do
+          result = pull_taxes_service.call
+
+          expect(result).to be_success
+          expect(invoice.reload).to have_attributes(status: "draft", tax_status: "failed")
+          expect(invoice.error_details.tax_error.sole.details).to include("tax_error" => "validation")
+          expect(SendWebhookJob).to have_been_enqueued.with("customer.tax_provider_error", customer, hash_including(provider: "fonoa"))
+        end
+      end
+
+      context "when Fonoa is down" do
+        before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+        it "raises the error for the job to retry" do
+          expect { pull_taxes_service.call }.to raise_error(Integrations::Fonoa::TransientError)
+
+          expect(invoice.reload).to have_attributes(status: "draft", tax_status: "pending")
+        end
+      end
+    end
   end
 end
