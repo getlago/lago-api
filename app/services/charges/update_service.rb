@@ -24,7 +24,7 @@ module Charges
       return result.not_found_failure!(resource: "charge") unless charge
       return result if cascade && charge.charge_model != params[:charge_model]
 
-      old_filters_attrs = capture_old_filters_attrs
+      old_filters_attrs = capture_old_filters_attrs if cascade_updates
       old_parent_attrs = charge.attributes.deep_dup
       old_applied_pricing_unit_attrs = charge.applied_pricing_unit&.attributes&.deep_dup
 

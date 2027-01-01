@@ -224,7 +224,7 @@ module Plans
 
       hash_charges = params_charges.map { |c| c.to_h.deep_symbolize_keys }
       hash_charges.each do |payload_charge|
-        charge = plan.charges.find_by(id: payload_charge[:id])
+        charge = find_charge(payload_charge[:id])
 
         if charge
           cascade_charge_update(charge, payload_charge)
@@ -241,6 +241,14 @@ module Plans
 
       # NOTE: Delete charges that are no more linked to the plan
       sanitize_charges(plan, hash_charges, created_charges_ids)
+    end
+
+    # A cascade from the parent plan locks the same row: without this, it could overwrite a new conversion rate.
+    # Found first, then locked: a locking query skips a charge deleted while it waits, and it would be created again.
+    def find_charge(id)
+      charge = plan.charges.find_by(id:)
+      charge&.lock!("FOR NO KEY UPDATE") if plan.parent_id
+      charge
     end
 
     def sanitize_charges(plan, args_charges, created_charges_ids)
