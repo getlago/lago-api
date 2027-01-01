@@ -162,6 +162,17 @@ class Contract < ApplicationRecord
       operations.completed.joins(:invoice).where(invoices: {status: %i[generating draft]}).none?
   end
 
+  # A period that ended on a card, of a replaced contract included, leaves the usage before the billing run writes its
+  # fees, so a lifetime value would dip: the lifetime alerts that read the card wait until billing moves its clock.
+  def alerts_awaiting_billing(alerts, timestamp)
+    lifetime_alerts = alerts.select(&:window_lifetime?)
+    return [] if lifetime_alerts.empty?
+
+    due_rate_cards = ContractRateCard.due_for_billing(timestamp)
+      .where(organization_id:, contracts: {customer_id:, external_id:}).includes(rate_card: :product).map(&:rate_card)
+    lifetime_alerts.select { |alert| due_rate_cards.any? { alert.rate_card_in_scope?(it) } }
+  end
+
   # Rate cards are edited while draft or pending only: once the agreement is
   # active (or ended) they are signed, and an active one only takes new cards.
   # Unit changes on an active contract are a lifecycle concern priced by the
