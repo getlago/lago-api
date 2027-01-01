@@ -136,4 +136,13 @@ RSpec.describe Mutations::Integrations::Destroy do
       end
     end
   end
+
+  context "with a Stripe invoicing integration" do
+    let(:integration) { create(:stripe_invoicing_integration, organization:) }
+
+    it "does not delete the integration" do
+      expect { result }.not_to change(::Integrations::BaseIntegration, :count)
+      expect_not_found(result)
+    end
+  end
 end

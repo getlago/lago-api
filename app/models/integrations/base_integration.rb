@@ -28,6 +28,9 @@ module Integrations
       foreign_key: :integration_id,
       dependent: :destroy
 
+    # The row that holds the Stripe product mappings follows its Stripe connection: users never list, open or delete it.
+    scope :user_managed, -> { where.not(type: "Integrations::StripeInvoicingIntegration") }
+
     validates :code, uniqueness: {scope: :organization_id}
     validates :name, presence: true
 

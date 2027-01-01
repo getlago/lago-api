@@ -14,7 +14,7 @@ module Resolvers
     type Types::Integrations::Object, null: true
 
     def resolve(id: nil)
-      current_organization.integrations.find(id)
+      current_organization.integrations.user_managed.find(id)
     rescue ActiveRecord::RecordNotFound
       not_found_error(resource: "integration")
     end

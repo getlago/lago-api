@@ -68,4 +68,51 @@ RSpec.describe Resolvers::PaymentProviderResolver do
     expect(payment_provider_response["code"]).to eq(stripe_provider.code)
     expect(payment_provider_response["name"]).to eq(stripe_provider.name)
   end
+
+  context "when asking for the invoicing integration" do
+    subject(:result) do
+      execute_graphql(
+        current_user: membership.user,
+        current_organization: organization,
+        permissions: required_permission,
+        query:,
+        variables: {paymentProviderId: stripe_provider.id}
+      )
+    end
+
+    let(:query) do
+      <<~GQL
+        query($paymentProviderId: ID!) {
+          paymentProvider(id: $paymentProviderId) {
+            ... on StripeProvider {
+              id
+              invoicingIntegrationId
+            }
+          }
+        }
+      GQL
+    end
+    let(:other_connection) { create(:stripe_provider, organization:) }
+
+    before { create(:stripe_invoicing_integration, organization:, stripe_provider: other_connection) }
+
+    it "returns null when the connection has none" do
+      expect(result["errors"]).to be_nil
+      expect(result["data"]["paymentProvider"]).to eq("id" => stripe_provider.id, "invoicingIntegrationId" => nil)
+    end
+
+    context "when the connection has one" do
+      let(:invoicing_integration) { create(:stripe_invoicing_integration, organization:, stripe_provider:) }
+
+      before { invoicing_integration }
+
+      it "returns its id" do
+        expect(result["errors"]).to be_nil
+        expect(result["data"]["paymentProvider"]).to eq(
+          "id" => stripe_provider.id,
+          "invoicingIntegrationId" => invoicing_integration.id
+        )
+      end
+    end
+  end
 end

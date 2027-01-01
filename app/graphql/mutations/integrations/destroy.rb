@@ -19,7 +19,7 @@ module Mutations
       field :id, ID, null: true
 
       def resolve(id:)
-        integration = current_organization.integrations.find_by(id:)
+        integration = current_organization.integrations.user_managed.find_by(id:)
         raise authentication_methods_permission_error if sso_integration?(integration) && !context.dig(:permissions, AUTHENTICATION_METHODS_PERMISSION)
 
         result = destroy_service(integration:).call(integration:)

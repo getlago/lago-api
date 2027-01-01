@@ -17626,6 +17626,7 @@ type StripeProvider {
   code: String!
   id: ID!
   invoiceInStripe: Boolean!
+  invoicingIntegrationId: ID
   name: String!
   requireTermsOfServiceConsent: Boolean
   secretKey: ObfuscatedString
