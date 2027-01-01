@@ -65,6 +65,38 @@ RSpec.describe Wallets::TerminateService do
       end
     end
 
+    context "when the wallet has top-ups waiting for their payment" do
+      let(:gated_top_up) do
+        create(:wallet_transaction, wallet:, organization:, status: :pending, settled_at: nil,
+          transaction_status: :purchased, invoice_requires_successful_payment: true)
+      end
+      let(:ungated_top_up) do
+        create(:wallet_transaction, wallet:, organization:, status: :pending, settled_at: nil,
+          transaction_status: :purchased, invoice_requires_successful_payment: false)
+      end
+      let(:settled_top_up) do
+        create(:wallet_transaction, wallet:, organization:, transaction_status: :purchased,
+          invoice_requires_successful_payment: true)
+      end
+
+      before do
+        gated_top_up
+        ungated_top_up
+        settled_top_up
+      end
+
+      it "expires the top-up gated on its payment after the commit" do
+        expect { terminate_service.call }
+          .to have_enqueued_job_after_commit(WalletTransactions::ExpirePendingJob).with(gated_top_up)
+      end
+
+      it "leaves the other top-ups alone" do
+        expect { terminate_service.call }
+          .to not_have_enqueued_job(WalletTransactions::ExpirePendingJob).with(ungated_top_up)
+          .and not_have_enqueued_job(WalletTransactions::ExpirePendingJob).with(settled_top_up)
+      end
+    end
+
     context "when wallet is already terminated" do
       before { wallet.mark_as_terminated! }
 
@@ -84,6 +116,13 @@ RSpec.describe Wallets::TerminateService do
 
       it "does not flag the customer for ongoing balance refresh" do
         expect { terminate_service.call }.not_to change { customer.reload.awaiting_wallet_refresh }
+      end
+
+      it "does not expire its pending top-ups again" do
+        create(:wallet_transaction, wallet:, organization:, status: :pending, settled_at: nil,
+          transaction_status: :purchased, invoice_requires_successful_payment: true)
+
+        expect { terminate_service.call }.not_to have_enqueued_job(WalletTransactions::ExpirePendingJob)
       end
     end
   end
