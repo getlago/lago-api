@@ -262,6 +262,13 @@ RSpec.describe Invoices::Payments::AdyenService do
         )
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:adyen_provider, organization:) }
+      let(:report) do
+        {organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "Refused"}
+      end
+    end
   end
 
   describe "#payment_url_params" do

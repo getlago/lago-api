@@ -351,6 +351,19 @@ RSpec.describe PaymentRequests::Payments::CashfreeService do
         expect(invoice_2.total_paid_amount_cents).to eq(invoice_2.total_amount_cents)
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :payment_request do
+      let(:provider) { create(:cashfree_provider, organization:) }
+      let(:report) do
+        {
+          organization_id: organization.id,
+          status: "EXPIRED",
+          cashfree_payment: PaymentProviders::CashfreeProvider::CashfreePayment.new(
+            id: payment.provider_payment_id, status: "EXPIRED", metadata: {}
+          )
+        }
+      end
+    end
   end
 
   describe ".call(:generate_payment_url)" do

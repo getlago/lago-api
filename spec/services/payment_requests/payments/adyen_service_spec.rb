@@ -425,5 +425,12 @@ RSpec.describe PaymentRequests::Payments::AdyenService do
         expect(invoice_2.total_paid_amount_cents).to eq(invoice_2.total_amount_cents)
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :payment_request do
+      let(:provider) { create(:adyen_provider, organization:) }
+      let(:report) do
+        {organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "Refused"}
+      end
+    end
   end
 end

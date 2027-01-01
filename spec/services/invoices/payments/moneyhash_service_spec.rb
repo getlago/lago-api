@@ -117,6 +117,13 @@ RSpec.describe Invoices::Payments::MoneyhashService do
         expect(result.payment.amount_cents).to eq(invoice.total_amount_cents)
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:moneyhash_provider, organization:) }
+      let(:report) do
+        {organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "FAILED"}
+      end
+    end
   end
 
   describe ".call(:generate_payment_url)" do

@@ -93,5 +93,15 @@ RSpec.describe PaymentRequests::Payments::WhopService do
         expect(invoice.reload.payment_status).to eq("succeeded")
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :payment_request do
+      let(:provider) { create(:whop_provider, organization:) }
+      let(:report) do
+        {
+          payment_provider: provider, payment:, whop_payment_id: payment.provider_payment_id, status: "failed",
+          amount_cents: 200, currency: "EUR", metadata: {}
+        }
+      end
+    end
   end
 end

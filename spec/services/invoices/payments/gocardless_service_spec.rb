@@ -176,5 +176,12 @@ RSpec.describe Invoices::Payments::GocardlessService do
         expect(result.error.messages[:payable_payment_status]).to include("value_is_invalid")
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :invoice do
+      let(:provider) { create(:gocardless_provider, organization:) }
+      let(:report) do
+        {organization_id: organization.id, provider_payment_id: payment.provider_payment_id, status: "failed"}
+      end
+    end
   end
 end

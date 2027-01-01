@@ -864,5 +864,18 @@ RSpec.describe PaymentRequests::Payments::StripeService do
         expect(result.payable).to be_nil
       end
     end
+
+    it_behaves_like "a failure reported after a manual payment", :payment_request do
+      let(:provider) { create(:stripe_provider, organization:) }
+      let(:report) do
+        {
+          organization_id: organization.id,
+          status: "canceled",
+          stripe_payment: PaymentProviders::StripeProvider::StripePayment.new(
+            id: payment.provider_payment_id, status: "canceled", metadata: {}, error_code: nil
+          )
+        }
+      end
+    end
   end
 end
