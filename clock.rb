@@ -110,13 +110,15 @@ module Clockwork
       .perform_later
   end
 
-  # TEMPORARY: periodic billing is paused while the billing queue drains. Restore it the same day: the billing run only
-  # looks at the customer's current day, so a longer pause skips billing dates.
-  # every(1.hour, "schedule:bill_customers", at: "*:10") do
-  #   Clock::SubscriptionsBillerJob
-  #     .set(sentry: {"slug" => "lago_bill_customers", "cron" => "10 */1 * * *"})
-  #     .perform_later
-  # end
+  # NOTE: Operational switch to let the billing queue drain. Turn it off the same day: the billing run only looks at the
+  #       customer's current day, so a longer pause skips billing dates.
+  unless ActiveModel::Type::Boolean.new.cast(ENV["LAGO_DISABLE_PERIODIC_BILLING"])
+    every(1.hour, "schedule:bill_customers", at: "*:10") do
+      Clock::SubscriptionsBillerJob
+        .set(sentry: {"slug" => "lago_bill_customers", "cron" => "10 */1 * * *"})
+        .perform_later
+    end
+  end
 
   every(1.hour, "schedule:grant_credit_allocations", at: "*:12") do
     Clock::GrantCreditAllocationsJob
