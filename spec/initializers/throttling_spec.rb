@@ -7,8 +7,8 @@ RSpec.describe "Throttling initializer" do # rubocop:disable RSpec/DescribeClass
     Throttling.limits[provider].to_hash.deep_symbolize_keys
   end
 
-  it "registers exactly the six provider entries" do
-    expect(Throttling.limits.keys).to match_array(%w[hubspot xero netsuite anrok avalara quickbooks])
+  it "registers exactly the eight provider entries" do
+    expect(Throttling.limits.keys).to match_array(%w[hubspot xero netsuite anrok avalara fonoa fonoa_test quickbooks])
   end
 
   it "keeps the existing provider limits unchanged" do
@@ -17,6 +17,11 @@ RSpec.describe "Throttling initializer" do # rubocop:disable RSpec/DescribeClass
     expect(limits_for(:netsuite)).to eq(secondly: {limit: 10, period: 1})
     expect(limits_for(:anrok)).to eq(secondly: {limit: 9, period: 1})
     expect(limits_for(:avalara)).to eq(secondly: {limit: 10, period: 1})
+  end
+
+  it "limits Fonoa to 50 calls per second, and 25 on the demo host" do
+    expect(limits_for(:fonoa)).to eq(secondly: {limit: 50, period: 1})
+    expect(limits_for(:fonoa_test)).to eq(secondly: {limit: 25, period: 1})
   end
 
   it "limits QuickBooks to a single window of 150 per 60 seconds" do
