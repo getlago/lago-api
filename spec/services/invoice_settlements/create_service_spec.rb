@@ -56,6 +56,46 @@ RSpec.describe InvoiceSettlements::CreateService do
         expect(invoice.reload.payment_status).not_to eq("succeeded")
       end
 
+      context "with an open checkout session" do
+        let(:payment_intent) { create(:payment_intent, invoice:) }
+
+        before { payment_intent }
+
+        it "expires the checkout session and enqueues a job to close it" do
+          freeze_time do
+            expect { service_call }
+              .to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent)
+            expect(payment_intent.reload).to have_attributes(status: "expired", expires_at: Time.current)
+          end
+        end
+
+        context "when the offset settles the invoice" do
+          let(:amount_cents) { 1000 }
+          let(:credit_note) do
+            create(:credit_note, invoice:, customer:, offset_amount_cents: 1000,
+              total_amount_cents: 1000, status: :finalized)
+          end
+
+          it "expires the checkout session once and enqueues a job to close it" do
+            expect { service_call }
+              .to have_enqueued_job_after_commit(PaymentIntents::ExpireJob).with(invoice, payment_intent).exactly(:once)
+            expect(payment_intent.reload).to be_expired
+            expect(invoice.reload.payment_status).to eq("succeeded")
+          end
+
+          it "locks the invoice before the payment intent, as a payment does" do
+            updated_tables = []
+            subscriber = lambda do |*, payload|
+              updated_tables << payload[:sql][/\AUPDATE "(invoices|payment_intents)"/, 1]
+            end
+
+            ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { service_call }
+
+            expect(updated_tables.compact).to eq(%w[invoices payment_intents])
+          end
+        end
+      end
+
       it "marks invoice as paid when fully settled by single offset" do
         cn = create(:credit_note, invoice:, customer:, offset_amount_cents: 1000,
           total_amount_cents: 1000, status: :finalized)

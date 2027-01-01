@@ -116,4 +116,31 @@ RSpec.describe PaymentIntent do
       expect(subject).to contain_exactly scoped
     end
   end
+
+  describe ".maybe_open_at_provider" do
+    subject { described_class.maybe_open_at_provider }
+
+    let(:invoice) { create(:invoice) }
+    let!(:active) { create(:payment_intent, invoice:, created_at: 25.hours.ago) }
+    let!(:recently_created) { create(:payment_intent, :expired, invoice:, created_at: 23.hours.ago) }
+
+    before { create(:payment_intent, :expired, invoice:, created_at: 25.hours.ago) }
+
+    it "returns active intents and the expired ones created in the last 24 hours" do
+      expect(subject).to contain_exactly(active, recently_created)
+    end
+  end
+
+  describe "#expire_now!" do
+    let(:payment_intent) { create(:payment_intent) }
+
+    it "expires the intent and takes it out of the reuse window" do
+      freeze_time do
+        payment_intent.expire_now!
+
+        expect(payment_intent.reload).to have_attributes(status: "expired", expires_at: Time.current)
+        expect(described_class.non_expired).not_to include(payment_intent)
+      end
+    end
+  end
 end

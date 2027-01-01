@@ -12,9 +12,18 @@ class PaymentIntent < ApplicationRecord
 
   scope :awaiting_expiration, -> { active.where("expires_at <= ?", Time.current) }
   scope :non_expired, -> { where("expires_at > ?", Time.current) }
+  # A link expired in Lago can still be open at the provider: 24 hours at Stripe, until it is deleted at Whop.
+  # Older Whop links are left out.
+  scope :maybe_open_at_provider, -> { active.or(expired.where(created_at: 24.hours.ago..)) }
 
   validates :status, :expires_at, presence: true
   validates :status, uniqueness: {scope: :invoice_id}, if: :active?
+
+  # NOTE: also move expires_at into the past so the intent leaves the reuse window
+  #       (non_expired is time-based) and a fresh intent is generated next time.
+  def expire_now!
+    update!(status: :expired, expires_at: Time.current)
+  end
 end
 
 # == Schema Information

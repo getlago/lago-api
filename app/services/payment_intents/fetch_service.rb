@@ -40,6 +40,7 @@ module PaymentIntents
         PaymentIntent.create!(invoice:, organization: invoice.organization, success_redirect_url:)
 
       if payment_intent.payment_url.blank?
+        amount_cents = invoice.total_due_amount_cents
         payment_url_result = Invoices::Payments::PaymentProviders::Factory
           .for(invoice)
           .call!(:generate_payment_url, invoice, payment_intent)
@@ -48,11 +49,9 @@ module PaymentIntents
           return result.single_validation_failure!(error_code: "payment_provider_error")
         end
 
-        # Only Stripe returns a checkout session, which a later request for another URL closes.
-        payment_intent.update!(
-          payment_url: payment_url_result.payment_url,
-          provider_session_id: payment_url_result.try(:provider_session_id)
-        )
+        unless save_link(payment_intent, payment_url_result, amount_cents)
+          return result.lock_acquisition_failure!(message: "the invoice changed while its payment URL was created")
+        end
       end
 
       result.payment_intent = payment_intent
@@ -66,7 +65,7 @@ module PaymentIntents
       return payment_intent if payment_intent.nil? || payment_intent.success_redirect_url == success_redirect_url
       return payment_intent unless link_closed?(payment_intent)
 
-      payment_intent.update!(status: :expired, expires_at: Time.current)
+      payment_intent.expire_now!
       nil
     end
 
@@ -75,6 +74,21 @@ module PaymentIntents
       return false if payment_intent.provider_session_id.blank? || invoice.customer.payment_provider&.to_s != "stripe"
 
       Invoices::Payments::StripeService.call!(:close_payment_url, invoice, payment_intent).closed
+    end
+
+    # The invoice can be paid, credited or voided until the provider answers. A change that finds the intent
+    # expires it, the amount shows a change made before the intent existed.
+    def save_link(payment_intent, link, amount_cents)
+      payment_intent.with_lock do
+        # Only Stripe and Whop return a session id, which closes the link later.
+        payment_intent.update!(payment_url: link.payment_url, provider_session_id: link.try(:provider_session_id))
+        invoice.reload
+        next true if payment_intent.active? && !invoice.payment_succeeded? && invoice.total_due_amount_cents == amount_cents
+
+        payment_intent.expire_now!
+        PaymentIntents::ExpireJob.perform_after_commit(invoice, payment_intent)
+        false
+      end
     end
   end
 end

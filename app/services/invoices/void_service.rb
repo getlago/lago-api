@@ -36,6 +36,7 @@ module Invoices
         return result.not_allowed_failure!(code: "not_voidable") if invoice.voided?
 
         invoice.void!
+        PaymentIntents::InvalidateService.call!(invoice:)
         flag_lifetime_usage_for_refresh
         cancel_open_provider_payment
         fail_pending_top_ups
@@ -115,9 +116,7 @@ module Invoices
 
       # The customer's provider was removed or changed, so it cannot expire the link, and Lago no
       # longer receives that provider's payments: the link is expired on Lago's side only
-      PaymentIntent.active.where(invoice:).find_each do |payment_intent|
-        payment_intent.update!(status: :expired, expires_at: Time.current)
-      end
+      PaymentIntent.active.where(invoice:).find_each(&:expire_now!)
       nil
     rescue ::Stripe::StripeError, LagoHttpClient::HttpError, Net::OpenTimeout, Net::ReadTimeout => e
       e.message

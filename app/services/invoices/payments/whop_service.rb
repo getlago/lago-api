@@ -81,7 +81,7 @@ module Invoices
       def delete_previous_links(payment_intent)
         client = ::PaymentProviders::Whop::Client.new(payment_provider(customer))
 
-        PaymentIntent.where(invoice:).where.not(id: payment_intent&.id).where.not(provider_session_id: nil).find_each do |previous|
+        PaymentIntent.expired.where(invoice:).where.not(id: payment_intent&.id).where.not(provider_session_id: nil).find_each do |previous|
           client.delete_checkout_configuration(previous.provider_session_id)
           previous.update!(provider_session_id: nil)
         rescue LagoHttpClient::HttpError => e

@@ -50,6 +50,18 @@ RSpec.describe Invoices::Payments::WhopService do
         expect(WebMock).to have_requested(:delete, "#{checkout_configurations_url}/ch_Old1234567890")
         expect(previous_intent.reload.provider_session_id).to be_nil
       end
+
+      context "when this request is late and a newer link is active" do
+        let(:payment_intent) { create(:payment_intent, :expired, invoice:, organization:) }
+        let!(:newer_intent) { create(:payment_intent, invoice:, organization:, provider_session_id: "ch_New1234567890") }
+
+        it "keeps the newer link" do
+          expect(result).to be_success
+          expect(WebMock).to have_requested(:delete, "#{checkout_configurations_url}/ch_Old1234567890")
+          expect(WebMock).not_to have_requested(:delete, "#{checkout_configurations_url}/ch_New1234567890")
+          expect(newer_intent.reload.provider_session_id).to eq("ch_New1234567890")
+        end
+      end
     end
 
     context "when Whop refuses the request" do
