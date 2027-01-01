@@ -85,7 +85,8 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
     cycle = Billing::Cycle.new(index: 0, started_at: cycle_started_at, ended_at: slices.last.ended_at, phase: nil, calendar:)
     usage_segments = slices.zip(segments).map do |slice, (_from, _to, fees)|
       billing_segment = BillingSegment.new(
-        contract_rate_card:, rate_properties: {}, started_at: slice.started_at, ended_at: BillingSegment.inclusive_end(slice.ended_at)
+        contract: contract_rate_card.contract, contract_rate_card:, rate_properties: {},
+        started_at: slice.started_at, ended_at: BillingSegment.inclusive_end(slice.ended_at)
       )
       RateCardUsageSegment.new(billing_segment:, fees:)
     end
@@ -299,6 +300,83 @@ RSpec.describe UsageMonitoring::ContractAlerts::LifetimeValueService do
     it "continues from the replaced contract's total" do
       # QA 12: January 400k + February 500k on the replaced contract + March 150k so far on the new one
       expect(result.value).to eq(1_050_000)
+    end
+  end
+
+  context "when the contract replaced another one on the day its period opened" do
+    let(:contract) do
+      create(:contract, organization:, customer:, external_id: replaced.external_id, started_at: Time.utc(2026, 3, 1, 14))
+    end
+    let(:replaced) { create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 3, 1)) }
+    let(:replaced_card) { card_of(llm_tokens, on: replaced) }
+    let(:open_fees) { [open_fee(5)] }
+    let(:rate_card_usages) { [open_read(card, ["2026-03-01", "2026-04-01", open_fees])] }
+
+    it "adds the usage of the replaced contract" do
+      billed(replaced_card, "2026-03-01", "2026-03-01 14:00", units: 10)
+
+      expect(result.value).to eq(15)
+    end
+
+    it "counts once an event paid in advance on the replaced contract that the new one took over" do
+      paid_in_advance(replaced_card, "2026-03-01 10:00")
+      paid_in_advance(replaced_card, "2026-03-01 14:30")
+
+      expect(result.value).to eq(1 + 5)
+    end
+
+    it "leaves out the events paid in advance on the contract itself" do
+      paid_in_advance(card, "2026-03-01 15:00")
+
+      expect(result.value).to eq(5)
+    end
+
+    context "with a latest" do
+      let(:billable_metric) { create(:latest_billable_metric, organization:) }
+
+      before { billed(replaced_card, "2026-03-01 10:00", "2026-03-01 14:00", units: 20) }
+
+      it "takes the value of the new contract" do
+        expect(result.value).to eq(5)
+      end
+
+      context "when the new contract has no event" do
+        let(:open_fees) { [open_fee(0, events_count: 0)] }
+
+        it "carries the value of the replaced contract" do
+          expect(result.value).to eq(20)
+        end
+      end
+    end
+  end
+
+  context "when both contracts of the day of a replacement are billed" do
+    let(:contract) do
+      create(:contract, organization:, customer:, external_id: replaced.external_id, started_at: Time.utc(2026, 2, 1, 14))
+    end
+    let(:replaced) { create(:contract, :terminated, organization:, customer:, started_at: Time.utc(2026, 2, 1)) }
+    let(:replaced_card) { card_of(llm_tokens, on: replaced) }
+    let(:rate_card_usages) { [open_read(card, ["2026-03-01", "2026-04-01", [open_fee(0, events_count: 0)]])] }
+
+    before do
+      billed(card, "2026-02-01", "2026-03-01", units: 30)
+      billed(replaced_card, "2026-02-01", "2026-02-01 14:00", units: 40)
+    end
+
+    context "with a max" do
+      let(:billable_metric) { create(:max_billable_metric, organization:) }
+
+      it "reads each contract as its own period" do
+        expect(result.value).to eq(40)
+      end
+    end
+
+    context "with a latest" do
+      let(:billable_metric) { create(:latest_billable_metric, organization:) }
+
+      it "carries the last value of the contract that started last" do
+        expect(result.value).to eq(30)
+      end
     end
   end
 

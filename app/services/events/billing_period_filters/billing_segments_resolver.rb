@@ -134,7 +134,7 @@ module Events
             organization:,
             billing_context: Billing::Context.from(contract:),
             boundaries: {
-              from_datetime: contract_segments.map(&:started_at).min,
+              from_datetime: contract_segments.map(&:usage_started_at).min,
               to_datetime: contract_segments.map(&:ended_at).max
             }
           )

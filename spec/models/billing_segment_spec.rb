@@ -139,6 +139,56 @@ RSpec.describe BillingSegment do
       build(:contract_rate_card, billing_timezone:, contract: build(:contract, customer:))
     end
 
+    describe "#usage_started_at" do
+      subject(:usage_started_at) { segment.usage_started_at }
+
+      let(:recurring) { false }
+      let(:contract_started_at) { Time.utc(2026, 12, 28, 19) }
+      let(:started_at) { Time.utc(2026, 12, 28, 5) }
+      let(:contract) { build(:contract, started_at: contract_started_at) }
+      let(:billable_metric) { build(:sum_billable_metric, recurring:) }
+      let(:rate_card) { build(:rate_card, product: build(:product, :metered, billable_metric:)) }
+      let(:segment) do
+        described_class.new(contract:, contract_rate_card: build(:contract_rate_card, contract:, rate_card:), started_at:)
+      end
+
+      it "is the contract's start when it falls during the first day" do
+        expect(usage_started_at).to eq(contract_started_at)
+      end
+
+      context "when the contract starts inside a millisecond" do
+        let(:contract_started_at) { Time.utc(2026, 12, 28, 19, 0, Rational(123_456, 1_000_000)) }
+
+        it "includes the events dated to that millisecond" do
+          expect(usage_started_at).to eq(Time.utc(2026, 12, 28, 19, 0, Rational(123, 1_000)))
+        end
+      end
+
+      context "when the segment starts after the contract" do
+        let(:started_at) { Time.utc(2027, 1, 28, 5) }
+
+        it "is the segment's start" do
+          expect(usage_started_at).to eq(started_at)
+        end
+      end
+
+      context "when the contract has no start" do
+        let(:contract_started_at) { nil }
+
+        it "is the segment's start" do
+          expect(usage_started_at).to eq(started_at)
+        end
+      end
+
+      context "with a recurring metric" do
+        let(:recurring) { true }
+
+        it "is the segment's start" do
+          expect(usage_started_at).to eq(started_at)
+        end
+      end
+    end
+
     describe "#duration_in_days" do
       it "uses inclusive end semantics and the timezone of a legacy card's customer" do
         customer = build(:customer, timezone: "Europe/Paris")

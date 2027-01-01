@@ -33,6 +33,7 @@ module Contracts
           # cards makes an edit in flight finish first, and a later one see the activation.
           contract.applied_rate_cards.lock.pluck(:id)
 
+          move_start_past_billed_usage
           contract.update!(status: :active)
           schedule_initial_billing
           grant_credit_allocations if contract.organization.catalog_wallets_enabled?
@@ -59,6 +60,64 @@ module Contracts
     private
 
     attr_reader :contract, :timestamp
+
+    # As for subscriptions, a backdated start does not reopen what was already billed under the
+    # same external id. The billing cycles keep the day the caller asked for.
+    def move_start_past_billed_usage
+      first_unbilled_at = first_unbilled_after_previous_contracts
+      return if first_unbilled_at.nil? || first_unbilled_at <= contract.started_at.floor(3)
+
+      billing_anchor_date = contract.effective_billing_anchor_date
+      contract.started_at = first_unbilled_at
+      contract.billing_anchor_date = billing_anchor_date if billing_anchor_date != contract.effective_billing_anchor_date
+    end
+
+    # Events are dated to the millisecond. A contract does not bill an event at the instant it ends.
+    def first_unbilled_after_previous_contracts
+      previous_contracts = contract.organization.contracts.terminated
+        .where(external_id: contract.external_id, terminated_at: contract.started_at.floor(3)..).to_a
+      return if previous_contracts.empty?
+
+      closings = usage_closings(previous_contracts)
+      in_advance_ids = contract.organization.contracts.where(id: previous_contracts.map(&:id) - closings.keys)
+        .where(
+          Fee.left_joins(:invoice).where("fees.contract_id = contracts.id").where(pay_in_advance: true)
+            .where("invoices.status IS DISTINCT FROM ?", Invoice.statuses.fetch("deleted")).arel.exists
+        ).ids
+
+      previous_contracts.filter_map do |previous_contract|
+        ends_at = previous_contract.billing_ends_at
+        final_deleted, billed_until = closings[previous_contract.id]
+
+        if final_deleted
+          [billed_until, ends_at].min if billed_until
+        elsif closings.key?(previous_contract.id) || in_advance_ids.include?(previous_contract.id)
+          ends_at
+        end
+      end.max&.ceil(3)
+    end
+
+    # Whether each contract's final arrears invoice was deleted, which leaves its usage for the replacing
+    # contract, and until when its other arrears invoices billed. Contracts that billed nothing are left
+    # out: an operation processed without an invoice found nothing to bill.
+    def usage_closings(previous_contracts)
+      arrears = "billing_operations.action_type IN ('close_metered_arrears', 'close_fixed_arrears')"
+      deleted = "invoices.status IS NOT DISTINCT FROM #{Invoice.statuses.fetch("deleted")}"
+      final = "billing_operations.coverage_ended_at >= LEAST(contracts.ended_at, contracts.terminated_at)"
+
+      BillingOperation.joins(contract_rate_card: :contract).left_joins(:invoice)
+        .where(organization_id: contract.organization_id, cancelled_at: nil, contracts: {id: previous_contracts.map(&:id)})
+        .where(coverage_ended_at: contract.started_at.floor(3)..)
+        .where("billing_operations.processed_at IS NULL OR billing_operations.invoice_id IS NOT NULL")
+        .group("contracts.id")
+        .having("BOOL_OR(NOT #{deleted}) OR BOOL_OR(#{arrears} AND #{final})")
+        .pluck(
+          "contracts.id",
+          Arel.sql("BOOL_OR(#{arrears} AND #{deleted} AND #{final}) AS final_deleted"),
+          Arel.sql("MAX(billing_operations.coverage_ended_at) FILTER (WHERE #{arrears} AND NOT #{deleted}) AS billed_until")
+        )
+        .to_h { |id, *closing| [id, closing] }
+    end
 
     # Cards seeded before a pending contract's start moved later still start on the
     # old day, from which billing would invoice periods before the contract started.

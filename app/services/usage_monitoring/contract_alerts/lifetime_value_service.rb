@@ -8,7 +8,7 @@ module UsageMonitoring
     class LifetimeValueService < BaseService
       Result = BaseResult[:value]
 
-      ClosedPeriod = Data.define(:started_at, :units, :events_count)
+      ClosedPeriod = Data.define(:usage_started_at, :units, :events_count)
 
       COUNTED_INVOICE_STATUSES = Invoice::STATUS.values_at(:draft, :finalized, :closed, :generating, :pending, :failed).freeze
       SLICE_COLUMNS = %w[rate_cards.product_id rate_cards.product_filter_id].freeze
@@ -56,7 +56,7 @@ module UsageMonitoring
           sum_per_slice { |closed, current| (closed + current).map(&:units).max }
         elsif metric.latest_agg?
           # The last value reported carries over the periods without events
-          sum_per_slice { |closed, current| (closed + current).select { it.events_count.positive? }.max_by(&:started_at)&.units }
+          sum_per_slice { |closed, current| (closed + current).select { it.events_count.positive? }.max_by(&:usage_started_at)&.units }
         end
       end
 
@@ -87,8 +87,9 @@ module UsageMonitoring
         end
       end
 
-      # The current period already counts the fees from its start on, such as those paid in advance for its events.
-      # A slice with no card in force has no current period.
+      # The current period already counts the contract's fees from its start on, such as those paid in advance for its
+      # events. It counts no usage from before the contract's start, which only the contracts it replaced billed, even
+      # on the same day. A slice with no card in force has no current period.
       def before_current_periods(fees)
         return fees if current_cards_by_slice.empty?
 
@@ -103,10 +104,15 @@ module UsageMonitoring
             "ON current_periods.product_id = rate_cards.product_id " \
             "AND current_periods.product_filter_id IS NOT DISTINCT FROM rate_cards.product_filter_id"
           )
-          .where("current_periods.started_at IS NULL OR #{CHARGES_FROM} < current_periods.started_at")
+          .where(
+            "current_periods.started_at IS NULL OR #{CHARGES_FROM} < CASE WHEN fees.contract_id = :contract_id " \
+            "THEN current_periods.started_at ELSE GREATEST(current_periods.started_at, :contract_started_at::timestamptz) END",
+            contract_id: usage.contract.id, contract_started_at: usage.contract.started_at.utc.iso8601(6)
+          )
       end
 
-      # A period's pricing groups add up before periods compare. Each current segment is read as a period: billing
+      # A period's pricing groups add up before periods compare. A contract and the one it replaced during the day keep
+      # their own periods, though both open at midnight. Each current segment is read as a period: billing
       # closes a run of segments with the run's value, which its earlier segments carry up to their end.
       def sum_per_slice
         closed_periods = closed_periods_by_slice
@@ -117,13 +123,15 @@ module UsageMonitoring
       end
 
       def closed_periods_by_slice
-        closed_fees
-          .group(*SLICE_COLUMNS, CHARGES_FROM)
-          .order(*SLICE_COLUMNS, Arel.sql(CHARGES_FROM))
-          .pluck(*SLICE_COLUMNS, Arel.sql(CHARGES_FROM), Arel.sql("SUM(fees.units)"), Arel.sql("SUM(fees.events_count)"))
+        usage_from = "GREATEST(#{CHARGES_FROM}, contracts.started_at AT TIME ZONE 'UTC')"
+
+        closed_fees.joins(:contract)
+          .group(*SLICE_COLUMNS, "contracts.id", CHARGES_FROM)
+          .order(*SLICE_COLUMNS, Arel.sql(usage_from), Arel.sql(CHARGES_FROM), "contracts.id")
+          .pluck(*SLICE_COLUMNS, Arel.sql(usage_from), Arel.sql("SUM(fees.units)"), Arel.sql("SUM(fees.events_count)"))
           .group_by { |product_id, product_filter_id, *| [product_id, product_filter_id] }
           .transform_values do |rows|
-            rows.map { |*, started_at, units, events_count| ClosedPeriod.new(started_at:, units:, events_count: events_count.to_i) }
+            rows.map { |*, usage_started_at, units, events_count| ClosedPeriod.new(usage_started_at:, units:, events_count: events_count.to_i) }
           end
       end
 

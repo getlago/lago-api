@@ -90,7 +90,7 @@ module Fees
         end
 
         def aggregation_boundaries
-          window = boundaries.aggregation_boundaries
+          window = boundaries.aggregation_boundaries.merge(from_datetime: billing_segment.usage_started_at)
           if cycle_duration_in_days && billable_metric.weighted_sum_agg? && billable_metric.recurring? && rate_card.arrears?
             return window.merge(charges_duration: cycle_duration_in_days)
           end

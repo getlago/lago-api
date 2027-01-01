@@ -45,6 +45,17 @@ RSpec.describe RateCardUsage do
     )
   end
 
+  context "when the contract starts during the first segment" do
+    let(:contract) { build_stubbed(:contract, started_at: Time.utc(2027, 2, 1, 14)) }
+    let(:contract_rate_card) { build_stubbed(:contract_rate_card, contract:) }
+
+    before { usage_segments.each { it.billing_segment.contract = contract } }
+
+    it "starts its usage with the contract and its coverage with the segment" do
+      expect(usage).to have_attributes(started_at: Time.utc(2027, 2, 1), usage_started_at: Time.utc(2027, 2, 1, 14))
+    end
+  end
+
   it "retains the selected obligation" do
     expect(usage.obligation).to eq(obligation)
   end

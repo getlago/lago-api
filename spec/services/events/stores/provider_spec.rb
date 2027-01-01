@@ -1002,6 +1002,17 @@ RSpec.describe Events::Stores::Provider do
 
     after { ENV["LAGO_KAFKA_PRODUCT_RAW_EVENTS_TOPIC"] = nil }
 
+    context "when the contract starts during the segment's first day" do
+      let(:contract) { create(:contract, organization:, started_at: Time.current.beginning_of_day + 15.minutes) }
+
+      it "serves the segment from the product buckets" do
+        expect(segment_boundaries[:from_datetime]).to eq(contract.started_at)
+        expect(store).to be_a(Events::Stores::UsageBucketStore)
+        expect(store.sum.value).to eq(BigDecimal("42.5"))
+        expect(provider.may_precompute_charge?(metered_item: segment_item, boundaries: segment_boundaries)).to be(true)
+      end
+    end
+
     it "serves the segment from the product buckets, keyed by the segment" do
       expect(store).to be_a(Events::Stores::UsageBucketStore)
       expect(store.sum.value).to eq(BigDecimal("42.5"))

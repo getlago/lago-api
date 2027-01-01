@@ -56,7 +56,9 @@ RSpec.describe Events::BillingPeriodFilterService do
       described_class.for_billing_segments!(billing_segments: [billing_segment])
     end
 
-    let(:contract) { create(:contract, organization:, customer:, external_id: "contract_external_id") }
+    let(:contract) do
+      create(:contract, organization:, customer:, external_id: "contract_external_id", started_at: boundaries.charges_from_datetime)
+    end
     let(:product) { create(:product, organization:, billable_metric:) }
     let(:rate_card) { create(:rate_card, organization:, product:) }
     let(:contract_rate_card) { create(:contract_rate_card, organization:, contract:, rate_card:) }
@@ -202,7 +204,9 @@ RSpec.describe Events::BillingPeriodFilterService do
         described_class.for_billing_segments!(billing_segments: [billing_segment, second_segment])
       end
 
-      let(:second_contract) { create(:contract, organization:, customer:, external_id: "second_contract_external_id") }
+      let(:second_contract) do
+        create(:contract, organization:, customer:, external_id: "second_contract_external_id", started_at: contract.started_at)
+      end
       let(:first_contract_event_created_at) { Time.zone.parse("2026-08-12 00:00:00") }
       let(:second_contract_event_created_at) { Time.zone.parse("2026-08-13 00:00:00") }
       let(:second_contract_rate_card) { create(:contract_rate_card, organization:, contract: second_contract, rate_card:) }

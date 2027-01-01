@@ -7,7 +7,7 @@ RSpec.describe Fees::ChargeService do
 
   let(:organization) { create(:organization) }
   let(:customer) { create(:customer, organization:, currency: "USD", timezone: "UTC") }
-  let(:contract) { create(:contract, organization:, customer:) }
+  let(:contract) { create(:contract, organization:, customer:, started_at: Time.utc(2026, 7, 1)) }
   let(:billing_context) { Billing::Context.from(contract:) }
   let(:invoice) { create(:invoice, organization:, customer:, currency: "USD", status: :generating) }
   let(:billable_metric) { create(:billable_metric, organization:, aggregation_type: :count_agg) }
