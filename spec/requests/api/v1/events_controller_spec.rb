@@ -1097,6 +1097,59 @@ RSpec.describe Api::V1::EventsController do
       end
     end
 
+    context "when the customer is linked to Fonoa" do
+      let(:customer) { create(:customer, organization:, country: "FR") }
+      let(:integration) { create(:fonoa_integration, organization:) }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+
+      before do
+        create(:fonoa_customer, integration:, customer:)
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+
+        # Taxes every line at 20 %.
+        stub_request(:post, calculations_url).to_return do |request|
+          items = JSON.parse(request.body, decimal_class: BigDecimal).dig("transaction", "items")
+          taxed = items.map do |item|
+            tax = (item["unit_price"] * item["quantity"] * BigDecimal("0.2")).round(2).to_s("F")
+            {id: item["id"], indirect_tax_amount: tax, tax_breakdown: [{name: "VAT", rate: "0.2", amount: tax, type: "vat"}]}
+          end
+          total_net = items.sum { |item| item["unit_price"] * item["quantity"] }.to_s("F")
+          total_tax = taxed.sum { |item| BigDecimal(item[:indirect_tax_amount]) }.to_s("F")
+          body = {data: {result: {total_net:, total_taxes: [{type: "indirect", tax_type: "VAT", amount: total_tax}], items: taxed}}}
+          {status: 200, body: body.to_json, headers: {"Content-Type" => "application/json"}}
+        end
+      end
+
+      it "returns fees with the Fonoa taxes of a draft calculation" do
+        subject
+
+        expect(response).to have_http_status(:success)
+
+        fee = json[:fees].sole
+        expect(fee[:taxes_rate]).to eq(20.0)
+        expect(fee[:taxes_amount_cents]).to eq((fee[:amount_cents] * 0.2).round)
+        expect(fee[:applied_taxes].map { |tax| [tax[:tax_name], tax[:tax_rate]] }).to eq([["VAT", 20.0]])
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          transaction = JSON.parse(request.body)["transaction"]
+          !transaction.key?("id") && transaction["description"] == "lago_draft"
+        }.once
+      end
+
+      context "when Fonoa is down" do
+        before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+        it "returns the fees without taxes" do
+          subject
+
+          expect(response).to have_http_status(:success)
+
+          fee = json[:fees].sole
+          expect(fee[:taxes_amount_cents]).to eq(0)
+          expect(fee[:applied_taxes]).to be_empty
+        end
+      end
+    end
+
     context "with missing customer id" do
       let(:event_params) do
         {
