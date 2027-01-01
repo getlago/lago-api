@@ -85,7 +85,7 @@ module PaymentProviders
         end
 
         def stripe_payment_provider
-          @stripe_payment_provider ||= payment_provider(customer)
+          @stripe_payment_provider ||= connection_payment_provider(stripe_customer)
         end
       end
     end
