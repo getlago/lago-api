@@ -327,6 +327,144 @@ RSpec.describe PaymentProviders::StripeService do
       end
     end
 
+    context "when invoice in Stripe is sent on create" do
+      subject(:result) do
+        stripe_service.create_or_update(organization_id: organization.id, secret_key:, code:, name:, invoice_in_stripe:)
+      end
+
+      let(:invoice_in_stripe) { "true" }
+
+      context "with the product catalog" do
+        let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+
+        it "stores the option and leaves the webhook endpoint to the register job" do
+          expect(result.stripe_provider.invoice_in_stripe).to be(true)
+          expect(PaymentProviders::Stripe::RegisterWebhookJob).to have_been_enqueued.with(result.stripe_provider)
+          expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+        end
+      end
+
+      context "without the product catalog" do
+        it "refuses to turn the option on and creates no provider" do
+          expect { result }.not_to change(PaymentProviders::StripeProvider, :count)
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("feature_unavailable")
+          expect(PaymentProviders::Stripe::RegisterWebhookJob).not_to have_been_enqueued
+        end
+
+        context "when the option is sent off" do
+          let(:invoice_in_stripe) { false }
+
+          it "creates the provider with the option off" do
+            expect(result).to be_success
+            expect(result.stripe_provider.invoice_in_stripe).to be(false)
+          end
+        end
+      end
+    end
+
+    context "when invoice in Stripe changes on an existing provider" do
+      let(:organization) { create(:organization, feature_flags: ["product_catalog"]) }
+      let(:stripe_provider) do
+        create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old")
+      end
+
+      before { stripe_provider }
+
+      def update(**args)
+        stripe_service.create_or_update(id: stripe_provider.id, organization_id: organization.id, **args)
+      end
+
+      it "stores the option with the same casting as on create" do
+        expect(update(invoice_in_stripe: "true")).to be_success
+        expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+
+        expect(update(invoice_in_stripe: false)).to be_success
+        expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+      end
+
+      it "refreshes the webhook endpoint once the change is committed" do
+        expect { update(invoice_in_stripe: true) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+      end
+
+      it "refreshes the webhook endpoint again when the value is sent unchanged" do
+        expect { update(invoice_in_stripe: false) }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+      end
+
+      it "does not refresh the webhook endpoint when the option is not sent" do
+        expect(update(name: "Renamed")).to be_success
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+      end
+
+      it "leaves the webhook endpoint to the key rotation job when the key changes too" do
+        expect { update(invoice_in_stripe: true, secret_key: "sk_test_new") }
+          .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RotateKeyWebhookJob).with(stripe_provider)
+
+        expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+        expect(stripe_provider.reload.invoice_in_stripe).to be(true)
+      end
+
+      context "when the provider invoices in Stripe" do
+        let(:stripe_provider) do
+          create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old", invoice_in_stripe: true)
+        end
+
+        it "turns the option off from a string and refreshes the webhook endpoint" do
+          expect { update(invoice_in_stripe: "false") }
+            .to have_enqueued_job_after_commit(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider)
+
+          expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+        end
+      end
+
+      it "refreshes the webhook endpoint once when the code changes too" do
+        expect { update(invoice_in_stripe: true, code: "code_2") }
+          .to have_enqueued_job(PaymentProviders::Stripe::RefreshWebhookJob).with(stripe_provider).exactly(:once)
+
+        expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: true, code: "code_2")
+      end
+
+      context "without the product catalog" do
+        let(:organization) { create(:organization) }
+
+        it "refuses to turn the option on and changes nothing" do
+          result = update(invoice_in_stripe: "true", name: "Renamed")
+
+          expect(result).not_to be_success
+          expect(result.error).to be_a(BaseService::ForbiddenFailure)
+          expect(result.error.code).to eq("feature_unavailable")
+          expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: false, name:)
+          expect(PaymentProviders::Stripe::RefreshWebhookJob).not_to have_been_enqueued
+        end
+
+        it "accepts the option sent off, as a form that hides it does" do
+          expect(update(invoice_in_stripe: false, name: "Renamed")).to be_success
+          expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: false, name: "Renamed")
+        end
+
+        context "when the provider already invoices in Stripe" do
+          let(:stripe_provider) do
+            create(:stripe_provider, organization:, code:, name:, webhook_id: "we_123456", secret_key: "sk_test_old", invoice_in_stripe: true)
+          end
+
+          it "accepts the option sent on again and keeps it" do
+            expect(update(invoice_in_stripe: true, name: "Renamed")).to be_success
+            expect(stripe_provider.reload).to have_attributes(invoice_in_stripe: true, name: "Renamed")
+          end
+
+          it "turns the option off" do
+            expect(update(invoice_in_stripe: false)).to be_success
+            expect(stripe_provider.reload.invoice_in_stripe).to be(false)
+          end
+        end
+      end
+    end
+
     context "with validation error" do
       it "returns an error result" do
         result = stripe_service.create_or_update(
