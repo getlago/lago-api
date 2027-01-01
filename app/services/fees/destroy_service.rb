@@ -2,6 +2,8 @@
 
 module Fees
   class DestroyService < BaseService
+    include BillingScheduleLock
+
     Result = BaseResult[:fee]
 
     def initialize(fee:)
@@ -12,11 +14,13 @@ module Fees
 
     def call
       return result.not_found_failure!(resource: "fee") unless fee
-      return result.not_allowed_failure!(code: "invoiced_fee") if fee.invoice_id
 
-      fee.discard!
+      with_billing_schedule_lock do
+        next result.not_allowed_failure!(code: "invoiced_fee") if fee.invoice_id
 
-      result.fee = fee
+        fee.discard!
+        result.fee = fee
+      end
       result
     end
 

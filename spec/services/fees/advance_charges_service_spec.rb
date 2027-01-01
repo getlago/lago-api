@@ -148,7 +148,7 @@ RSpec.describe Fees::AdvanceChargesService do
           rate_card_rate:,
           rate_override:,
           currency: "USD",
-          billing_at:,
+          billing_at: segment_ended_at,
           cycle_started_at: billing_at,
           started_at: billing_at,
           ended_at: segment_ended_at
@@ -201,8 +201,9 @@ RSpec.describe Fees::AdvanceChargesService do
           payment_status: create_product_fee(payment_status: :failed, succeeded_at: nil),
           pay_in_advance: create_product_fee(pay_in_advance: false),
           succeeded_at: create_product_fee(succeeded_at: segment_ended_at + 1.second),
-          charges_to_datetime: create_product_fee(properties: eligible_properties.merge(
-            "charges_to_datetime" => (segment_ended_at + 1.second).iso8601(6)
+          charges_from_datetime: create_product_fee(properties: eligible_properties.merge(
+            "charges_from_datetime" => BillingSegment.exclusive_end(segment_ended_at).iso8601(6),
+            "charges_to_datetime" => (segment_ended_at + 1.month).iso8601(6)
           ))
         }
       end
@@ -218,14 +219,19 @@ RSpec.describe Fees::AdvanceChargesService do
         expect { result }.to change { eligible_fee.reload.updated_at }
       end
 
-      it "attaches only fees matching every product and due-date predicate" do
+      it "attaches eligible fees with a single update" do
+        statements = capture_sql { result }.grep(/charges_from_datetime/)
+
+        expect(statements).to contain_exactly(a_string_matching(/UPDATE "fees"/))
+      end
+
+      it "attaches succeeded advance fees matching the product and service window" do
         expect(result).to be_success
         expect(invoice.fees.reload).to match_array([
           eligible_fee,
           fee_without_charges_to_datetime,
           *fees_with_ignored_pricing_attributes
         ])
-        expect(result.invoiced_metered_items).to eq([metered_item])
         expect(excluded_fees.transform_values { |fee| fee.reload.invoice_id == invoice.id }).to eq(
           contract: false,
           contract_rate_card: false,
@@ -234,7 +240,7 @@ RSpec.describe Fees::AdvanceChargesService do
           payment_status: false,
           pay_in_advance: false,
           succeeded_at: false,
-          charges_to_datetime: false
+          charges_from_datetime: false
         )
       end
 
@@ -246,7 +252,6 @@ RSpec.describe Fees::AdvanceChargesService do
         it "leaves the product fees unattached" do
           expect(result).to be_success
           expect(invoice.fees.reload).to be_empty
-          expect(result.invoiced_metered_items).to eq([])
         end
       end
 
@@ -279,7 +284,7 @@ RSpec.describe Fees::AdvanceChargesService do
             contract_rate_card: second_contract_rate_card,
             rate_card_rate: second_rate,
             currency: "USD",
-            billing_at:,
+            billing_at: segment_ended_at,
             cycle_started_at: billing_at,
             started_at: billing_at,
             ended_at: second_segment_ended_at
@@ -317,19 +322,16 @@ RSpec.describe Fees::AdvanceChargesService do
         it "attaches all matches with one combined relation" do
           expect(result).to be_success
           expect(invoice.fees.reload).to include(eligible_fee, second_fee)
-          expect(result.invoiced_metered_items).to eq([metered_item, second_metered_item])
         end
 
         context "when one segment ends earlier" do
           let(:second_segment_ended_at) { billing_at + 2.weeks }
           let(:second_fee_succeeded_at) { second_segment_ended_at + 1.second }
 
-          it "does not attach fees succeeded after that segment closes" do
+          it "attaches fees paid after their segment closes but before invoicing" do
             expect(result).to be_success
-            expect(invoice.fees.reload).to match_array([eligible_fee, fee_without_charges_to_datetime,
+            expect(invoice.fees.reload).to match_array([eligible_fee, fee_without_charges_to_datetime, second_fee,
               *fees_with_ignored_pricing_attributes])
-            expect(second_fee.reload.invoice_id).to be_nil
-            expect(result.invoiced_metered_items).to eq([metered_item])
           end
 
           context "when the fee's charge boundary extends beyond the segment" do
@@ -340,10 +342,9 @@ RSpec.describe Fees::AdvanceChargesService do
               )
             end
 
-            it "does not attach the fee even though it succeeded in the segment" do
+            it "attaches the fee to the segment containing its original start" do
               expect(result).to be_success
-              expect(second_fee.reload.invoice_id).to be_nil
-              expect(result.invoiced_metered_items).to eq([metered_item])
+              expect(second_fee.reload.invoice_id).to eq(invoice.id)
             end
           end
         end
