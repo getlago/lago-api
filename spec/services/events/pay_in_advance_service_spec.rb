@@ -466,5 +466,78 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
     end
+
+    context "when a Postgres event is processed after the organization switched to clickhouse" do
+      around do |example|
+        previous = ENV.to_h.slice("LAGO_KAFKA_BOOTSTRAP_SERVERS", "LAGO_KAFKA_RAW_EVENTS_TOPIC")
+        ENV["LAGO_KAFKA_BOOTSTRAP_SERVERS"] = "kafka:9092"
+        ENV["LAGO_KAFKA_RAW_EVENTS_TOPIC"] = "raw_events"
+        example.run
+      ensure
+        %w[LAGO_KAFKA_BOOTSTRAP_SERVERS LAGO_KAFKA_RAW_EVENTS_TOPIC].each { ENV[it] = previous[it] }
+      end
+
+      before { organization.update!(clickhouse_events_store: true) }
+
+      it "enqueues a job to perform the pay_in_advance aggregation" do
+        expect { in_advance_service.call }
+          .to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+          .with(metered_item: have_attributes(charge:, event: have_attributes(id: event.id)))
+      end
+
+      context "when a fee already exists for the transaction" do
+        before do
+          create(:fee, subscription:, invoice: nil, pay_in_advance_event_transaction_id: event.transaction_id)
+        end
+
+        it "does not enqueue a job" do
+          expect { in_advance_service.call }.not_to have_enqueued_job(Fees::CreatePayInAdvanceJob)
+        end
+      end
+    end
+
+    context "when the organization reads its events from clickhouse" do
+      let(:merge_delay) { Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY }
+      let(:delayed) { a_value_between((merge_delay - 5.seconds).from_now, (merge_delay + 5.seconds).from_now) }
+
+      before do
+        allow(Events::Stores::StoreFactory).to receive(:store_class).and_return(Events::Stores::ClickhouseStore)
+      end
+
+      it "waits for the clickhouse merge delay before creating the fee of a Postgres event" do
+        expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(delayed)
+      end
+
+      context "when the charge is invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: true) }
+
+        it "waits for the clickhouse merge delay before creating the invoice of a Postgres event" do
+          expect { in_advance_service.call }.to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob).at(delayed)
+        end
+      end
+
+      context "when the event comes from kafka" do
+        let(:event) do
+          build(
+            :common_event,
+            id: nil,
+            organization_id: organization.id,
+            code:,
+            external_subscription_id: subscription.external_id,
+            properties: event_properties
+          )
+        end
+
+        it "does not wait again" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(:no_wait)
+        end
+      end
+    end
+
+    context "when the organization reads its events from Postgres" do
+      it "does not delay the fee of a Postgres event" do
+        expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(:no_wait)
+      end
+    end
   end
 end

@@ -18,10 +18,9 @@ module Events
       return result if all_already_processed?
 
       # NOTE: Temporary condition to support both Postgres and Clickhouse (via kafka)
+      # An event saved in Postgres is always billed here, even if the organization has since
+      # switched to Clickhouse: events-processor skips it, as it was produced with api_post_processed.
       if kafka_producer_enabled?
-        # NOTE: when clickhouse, ignore event coming from postgres (Rest API)
-        return result if event.id.present? && event.organization.clickhouse_events_store?
-
         # NOTE: without clickhouse, ignore events coming from kafka
         return result if event.id.nil? && !event.organization.clickhouse_events_store?
       end
@@ -81,10 +80,19 @@ module Events
       metered_item = selection.metered_item
 
       if metered_item.invoiceable?
-        Invoices::CreatePayInAdvanceChargeJob.perform_later(metered_item:, timestamp: event.timestamp)
+        Invoices::CreatePayInAdvanceChargeJob.set(wait: merge_delay).perform_later(metered_item:, timestamp: event.timestamp)
       else
-        Fees::CreatePayInAdvanceJob.perform_later(metered_item:)
+        Fees::CreatePayInAdvanceJob.set(wait: merge_delay).perform_later(metered_item:)
       end
+    end
+
+    # An event consumed from Kafka already waited for Clickhouse, one saved in Postgres did not.
+    # When the organization reads Clickhouse, give the row the same time to land before aggregating.
+    def merge_delay
+      return if event.id.nil?
+      return unless Events::Stores::StoreFactory.store_class(organization: event.organization) == Events::Stores::ClickhouseStore
+
+      Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY
     end
 
     def kafka_producer_enabled?
