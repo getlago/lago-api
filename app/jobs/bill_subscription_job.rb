@@ -14,6 +14,14 @@ class BillSubscriptionJob < ApplicationJob
   retry_on BaseLockService::FailedToAcquireLock, ActiveRecord::StaleObjectError, attempts: MAX_LOCK_RETRY_ATTEMPTS, wait: random_lock_retry_delay
   retry_on Sequenced::SequenceError, ActiveJob::DeserializationError, wait: :polynomially_longer, attempts: 15, jitter: 0.75
 
+  # A lost or refused database connection says nothing about the invoice itself. An invoice whose
+  # generation failed with one of these errors is left without a generation error, so that
+  # Clock::RetryGeneratingSubscriptionInvoicesJob bills it again instead of leaving it generating.
+  TRANSIENT_DATABASE_ERRORS = [
+    ActiveRecord::ConnectionNotEstablished,
+    ActiveRecord::ConnectionFailed
+  ].freeze
+
   def perform(subscriptions, timestamp, invoicing_reason:, invoice: nil, skip_charges: false)
     Rails.logger.info("BillSubscriptionJob[Invoice ID: #{invoice&.id}] - Started")
 
@@ -42,7 +50,11 @@ class BillSubscriptionJob < ApplicationJob
     if invoice || !result.invoice&.generating?
       Rails.logger.info("BillSubscriptionJob[Invoice ID: #{invoice&.id}] - generating?: #{result.invoice&.generating?}")
 
-      ErrorDetail.create_generation_error_for(invoice: result.invoice, error: result.error)
+      if result.invoice&.generating? && transient_database_error?(result.error)
+        Rails.logger.info("BillSubscriptionJob[Invoice ID: #{invoice&.id}] - Transient database error, left for the retry clock")
+      else
+        ErrorDetail.create_generation_error_for(invoice: result.invoice, error: result.error)
+      end
       Rails.logger.info("BillSubscriptionJob[Invoice ID: #{invoice&.id}] - Raising error: #{result.error.inspect}")
       return result.raise_if_error!
     end
@@ -85,6 +97,10 @@ class BillSubscriptionJob < ApplicationJob
   end
 
   private
+
+  def transient_database_error?(error)
+    TRANSIENT_DATABASE_ERRORS.any? { error.is_a?(it) }
+  end
 
   def split_by_payment_term(subscription_groups, timestamp, invoicing_reason)
     Rails.logger.info("BillSubscriptionJob - Mixed payment terms, splitting into #{subscription_groups.size} groups")

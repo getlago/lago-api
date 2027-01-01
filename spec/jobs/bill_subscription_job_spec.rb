@@ -103,6 +103,25 @@ RSpec.describe BillSubscriptionJob do
     end
   end
 
+  context "when the retry fails because the database connection was lost" do
+    let_it_be(:invoice) { create(:invoice, :generating) }
+
+    let(:result) do
+      result = Invoices::SubscriptionService::Result.new
+      result.invoice = invoice
+      result.fail_with_error!(ActiveRecord::ConnectionFailed.new("server closed the connection unexpectedly"))
+    end
+
+    it "raises without recording a generation error, so the retry clock bills the invoice again" do
+      expect do
+        described_class.perform_now(subscriptions, timestamp, invoicing_reason:, invoice:)
+      end.to raise_error(ActiveRecord::ConnectionFailed)
+
+      expect(invoice.error_details.invoice_generation_error.count).to eq(0)
+      expect(invoice.reload).to be_generating
+    end
+  end
+
   describe "payment term split" do
     let(:customer) { create(:customer) }
     let(:subscription1) { create(:subscription, customer:) }
