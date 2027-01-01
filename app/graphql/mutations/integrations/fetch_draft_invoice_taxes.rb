@@ -19,8 +19,16 @@ module Mutations
       def resolve(**args)
         customer = current_organization.customers.find_by(id: args[:customer_id])
 
+        if args[:billing_entity_id].present?
+          billing_entity = current_organization.billing_entities.find_by(id: args[:billing_entity_id])
+          return not_found_error(resource: "billing_entity") unless billing_entity
+        end
+
+        currency = args[:currency] || customer.currency
+        return validation_error(messages: {currency: ["value_is_mandatory"]}) if currency.blank?
+
         result = ::TaxProviders.for_customer(customer).draft(
-          invoice: invoice(customer, args),
+          invoice: invoice(customer, billing_entity, currency),
           fees: fees(args)
         )
 
@@ -40,13 +48,15 @@ module Mutations
       # One-off invoices previewed from the UI are not persisted yet, so we build lightweight
       # stand-ins exposing only the subset of the Invoice / Fee interface used by tax reporting.
       # They fail loudly if tax reporting starts reading an attribute we did not anticipate.
-      DraftInvoice = Data.define(:issuing_date, :currency, :customer) do
+      DraftInvoice = Data.define(:issuing_date, :currency, :customer, :billing_entity) do
+        def id = nil
+
         def voided? = false
 
         def credit_purchase? = false
       end
 
-      DraftFee = Data.define(:add_on_id, :item_id, :sub_total_excluding_taxes_amount_cents) do
+      DraftFee = Data.define(:add_on_id, :item_id, :invoice_name, :sub_total_excluding_taxes_amount_cents) do
         def id = nil
 
         def created_at = nil
@@ -72,15 +82,19 @@ module Mutations
         def taxable? = !sub_total_excluding_taxes_amount_cents.zero?
       end
 
-      def invoice(customer, args)
+      def invoice(customer, billing_entity, currency)
         DraftInvoice.new(
           issuing_date: Time.current.in_time_zone(customer.applicable_timezone).to_date,
-          currency: args[:currency],
-          customer:
+          currency:,
+          customer:,
+          # The invoice is created for the billing entity chosen in the form, the customer's one by default.
+          billing_entity: billing_entity || customer.billing_entity
         )
       end
 
       def fees(args)
+        add_ons = current_organization.add_ons.where(id: args[:fees].pluck(:add_on_id)).index_by(&:id)
+
         args[:fees].map do |fee|
           unit_amount_cents = fee[:unit_amount_cents]
           units = fee[:units]&.to_f || 1
@@ -88,6 +102,7 @@ module Mutations
           DraftFee.new(
             add_on_id: fee[:add_on_id],
             item_id: fee[:add_on_id],
+            invoice_name: fee[:invoice_display_name].presence || add_ons[fee[:add_on_id]]&.invoice_name,
             sub_total_excluding_taxes_amount_cents: (unit_amount_cents * units).round
           )
         end
