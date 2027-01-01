@@ -601,6 +601,119 @@ RSpec.describe Customers::RefreshWalletJob do # rubocop:disable RSpec/MultipleDe
         end
       end
     end
+
+    context "when the customer is linked to Fonoa" do
+      let(:customer) { create(:customer, awaiting_wallet_refresh:, country: "FR") }
+      let(:awaiting_wallet_refresh) { true }
+      let(:wallet) do
+        create(:wallet, customer:, balance_cents: 1000, credits_balance: 10.0, ongoing_balance_cents: 1000, credits_ongoing_balance: 10.0, rate_amount: 1)
+      end
+      let(:integration) { create(:fonoa_integration, organization: customer.organization) }
+      let(:plan) { create(:plan, interval: "monthly") }
+      let(:billable_metric) { create(:billable_metric, aggregation_type: "count_agg") }
+      let(:subscription) { create(:subscription, plan:, customer:, started_at: 2.years.ago) }
+      let(:calculations_url) { "https://api-demo.fonoa.com/tax/v2/calculations" }
+      # One event on a 3 EUR charge, taxed at 10 %.
+      let(:calculation) do
+        {
+          data: {
+            result: {
+              total_net: "3.0",
+              total_taxes: [{type: "indirect", tax_type: "VAT", amount: "0.3"}],
+              items: [{id: "1", indirect_tax_amount: "0.3", tax_breakdown: [{name: "VAT", rate: "0.1", amount: "0.3", type: "vat"}]}]
+            }
+          }
+        }
+      end
+      let(:calculation_answer) { {status: 200, body: calculation.to_json, headers: {"Content-Type" => "application/json"}} }
+
+      before do
+        wallet
+        create(:fonoa_customer, integration:, customer:)
+        create(:fonoa_collection_mapping, integration:, mapping_type: :fallback_item, settings: {external_id: "fs_0504020000", external_name: "SaaS"})
+        create(:standard_charge, plan:, billable_metric:, properties: {amount: "3"})
+        create(:event, organization_id: customer.organization_id, subscription:, customer:, code: billable_metric.code, timestamp: Time.current, created_at: 1.hour.ago)
+        stub_request(:post, calculations_url).to_return(calculation_answer)
+      end
+
+      it "refreshes the wallets with the Fonoa taxes and clears the flag" do
+        described_class.perform_now(customer)
+
+        wallet.reload
+        expect(wallet.ongoing_usage_balance_cents).to eq(300 + 30) # 1 event x 3 usage fee + 10% Fonoa tax
+        expect(wallet.ongoing_balance_cents).to eq(1000 - 330) # balance - ongoing usage
+        expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        expect(WebMock).to have_requested(:post, calculations_url).with { |request|
+          JSON.parse(request.body).dig("transaction", "description") == "lago_draft"
+        }.once
+      end
+
+      context "when Fonoa is down" do
+        before { stub_request(:post, calculations_url).to_return(status: 503, body: "") }
+
+        it "retries the job, then raises the error without a tax error or a webhook and keeps the customer flagged" do
+          assert_performed_jobs(6, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.to raise_error(Integrations::Fonoa::TransientError)
+          end
+
+          expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          expect(customer.error_details).to be_empty
+          expect(SendWebhookJob).not_to have_been_enqueued
+          expect(wallet.reload.ongoing_balance_cents).to eq(1000)
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "flags the customer once the retries are used up, then raises the error" do
+            assert_performed_jobs(6, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.to raise_error(Integrations::Fonoa::TransientError)
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+
+      context "when Fonoa answers again on the retry" do
+        before { stub_request(:post, calculations_url).to_return({status: 503, body: ""}, calculation_answer) }
+
+        it "refreshes the wallets with the Fonoa taxes" do
+          assert_performed_jobs(2, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.not_to raise_error
+          end
+
+          expect(wallet.reload.ongoing_balance_cents).to eq(1000 - 330) # balance - ongoing usage
+          expect(customer.reload.awaiting_wallet_refresh).to be(false)
+        end
+      end
+
+      context "when Fonoa throttles the request" do
+        before { stub_request(:post, calculations_url).to_return(status: 429, body: "") }
+
+        it "retries the job, then gives up without raising and keeps the customer flagged" do
+          assert_performed_jobs(10, only: [described_class]) do
+            expect { described_class.perform_later(customer) }.not_to raise_error
+          end
+
+          expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          expect(wallet.reload.ongoing_balance_cents).to eq(1000)
+          expect(wallet.reload.last_ongoing_balance_sync_at).to be_nil
+        end
+
+        context "when it is a top-up refresh of a customer not flagged before" do
+          let(:awaiting_wallet_refresh) { false }
+
+          it "flags the customer once the retries are used up, without raising" do
+            assert_performed_jobs(10, only: [described_class]) do
+              expect { described_class.perform_later(customer, wallet_ids: [wallet.id]) }.not_to raise_error
+            end
+
+            expect(customer.reload.awaiting_wallet_refresh).to be(true)
+          end
+        end
+      end
+    end
   end
 end
 
