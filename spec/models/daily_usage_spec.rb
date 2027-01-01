@@ -15,6 +15,17 @@ RSpec.describe DailyUsage do
     end
   end
 
+  describe ".with_usage_snapshot" do
+    it "excludes the rows with the default value of the column or an empty usage" do
+      customer = create(:customer)
+      with_snapshot = create(:daily_usage, customer:, usage: {"charges_usage" => []})
+      create(:daily_usage, customer:, usage: "{}")
+      create(:daily_usage, customer:, usage: {})
+
+      expect(described_class.with_usage_snapshot).to eq([with_snapshot])
+    end
+  end
+
   describe "subscription or contract check" do
     let(:organization) { create(:organization) }
     let(:customer) { create(:customer, organization:) }

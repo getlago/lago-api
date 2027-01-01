@@ -30,14 +30,18 @@ module DailyUsages
     attr_reader :subscription, :from_date, :dry_run
 
     def affected_daily_usages
-      # The row preceding from_date in the same period is the reference of the first row in range
+      # The row preceding from_date in the same period is the reference of the first row in range.
+      # The day of margin keeps a termination on from_date in a timezone ahead of UTC: it can end the day before in UTC.
       daily_usages = subscription.daily_usages
-        .where("to_datetime >= ?", from_date)
+        .with_usage_snapshot
+        .where("to_datetime >= ?", from_date - 1.day)
         .order(:from_datetime, :usage_date)
 
-      daily_usages.group_by { |du| [du.from_datetime, du.to_datetime] }.values.flat_map do |period_usages|
+      daily_usages.group_by(&:from_datetime).values.flat_map do |period_usages|
         period_usages.each_cons(2).filter_map do |previous, current|
-          current if current.usage_date >= from_date && filters_changed?(previous.usage, current.usage)
+          next if current.usage_date < from_date
+
+          current if previous.to_datetime != current.to_datetime || filters_changed?(previous.usage, current.usage)
         end
       end
     end
@@ -53,9 +57,6 @@ module DailyUsages
     end
 
     def filter_values_index(usage)
-      # usage defaults to the JSON string "{}" on rows that never got a snapshot
-      return {} unless usage.is_a?(Hash)
-
       usage.fetch("charges_usage", []).each_with_object({}) do |charge_usage, index|
         charge_id = charge_usage.dig("charge", "lago_id")
         index[[charge_id]] = filter_values(charge_usage)

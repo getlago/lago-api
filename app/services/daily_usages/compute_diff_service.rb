@@ -61,7 +61,7 @@ module DailyUsages
 
     attr_reader :daily_usage
 
-    delegate :subscription, :contract_rate_card, :usage_date, :from_datetime, :to_datetime, to: :daily_usage
+    delegate :subscription, :contract_rate_card, :usage_date, :from_datetime, to: :daily_usage
 
     # Returns the most recent daily_usage for the same subscription or contract rate card and
     # billing period that is strictly older than the current usage_date.
@@ -72,21 +72,24 @@ module DailyUsages
     # so the immediately preceding row may live several days back. Falling back to "full usage"
     # in those cases would double-count the gap days in downstream analytics that sum
     # `usage_diff` (see lago-data `data_pipeline/models/usage/usage_daily_base.sql`).
+    #
+    # Rows without a usage snapshot are skipped: they hold nothing to compare with.
     def previous_daily_usage
       @previous_daily_usage ||= previous_daily_usages
+        .with_usage_snapshot
         .where("usage_date < ?", usage_date)
         .order(usage_date: :desc)
         .first
     end
 
-    # A contract window is matched on its start only: its end moves earlier when the contract is
-    # terminated or a rate is added inside the window, while its usage keeps accumulating from
-    # the same start. The contract_id condition lets Postgres use the partial index on contract rows.
+    # A period is matched on its start only: its end moves earlier when the subscription or contract
+    # is terminated, or when a rate is added inside a contract window, while its usage keeps accumulating
+    # from the same start. The contract_id condition lets Postgres use the partial index on contract rows.
     def previous_daily_usages
       if contract_rate_card
         contract_rate_card.daily_usages.where.not(contract_id: nil).where(from_datetime:)
       else
-        subscription.daily_usages.where(from_datetime:, to_datetime:)
+        subscription.daily_usages.where(from_datetime:)
       end
     end
 
