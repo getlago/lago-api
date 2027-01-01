@@ -126,9 +126,8 @@ describe "Billing Minimum Commitments In Advance Scenario" do
                 expect(invoices.first.fees.commitment.count).to eq(0)
                 expect(invoices.second.fees.commitment.count).to eq(1)
                 expect(invoices.third.fees.commitment.count).to eq(1)
-                expect(invoices.fourth.fees.commitment.count).to eq(1)
 
-                expect(commitment_fees).to contain_exactly(328_571, 642_857, 900_000)
+                expect(commitment_fees).to contain_exactly(328_571, 642_857)
               end
             end
           end

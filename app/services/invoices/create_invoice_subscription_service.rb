@@ -67,13 +67,21 @@ module Invoices
     end
 
     def duplicated_invoices?
-      return false unless recurring
+      return false unless recurring || terminating?
 
       subscriptions_boundaries.any? do |subscription_id, boundaries|
         subscription = Subscription.includes(:plan).find(subscription_id)
 
-        InvoiceSubscription.matching?(subscription, boundaries)
+        # Exact recurring match (existing guard) or any periodic/terminating invoice for the
+        # same subscription period — termination to_datetime can differ from the periodic one
+        # when cancelled just before the billing tick (#7164).
+        (recurring && InvoiceSubscription.matching?(subscription, boundaries)) ||
+          InvoiceSubscription.period_already_invoiced?(subscription, boundaries)
       end
+    end
+
+    def terminating?
+      invoicing_reason.to_sym == :subscription_terminating
     end
 
     def subscriptions_boundaries
