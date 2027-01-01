@@ -32,7 +32,6 @@ module Organizations
       "billing_object_connections" => {},
       "billing_operation_segments" => {},
       "billing_operations" => {},
-      "billing_segments" => {},
       "cached_aggregations" => {},
       "catalog_plans" => {},
       "catalog_wallet_applied_taxes" => {},
