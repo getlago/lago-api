@@ -27,6 +27,7 @@ module Charges
       old_filters_attrs = capture_old_filters_attrs
       old_parent_attrs = charge.attributes.deep_dup
       old_applied_pricing_unit_attrs = charge.applied_pricing_unit&.attributes&.deep_dup
+      accepts_target_wallet = params.delete(:accepts_target_wallet)
 
       ActiveRecord::Base.transaction do
         charge.charge_model = params[:charge_model] unless plan.attached_to_subscriptions?
@@ -46,7 +47,6 @@ module Charges
           charge.properties = ChargeModels::FilterPropertiesService.call(chargeable: charge, properties:).properties
         end
 
-        accepts_target_wallet = params.delete(:accepts_target_wallet)
         if plan.organization.events_targeting_wallets_enabled?
           charge.accepts_target_wallet = accepts_target_wallet unless accepts_target_wallet.nil?
         end
@@ -96,7 +96,7 @@ module Charges
         notify_plan_update!(charge.plan)
       end
 
-      trigger_cascade(old_filters_attrs, old_parent_attrs:, old_applied_pricing_unit_attrs:)
+      trigger_cascade(old_filters_attrs, old_parent_attrs:, old_applied_pricing_unit_attrs:, accepts_target_wallet:)
 
       result
     rescue ActiveRecord::RecordInvalid => e

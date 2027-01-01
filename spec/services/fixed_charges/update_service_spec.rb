@@ -418,6 +418,57 @@ RSpec.describe FixedCharges::UpdateService do
             expect(FixedCharges::UpdateChildrenJob).not_to have_been_enqueued
           end
         end
+
+        context "when the cascaded attributes are unchanged" do
+          let(:fixed_charge) { create(:fixed_charge, plan:, add_on:, units: 10, properties: {amount: "100"}) }
+          let(:params) do
+            {
+              charge_model: "standard",
+              invoice_display_name: "Updated Display Name",
+              units: 10,
+              properties: {amount: "100"}
+            }
+          end
+
+          let(:child_fixed_charge) do
+            create(:fixed_charge, plan: child_plan, organization:, add_on:, parent: fixed_charge, code: child_code)
+          end
+          let(:child_code) { fixed_charge.code }
+
+          it "does not trigger cascade update" do
+            result
+
+            expect(FixedCharges::UpdateChildrenJob).not_to have_been_enqueued
+          end
+
+          context "when a child missed an earlier code change" do
+            let(:child_code) { "old_code" }
+
+            it "triggers cascade update" do
+              result
+
+              expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued.once
+            end
+          end
+
+          {
+            "code" => "new_code",
+            "properties" => {"amount" => "200"}
+          }.each do |attribute, value|
+            context "when only the #{attribute} changes" do
+              let(:params) { super().merge(attribute.to_sym => value) }
+
+              it "cascades the new #{attribute}" do
+                result
+
+                expect(FixedCharges::UpdateChildrenJob).to have_been_enqueued.with(
+                  params: hash_including(attribute => value),
+                  old_parent_attrs: hash_including("id" => fixed_charge.id)
+                )
+              end
+            end
+          end
+        end
       end
 
       context "without cascade_updates when fixed_charge has children" do

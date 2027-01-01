@@ -418,7 +418,9 @@ RSpec.describe Charges::UpdateService do
             params: {
               "code" => charge.code,
               "charge_model" => "standard",
-              "properties" => {"amount" => "400"}
+              "properties" => {"amount" => "400"},
+              "applied_pricing_unit" => {"conversion_rate" => 2.5},
+              "accepts_target_wallet" => true
             },
             old_parent_attrs: hash_including("id" => charge.id),
             old_parent_applied_pricing_unit_attrs: anything
@@ -432,6 +434,133 @@ RSpec.describe Charges::UpdateService do
             subject
 
             expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
+          end
+        end
+
+        context "when the cascaded attributes are unchanged" do
+          let(:params) do
+            {
+              id: charge.id,
+              billable_metric_id: sum_billable_metric.id,
+              charge_model: "standard",
+              invoice_display_name: "Renamed charge",
+              properties: {amount: "300"},
+              applied_pricing_unit: {conversion_rate: 1.1}
+            }
+          end
+
+          let(:child_charge) do
+            create(
+              :standard_charge,
+              plan: child_plan,
+              organization:,
+              billable_metric: sum_billable_metric,
+              parent: charge,
+              code: child_code,
+              properties: {amount: "300"}
+            )
+          end
+          let(:child_code) { charge.code }
+          let(:cascade_jobs) { [Charges::UpdateChildrenJob, Charges::UpdateChildrenBatchJob] }
+
+          it "does not trigger cascade update" do
+            subject
+
+            expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
+          end
+
+          context "when a child missed an earlier code change" do
+            let(:child_code) { "old_code" }
+
+            it "triggers cascade update" do
+              subject
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.once
+            end
+          end
+
+          context "when only the code changes" do
+            let(:params) { super().merge(code: "new_code") }
+
+            it "cascades the new code" do
+              subject
+
+              expect(Charges::UpdateChildrenJob).to have_been_enqueued.with(
+                params: hash_including("code" => "new_code"),
+                old_parent_attrs: hash_including("id" => charge.id),
+                old_parent_applied_pricing_unit_attrs: anything
+              )
+            end
+          end
+
+          context "when only the conversion rate changes" do
+            let(:params) { super().merge(applied_pricing_unit: {conversion_rate: 2.5}) }
+            let(:child_conversion_rate) { 1.1 }
+
+            before { create(:applied_pricing_unit, pricing_unitable: child_charge, conversion_rate: child_conversion_rate) }
+
+            it "updates the conversion rate of the child" do
+              perform_enqueued_jobs(only: cascade_jobs) { subject }
+
+              expect(child_charge.reload.applied_pricing_unit.conversion_rate).to eq(2.5)
+            end
+
+            context "when the child has its own conversion rate" do
+              let(:child_conversion_rate) { 3 }
+
+              it "keeps the conversion rate of the child" do
+                perform_enqueued_jobs(only: cascade_jobs) { subject }
+
+                expect(child_charge.reload.applied_pricing_unit.conversion_rate).to eq(3)
+              end
+            end
+          end
+
+          context "with events_targeting_wallets enabled", :premium do
+            before { organization.update!(premium_integrations: ["events_targeting_wallets"]) }
+
+            context "when only accepts_target_wallet changes" do
+              let(:params) { super().merge(accepts_target_wallet: true) }
+
+              it "updates accepts_target_wallet of the child" do
+                perform_enqueued_jobs(only: cascade_jobs) { subject }
+
+                expect(child_charge.reload.accepts_target_wallet).to be(true)
+              end
+            end
+
+            context "when the request does not set accepts_target_wallet and the child differs" do
+              let(:params) { super().merge(properties: {amount: "400"}) }
+
+              before { child_charge.update!(accepts_target_wallet: true) }
+
+              it "cascades the price and keeps accepts_target_wallet of the child" do
+                perform_enqueued_jobs(only: cascade_jobs) { subject }
+
+                expect(child_charge.reload).to have_attributes(properties: {"amount" => "400"}, accepts_target_wallet: true)
+              end
+            end
+          end
+
+          context "when only the filters change" do
+            let(:params) do
+              super().merge(
+                filters: [
+                  {
+                    invoice_display_name: "Card filter",
+                    properties: {amount: "90"},
+                    values: {billable_metric_filter.key => ["card"]}
+                  }
+                ]
+              )
+            end
+
+            it "triggers the filter cascade only" do
+              subject
+
+              expect(ChargeFilters::CascadeJob).to have_been_enqueued
+              expect(Charges::UpdateChildrenJob).not_to have_been_enqueued
+            end
           end
         end
       end

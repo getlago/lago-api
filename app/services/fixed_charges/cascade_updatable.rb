@@ -6,14 +6,18 @@ module FixedCharges
 
     private
 
-    def trigger_cascade(old_parent_attrs: nil)
+    def trigger_cascade(old_parent_attrs:)
       return unless cascade_updates
       return unless fixed_charge.children.exists?
 
-      FixedCharges::UpdateChildrenJob.perform_later(
-        params: build_cascade_params.deep_stringify_keys,
-        old_parent_attrs: old_parent_attrs || fixed_charge.attributes
-      )
+      cascade_params = build_cascade_params
+
+      if fixed_charge.cascaded_attributes_changed?(old_parent_attrs) || fixed_charge.outdated_children?(cascade_params)
+        FixedCharges::UpdateChildrenJob.perform_later(
+          params: cascade_params.deep_stringify_keys,
+          old_parent_attrs:
+        )
+      end
     end
 
     def build_cascade_params
