@@ -61,7 +61,7 @@ module Invoices
 
     private
 
-    attr_accessor :invoice, :subscription_ids, :invoicing_reason, :recurring, :context, :invoice_subscriptions
+    attr_accessor :invoice, :subscription_ids, :invoicing_reason, :invoicing_reasons_by_subscription_id, :recurring, :context, :invoice_subscriptions
 
     def product_catalog_invoice?
       return @product_catalog_invoice if defined?(@product_catalog_invoice)
@@ -96,6 +96,7 @@ module Invoices
         subscriptions: Subscription.find(subscription_ids),
         timestamp: refresh_data[:timestamp],
         invoicing_reason:,
+        invoicing_reasons_by_subscription_id:,
         refresh: true
       ).raise_if_error!
 
@@ -109,6 +110,7 @@ module Invoices
     def build_subscription_refresh_data
       @subscription_ids = invoice.subscriptions.pluck(:id)
       @invoice_subscriptions = invoice.invoice_subscriptions
+      @invoicing_reasons_by_subscription_id = invoice_subscriptions.pluck(:subscription_id, :invoicing_reason).to_h.compact
       # Preserve periodic billing on refresh to prevent double billing on the billing day.
       @recurring = invoice.recurring?
       @invoicing_reason = if recurring
