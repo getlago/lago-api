@@ -21,6 +21,8 @@ module PaymentProviders
       ActiveRecord::Base.transaction do
         now = Time.current
         payment_provider.payment_provider_customers.update_all(updated_at: now, deleted_at: now) # rubocop:disable Rails/SkipsModelValidations
+        # Its Stripe product mappings and stored products go with the connection they belong to.
+        invoicing_integration&.destroy!
         payment_provider.discard!
 
         Customer.where(id: customer_ids).update_all(payment_provider: nil, payment_provider_code: nil, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
@@ -40,6 +42,10 @@ module PaymentProviders
     def used_by_agent_storefront?
       payment_provider.is_a?(PaymentProviders::StripeProvider) &&
         payment_provider.organization.agent_storefront_integrations.with_payment_provider_code(payment_provider.code).exists?
+    end
+
+    def invoicing_integration
+      payment_provider.invoicing_integration if payment_provider.is_a?(PaymentProviders::StripeProvider)
     end
 
     def register_security_log

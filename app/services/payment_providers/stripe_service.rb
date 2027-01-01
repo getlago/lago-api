@@ -59,6 +59,7 @@ module PaymentProviders
           key_rotatable ? refuse_sandbox_credentials(field: :secret_key) : refuse_unavailable_in_sandbox
         else
           stripe_provider.save!
+          ensure_invoicing_integration(stripe_provider) if stripe_provider.invoice_in_stripe
 
           if is_new
             PaymentProviders::Stripe::RegisterWebhookJob.perform_after_commit(stripe_provider)
@@ -97,6 +98,19 @@ module PaymentProviders
       end
     rescue ActiveRecord::RecordInvalid => e
       result.record_validation_failure!(record: e.record)
+    end
+
+    private
+
+    # The row that holds the connection's Stripe product mappings. Turning the option off keeps it, so the mappings
+    # are still there when it is turned on again. A second request creating it at the same time gets the first one's row.
+    def ensure_invoicing_integration(stripe_provider)
+      code = Integrations::StripeInvoicingIntegration.code_for(stripe_provider.id)
+
+      stripe_provider.organization.stripe_invoicing_integrations.find_or_create_by!(code:) do |integration|
+        integration.name = stripe_provider.name
+        integration.payment_provider_id = stripe_provider.id
+      end
     end
   end
 end
