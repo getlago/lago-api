@@ -184,6 +184,23 @@ RSpec.describe Credits::AppliedPrepaidCreditsService do
       end
     end
 
+    context "when a concurrent run applies the wallets before the lock is acquired" do
+      before do
+        allow(Customers::LockService).to receive(:call).and_wrap_original do |original, **kwargs, &block|
+          create(:wallet_transaction, wallet: normal_wallet, invoice:, transaction_type: "outbound")
+          original.call(**kwargs, &block)
+        end
+      end
+
+      it "returns an error without debiting the wallets again" do
+        expect(result).not_to be_success
+        expect(result.error.code).to eq("already_applied")
+        expect(invoice.prepaid_credit_amount_cents).to eq(0)
+        expect(WalletTransaction.where(invoice:).count).to eq(1)
+        expect(wallets.map { it.reload.balance_cents }).to all(eq(1000))
+      end
+    end
+
     context "with fee type limitations" do
       let(:subscription_fees) { [fee, fee2] }
       let(:amount_cents) { 110 }
