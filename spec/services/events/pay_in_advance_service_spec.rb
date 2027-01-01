@@ -469,5 +469,49 @@ RSpec.describe Events::PayInAdvanceService do
         end
       end
     end
+
+    context "when the organization reads its events from clickhouse" do
+      let(:merge_delay) { Events::Stores::ClickhouseStore::CLICKHOUSE_MERGE_DELAY }
+      let(:delayed) { a_value_between((merge_delay - 5.seconds).from_now, (merge_delay + 5.seconds).from_now) }
+
+      before do
+        allow(Events::Stores::StoreFactory).to receive(:store_class).and_return(Events::Stores::ClickhouseStore)
+      end
+
+      it "waits for the clickhouse merge delay before creating the fee of a Postgres event" do
+        expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(delayed)
+      end
+
+      context "when the charge is invoiceable" do
+        let(:charge) { create(:standard_charge, :pay_in_advance, plan:, billable_metric:, invoiceable: true) }
+
+        it "waits for the clickhouse merge delay before creating the invoice of a Postgres event" do
+          expect { in_advance_service.call }.to have_enqueued_job(Invoices::CreatePayInAdvanceChargeJob).at(delayed)
+        end
+      end
+
+      context "when the event comes from kafka" do
+        let(:event) do
+          build(
+            :common_event,
+            id: nil,
+            organization_id: organization.id,
+            code:,
+            external_subscription_id: subscription.external_id,
+            properties: event_properties
+          )
+        end
+
+        it "does not wait again" do
+          expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(:no_wait)
+        end
+      end
+    end
+
+    context "when the organization reads its events from Postgres" do
+      it "does not delay the fee of a Postgres event" do
+        expect { in_advance_service.call }.to have_enqueued_job(Fees::CreatePayInAdvanceJob).at(:no_wait)
+      end
+    end
   end
 end
