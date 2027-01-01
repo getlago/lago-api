@@ -35,7 +35,7 @@ module PaymentProviders
       def webhook_endpoint_shared_params
         {
           url: webhook_endpoint_destination,
-          enabled_events: PaymentProviders::StripeProvider::WEBHOOKS_EVENTS
+          enabled_events: payment_provider.webhook_events
         }
       end
 

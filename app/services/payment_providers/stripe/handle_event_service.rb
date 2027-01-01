@@ -14,6 +14,10 @@ module PaymentProviders
           PaymentProviders::Stripe::Webhooks::CustomerCashBalanceTransactionCreatedService
       }.freeze
 
+      EXPECTED_EVENTS = (
+        PaymentProviders::StripeProvider::WEBHOOKS_EVENTS + PaymentProviders::StripeProvider::INVOICE_WEBHOOKS_EVENTS
+      ).freeze
+
       def initialize(organization:, event_json:)
         @organization = organization
         @event_json = event_json
@@ -22,7 +26,7 @@ module PaymentProviders
       end
 
       def call
-        unless PaymentProviders::StripeProvider::WEBHOOKS_EVENTS.include?(event.type)
+        unless EXPECTED_EVENTS.include?(event.type)
           Rails.logger.warn("Unexpected stripe event type: #{event.type}")
           return result
         end
@@ -54,6 +58,9 @@ module PaymentProviders
               status: event.data.object.status,
               metadata: event.data.object.metadata.to_h.symbolize_keys
             )
+        when *PaymentProviders::StripeProvider::INVOICE_WEBHOOKS_EVENTS
+          # NOTE: the invoice events have no handler yet, and the job reads the result.
+          result
         end
       rescue BaseService::NotFoundFailure => e
         # NOTE: Error with stripe sandbox should be ignord

@@ -35,6 +35,28 @@ RSpec.describe PaymentProviders::Stripe::RefreshWebhookService do
       expect(result).to be_success
     end
 
+    context "when the connection invoices in Stripe" do
+      let(:payment_provider) do
+        create(:stripe_provider, organization:, code: "stripe_sandbox", webhook_id: "we_1QzHw4Q8iJWBZFaMg54WCeIn", invoice_in_stripe: true)
+      end
+
+      # WebMock reads an indexed form array of more than ten items out of order, so the call is checked instead.
+      before { allow(::Stripe::WebhookEndpoint).to receive(:update) }
+
+      it "refreshes the endpoint with the invoice events" do
+        expect(provider_service.call).to be_success
+
+        expect(::Stripe::WebhookEndpoint).to have_received(:update).with(
+          payment_provider.webhook_id,
+          {
+            url: URI(url),
+            enabled_events: PaymentProviders::StripeProvider::WEBHOOKS_EVENTS + %w[invoice.paid invoice.payment_failed]
+          },
+          {api_key: payment_provider.secret_key}
+        )
+      end
+    end
+
     context "when authentication fails on stripe API" do
       before do
         allow(::Stripe::WebhookEndpoint)
