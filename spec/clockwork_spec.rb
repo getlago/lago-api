@@ -54,7 +54,7 @@ describe Clockwork do
     let(:start_time) { Time.zone.parse("1 Apr 2022 00:01:00") }
     let(:end_time) { Time.zone.parse("1 Apr 2022 01:01:00") }
 
-    it "enqueue a subscription biller job" do
+    it "enqueue a subscription biller job", skip: "periodic billing is temporarily paused in clock.rb" do
       Clockwork::Test.run(
         file: clock_file,
         start_time:,
