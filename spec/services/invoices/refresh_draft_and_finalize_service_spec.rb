@@ -110,6 +110,32 @@ RSpec.describe Invoices::RefreshDraftAndFinalizeService do
       end
     end
 
+    context "when the refresh of a subscription invoice crosses local midnight" do
+      let(:customer) { create(:customer, organization:, billing_entity:, timezone: "America/New_York") }
+
+      # 23:59:59 on February 2 in New York (UTC-5)
+      around { |example| travel_to(Time.utc(2026, 2, 3, 4, 59, 59)) { example.run } }
+
+      before do
+        invoice.update!(payment_term: {term_type: "net", days: 10}, net_payment_term: 10)
+        allow(Invoices::RefreshDraftService).to receive(:call).and_wrap_original do |original, **kwargs|
+          travel 2.seconds
+          original.call(**kwargs)
+        end
+      end
+
+      it "keeps the day the finalization started and computes the due date from it" do
+        described_class.call!(invoice:)
+
+        expect(invoice.reload).to have_attributes(
+          status: "finalized",
+          finalized_at: Time.utc(2026, 2, 3, 5, 0, 1), # February 3 in New York
+          issuing_date: Date.new(2026, 2, 2),
+          payment_due_date: Date.new(2026, 2, 12) # Feb 2 + net 10 days
+        )
+      end
+    end
+
     context "with a billing operation invoice" do
       let(:contract_entity) { create(:billing_entity, organization:, subscription_invoice_issuing_date_adjustment: "keep_anchor") }
       let(:reason) { :contract_activation }

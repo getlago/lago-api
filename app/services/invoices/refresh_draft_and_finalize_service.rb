@@ -32,7 +32,7 @@ module Invoices
 
         # A contract fee refresh can cross midnight in the customer's timezone.
         invoice.issuing_date = invoice.issuing_date_on_finalization if invoice.contract?
-        invoice.payment_due_date = invoice.snapshotted_payment_term.due_date_for(invoice.issuing_date)
+        invoice.assign_payment_due_date
         Invoices::TransitionToFinalStatusService.call(invoice:)
         invoice.save!
 
