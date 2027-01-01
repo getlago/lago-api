@@ -50,6 +50,12 @@ RSpec.describe V2::ContractSerializer do
       terminated_at: "2026-09-30T12:00:00Z",
       canceled_at: nil,
       skip_invoice_custom_sections: false,
+      connections: {
+        "payment" => {behavior: "inherit", code: nil},
+        "tax" => {behavior: "inherit", code: nil},
+        "accounting" => {behavior: "inherit", code: nil},
+        "crm" => {behavior: "inherit", code: nil}
+      },
       created_at: "2026-01-05T09:00:00Z",
       updated_at: "2026-09-30T12:00:01Z"
     }
@@ -87,6 +93,25 @@ RSpec.describe V2::ContractSerializer do
 
   it "serializes the flat contract, without expansions" do
     expect(payload).to eq(flat_payload)
+  end
+
+  context "with connections" do
+    let(:tax_connection) { create(:anrok_customer, customer:, code: "anrok_eu") }
+
+    before do
+      create(:stripe_customer, customer:, code: "stripe_default", is_default: true)
+      create(:billing_object_connection, owner: contract, category: "tax", behavior: "specific", integration_customer: tax_connection)
+      create(:billing_object_connection, owner: contract, category: "crm", behavior: "skip")
+    end
+
+    it "reports every category with its behaviour and the code in effect" do
+      expect(payload[:connections]).to eq(
+        "payment" => {behavior: "inherit", code: "stripe_default"},
+        "tax" => {behavior: "specific", code: "anrok_eu"},
+        "accounting" => {behavior: "inherit", code: nil},
+        "crm" => {behavior: "skip", code: nil}
+      )
+    end
   end
 
   context "with the applied_rate_cards expansion" do

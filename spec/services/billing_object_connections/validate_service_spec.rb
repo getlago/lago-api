@@ -105,7 +105,7 @@ RSpec.describe BillingObjectConnections::ValidateService do
     end
 
     context "when the code is not a string" do
-      [123, {value: "stripe_us"}, ["stripe_us"]].each do |code|
+      [123, false, [], {value: "stripe_us"}, ["stripe_us"]].each do |code|
         context "when code is #{code.inspect}" do
           let(:connections) { {payment: {code:}} }
 
@@ -114,6 +114,37 @@ RSpec.describe BillingObjectConnections::ValidateService do
             expect(validator.error_codes).to eq(["invalid_connection_choice"])
           end
         end
+      end
+    end
+
+    context "when a behavior comes with a code that is not a string" do
+      let(:connections) { {payment: {behavior: "skip", code: []}} }
+
+      it "returns an invalid_connection_choice error" do
+        expect(validator).not_to be_valid
+        expect(validator.error_codes).to eq(["invalid_connection_choice"])
+      end
+    end
+
+    context "when the behavior is not a string" do
+      [123, false, [], {}, ["skip"]].each do |behavior|
+        context "when behavior is #{behavior.inspect}" do
+          let(:connections) { {payment: {code: "stripe_us", behavior:}} }
+
+          it "returns an invalid_connection_behavior error" do
+            expect(validator).not_to be_valid
+            expect(validator.error_codes).to eq(["invalid_connection_behavior"])
+          end
+        end
+      end
+    end
+
+    context "when the choice is null" do
+      let(:connections) { {payment: nil} }
+
+      it "returns an invalid_connection_choice error" do
+        expect(validator).not_to be_valid
+        expect(validator.error_codes).to eq(["invalid_connection_choice"])
       end
     end
 
@@ -127,11 +158,15 @@ RSpec.describe BillingObjectConnections::ValidateService do
     end
 
     context "when connections is not an object" do
-      let(:connections) { ["payment"] }
+      ["stripe_us", "", 123, false, [], ["payment"]].each do |connections|
+        context "when connections is #{connections.inspect}" do
+          let(:connections) { connections }
 
-      it "returns an invalid_connections error" do
-        expect(validator).not_to be_valid
-        expect(validator.error_codes).to eq(["invalid_connections"])
+          it "returns an invalid_connections error" do
+            expect(validator).not_to be_valid
+            expect(validator.error_codes).to eq(["invalid_connections"])
+          end
+        end
       end
     end
   end

@@ -42,7 +42,10 @@ module Resolvers
         search_term:
       )
 
-      result.contracts
+      result.contracts.includes(
+        billing_object_connections: %i[payment_provider_customer integration_customer],
+        customer: %i[billing_entity payment_provider_customers integration_customers]
+      )
     end
   end
 end

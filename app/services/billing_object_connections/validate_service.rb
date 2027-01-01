@@ -12,7 +12,7 @@ module BillingObjectConnections
     # the wallet create path merges them into an accumulating validator while the update and
     # recurring-rule paths fail the result directly.
     def valid?
-      validate_connections if connections.present?
+      validate_connections unless connections.nil?
 
       !errors?
     end
@@ -60,8 +60,12 @@ module BillingObjectConnections
       code = choice[:code]
       behavior = choice[:behavior]
 
-      if code.present? && !code.is_a?(String)
+      unless code.nil? || code.is_a?(String)
         return add_error(field: :connections, error_code: "invalid_connection_choice")
+      end
+
+      unless behavior.nil? || behavior.is_a?(String) || behavior.is_a?(Symbol)
+        return add_error(field: :connections, error_code: "invalid_connection_behavior")
       end
 
       if code.present? && behavior.present?
