@@ -52,6 +52,34 @@ RSpec.describe Invoices::ComputeAmountsFromFees do
     end
   end
 
+  context "with every credit that changes the totals" do
+    let(:invoice) do
+      create(:invoice, organization:, customer:,
+        progressive_billing_credit_amount_cents: 30,
+        prepaid_credit_before_tax_amount_cents: 7,
+        credit_notes_amount_cents: 11)
+    end
+    let(:fee1) { create(:fee, invoice:, amount_cents: 151, precise_wallet_coverage_before_tax_amount_cents: 7) }
+    let(:fee2) { create(:fee, invoice:, amount_cents: 379, precise_coupons_amount_cents: 100 + 30) }
+
+    # fee1 keeps its own tax, so the tax rate of the invoice depends on the sub total set before the taxes.
+    before { create(:fee_applied_tax, fee: fee1, tax: tax1) }
+
+    it "subtracts the credits before tax from the sub total and the credit notes from the total" do
+      compute_amounts.call
+
+      expect(invoice).to have_attributes(
+        fees_amount_cents: 530, # 151 + 379
+        coupons_amount_cents: 100,
+        sub_total_excluding_taxes_amount_cents: 393, # 530 - 30 - 100 - 7
+        taxes_amount_cents: 89, # (151 - 7 + 379 - 130) * 10% + (379 - 130) * 20% = 89.1, rounded
+        taxes_rate: 22.67176, # 10 + 20 * (379 - 130) / 393
+        sub_total_including_taxes_amount_cents: 482, # 393 + 89
+        total_amount_cents: 471 # 482 - 11
+      )
+    end
+  end
+
   it "applied taxes to the fees" do
     compute_amounts.call
 
