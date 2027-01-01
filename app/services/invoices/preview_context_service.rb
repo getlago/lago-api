@@ -126,6 +126,8 @@ module Invoices
         "Integrations::AnrokIntegration"
       when "avalara"
         "Integrations::AvalaraIntegration"
+      when "fonoa"
+        "Integrations::FonoaIntegration"
       when "xero"
         "Integrations::XeroIntegration"
       when "quickbooks"
