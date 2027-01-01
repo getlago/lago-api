@@ -68,6 +68,24 @@ describe Clockwork do
       Clockwork::Test.block_for(job).call
       expect(Clock::SubscriptionsBillerJob).to have_been_enqueued
     end
+
+    context "when periodic billing is disabled" do
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("LAGO_DISABLE_PERIODIC_BILLING").and_return("true")
+      end
+
+      it "does not run the job" do
+        Clockwork::Test.run(
+          file: clock_file,
+          start_time:,
+          end_time:,
+          tick_speed: 1.second
+        )
+
+        expect(Clockwork::Test).not_to be_ran_job(job)
+      end
+    end
   end
 
   describe "schedule:activate_subscriptions" do
