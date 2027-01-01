@@ -18,9 +18,14 @@ module Mutations
       def resolve(**args)
         integration = current_organization.integrations.find_by(id: args[:integration_id])
 
-        ::Integrations::Aggregator::SyncService.call(integration:, options: {only_items: true})
+        # Stripe products are read from Stripe with the connection's key, not through a Nango sync.
+        if integration.is_a?(::Integrations::StripeInvoicingIntegration)
+          result = ::PaymentProviders::Stripe::Products::SyncService.call(integration:)
+        else
+          ::Integrations::Aggregator::SyncService.call(integration:, options: {only_items: true})
 
-        result = ::Integrations::Aggregator::ItemsService.call(integration:)
+          result = ::Integrations::Aggregator::ItemsService.call(integration:)
+        end
 
         result.success? ? result.items : result_error(result)
       end
