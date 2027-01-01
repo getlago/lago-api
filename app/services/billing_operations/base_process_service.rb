@@ -18,8 +18,7 @@ module BillingOperations
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
         settle_due_grants if customer.organization.catalog_wallets_enabled?
         process_due_operations
-        finalized_invoices = finalize_generating_invoices
-        delete_terminated_contract_snapshots(attempted_operations, finalized_invoices)
+        finalize_generating_invoices(operations: attempted_operations)
         result.invoices.each(&:reload)
         result.has_more_operations = @made_progress && processable_operations.exists?
       end
@@ -364,11 +363,9 @@ module BillingOperations
       end
     end
 
-    def finalize_generating_invoices
-      invoice_ids = customer.billing_operations.completed.where(organization_id: customer.organization_id)
-        .joins(:invoice).where(invoices: {status: :generating}).select(:invoice_id)
-
-      invoices = customer.invoices.generating.where(organization_id: customer.organization_id, id: invoice_ids).to_a
+    def finalize_generating_invoices(operations: [])
+      invoices = customer.invoices.where(organization_id: customer.organization_id)
+        .ready_for_contract_finalization.merge(customer.billing_operations).to_a
       # Number a retried invoice by the date it will carry, not its original projection.
       invoices.sort_by! do |invoice|
         date = invoice.contract? ? invoice.issuing_date_on_finalization : invoice.issuing_date
@@ -381,6 +378,8 @@ module BillingOperations
           Invoices::FinalizeContractInvoiceService.call!(invoice:)
         end
       end
+      delete_terminated_contract_snapshots(operations, invoices)
+      invoices
     end
 
     # A retry finalizes the invoices of operations that an earlier run completed

@@ -48,6 +48,13 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
 
     before { described_class.unlock! }
     after { described_class.unlock! }
+
+    it "does not let a queued recovery prevent regular billing for the same customer" do
+      described_class.perform_later(customer.id, recovery_only: true)
+
+      expect { described_class.perform_later(customer.id) }.to have_enqueued_job(described_class).with(customer.id).once
+      expect { described_class.perform_later(customer.id, recovery_only: true) }.not_to have_enqueued_job(described_class)
+    end
   end
 
   it "queues one continuation and drains the backlog without another clock tick" do
@@ -260,6 +267,16 @@ RSpec.describe BillingOperations::ProcessJob, job: true do
     end
 
     before { credit_allocation }
+
+    it "leaves wallet grants and pending charges to regular billing during recovery" do
+      described_class.perform_now(customer.id, recovery_only: true)
+
+      expect(CatalogWalletTransaction.where(catalog_wallet:)).to be_empty
+      expect(credit_allocation.reload.next_grant_at).to eq(timestamp)
+      expect(operations.first.reload.processed_at).to be_nil
+      expect(customer.invoices).to be_empty
+      expect(enqueued_jobs(only: [described_class])).to be_empty
+    end
 
     context "when the customer's wallet lock is held" do
       before { stub_const("Customers::LockService::ACQUIRE_LOCK_TIMEOUT", 0.seconds) }

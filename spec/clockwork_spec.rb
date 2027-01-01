@@ -305,6 +305,19 @@ describe Clockwork do
     end
   end
 
+  describe "schedule:retry_generating_contract_invoices" do
+    let(:job) { "schedule:retry_generating_contract_invoices" }
+    let(:start_time) { Time.utc(2026, 2, 1, 1) }
+
+    it "enqueues contract invoice recovery once an hour" do
+      Clockwork::Test.run(file: clock_file, start_time:, end_time: start_time + 2.hours, tick_speed: 1.second)
+
+      expect(Clockwork::Test.times_run(job)).to eq(2)
+      Clockwork::Test.block_for(job).call
+      expect(Clock::RetryGeneratingContractInvoicesJob).to have_been_enqueued.once
+    end
+  end
+
   describe "schedule:retry_generating_subscription_invoices" do
     let(:job) { "schedule:retry_generating_subscription_invoices" }
     let(:start_time) { Time.zone.parse("1 Apr 2022 00:01:00") }

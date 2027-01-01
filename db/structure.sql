@@ -899,6 +899,7 @@ DROP INDEX IF EXISTS public.index_invoices_on_organization_id_invoice_type_curso
 DROP INDEX IF EXISTS public.index_invoices_on_organization_id_and_customer_id;
 DROP INDEX IF EXISTS public.index_invoices_on_organization_id_and_created_at;
 DROP INDEX IF EXISTS public.index_invoices_on_number;
+DROP INDEX IF EXISTS public.index_invoices_on_generating_contract_recovery;
 DROP INDEX IF EXISTS public.index_invoices_on_customer_billing_entity_sequential;
 DROP INDEX IF EXISTS public.index_invoices_by_cursor;
 DROP INDEX IF EXISTS public.index_invoice_subscriptions_on_subscription_id;
@@ -13548,6 +13549,13 @@ CREATE UNIQUE INDEX index_invoices_on_customer_billing_entity_sequential ON publ
 
 
 --
+-- Name: index_invoices_on_generating_contract_recovery; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_invoices_on_generating_contract_recovery ON public.invoices USING btree (created_at, id) WHERE ((status = 3) AND (invoice_type = ANY (ARRAY[4, 6])));
+
+
+--
 -- Name: index_invoices_on_number; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20245,6 +20253,7 @@ SET search_path TO "$user", public;
 INSERT INTO "schema_migrations" (version) VALUES
 ('20261230101329'),
 ('20261230092438'),
+('20261229130620'),
 ('20261228160000'),
 ('20261223170512'),
 ('20261223144100'),

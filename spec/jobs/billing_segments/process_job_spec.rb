@@ -23,7 +23,7 @@ describe BillingSegments::ProcessJob, job: true do
     it "invoices the customer's pending segments" do
       described_class.perform_now(customer.id)
 
-      expect(BillingOperations::ProcessPendingService).to have_received(:call).with(customer:, timestamp: kind_of(Time))
+      expect(BillingOperations::ProcessPendingService).to have_received(:call).with(customer:, timestamp: kind_of(Time), recovery_only: false)
     end
   end
 end

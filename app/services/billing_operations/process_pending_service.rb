@@ -6,12 +6,20 @@ module BillingOperations
   class ProcessPendingService < BaseProcessService
     MAX_PASSES = 10
 
-    def call
-      # A deactivated organization gets no contract invoice, even when its contracts are terminated by its deletion.
-      return result if customer.organization.billing_paused?
+    def initialize(customer:, timestamp:, recovery_only: false)
+      @recovery_only = recovery_only
+      super(customer:, timestamp:)
+    end
 
+    def call
       Customers::LockService.call!(customer:, scope: :billing_schedule, transaction: false) do
-        if due_units_adjustments?
+        next result if customer.reload_organization.billing_paused?
+
+        if recovery_only
+          result.invoices = finalize_generating_invoices
+          result.has_more_operations = false
+          result
+        elsif due_units_adjustments?
           # Materialize any renewal that an adjustment depends on before selecting the batch.
           schedule_due_operations(reconcile_units: true)
           super()
@@ -24,6 +32,8 @@ module BillingOperations
     end
 
     private
+
+    attr_reader :recovery_only
 
     def due_units_adjustments?
       Customer.with_due_billing_operations(timestamp, operations: BillingOperation.units_adjustments).exists?(customer.id)
