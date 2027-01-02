@@ -20,6 +20,8 @@ module PaymentProviders
         PaymentProviders::Moneyhash::Payments::CreateService
       when :whop
         PaymentProviders::Whop::Payments::CreateService
+      when :checkout_com
+        PaymentProviders::CheckoutCom::Payments::CreateService
       end
     end
   end

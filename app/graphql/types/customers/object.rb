@@ -188,6 +188,8 @@ module Types
           object.moneyhash_customer
         when :whop
           object.whop_customer
+        when :checkout_com
+          object.checkout_com_customer
         end
       end
 

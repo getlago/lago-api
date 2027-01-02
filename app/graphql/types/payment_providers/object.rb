@@ -11,7 +11,8 @@ module Types
         Types::PaymentProviders::Cashfree,
         Types::PaymentProviders::Flutterwave,
         Types::PaymentProviders::Moneyhash,
-        Types::PaymentProviders::Whop
+        Types::PaymentProviders::Whop,
+        Types::PaymentProviders::CheckoutCom
 
       def self.resolve_type(object, _context)
         case object.class.to_s
@@ -29,6 +30,8 @@ module Types
           Types::PaymentProviders::Moneyhash
         when "PaymentProviders::WhopProvider"
           Types::PaymentProviders::Whop
+        when "PaymentProviders::CheckoutComProvider"
+          Types::PaymentProviders::CheckoutCom
         else
           raise "Unexpected Payment provider type: #{object.inspect}"
         end

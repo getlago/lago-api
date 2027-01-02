@@ -24,6 +24,8 @@ module Invoices
             Invoices::Payments::MoneyhashService
           when "whop"
             Invoices::Payments::WhopService
+          when "checkout_com"
+            Invoices::Payments::CheckoutComService
           else
             raise(NotImplementedError)
           end
