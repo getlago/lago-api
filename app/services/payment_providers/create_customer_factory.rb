@@ -22,6 +22,8 @@ module PaymentProviders
         PaymentProviders::Moneyhash::Customers::CreateService
       when "whop"
         PaymentProviders::Whop::Customers::CreateService
+      when "checkout_com"
+        PaymentProviders::CheckoutCom::Customers::CreateService
       end
     end
   end

@@ -18,6 +18,8 @@ module PaymentProviderCustomers
         PaymentProviderCustomers::MoneyhashService
       when "PaymentProviderCustomers::WhopCustomer"
         PaymentProviderCustomers::WhopService
+      when "PaymentProviderCustomers::CheckoutComCustomer"
+        PaymentProviderCustomers::CheckoutComService
       else
         raise(NotImplementedError)
       end

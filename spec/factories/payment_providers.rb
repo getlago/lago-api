@@ -101,6 +101,7 @@ FactoryBot.define do
       flow_id { SecureRandom.uuid[0..19] }
     end
   end
+
   factory :whop_provider, class: "PaymentProviders::WhopProvider" do
     organization
     type { "PaymentProviders::WhopProvider" }
@@ -121,6 +122,28 @@ FactoryBot.define do
       webhook_id { "hook_#{SecureRandom.alphanumeric(14)}" }
       webhook_secret { "ws_#{SecureRandom.hex(32)}" }
       success_redirect_url { Faker::Internet.url(scheme: "https") }
+    end
+  end
+
+  factory :checkout_com_provider, class: "PaymentProviders::CheckoutComProvider" do
+    organization
+    type { "PaymentProviders::CheckoutComProvider" }
+    name { "Checkout.com" }
+    code { "checkout_com_#{SecureRandom.uuid}" }
+    secrets do
+      {secret_key:, webhook_secret:}.to_json
+    end
+
+    settings do
+      {api_prefix:, processing_channel_id:, success_redirect_url:}
+    end
+
+    transient do
+      secret_key { "sk_sbox_#{SecureRandom.hex(13)}" }
+      webhook_secret { SecureRandom.hex(32) }
+      api_prefix { "abcd1234" }
+      processing_channel_id { "pc_#{SecureRandom.hex(13)}" }
+      success_redirect_url { Faker::Internet.url }
     end
   end
 

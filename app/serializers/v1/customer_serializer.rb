@@ -12,7 +12,8 @@ module V1
       :cashfree_customer,
       :adyen_customer,
       :moneyhash_customer,
-      :whop_customer
+      :whop_customer,
+      :checkout_com_customer
     ].freeze
 
     def serialize
@@ -105,6 +106,9 @@ module V1
       when :whop
         configuration[:provider_customer_id] = model.whop_customer&.provider_customer_id
         configuration.merge!(model.whop_customer&.settings&.symbolize_keys || {})
+      when :checkout_com
+        configuration[:provider_customer_id] = model.checkout_com_customer&.provider_customer_id
+        configuration.merge!(model.checkout_com_customer&.settings&.symbolize_keys || {})
       end
 
       configuration

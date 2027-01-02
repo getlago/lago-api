@@ -46,7 +46,7 @@ class Customer < ApplicationRecord
     email
   ].freeze
 
-  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash whop].freeze
+  PAYMENT_PROVIDERS = %w[stripe gocardless cashfree adyen flutterwave moneyhash whop checkout_com].freeze
 
   BILLING_ADDRESS_FIELDS = %i[
     address_line1 address_line2 city zipcode state country
@@ -157,6 +157,7 @@ class Customer < ApplicationRecord
   has_one :hubspot_customer, class_name: "IntegrationCustomers::HubspotCustomer"
   has_one :salesforce_customer, class_name: "IntegrationCustomers::SalesforceCustomer"
   has_one :moneyhash_customer, class_name: "PaymentProviderCustomers::MoneyhashCustomer"
+  has_one :checkout_com_customer, class_name: "PaymentProviderCustomers::CheckoutComCustomer"
 
   has_one :default_payment_method, -> { where(is_default: true) }, class_name: "PaymentMethod"
   has_one :pending_vies_check
@@ -342,6 +343,8 @@ class Customer < ApplicationRecord
       moneyhash_customer
     when :whop
       whop_customer
+    when :checkout_com
+      checkout_com_customer
     end
   end
 

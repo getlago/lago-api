@@ -46,6 +46,14 @@ FactoryBot.define do
 
     provider_customer_id { SecureRandom.uuid }
   end
+  factory :checkout_com_customer, class: "PaymentProviderCustomers::CheckoutComCustomer" do
+    customer
+    organization { customer.organization }
+    payment_provider { association(:checkout_com_provider, organization: organization) }
+
+    provider_customer_id { "cus_#{SecureRandom.hex(13)}" }
+  end
+
   factory :flutterwave_customer, class: "PaymentProviderCustomers::FlutterwaveCustomer" do
     customer
     organization { customer.organization }

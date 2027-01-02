@@ -703,6 +703,24 @@ input AddCashfreePaymentProviderInput {
 }
 
 """
+Checkout.com input arguments
+"""
+input AddCheckoutComPaymentProviderInput {
+  apiPrefix: String!
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String!
+  name: String!
+  processingChannelId: String
+  secretKey: String!
+  successRedirectUrl: String
+  webhookSecret: String!
+}
+
+"""
 Flutterwave input arguments
 """
 input AddFlutterwavePaymentProviderInput {
@@ -2136,6 +2154,17 @@ type ChargeUsage {
   presentationBreakdowns: [PresentationBreakdownUsage!]
   pricingUnitAmountCents: BigInt
   units: Float!
+}
+
+type CheckoutComProvider {
+  apiPrefix: String
+  code: String!
+  id: ID!
+  name: String!
+  processingChannelId: String
+  secretKey: ObfuscatedString
+  successRedirectUrl: String
+  webhookSecret: ObfuscatedString
 }
 
 """
@@ -6468,6 +6497,7 @@ type CurrentOrganization {
   billingConfiguration: OrganizationBillingConfiguration
   canCreateBillingEntity: Boolean!
   cashfreePaymentProviders: [CashfreeProvider!]
+  checkoutComPaymentProviders: [CheckoutComProvider!]
   city: String
   country: CountryCode
   createdAt: ISO8601DateTime!
@@ -10213,6 +10243,16 @@ type Mutation {
   ): CashfreeProvider
 
   """
+  Add or update Checkout.com payment provider
+  """
+  addCheckoutComPaymentProvider(
+    """
+    Parameters for AddCheckoutComPaymentProvider
+    """
+    input: AddCheckoutComPaymentProviderInput!
+  ): CheckoutComProvider
+
+  """
   Add Flutterwave payment provider
   """
   addFlutterwavePaymentProvider(
@@ -12495,6 +12535,16 @@ type Mutation {
   ): ChargeFilter
 
   """
+  Update Checkout.com payment provider
+  """
+  updateCheckoutComPaymentProvider(
+    """
+    Parameters for UpdateCheckoutComPaymentProvider
+    """
+    input: UpdateCheckoutComPaymentProviderInput!
+  ): CheckoutComProvider
+
+  """
   Updates a contract; once active, only its administrative settings
   """
   updateContract(
@@ -13623,7 +13673,7 @@ enum PaymentMethodTypeEnum {
   provider
 }
 
-union PaymentProvider = AdyenProvider | CashfreeProvider | FlutterwaveProvider | GocardlessProvider | MoneyhashProvider | StripeProvider | WhopProvider
+union PaymentProvider = AdyenProvider | CashfreeProvider | CheckoutComProvider | FlutterwaveProvider | GocardlessProvider | MoneyhashProvider | StripeProvider | WhopProvider
 
 """
 PaymentProviderCollection type
@@ -14632,6 +14682,7 @@ enum ProviderPaymentMethodsEnum {
 enum ProviderTypeEnum {
   adyen
   cashfree
+  checkout_com
   flutterwave
   gocardless
   moneyhash
@@ -18809,6 +18860,7 @@ Adyen update input arguments
 """
 input UpdateAdyenPaymentProviderInput {
   apiKey: String
+  apiPrefix: String
 
   """
   A unique identifier for the client performing the mutation.
@@ -18821,6 +18873,7 @@ input UpdateAdyenPaymentProviderInput {
   livePrefix: String
   merchantAccount: String
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
   successRedirectUrl: String
@@ -18954,6 +19007,8 @@ input UpdateBillingEntityInput {
 Update input arguments
 """
 input UpdateCashfreePaymentProviderInput {
+  apiPrefix: String
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -18962,6 +19017,7 @@ input UpdateCashfreePaymentProviderInput {
   flowId: String
   id: ID!
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
   successRedirectUrl: String
@@ -18988,6 +19044,27 @@ input UpdateCatalogPlanInput {
   metadata: [MetadataInput!]
   name: String
   taxCodes: [String!]
+}
+
+"""
+Update input arguments
+"""
+input UpdateCheckoutComPaymentProviderInput {
+  apiPrefix: String
+
+  """
+  A unique identifier for the client performing the mutation.
+  """
+  clientMutationId: String
+  code: String
+  flowId: String
+  id: ID!
+  name: String
+  processingChannelId: String
+  requireTermsOfServiceConsent: Boolean
+  sellerProfile: String
+  successRedirectUrl: String
+  supports3ds: Boolean
 }
 
 """
@@ -19407,6 +19484,8 @@ input UpdateFeatureInput {
 Update input arguments
 """
 input UpdateFlutterwavePaymentProviderInput {
+  apiPrefix: String
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -19415,6 +19494,7 @@ input UpdateFlutterwavePaymentProviderInput {
   flowId: String
   id: ID!
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
   successRedirectUrl: String
@@ -19442,6 +19522,8 @@ input UpdateFonoaIntegrationInput {
 Update input arguments
 """
 input UpdateGocardlessPaymentProviderInput {
+  apiPrefix: String
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -19450,6 +19532,7 @@ input UpdateGocardlessPaymentProviderInput {
   flowId: String
   id: ID!
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
   successRedirectUrl: String
@@ -19583,6 +19666,8 @@ input UpdateMembershipInput {
 Update input arguments
 """
 input UpdateMoneyhashPaymentProviderInput {
+  apiPrefix: String
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -19591,6 +19676,7 @@ input UpdateMoneyhashPaymentProviderInput {
   flowId: String
   id: ID!
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   sellerProfile: String
   successRedirectUrl: String
@@ -20065,6 +20151,8 @@ input UpdateSalesforceIntegrationInput {
 Stripe update input arguments
 """
 input UpdateStripePaymentProviderInput {
+  apiPrefix: String
+
   """
   A unique identifier for the client performing the mutation.
   """
@@ -20073,6 +20161,7 @@ input UpdateStripePaymentProviderInput {
   flowId: String
   id: ID!
   name: String
+  processingChannelId: String
   requireTermsOfServiceConsent: Boolean
   secretKey: String
   sellerProfile: String

@@ -39,6 +39,8 @@ module Resolvers
         PaymentProviders::MoneyhashProvider.to_s
       when "whop"
         PaymentProviders::WhopProvider.to_s
+      when "checkout_com"
+        PaymentProviders::CheckoutComProvider.to_s
       else
         raise(NotImplementedError)
       end

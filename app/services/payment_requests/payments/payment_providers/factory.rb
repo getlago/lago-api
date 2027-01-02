@@ -24,6 +24,8 @@ module PaymentRequests
             PaymentRequests::Payments::MoneyhashService
           when "whop"
             PaymentRequests::Payments::WhopService
+          when "checkout_com"
+            PaymentRequests::Payments::CheckoutComService
           else
             raise(NotImplementedError)
           end
